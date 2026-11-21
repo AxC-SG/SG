@@ -84,7 +84,7 @@ async function api(context, method, path, { headers = {}, data } = {}) {
   const response = await context.request.fetch(`${apiOrigin}${path}`, {
     method, headers: { Origin: appOrigin, ...headers, ...csrf }, data, failOnStatusCode: false,
   });
-  let body = null;
+  let body;
   try {
     body = await response.json();
   } catch {

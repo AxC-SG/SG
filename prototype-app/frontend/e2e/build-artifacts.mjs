@@ -123,7 +123,7 @@ async function checkPublicNavigation(browser, server, version, failures) {
 async function checkBoundary(browser, version) {
   const server = await serveArtifact(ARTIFACTS[version].dir, ARTIFACTS[version].port);
   const failures = [];
-  let navigationChecks = 0;
+  let navigationChecks;
   try {
     for (const [routes, signedOut] of [[APP_ROUTES, false], [AUTH_ROUTES, true], [PUBLIC_ROUTES, true]]) {
       const context = await newContext(browser);

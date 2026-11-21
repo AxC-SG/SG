@@ -76,7 +76,7 @@ export async function submitBomFile(
   } catch (error) {
     if (error instanceof ApiError && error.status === 410) {
       window.sessionStorage.removeItem(storageKey);
-      throw new Error('The upload expired. Submit the file again to start a new import.');
+      throw new Error('The upload expired. Submit the file again to start a new import.', { cause: error });
     }
     throw error;
   }
