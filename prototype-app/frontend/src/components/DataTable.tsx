@@ -1,9 +1,9 @@
 import React from 'react';
 import {
   getCoreRowModel,
-  useReactTable,
-  type ColumnDef,
-} from '@tanstack/react-table';
+  useLegacyTable,
+  type LegacyColumnDef,
+} from '@tanstack/react-table/legacy';
 import { DataTableColumnChooser } from './DataTableColumnChooser';
 import {
   clearColumnPreferences,
@@ -171,7 +171,7 @@ function DataTableView({
     });
   }, [minColumnWidth, minWidths, storageKey]);
 
-  const columnDefs = React.useMemo<ColumnDef<DataTableRow>[]>(() => (
+  const columnDefs = React.useMemo<LegacyColumnDef<DataTableRow>[]>(() => (
     columns.map((column) => ({
       id: column.id,
       accessorFn: (row) => row.cells[column.id]?.content ?? null,
@@ -182,10 +182,9 @@ function DataTableView({
   ), [columnSizing, columns, minColumnWidth]);
 
   // eslint-disable-next-line react-hooks/incompatible-library
-  const table = useReactTable({
+  const table = useLegacyTable({
     data: rows,
     columns: columnDefs,
-    getCoreRowModel: getCoreRowModel(),
     getRowId: (row) => row.id,
     state: {
       columnOrder,
