@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  getCoreRowModel,
   useLegacyTable,
   type LegacyColumnDef,
 } from '@tanstack/react-table/legacy';
@@ -181,7 +180,6 @@ function DataTableView({
     }))
   ), [columnSizing, columns, minColumnWidth]);
 
-  // eslint-disable-next-line react-hooks/incompatible-library
   const table = useLegacyTable({
     data: rows,
     columns: columnDefs,
