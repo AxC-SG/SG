@@ -5,6 +5,7 @@ import com.prototype.vulnwatch.domain.Finding;
 import com.prototype.vulnwatch.domain.FindingEvent;
 import com.prototype.vulnwatch.domain.FindingSuppressionRequest;
 import com.prototype.vulnwatch.domain.FindingStatus;
+import com.prototype.vulnwatch.dto.CampaignDtos.OwnerAtAdd;
 import com.prototype.vulnwatch.dto.FindingSuppressionDecisionRequest;
 import com.prototype.vulnwatch.dto.FindingSuppressionRequestCreate;
 import com.prototype.vulnwatch.dto.FindingSuppressionResponse;
@@ -32,6 +33,7 @@ public class FindingSuppressionRequestService {
     private final AuditEventService auditEventService;
     private final TenantWorkRunner tenantWorkRunner;
     private final TenantMembershipRepository membershipRepository;
+    private final CampaignLedger ownerSnapshots;
 
     public FindingSuppressionRequestService(
             FindingRepository findingRepository,
@@ -42,7 +44,8 @@ public class FindingSuppressionRequestService {
             RequestActorService actorService,
             AuditEventService auditEventService,
             TenantWorkRunner tenantWorkRunner,
-            TenantMembershipRepository membershipRepository
+            TenantMembershipRepository membershipRepository,
+            CampaignLedger ownerSnapshots
     ) {
         this.findingRepository = findingRepository;
         this.requestRepository = requestRepository;
@@ -53,6 +56,7 @@ public class FindingSuppressionRequestService {
         this.auditEventService = auditEventService;
         this.tenantWorkRunner = tenantWorkRunner;
         this.membershipRepository = membershipRepository;
+        this.ownerSnapshots = ownerSnapshots;
     }
 
     @Transactional
@@ -80,6 +84,9 @@ public class FindingSuppressionRequestService {
         request.setReason(input.reason().trim());
         request.setCompensatingControl(input.compensatingControl().trim());
         request.setProposedSuppressedUntil(input.proposedSuppressedUntil());
+        OwnerAtAdd owner = ownerSnapshots.ownerNow(findingId);
+        request.setOwnerTeamIdAtRequest(owner == null ? null : owner.teamId());
+        request.setOwnershipAssignmentIdAtRequest(owner == null ? null : owner.assignmentId());
         request = requestRepository.save(request);
         auditEventService.record("finding.suppression.requested", "finding", findingId.toString(),
                 "{\"requestId\":\"" + request.getId() + "\"}");
@@ -205,7 +212,15 @@ public class FindingSuppressionRequestService {
         return actor;
     }
 
+    /**
+     * Every terminal state (approved, rejected, cancelled, expired) records the finding's live owner at that moment,
+     * as {@code CampaignException} does at request time: the same domain-gated read of the effective view, so a
+     * finding whose domain is not canonical, or that has no subject, records no team.
+     */
     private void finish(FindingSuppressionRequest request, String status, String actor, String reason, Instant now) {
+        OwnerAtAdd owner = ownerSnapshots.ownerNow(request.getFinding().getId());
+        request.setOwnerTeamIdAtDecision(owner == null ? null : owner.teamId());
+        request.setOwnershipAssignmentIdAtDecision(owner == null ? null : owner.assignmentId());
         request.setStatus(status);
         request.setDecidedBy(actor);
         request.setDecidedAt(now);
