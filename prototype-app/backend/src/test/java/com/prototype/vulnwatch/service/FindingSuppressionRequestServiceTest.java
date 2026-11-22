@@ -12,6 +12,7 @@ import com.prototype.vulnwatch.domain.FindingEvent;
 import com.prototype.vulnwatch.domain.FindingSuppressionRequest;
 import com.prototype.vulnwatch.domain.FindingStatus;
 import com.prototype.vulnwatch.domain.Tenant;
+import com.prototype.vulnwatch.dto.CampaignDtos.OwnerAtAdd;
 import com.prototype.vulnwatch.dto.FindingSuppressionDecisionRequest;
 import com.prototype.vulnwatch.repo.CbomTenantSettingsRepository;
 import com.prototype.vulnwatch.repo.FindingRepository;
@@ -39,6 +40,7 @@ class FindingSuppressionRequestServiceTest {
     @Mock AuditEventService audit;
     @Mock TenantWorkRunner tenantWorkRunner;
     @Mock TenantMembershipRepository memberships;
+    @Mock CampaignLedger ledger;
     private FindingSuppressionRequestService service;
     private Tenant tenant;
     private Finding finding;
@@ -47,7 +49,7 @@ class FindingSuppressionRequestServiceTest {
     @BeforeEach
     void setUp() {
         service = new FindingSuppressionRequestService(findings, requests, settings, guard, mutations,
-                actors, audit, tenantWorkRunner, memberships);
+                actors, audit, tenantWorkRunner, memberships, ledger);
         tenant = new Tenant();
         tenant.setId(UUID.randomUUID());
         finding = new Finding();
@@ -100,10 +102,15 @@ class FindingSuppressionRequestServiceTest {
         ReflectionTestUtils.setField(event, "id", eventId);
         when(mutations.suppress(any(), any(), any(), any(), any(), any(), any())).thenReturn(event);
         when(requests.save(request)).thenReturn(request);
+        UUID team = UUID.randomUUID();
+        UUID assignment = UUID.randomUUID();
+        when(ledger.ownerNow(finding.getId())).thenReturn(new OwnerAtAdd(team, null, "OWNED", assignment));
 
         var response = service.decide(request.getId(), new FindingSuppressionDecisionRequest("APPROVE", "reviewed"));
 
         assertEquals("APPROVED", response.status());
+        assertEquals(team, request.getOwnerTeamIdAtDecision());
+        assertEquals(assignment, request.getOwnershipAssignmentIdAtDecision());
         assertEquals(eventId, response.appliedEventId());
         verify(mutations).suppress(finding, "temporary exception", request.getProposedSuppressedUntil(), null, null,
                 SuppressionMutationSource.APPROVED_REQUEST, "admin-2");

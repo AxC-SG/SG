@@ -65,6 +65,19 @@ public class FindingSuppressionRequest {
     @Column(name = "applied_event_id")
     private UUID appliedEventId;
 
+    /** Owner snapshots (tenant V23, plan §7.3): audit attribution only, never ownership evidence. */
+    @Column(name = "owner_team_id_at_request")
+    private UUID ownerTeamIdAtRequest;
+
+    @Column(name = "ownership_assignment_id_at_request")
+    private UUID ownershipAssignmentIdAtRequest;
+
+    @Column(name = "owner_team_id_at_decision")
+    private UUID ownerTeamIdAtDecision;
+
+    @Column(name = "ownership_assignment_id_at_decision")
+    private UUID ownershipAssignmentIdAtDecision;
+
     @Version
     @Column(nullable = false)
     private long version;
@@ -106,6 +119,14 @@ public class FindingSuppressionRequest {
     public void setDecisionReason(String decisionReason) { this.decisionReason = decisionReason; }
     public UUID getAppliedEventId() { return appliedEventId; }
     public void setAppliedEventId(UUID appliedEventId) { this.appliedEventId = appliedEventId; }
+    public UUID getOwnerTeamIdAtRequest() { return ownerTeamIdAtRequest; }
+    public void setOwnerTeamIdAtRequest(UUID ownerTeamIdAtRequest) { this.ownerTeamIdAtRequest = ownerTeamIdAtRequest; }
+    public UUID getOwnershipAssignmentIdAtRequest() { return ownershipAssignmentIdAtRequest; }
+    public void setOwnershipAssignmentIdAtRequest(UUID id) { this.ownershipAssignmentIdAtRequest = id; }
+    public UUID getOwnerTeamIdAtDecision() { return ownerTeamIdAtDecision; }
+    public void setOwnerTeamIdAtDecision(UUID ownerTeamIdAtDecision) { this.ownerTeamIdAtDecision = ownerTeamIdAtDecision; }
+    public UUID getOwnershipAssignmentIdAtDecision() { return ownershipAssignmentIdAtDecision; }
+    public void setOwnershipAssignmentIdAtDecision(UUID id) { this.ownershipAssignmentIdAtDecision = id; }
     public long getVersion() { return version; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
