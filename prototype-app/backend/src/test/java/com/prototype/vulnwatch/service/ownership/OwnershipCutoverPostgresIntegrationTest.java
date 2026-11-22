@@ -95,6 +95,8 @@ class OwnershipCutoverPostgresIntegrationTest {
         Qualification before = cutover.qualify(Domain.CORE);
         assertThat(before.passed()).isFalse();
         assertThat(before.blockers()).anyMatch(b -> b.startsWith("unlinkedAssets"));
+        // Link backlog (evidence for the campaigns and tickets read waves): the open VULNERABILITY finding, not the AI one.
+        assertThat(before.checks()).containsEntry("evidence.linkBacklogOpenFindings", 1L).containsEntry("evidence.linkBacklogOccurrences", 0L);
 
         maintenance.runForTenant(tenant); // populate: links both assets and the finding to subjects
         enter();
@@ -105,6 +107,7 @@ class OwnershipCutoverPostgresIntegrationTest {
 
         Qualification ready = cutover.qualify(Domain.CORE);
         assertThat(ready.passed()).as(String.valueOf(ready.blockers())).isTrue();
+        assertThat(ready.checks()).containsEntry("evidence.linkBacklogOpenFindings", 0L);
         assertThat(ready.comparison().match()).isEqualTo(1);
         assertThat(ready.comparison().legacyOnly()).isEqualTo(1);
         assertThatThrownBy(() -> cutover.transition(Domain.CORE, State.CANONICAL, "not-the-hash", "admin"))
@@ -135,6 +138,21 @@ class OwnershipCutoverPostgresIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT ownership_subject_id FROM findings WHERE id = ?", UUID.class, aiFinding)).isNull();
         assertThat(reads.filter(Consumer.FINDINGS, null, "UNOWNED", 10, null)).doesNotContain(aiFinding);
         assertThat(reads.coverage(Consumer.INVENTORY).owned()).isEqualTo(1);
+
+        // After the switch, new findings and occurrences wait for the maintenance job; the report keeps showing the
+        // backlog that a campaign add or a routed ticket would see as UNOWNED.
+        UUID late = finding(owned, "VULNERABILITY");
+        UUID upload = UUID.randomUUID();
+        jdbc.update("INSERT INTO sbom_uploads (id, asset_id, format, original_filename, status, uploaded_at)"
+                + " VALUES (?, ?, 'HOST_INVENTORY', 'inventory.json', 'SUCCESS', now())", upload, owned);
+        jdbc.update("INSERT INTO inventory_components (id, component_status, ecosystem, package_name, purl, version, asset_id, sbom_upload_id,"
+                + " ingested_at, last_observed_at) VALUES (gen_random_uuid(), 'ACTIVE', 'maven', 'late', 'pkg:maven/test/late@1', '1', ?, ?, now(), now())", owned, upload);
+        Qualification backlog = cutover.qualify(Domain.CORE);
+        assertThat(backlog.checks()).containsEntry("evidence.linkBacklogOpenFindings", 1L).containsEntry("evidence.linkBacklogOccurrences", 1L);
+        maintenance.runForTenant(tenant);
+        enter();
+        assertThat(jdbc.queryForObject("SELECT ownership_subject_id FROM findings WHERE id = ?", UUID.class, late)).isNotNull();
+        assertThat(cutover.qualify(Domain.CORE).checks()).containsEntry("evidence.linkBacklogOpenFindings", 0L);
 
         // Renaming the team changes the displayed name with no writes to assets or findings.
         teams.renameTeam(payments, "Payments Platform", teams.team(payments).orElseThrow().version(), "admin");

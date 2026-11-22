@@ -82,6 +82,7 @@ public class OwnershipCutoverService {
             gates.add("effectiveCacheBacklog");
         }
         if (domain == Domain.CLOUD_BOM) addCloudBomChecks(checks, gates);
+        addLinkBacklog(checks);
 
         List<String> blockers = new ArrayList<>();
         if (state != State.DARK) blockers.add("Domain must be DARK to qualify (is " + state + ")");
@@ -134,6 +135,32 @@ public class OwnershipCutoverService {
         checks.put("evidence.openUnmappedCloudValues", count("""
                 SELECT count(*) FROM ownership_review_item
                  WHERE state = 'OPEN' AND item_type = 'UNMAPPED_VALUE' AND source_kind IN ('AWS', 'GCP')"""));
+    }
+
+    /**
+     * Link backlog for the campaigns and tickets read waves (evidence, not a gate for the go decision). The maintenance
+     * job links findings and registers occurrences in batches, so right after a switch many rows are not linked yet. A
+     * finding added to a campaign in that window is recorded UNOWNED for good (the ledger is insert-only), and ticket
+     * routing sends it to the tenant default. {@code linkBacklogOpenFindings}: open or suppressed findings whose kind is
+     * already owned canonically (VULNERABILITY with an asset once CORE has left LEGACY; CRYPTO once CLOUD_BOM is
+     * CANONICAL) and that have no subject yet. {@code linkBacklogOccurrences}: active BOM and CBOM occurrences on linked
+     * assets that are not registered yet. Enable those waves only when both read 0.
+     */
+    private void addLinkBacklog(Map<String, Long> checks) {
+        boolean coreLinking = authority.stateFor(Domain.CORE) != State.LEGACY;
+        boolean cryptoCanonical = authority.stateFor(Domain.CLOUD_BOM) == State.CANONICAL;
+        checks.put("evidence.linkBacklogOpenFindings", count("""
+                SELECT count(*) FROM findings f
+                 WHERE f.ownership_subject_id IS NULL AND f.status IN ('OPEN', 'SUPPRESSED')
+                   AND ((f.finding_kind = 'VULNERABILITY' AND f.asset_id IS NOT NULL AND %s)
+                        OR (f.finding_kind = 'CRYPTO' AND %s))""".formatted(coreLinking, cryptoCanonical)));
+        checks.put("evidence.linkBacklogOccurrences", count("""
+                SELECT (SELECT count(*) FROM inventory_components ic JOIN assets a ON a.id = ic.asset_id
+                         WHERE ic.component_status = 'ACTIVE' AND ic.ownership_subject_id IS NULL AND a.ownership_subject_id IS NOT NULL)
+                     + (SELECT count(*) FROM cbom_components cc JOIN bom_ingestion_records r ON r.id = cc.source_bom_id
+                         JOIN assets a ON a.id = cc.asset_id
+                         WHERE r.status = 'ACTIVE' AND r.superseded_by IS NULL AND cc.ownership_subject_id IS NULL
+                           AND a.ownership_subject_id IS NOT NULL)"""));
     }
 
     /**

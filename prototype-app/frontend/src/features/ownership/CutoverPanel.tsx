@@ -36,7 +36,9 @@ const EVIDENCE_LABELS: Record<string, string> = {
   openUnmappedCloudValues: 'Open unmapped cloud values',
   unregisteredCbomOccurrences: 'CBOM occurrences not registered',
   cryptoFindingsWithoutOccurrence: 'Crypto findings without an occurrence',
-  findingsWouldMoveToOccurrence: 'Findings that would move to their occurrence'
+  findingsWouldMoveToOccurrence: 'Findings that would move to their occurrence',
+  linkBacklogOpenFindings: 'Open findings not yet linked',
+  linkBacklogOccurrences: 'Occurrences on linked assets not yet registered'
 };
 
 const DOMAIN_TEXT: Record<OwnershipSwitchDomain, { title: string; subject: string }> = {
@@ -123,6 +125,12 @@ export function CutoverPanel({ domain = 'CORE' }: { domain?: OwnershipSwitchDoma
                     </div>
                   ))}
                 </dl>
+                {'evidence.linkBacklogOpenFindings' in data.checks && (
+                  <p className="panel-caption">
+                    Findings added to a campaign or routed to a ticket before they are linked are recorded as unowned. Enable the
+                    campaigns and tickets read waves only when both link backlogs read 0.
+                  </p>
+                )}
                 <p className="panel-caption">If this evidence changes before you accept (for example a sync adds claims), the report hash changes and the report must be reviewed again.</p>
               </>
             )}

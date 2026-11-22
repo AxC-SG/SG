@@ -24,6 +24,22 @@ const bomReport = (overrides: Partial<OwnershipQualification> = {}): OwnershipQu
 
 afterEach(() => { vi.restoreAllMocks(); localStorage.clear(); });
 
+describe('CutoverPanel link backlog', () => {
+  it('shows the link backlog as evidence with the read-wave guidance once core is canonical', async () => {
+    vi.spyOn(api, 'getOwnershipQualification').mockResolvedValue(bomReport({
+      domain: 'CORE', state: 'CANONICAL', passed: false, blockers: ['Domain must be DARK to qualify (is CANONICAL)'],
+      checks: { unlinkedFindings: 120, 'evidence.linkBacklogOpenFindings': 118, 'evidence.linkBacklogOccurrences': 4500 },
+    }));
+    renderWithProviders(<CutoverPanel domain="CORE" />);
+    const region = await screen.findByRole('region', { name: 'Core ownership cutover' });
+    expect(await within(region).findByText('Open findings not yet linked')).toBeInTheDocument();
+    expect(within(region).getByText('118')).toBeInTheDocument();
+    expect(within(region).getByText('Occurrences on linked assets not yet registered')).toBeInTheDocument();
+    expect(within(region).getByText((4500).toLocaleString())).toBeInTheDocument();
+    expect(within(region).getByText(/Enable the campaigns and tickets read waves only when both link backlogs read 0/)).toBeInTheDocument();
+  });
+});
+
 describe('CutoverPanel for CLOUD_BOM', () => {
   it('shows gates and evidence separately and binds the switch to the report hash', async () => {
     const get = vi.spyOn(api, 'getOwnershipQualification').mockResolvedValue(bomReport());
