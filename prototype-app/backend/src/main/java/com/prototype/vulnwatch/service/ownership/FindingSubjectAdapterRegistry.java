@@ -109,6 +109,47 @@ public class FindingSubjectAdapterRegistry {
         return Optional.of(selection.subjectId());
     }
 
+    /**
+     * Link on demand (post-merge review, item 3): links the given unlinked findings before a caller snapshots or routes
+     * their owner, so a finding the maintenance job has not reached yet is not recorded as UNOWNED. Same rules as the job
+     * and {@link #select}: VULNERABILITY findings link once CORE has left LEGACY or CLOUD_BOM is CANONICAL (v2 then), and
+     * their unlinked assets are registered first; CRYPTO findings link only once CLOUD_BOM is CANONICAL. Only rows with
+     * no subject are written, and rows another transaction holds are skipped rather than waited on, so this is idempotent
+     * and cannot deadlock with {@link OwnershipMaintenanceJob}. Joins the caller's transaction; returns how many were linked.
+     */
+    @Transactional
+    public int linkFindings(List<UUID> findingIds) {
+        if (findingIds.isEmpty()) return 0;
+        boolean cloudBom = authority.stateFor(Domain.CLOUD_BOM) == State.CANONICAL;
+        boolean vulnerabilities = cloudBom || authority.stateFor(Domain.CORE) != State.LEGACY;
+        if (!vulnerabilities) return 0;
+        String kinds = cloudBom ? "('VULNERABILITY','CRYPTO')" : "('VULNERABILITY')";
+        // Joined to unnest() rather than "id = ANY (array)": with stale statistics the planner checks ANY row by row.
+        List<Map<String, Object>> locked = jdbc.queryForList("SELECT f.id, f.finding_kind, f.asset_id FROM findings f"
+                + " JOIN unnest(?::uuid[]) AS ids(id) ON ids.id = f.id"
+                + " WHERE f.ownership_subject_id IS NULL AND f.finding_kind IN " + kinds
+                + " ORDER BY f.id FOR UPDATE OF f SKIP LOCKED", uuidArray(findingIds));
+        if (locked.isEmpty()) return 0;
+        List<UUID> assetIds = locked.stream().filter(r -> "VULNERABILITY".equals(r.get("finding_kind")) && r.get("asset_id") != null)
+                .map(r -> (UUID) r.get("asset_id")).distinct().toList();
+        assets.linkAssets(assetIds);
+        String ids = uuidArray(locked.stream().map(r -> (UUID) r.get("id")).toList());
+        String vulnerabilityTarget = cloudBom ? V2_TARGET : "(SELECT a.ownership_subject_id FROM assets a WHERE a.id = f.asset_id)";
+        int linked = linkTo(vulnerabilityTarget, "f.finding_kind = 'VULNERABILITY' AND f.asset_id IS NOT NULL", ids);
+        if (cloudBom) linked += linkTo(CRYPTO_TARGET, "f.finding_kind = 'CRYPTO'", ids);
+        return linked;
+    }
+
+    /** Keyed by an unnest() join, which plans as primary-key lookups whatever the table statistics say. */
+    private int linkTo(String target, String where, String ids) {
+        return jdbc.update("UPDATE findings f SET ownership_subject_id = " + target + " FROM unnest(?::uuid[]) AS ids(id)"
+                + " WHERE f.id = ids.id AND f.ownership_subject_id IS NULL AND " + where + " AND " + target + " IS NOT NULL", ids);
+    }
+
+    private static String uuidArray(List<UUID> ids) {
+        return "{" + ids.stream().distinct().map(UUID::toString).collect(java.util.stream.Collectors.joining(",")) + "}";
+    }
+
     /** Populate step (plan §15.2): links up to {@code limit} unlinked VULNERABILITY findings to their asset's subject (v1). */
     @Transactional
     public int linkBatch(int limit) {

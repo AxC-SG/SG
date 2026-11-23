@@ -63,16 +63,32 @@ public class OwnershipSubjectService {
      */
     @Transactional
     public int registerUnlinkedAssets(int limit) {
-        List<UUID> created = jdbc.queryForList("""
-                INSERT INTO ownership_subject (tenant_id, id, subject_type, source_object_id)
-                SELECT NULLIF(current_setting('app.current_tenant_id', true), '')::uuid, gen_random_uuid(), a.type, a.id::text FROM assets a
-                 WHERE a.ownership_subject_id IS NULL AND a.type IN ('APPLICATION','HOST','CONTAINER_IMAGE','CLOUD_RESOURCE')
-                 ORDER BY a.id LIMIT ?
-                ON CONFLICT (tenant_id, subject_type, source_object_id, context_key) WHERE lifecycle_status = 'ACTIVE' DO NOTHING
-                RETURNING id
-                """, UUID.class, limit);
+        return registerAssetsWhere("TRUE", limit);
+    }
+
+    /** As {@link #registerUnlinkedAssets}, for the given assets only (link on demand); unknown or linked IDs are ignored. */
+    @Transactional
+    public int registerUnlinkedAssets(List<UUID> assetIds) {
+        if (assetIds.isEmpty()) return 0;
+        return registerAssetsWhere("a.id IN (SELECT unnest(?::uuid[]))", assetIds.size(), uuidArray(assetIds));
+    }
+
+    private int registerAssetsWhere(String where, int limit, Object... args) {
+        Object[] params = new Object[args.length + 1];
+        System.arraycopy(args, 0, params, 0, args.length);
+        params[args.length] = limit;
+        List<UUID> created = jdbc.queryForList("INSERT INTO ownership_subject (tenant_id, id, subject_type, source_object_id)"
+                + " SELECT NULLIF(current_setting('app.current_tenant_id', true), '')::uuid, gen_random_uuid(), a.type, a.id::text FROM assets a"
+                + " WHERE a.ownership_subject_id IS NULL AND a.type IN ('APPLICATION','HOST','CONTAINER_IMAGE','CLOUD_RESOURCE') AND " + where
+                + " ORDER BY a.id LIMIT ?"
+                + " ON CONFLICT (tenant_id, subject_type, source_object_id, context_key) WHERE lifecycle_status = 'ACTIVE' DO NOTHING"
+                + " RETURNING id", UUID.class, params);
         cache.enqueueAll(created, "SUBJECT_REGISTERED");
         return created.size();
+    }
+
+    private static String uuidArray(List<UUID> ids) {
+        return "{" + ids.stream().distinct().map(UUID::toString).collect(java.util.stream.Collectors.joining(",")) + "}";
     }
 
     /**
