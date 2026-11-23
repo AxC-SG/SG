@@ -27,6 +27,7 @@ public class InvestigationService {
     private final VulnerabilityRepository vulnerabilityRepository;
     private final TenantService tenantService;
     private final TenantSchemaExecutionService tenantSchemaExecutionService;
+    private final InvestigationOwnershipRules ownershipRules;
     private TransactionTemplate readTransactionTemplate;
     private TransactionTemplate writeTransactionTemplate;
 
@@ -34,8 +35,10 @@ public class InvestigationService {
             InvestigationRepository investigationRepository,
             VulnerabilityRepository vulnerabilityRepository,
             TenantService tenantService,
-            TenantSchemaExecutionService tenantSchemaExecutionService
+            TenantSchemaExecutionService tenantSchemaExecutionService,
+            InvestigationOwnershipRules ownershipRules
     ) {
+        this.ownershipRules = ownershipRules;
         this.investigationRepository = investigationRepository;
         this.vulnerabilityRepository = vulnerabilityRepository;
         this.tenantService = tenantService;
@@ -176,7 +179,10 @@ public class InvestigationService {
                         "Priority changed from " + oldPriority + " to " + request.getPriority(), modifiedBy);
             }
 
-            if (request.getAssignedTo() != null && !request.getAssignedTo().equals(investigation.getAssignedTo())) {
+            applyOwnership(tenant, investigation, request.getLeadPrincipalId(), request.getCoordinatingTeamId(), modifiedBy);
+
+            if (request.getLeadPrincipalId() == null && request.getAssignedTo() != null
+                    && !request.getAssignedTo().equals(investigation.getAssignedTo())) {
                 investigation.setAssignedTo(request.getAssignedTo());
 
                 logActivity(investigation, InvestigationActivity.ActivityType.ASSIGNED,
@@ -259,7 +265,8 @@ public class InvestigationService {
             investigation.setStatus(targetStatus);
             investigation.setPriority(request.getPriority() != null ? request.getPriority() : Investigation.InvestigationPriority.MEDIUM);
             if (request.getNotes() != null) investigation.setNotes(request.getNotes());
-            if (request.getAssignedTo() != null) investigation.setAssignedTo(request.getAssignedTo());
+            applyOwnership(tenant, investigation, request.getLeadPrincipalId(), request.getCoordinatingTeamId(), userId);
+            if (request.getLeadPrincipalId() == null && request.getAssignedTo() != null) investigation.setAssignedTo(request.getAssignedTo());
             investigation.setModifiedBy(userId);
 
             Investigation saved = investigationRepository.save(investigation);
@@ -276,6 +283,20 @@ public class InvestigationService {
             log.info("Deleted investigation {} for tenant {}", investigationId, tenant.getId());
             return null;
         }));
+    }
+
+    /** Validates and sets the lead principal / coordinating team. The team is a label; it never touches ownership. */
+    private void applyOwnership(Tenant tenant, Investigation investigation, UUID leadPrincipalId, UUID coordinatingTeamId, String actor) {
+        if (leadPrincipalId != null && !leadPrincipalId.equals(investigation.getLeadPrincipalId())) {
+            ownershipRules.requireActiveLead(tenant.getId(), leadPrincipalId);
+            investigation.setLeadPrincipalId(leadPrincipalId);
+            logActivity(investigation, InvestigationActivity.ActivityType.ASSIGNED, "Lead principal changed", actor);
+        }
+        if (coordinatingTeamId != null && !coordinatingTeamId.equals(investigation.getCoordinatingTeamId())) {
+            ownershipRules.requireActiveTeam(coordinatingTeamId);
+            investigation.setCoordinatingTeamId(coordinatingTeamId);
+            logActivity(investigation, InvestigationActivity.ActivityType.ASSIGNED, "Coordinating team changed", actor);
+        }
     }
 
     private void logActivity(Investigation investigation, InvestigationActivity.ActivityType type,
@@ -316,6 +337,8 @@ public class InvestigationService {
         private Investigation.InvestigationStatus status;
         private Investigation.InvestigationPriority priority;
         private String assignedTo;
+        private UUID leadPrincipalId;
+        private UUID coordinatingTeamId;
         private String notes;
 
         public Investigation.InvestigationStatus getStatus() { return status; }
@@ -330,6 +353,8 @@ public class InvestigationService {
         private Investigation.InvestigationStatus status;
         private Investigation.InvestigationPriority priority;
         private String assignedTo;
+        private UUID leadPrincipalId;
+        private UUID coordinatingTeamId;
         private String notes;
         private Boolean exploitAvailable;
         private String exploitDetails;
