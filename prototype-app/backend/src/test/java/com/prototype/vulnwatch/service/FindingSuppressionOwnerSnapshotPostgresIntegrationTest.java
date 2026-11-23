@@ -46,7 +46,7 @@ class FindingSuppressionOwnerSnapshotPostgresIntegrationTest {
     }
 
     @MockitoBean private RequestActorService actors;
-    @MockitoBean private CryptoSuppressionPolicyGuard guard;
+    @MockitoBean private FindingExceptionPolicyService guard;
 
     @Autowired private FindingSuppressionRequestService suppressions;
     @Autowired private InventorySubjectAdapter inventory;
@@ -75,6 +75,7 @@ class FindingSuppressionOwnerSnapshotPostgresIntegrationTest {
         identity = teams.createTeam("Identity", null, null, "admin").id();
         when(guard.isCrypto(any())).thenReturn(true);
         when(guard.canonicalSeverity(any())).thenReturn("HIGH");
+        when(guard.policyFor(any())).thenReturn(new FindingExceptionPolicyService.ExceptionPolicy(30, false, false));
     }
 
     @AfterEach

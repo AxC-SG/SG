@@ -261,6 +261,11 @@ public class SuppressionRuleService {
                     auditEventService.record("finding.suppression.rule_denied", "finding", finding.getId().toString(),
                             "{\"ruleId\":\"" + rule.getId() + "\",\"reasonCode\":\""
                                     + denied.getReasonCode() + "\"}", "DENIED");
+                } catch (org.springframework.web.server.ResponseStatusException denied) {
+                    deniedCount++;
+                    // A tenant policy row that requires an approved request is finding-local too.
+                    auditEventService.record("finding.suppression.rule_denied", "finding", finding.getId().toString(),
+                            "{\"ruleId\":\"" + rule.getId() + "\",\"reasonCode\":\"REQUEST_REQUIRED\"}", "DENIED");
                 }
             }
         }
