@@ -1,4 +1,6 @@
 import React from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../api/client';
 import { useNavigate, useParams } from 'react-router-dom';
 import { pathForFindingDetail, pathForVulnRepoView, pathForVulnRepoHostAsset } from '../app/routes';
 import { buildAssetRowsFromMatchedSoftware } from '../features/cve-workbench/asset-report';
@@ -244,6 +246,22 @@ export function VulnRepoCveAssetsPage() {
     });
   };
 
+  // Canonical routing depends only on the findings' domain, so a preview for the components known now says whether the
+  // legacy support-group choice still applies. It stays available while the preview loads or fails.
+  const previewComponentIds = (detailQuery.data?.matchedSoftware ?? [])
+    .filter((sw) => selectedIds.has(sw.assetIdentifier ?? sw.assetId ?? sw.componentId) && !!sw.componentId)
+    .map((sw) => sw.componentId);
+  const routingPreview = useQuery({
+    queryKey: ['cve-assets-routing-preview', cveId, previewComponentIds],
+    queryFn: () => api.previewTickets({ cveId: cveId!, componentIds: previewComponentIds }),
+    enabled: showConfigModal && !!cveId,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const canonicalRouting = routingPreview.data?.canonical === true;
+  // Canonical routing removes the support-group choice, so a stale selection falls back to unassigned.
+  const ownershipChoice = canonicalRouting && cfgAssignment === 'Assign by support group' ? 'Leave unassigned' : cfgAssignment;
+
   const openConfigModal = () => {
     if (selectedIds.size === 0) {
       setCreateMsg('Select at least one asset to create findings.');
@@ -312,7 +330,7 @@ export function VulnRepoCveAssetsPage() {
       cfgNotes.trim(),
       cfgTitle.trim() ? `Title: ${cfgTitle.trim()}` : '',
       cfgTags.trim() ? `Tags: ${cfgTags.trim()}` : '',
-      `Ownership: ${cfgAssignment}`,
+      `Ownership: ${ownershipChoice}`,
     ].filter(Boolean).join('\n');
     try {
       const result = await cveWorkbenchApi.createManualFindings(cveId, {
@@ -339,8 +357,8 @@ export function VulnRepoCveAssetsPage() {
           packageName: sw.packageName,
           packageVersion: sw.version ?? undefined,
           // Legacy routing only: with canonical routing the dialog's preview decides the group.
-          assignmentGroup: cfgAssignment === 'Assign by support group' ? ownershipSupportGroup(sw) : undefined,
-          assignedTo: cfgAssignment === 'Assign by asset owner' ? ownershipAssignedTo(sw) : undefined,
+          assignmentGroup: ownershipChoice === 'Assign by support group' ? ownershipSupportGroup(sw) : undefined,
+          assignedTo: ownershipChoice === 'Assign by asset owner' ? ownershipAssignedTo(sw) : undefined,
         }));
         // The routing dialog previews and confirms these exact components before any ticket is created.
         setTicketTarget({
@@ -357,7 +375,7 @@ export function VulnRepoCveAssetsPage() {
             taskSlaDueDate: cfgDueDate || undefined,
             notes: justification,
             solutionInfo: detailQuery.data?.fixes?.map((fix) => fix.summary).join('\n'),
-            assignedTo: cfgAssignment === 'Assign to lead analyst' ? persistedRunbookState?.leadAnalyst || actor?.userId || undefined : undefined,
+            assignedTo: ownershipChoice === 'Assign to lead analyst' ? persistedRunbookState?.leadAnalyst || actor?.userId || undefined : undefined,
             affectedAssets,
           },
         });
@@ -636,11 +654,11 @@ export function VulnRepoCveAssetsPage() {
               <select
                 aria-label="Finding ownership"
                 style={{ padding: '10px 12px', fontSize: 14, background: 'var(--dp-surface)', border: '1px solid var(--dp-border)', borderRadius: 6, color: 'var(--dp-text)' }}
-                value={cfgAssignment}
+                value={ownershipChoice}
                 onChange={(e) => setCfgAssignment(e.target.value)}
               >
                 <option>Assign to lead analyst</option>
-                <option>Assign by support group</option>
+                {!canonicalRouting && <option>Assign by support group</option>}
                 <option>Assign by asset owner</option>
                 <option>Leave unassigned</option>
               </select>

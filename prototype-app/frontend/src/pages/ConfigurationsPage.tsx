@@ -2,7 +2,7 @@ import React from 'react';
 import { useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { normalizeConfigurationsRouteView, type ConfigurationsRouteView } from '../app/routes';
-import { api } from '../api/client';
+import { api, ticketRoutingChangedPreview } from '../api/client';
 import { intelligenceApi } from '../features/intelligence/api';
 import { useActor } from '../features/auth/context';
 import { canManageRiskPolicy } from '../features/auth/roles';
@@ -3375,13 +3375,18 @@ function AutoFindingRulesSection({ canEdit }: { canEdit: boolean }) {
               // every finding routes, otherwise skip and report it.
               const previewComponentIds = snowPayload.affectedAssets.map((asset) => asset.componentId);
               try {
+                if (previewComponentIds.length === 0) {
+                  totalSkipped += 1;
+                  cveErrors.push(`${cve.externalId}: no components to route`);
+                  continue;
+                }
                 const preview = await api.previewTickets({ cveId: cve.externalId, componentIds: previewComponentIds });
                 if (preview.canonical && preview.unroutable.length > 0) {
                   totalSkipped += 1;
                   cveErrors.push(`${cve.externalId}: ${preview.unroutable.length} findings need routing (conflict or no group)`);
                 } else if (preview.canonical) {
                   const tickets = await cveWorkbenchApi.createCveTickets(cve.externalId, {
-                    ...snowPayload, routingHash: preview.routingHash ?? undefined,
+                    ...snowPayload, componentIds: previewComponentIds, routingHash: preview.routingHash ?? undefined,
                   });
                   totalIncidents += countCreatedTickets(tickets);
                 } else {
@@ -3390,6 +3395,11 @@ function AutoFindingRulesSection({ canEdit }: { canEdit: boolean }) {
                   totalIncidents += snowResults.filter((incident) => incident?.status === 'created').length || snowResults.length;
                 }
               } catch (snowErr) {
+                if (ticketRoutingChangedPreview(snowErr)) {
+                  totalSkipped += 1;
+                  cveErrors.push(`${cve.externalId}: routing changed during run; run again`);
+                  continue;
+                }
                 cveErrors.push(`${cve.externalId} ServiceNow: ${snowErr instanceof Error ? snowErr.message : String(snowErr)}`);
               }
             }
