@@ -548,7 +548,10 @@ public class FindingWorkflowFacade {
                                     null,
                                     buildSuppressionReason(reason, justification),
                                     expiresAt,
-                                    userId
+                                    userId,
+                                    isFalsePositive(reason) ? "FALSE_POSITIVE" : null,
+                                    null,
+                                    null
                             )
                     );
                 })
@@ -748,7 +751,15 @@ public class FindingWorkflowFacade {
         return toJson(evidence);
     }
 
+    private static boolean isFalsePositive(String reason) {
+        return reason != null && "FALSE_POSITIVE".equalsIgnoreCase(reason.trim());
+    }
+
+    /** A false positive is the finding's exception type, so its reason is the justification alone, never a code prefix. */
     private String buildSuppressionReason(String reason, String justification) {
+        if (isFalsePositive(reason)) {
+            return hasText(justification) ? justification.trim() : null;
+        }
         String normalizedReason = hasText(reason) ? reason.trim() : "UNSPECIFIED";
         String normalizedJustification = hasText(justification) ? justification.trim() : null;
         if (normalizedJustification == null) {

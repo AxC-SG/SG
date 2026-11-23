@@ -24,6 +24,15 @@ final class TestSuppressionMutations {
             return null;
         }).when(service).suppress(any(), any(), any(), any(), any(), any(), any());
         lenient().doAnswer(invocation -> {
+            Finding finding = invocation.getArgument(0);
+            finding.setSuppressionReason(invocation.getArgument(2));
+            finding.setSuppressedUntil(invocation.getArgument(3));
+            finding.setSuppressedByRuleId(invocation.getArgument(4));
+            finding.setSuppressedByRuleName(invocation.getArgument(5));
+            finding.setStatus(FindingStatus.SUPPRESSED);
+            return null;
+        }).when(service).suppress(any(), any(), any(), any(), any(), any(), any(), any());
+        lenient().doAnswer(invocation -> {
             clear(invocation.getArgument(0));
             return null;
         }).when(service).clearMetadata(any(), any(), anyString(), anyString());

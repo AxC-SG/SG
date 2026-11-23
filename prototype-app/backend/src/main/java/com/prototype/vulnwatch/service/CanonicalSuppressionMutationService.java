@@ -5,6 +5,7 @@ import com.prototype.vulnwatch.domain.FindingDecisionState;
 import com.prototype.vulnwatch.domain.FindingEvent;
 import com.prototype.vulnwatch.domain.FindingExceptionType;
 import com.prototype.vulnwatch.domain.FindingStatus;
+import com.prototype.vulnwatch.dto.CampaignDtos.OwnerAtAdd;
 import com.prototype.vulnwatch.repo.FindingEventRepository;
 import com.prototype.vulnwatch.repo.FindingSuppressionRequestRepository;
 import java.time.Instant;
@@ -17,12 +18,15 @@ public class CanonicalSuppressionMutationService {
     private final FindingExceptionPolicyService exceptionPolicy;
     private final FindingEventRepository eventRepository;
     private final FindingSuppressionRequestRepository requestRepository;
+    private final CampaignLedger ownerSnapshots;
 
     public CanonicalSuppressionMutationService(
             FindingExceptionPolicyService exceptionPolicy,
             FindingEventRepository eventRepository,
-            FindingSuppressionRequestRepository requestRepository
+            FindingSuppressionRequestRepository requestRepository,
+            CampaignLedger ownerSnapshots
     ) {
+        this.ownerSnapshots = ownerSnapshots;
         this.exceptionPolicy = exceptionPolicy;
         this.eventRepository = eventRepository;
         this.requestRepository = requestRepository;
@@ -121,6 +125,13 @@ public class CanonicalSuppressionMutationService {
                                FindingStatus from, FindingStatus to, String source, FindingExceptionType exceptionType) {
         FindingEvent event = new FindingEvent();
         event.setExceptionType(exceptionType);
+        if ("SUPPRESSED".equals(type) && finding.getId() != null) {
+            // The owner at decision, read live in this transaction (null when the domain is not canonical).
+            OwnerAtAdd owner = ownerSnapshots.ownerNow(finding.getId());
+            if (owner != null) {
+                event.setOwnerSnapshot(owner.teamId(), owner.assignmentId());
+            }
+        }
         event.setFinding(finding);
         event.setEventType(type);
         event.setActor(actor == null || actor.isBlank() ? "system" : actor);

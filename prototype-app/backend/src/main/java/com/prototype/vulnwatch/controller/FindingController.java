@@ -287,7 +287,10 @@ public class FindingController {
                 request.dueAt(),
                 request.suppressionReason(),
                 request.suppressedUntil(),
-                request.actor()
+                request.actor(),
+                request.exceptionType(),
+                request.targetDecisionState(),
+                request.compensatingControl()
         );
         int updated = findingWorkflowService.updateWorkflowBulkByIds(request.findingIds(), workflowUpdate);
         int failed = targeted - updated;

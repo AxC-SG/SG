@@ -13,7 +13,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.Finding;
 import com.prototype.vulnwatch.domain.FindingComment;
 import com.prototype.vulnwatch.domain.FindingCloseReason;
+import com.prototype.vulnwatch.domain.FindingDecisionState;
 import com.prototype.vulnwatch.domain.FindingEvent;
+import com.prototype.vulnwatch.domain.FindingExceptionType;
+import com.prototype.vulnwatch.domain.Tenant;
+import com.prototype.vulnwatch.repo.CbomTenantSettingsRepository;
+import com.prototype.vulnwatch.repo.FindingExceptionPolicyRepository;
 import com.prototype.vulnwatch.domain.FindingStatus;
 import com.prototype.vulnwatch.dto.FindingCommentRequest;
 import com.prototype.vulnwatch.dto.FindingCommentResponse;
@@ -50,7 +55,10 @@ class FindingWorkflowServiceTest {
     @Mock private FindingListProjectionService findingListProjectionService;
     @Mock private TenantWorkRunner tenantWorkRunner;
 
+    @Mock private FindingExceptionPolicyService exceptionPolicy;
+
     private FindingWorkflowService service;
+    private CanonicalSuppressionMutationService mutations;
 
     @BeforeEach
     void setUp() {
@@ -66,7 +74,9 @@ class FindingWorkflowServiceTest {
                 findingListProjectionService,
                 tenantWorkRunner
         );
-        service.setSuppressionMutations(TestSuppressionMutations.create());
+        mutations = TestSuppressionMutations.create();
+        service.setSuppressionMutations(mutations);
+        service.setExceptionPolicy(exceptionPolicy);
     }
 
     @Test
@@ -99,6 +109,84 @@ class FindingWorkflowServiceTest {
         assertNotNull(result);
         assertEquals(FindingStatus.RESOLVED, result.getStatus());
         verify(findingRepository).save(finding);
+    }
+
+    private Finding openFinding() {
+        Finding finding = new Finding();
+        finding.setStatus(FindingStatus.OPEN);
+        ReflectionTestUtils.setField(finding, "id", UUID.randomUUID());
+        when(findingRepository.findById(finding.getId())).thenReturn(Optional.of(finding));
+        org.mockito.Mockito.lenient().when(findingRepository.save(finding)).thenReturn(finding);
+        org.mockito.Mockito.lenient().when(findingEventRepository.save(any(FindingEvent.class))).thenAnswer(inv -> inv.getArgument(0));
+        return finding;
+    }
+
+    @Test
+    void underInvestigationSetsDecisionState() {
+        Finding finding = openFinding();
+
+        service.updateWorkflow(finding.getId(), new FindingWorkflowUpdateRequest(
+                null, null, null, null, null, null, "analyst", null, "under_investigation", null));
+
+        assertEquals(FindingDecisionState.UNDER_INVESTIGATION, finding.getDecisionState());
+        assertEquals(FindingStatus.OPEN, finding.getStatus());
+    }
+
+    @Test
+    void unknownDecisionStateIsRejected() {
+        Finding finding = openFinding();
+
+        assertThrows(IllegalArgumentException.class, () -> service.updateWorkflow(finding.getId(),
+                new FindingWorkflowUpdateRequest(null, null, null, null, null, null, "analyst", null, "MAYBE", null)));
+    }
+
+    @Test
+    void falsePositiveSetsTypeNotReasonPrefix() {
+        Finding finding = openFinding();
+
+        service.updateWorkflow(finding.getId(), new FindingWorkflowUpdateRequest(
+                "SUPPRESSED", null, null, null, "Scanner misread the banner", null, "analyst", "FALSE_POSITIVE", null, null));
+
+        verify(exceptionPolicy).check(finding, FindingExceptionType.FALSE_POSITIVE, null,
+                SuppressionMutationSource.DIRECT_TENANT_ADMIN, null);
+        verify(mutations).suppress(finding, FindingExceptionType.FALSE_POSITIVE, "Scanner misread the banner", null, null, null,
+                SuppressionMutationSource.DIRECT_TENANT_ADMIN, "analyst");
+        assertEquals("Scanner misread the banner", finding.getSuppressionReason());
+    }
+
+    @Test
+    void missingTypeOnSuppressionIsDeferred() {
+        Finding finding = openFinding();
+        Instant until = Instant.now().plusSeconds(86400);
+
+        service.updateWorkflow(finding.getId(), new FindingWorkflowUpdateRequest(
+                "SUPPRESSED", null, null, null, "later", until, "analyst"));
+
+        verify(exceptionPolicy).check(finding, FindingExceptionType.DEFERRED, until,
+                SuppressionMutationSource.DIRECT_TENANT_ADMIN, null);
+    }
+
+    @Test
+    void acceptedRiskRequiresExpiryAndControl() {
+        FindingExceptionPolicyRepository rows = mock(FindingExceptionPolicyRepository.class);
+        when(rows.findByTenantIdAndFindingKindAndSeverity(any(), any(), any())).thenReturn(Optional.empty());
+        service.setExceptionPolicy(new FindingExceptionPolicyService(rows, mock(CbomTenantSettingsRepository.class),
+                mock(RequestActorService.class)));
+        Finding finding = openFinding();
+        Tenant tenant = new Tenant();
+        tenant.setId(UUID.randomUUID());
+        finding.setTenant(tenant);
+        finding.setFindingKind("VULNERABILITY");
+        Instant until = Instant.now().plusSeconds(86400);
+
+        assertThrows(IllegalArgumentException.class, () -> service.updateWorkflow(finding.getId(),
+                new FindingWorkflowUpdateRequest("SUPPRESSED", null, null, null, "risk", until, "analyst",
+                        "ACCEPTED_RISK", null, null)));
+        assertThrows(IllegalArgumentException.class, () -> service.updateWorkflow(finding.getId(),
+                new FindingWorkflowUpdateRequest("SUPPRESSED", null, null, null, "risk", null, "analyst",
+                        "ACCEPTED_RISK", null, "WAF rule")));
+        verify(mutations, never()).suppress(any(), any(), any(), any(), any(), any(), any(), any());
+        assertEquals(FindingStatus.OPEN, finding.getStatus());
     }
 
     @Test

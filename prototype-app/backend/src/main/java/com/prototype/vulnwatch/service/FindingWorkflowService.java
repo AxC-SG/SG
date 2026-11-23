@@ -7,6 +7,7 @@ import com.prototype.vulnwatch.domain.FindingComment;
 import com.prototype.vulnwatch.domain.FindingCloseReason;
 import com.prototype.vulnwatch.domain.FindingDecisionState;
 import com.prototype.vulnwatch.domain.FindingEvent;
+import com.prototype.vulnwatch.domain.FindingExceptionType;
 import com.prototype.vulnwatch.domain.FindingStatus;
 import com.prototype.vulnwatch.domain.RiskPolicy;
 import com.prototype.vulnwatch.domain.Tenant;
@@ -52,6 +53,12 @@ public class FindingWorkflowService {
     private BackgroundTaskExecutionPolicy backgroundTaskExecutionPolicy = BackgroundTaskExecutionPolicy.allowAll();
     private TransactionTemplate writeTransactionTemplate;
     private CanonicalSuppressionMutationService suppressionMutations;
+    private FindingExceptionPolicyService exceptionPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setExceptionPolicy(FindingExceptionPolicyService exceptionPolicy) {
+        this.exceptionPolicy = exceptionPolicy;
+    }
 
     public FindingWorkflowService(
             FindingRepository findingRepository,
@@ -225,8 +232,7 @@ public class FindingWorkflowService {
             FindingStatus nextStatus = FindingStatus.valueOf(request.status().trim().toUpperCase());
             FindingStatus previousStatus = finding.getStatus();
             if (nextStatus == FindingStatus.SUPPRESSED) {
-                suppressionMutations.suppress(finding, trimToNull(request.suppressionReason()), request.suppressedUntil(),
-                        null, null, SuppressionMutationSource.DIRECT_TENANT_ADMIN, actor);
+                applyDirectSuppression(finding, request, null, null, actor);
                 clearClosureMetadata(finding);
             } else {
                 finding.setStatus(nextStatus);
@@ -245,6 +251,7 @@ public class FindingWorkflowService {
             details.put("to", nextStatus.name());
             details.put("suppressionReason", finding.getSuppressionReason());
             details.put("suppressedUntil", finding.getSuppressedUntil());
+            details.put("exceptionType", finding.getExceptionType() == null ? null : finding.getExceptionType().name());
             appendEvent(
                     finding,
                     "STATUS_CHANGED",
@@ -252,9 +259,7 @@ public class FindingWorkflowService {
                     "Finding status changed",
                     details);
         } else if (request.suppressionReason() != null || request.suppressedUntil() != null) {
-            suppressionMutations.suppress(finding, trimToNull(request.suppressionReason()), request.suppressedUntil(),
-                    finding.getSuppressedByRuleId(), finding.getSuppressedByRuleName(),
-                    SuppressionMutationSource.DIRECT_TENANT_ADMIN, actor);
+            applyDirectSuppression(finding, request, finding.getSuppressedByRuleId(), finding.getSuppressedByRuleName(), actor);
             Map<String, Object> details = new LinkedHashMap<>();
             details.put("suppressionReason", finding.getSuppressionReason());
             details.put("suppressedUntil", finding.getSuppressedUntil());
@@ -264,6 +269,47 @@ public class FindingWorkflowService {
                     actor,
                     "Suppression metadata updated",
                     details);
+        }
+
+        if (request.decisionState() != null && !request.decisionState().isBlank()) {
+            FindingDecisionState previousDecision = finding.getDecisionState();
+            FindingDecisionState nextDecision = FindingDecisionState.valueOf(request.decisionState().trim().toUpperCase());
+            finding.setDecisionState(nextDecision);
+            Map<String, Object> details = new LinkedHashMap<>();
+            details.put("from", previousDecision == null ? null : previousDecision.name());
+            details.put("to", nextDecision.name());
+            appendEvent(finding, "DECISION_STATE_CHANGED", actor, "Finding decision state changed", details);
+        }
+    }
+
+    /**
+     * One path for a direct SUPPRESSED update, single and bulk: validate the type and expiry against the tenant's
+     * exception policy, then let the canonical writer persist it. The type is stored on the finding; the reason is
+     * kept verbatim, never prefixed. A missing type is DEFERRED unless the finding is already suppressed.
+     */
+    private void applyDirectSuppression(Finding finding, FindingWorkflowUpdateRequest request, UUID ruleId, String ruleName,
+                                        String actor) {
+        FindingExceptionType type = parseExceptionType(request.exceptionType());
+        if (type == null) {
+            type = finding.getStatus() == FindingStatus.SUPPRESSED && finding.getExceptionType() != null
+                    ? finding.getExceptionType() : FindingExceptionType.DEFERRED;
+        }
+        if (exceptionPolicy != null) {
+            exceptionPolicy.check(finding, type, request.suppressedUntil(), SuppressionMutationSource.DIRECT_TENANT_ADMIN,
+                    request.compensatingControl());
+        }
+        suppressionMutations.suppress(finding, type, trimToNull(request.suppressionReason()), request.suppressedUntil(),
+                ruleId, ruleName, SuppressionMutationSource.DIRECT_TENANT_ADMIN, actor);
+    }
+
+    private static FindingExceptionType parseExceptionType(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return FindingExceptionType.valueOf(value.trim().toUpperCase());
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalArgumentException("Unknown exception type");
         }
     }
 
