@@ -2,6 +2,8 @@ package com.prototype.vulnwatch.domain;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -43,6 +45,10 @@ public class FindingEvent {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "details_json", columnDefinition = "jsonb")
     private String detailsJson;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "exception_type", length = 24)
+    private FindingExceptionType exceptionType;
 
     @Column(nullable = false)
     private Instant createdAt = Instant.now();
@@ -89,6 +95,14 @@ public class FindingEvent {
 
     public void setDetailsJson(String detailsJson) {
         this.detailsJson = detailsJson;
+    }
+
+    public FindingExceptionType getExceptionType() {
+        return exceptionType;
+    }
+
+    public void setExceptionType(FindingExceptionType exceptionType) {
+        this.exceptionType = exceptionType;
     }
 
     public Instant getCreatedAt() {

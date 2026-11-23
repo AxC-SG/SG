@@ -17,6 +17,7 @@ class CanonicalSuppressionBoundaryTest {
             ".setSuppressedUntil(",
             ".setSuppressedByRuleId(",
             ".setSuppressedByRuleName(",
+            ".setExceptionType(",
             ".setStatus(FindingStatus.SUPPRESSED)"
     );
 

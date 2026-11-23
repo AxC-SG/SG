@@ -384,7 +384,7 @@ public class CampaignLedger {
         Snapshot s = snapshot();
         boolean cve = findingIds == null;
         String scope = cve ? "f.vulnerability_id = ANY (?::uuid[])" : "f.id = ANY (?::uuid[])";
-        String outcome = CampaignOutcomeClassifier.sql("f.status", "f.closed_reason", "false", "false");
+        String outcome = CampaignOutcomeClassifier.sql("f.status", "f.closed_reason", "f.exception_type", "false", "false");
         String eligible = cve ? "(x.outcome = 'OPEN'" + (includeExcepted ? " OR x.outcome IN (" + EXCEPTED_ELIGIBLE + ")" : "") + ")" : "true";
         Map<String, Long> excluded = new LinkedHashMap<>();
         Map<String, BucketAcc> buckets = new LinkedHashMap<>();
@@ -472,7 +472,7 @@ public class CampaignLedger {
 
     /** OPEN, plus suppressed, false-positive and accepted-risk findings when {@code includeExcepted} (§4.2). */
     private static String eligible(String f, boolean includeExcepted) {
-        String outcome = CampaignOutcomeClassifier.sql(f + ".status", f + ".closed_reason", "false", "false");
+        String outcome = CampaignOutcomeClassifier.sql(f + ".status", f + ".closed_reason", f + ".exception_type", "false", "false");
         return includeExcepted ? outcome + " IN ('OPEN'," + EXCEPTED_ELIGIBLE + ")" : f + ".status = 'OPEN'";
     }
 
@@ -519,7 +519,7 @@ public class CampaignLedger {
                 + " AND (ev.event_type LIKE '%REOPEN%' OR (ev.event_type = 'STATUS_CHANGED' AND ev.details_json ->> 'to' = 'OPEN'"
                 + " AND COALESCE(ev.details_json ->> 'from', 'OPEN') <> 'OPEN')))";
         return "SELECT cf.campaign_id, cf.finding_id, f.display_id, f.title, f.finding_kind, COALESCE(f.severity_override, v.severity) AS severity,"
-                + " f.status, f.closed_reason, " + CampaignOutcomeClassifier.sql("f.status", "f.closed_reason", excepted, reopened) + " AS outcome,"
+                + " f.status, f.closed_reason, " + CampaignOutcomeClassifier.sql("f.status", "f.closed_reason", "f.exception_type", excepted, reopened) + " AS outcome,"
                 + " f.suppressed_until, f.due_at, f.asset_id, a.name AS asset_name, a.identifier AS asset_identifier, a.environment,"
                 + " ic.package_name, v.external_id AS cve_id, f.incident_id, cf.added_at, cf.added_by, cf.add_source,"
                 + " cf.owner_team_id_at_add, ta.name AS team_at_add_name, cf.ownership_status_at_add, cf.ownership_assignment_id_at_add,"
