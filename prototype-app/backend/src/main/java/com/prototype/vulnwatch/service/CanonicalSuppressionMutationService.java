@@ -14,16 +14,16 @@ import org.springframework.stereotype.Service;
 /** The only production boundary allowed to mutate canonical Finding suppression fields. */
 @Service
 public class CanonicalSuppressionMutationService {
-    private final CryptoSuppressionPolicyGuard policyGuard;
+    private final FindingExceptionPolicyService exceptionPolicy;
     private final FindingEventRepository eventRepository;
     private final FindingSuppressionRequestRepository requestRepository;
 
     public CanonicalSuppressionMutationService(
-            CryptoSuppressionPolicyGuard policyGuard,
+            FindingExceptionPolicyService exceptionPolicy,
             FindingEventRepository eventRepository,
             FindingSuppressionRequestRepository requestRepository
     ) {
-        this.policyGuard = policyGuard;
+        this.exceptionPolicy = exceptionPolicy;
         this.eventRepository = eventRepository;
         this.requestRepository = requestRepository;
     }
@@ -53,7 +53,7 @@ public class CanonicalSuppressionMutationService {
             SuppressionMutationSource source,
             String actor
     ) {
-        policyGuard.check(finding, suppressedUntil, source);
+        exceptionPolicy.enforce(finding, type == null ? FindingExceptionType.DEFERRED : type, suppressedUntil, source);
         FindingStatus previous = finding.getStatus();
         FindingExceptionType effectiveType = type == null ? FindingExceptionType.DEFERRED : type;
         finding.setStatus(FindingStatus.SUPPRESSED);

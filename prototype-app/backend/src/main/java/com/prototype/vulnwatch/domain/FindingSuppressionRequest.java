@@ -47,6 +47,10 @@ public class FindingSuppressionRequest {
     @Column(name = "compensating_control", nullable = false, columnDefinition = "text")
     private String compensatingControl;
 
+    @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
+    @Column(name = "exception_type", nullable = false, length = 24)
+    private FindingExceptionType exceptionType = FindingExceptionType.DEFERRED;
+
     @Column(name = "proposed_suppressed_until", nullable = false)
     private Instant proposedSuppressedUntil;
 
@@ -77,6 +81,11 @@ public class FindingSuppressionRequest {
 
     @Column(name = "ownership_assignment_id_at_decision")
     private UUID ownershipAssignmentIdAtDecision;
+
+    public FindingExceptionType getRequestedType() { return exceptionType; }
+    public void setRequestedType(FindingExceptionType exceptionType) {
+        this.exceptionType = exceptionType == null ? FindingExceptionType.DEFERRED : exceptionType;
+    }
 
     @Version
     @Column(nullable = false)

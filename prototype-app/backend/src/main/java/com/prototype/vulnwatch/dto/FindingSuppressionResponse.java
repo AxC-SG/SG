@@ -1,5 +1,6 @@
 package com.prototype.vulnwatch.dto;
 
+import com.prototype.vulnwatch.domain.FindingExceptionType;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -18,5 +19,6 @@ public record FindingSuppressionResponse(
         String decidedBy,
         Instant decidedAt,
         String decisionReason,
-        UUID appliedEventId
+        UUID appliedEventId,
+        FindingExceptionType exceptionType
 ) {}
