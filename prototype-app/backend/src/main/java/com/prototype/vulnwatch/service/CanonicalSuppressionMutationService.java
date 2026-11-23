@@ -37,7 +37,10 @@ public class CanonicalSuppressionMutationService {
             SuppressionMutationSource source,
             String actor
     ) {
-        return suppress(finding, FindingExceptionType.DEFERRED, reason, suppressedUntil, ruleId, ruleName, source, actor);
+        // Re-suppressing (reason or expiry edit) keeps the existing type; a new suppression is DEFERRED.
+        FindingExceptionType type = finding.getStatus() == FindingStatus.SUPPRESSED && finding.getExceptionType() != null
+                ? finding.getExceptionType() : FindingExceptionType.DEFERRED;
+        return suppress(finding, type, reason, suppressedUntil, ruleId, ruleName, source, actor);
     }
 
     public FindingEvent suppress(

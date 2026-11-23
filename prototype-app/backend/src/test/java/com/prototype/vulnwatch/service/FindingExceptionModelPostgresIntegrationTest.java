@@ -160,6 +160,18 @@ class FindingExceptionModelPostgresIntegrationTest {
     }
 
     @Test
+    void sevenArgReSuppressKeepsTheExistingType() {
+        UUID id = insertFinding(ownedHost(), "OPEN", null, null);
+        suppress(id, FindingExceptionType.FALSE_POSITIVE);
+        Finding finding = findings.findById(id).orElseThrow();
+        mutations.suppress(finding, "edited reason", Instant.now().plusSeconds(86_400), null, null,
+                SuppressionMutationSource.DIRECT_TENANT_ADMIN, "analyst");
+        findings.save(finding);
+        assertThat(typeOf(id)).isEqualTo("FALSE_POSITIVE");
+        assertThat(jdbc.queryForObject("SELECT suppression_reason FROM findings WHERE id = ?", String.class, id)).isEqualTo("edited reason");
+    }
+
+    @Test
     void campaignFalsePositiveBucketCountsFalsePositive() {
         UUID host = ownedHost();
         UUID falsePositive = insertFinding(host, "OPEN", null, null);
