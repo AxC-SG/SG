@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 import { Route, Routes } from 'react-router-dom';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import { pathForConfigurationsView } from '../app/routes';
 import { ActorContextState } from '../features/auth/context';
 import type { ActorContext } from '../features/auth/types';
@@ -360,7 +360,7 @@ describe('ConfigurationsPage', () => {
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(previewSpy).toHaveBeenCalledWith({ cveId: 'CVE-2026-9999', componentIds: ['component-1'] });
     expect(create).toHaveBeenCalledWith('CVE-2026-9999', expect.objectContaining({
-      routingHash: 'hash-1', affectedAssets: [expect.objectContaining({ componentId: 'component-1' })],
+      routingHash: 'hash-1', componentIds: ['component-1'], affectedAssets: [expect.objectContaining({ componentId: 'component-1' })],
     }));
     expect(legacy).not.toHaveBeenCalled();
   });
@@ -375,6 +375,16 @@ describe('ConfigurationsPage', () => {
     expect(await screen.findByText(/CVE-2026-9999: 1 findings need routing \(conflict or no group\)/)).toBeInTheDocument();
     expect(create).not.toHaveBeenCalled();
     expect(legacy).not.toHaveBeenCalled();
+    expect(await screen.findByText(/1 skipped/)).toBeInTheDocument();
+  });
+
+  it('ruleRunSkipsCveWhenRoutingChangesDuringCreate', async () => {
+    vi.spyOn(api, 'previewTickets').mockResolvedValue(preview());
+    const create = vi.spyOn(cveWorkbenchApi, 'createCveTickets').mockRejectedValue(
+      new ApiError('changed', 409, { code: 'TICKET_ROUTING_CHANGED', preview: preview({ routingHash: 'hash-2' }) }));
+    await runTicketRule();
+    expect(await screen.findByText(/CVE-2026-9999: routing changed during run; run again/)).toBeInTheDocument();
+    expect(create).toHaveBeenCalledTimes(1);
     expect(await screen.findByText(/1 skipped/)).toBeInTheDocument();
   });
 

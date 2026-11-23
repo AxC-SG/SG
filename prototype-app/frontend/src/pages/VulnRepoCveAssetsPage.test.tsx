@@ -77,6 +77,20 @@ describe('VulnRepoCveAssetsPage', () => {
     expect(ticket).not.toHaveBeenCalled();
   });
 
+  it('hidesSupportGroupOptionWhenRoutingIsCanonical', async () => {
+    vi.spyOn(api, 'previewTickets').mockResolvedValue({ canonical: true, batches: [], unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: 'h', expiresAt: null });
+    await openFindingConfig();
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'Assign by support group' })).not.toBeInTheDocument());
+    expect(screen.getByRole('option', { name: 'Assign by asset owner' })).toBeInTheDocument();
+  });
+
+  it('keepsSupportGroupOptionForLegacyRouting', async () => {
+    const previewSpy = vi.spyOn(api, 'previewTickets').mockResolvedValue({ canonical: false, batches: [], unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: null, expiresAt: null });
+    await openFindingConfig();
+    await waitFor(() => expect(previewSpy).toHaveBeenCalledWith({ cveId: CVE_ID, componentIds: ['cmp-1'] }));
+    expect(screen.getByRole('option', { name: 'Assign by support group' })).toBeInTheDocument();
+  });
+
   it('cveAssetsTicketUsesRoutingDialog', async () => {
     vi.spyOn(cveWorkbenchApi, 'createManualFindings').mockResolvedValue({ cveId: CVE_ID, eligibleComponentCount: 1, createdCount: 1, reopenedCount: 0, alreadyOpenCount: 0, message: 'Created' });
     const legacy = vi.spyOn(cveWorkbenchApi, 'createServiceNowIncident');
