@@ -1,6 +1,6 @@
 # Scoutgrid Identity and Ownership MVP Execution Plan
 
-Status: implementation in progress. Release 1 and Release 2 are built; Release 3 and cleanup are pending (see Implementation status)  
+Status: implementation in progress. Release 1 and Release 2 are built and merged to main (PR #136, `877e7ff7`); Release 3 and cleanup are pending (see Implementation status and the post-merge review)  
 Audience: product, architecture, backend, frontend, security, SRE, QA and connector teams  
 Related target-state plan: `docs/ownership-capability-final-plan.md`
 
@@ -10,11 +10,16 @@ fixes and verification. The no-customer assumption below is not evidence that de
 V26 deletes their plaintext email column, and replacement email writes need a deployed tenant-key wrapper that is not
 implemented. Read-wave switches do not restore old campaign writes or disable the reconciler.
 
+Current schema and customer context (November 22, 2026): PR #136 is merged. Main has since gained PRs #142, #145, #146
+and #147, and the packaged heads are now **platform V31 and tenant V80** (compatibility bounds 80/80). A first customer
+is being prepared, and its plan requires explicit clearance of this release block before customer enablement. See
+[Review against main after the Release 2 merge](#review-against-main-after-the-release-2-merge).
+
 ## Implementation status
 
 This section records where the plan stands. It has no dates. Detail, evidence and runbooks are in
-`docs/ownership-release-2-qualification.md`; the field-level decisions for Release 2 are in
-`docs/ownership-phase-0b-contracts.md`.
+`Working Knowledge/Ownership/ownership-release-2-qualification.md`; the field-level decisions for Release 2 are in
+`Working Knowledge/Ownership/ownership-phase-0b-contracts.md`.
 
 ### Done
 
@@ -42,6 +47,8 @@ the CORE domain cutover, and resolved ownership in inventory and findings with o
 - Read waves for campaigns and tickets with a tested rollback, the finding delete guard, and the campaign and ticket
   screens.
 - Release 2 qualification: scorecard, enablement order, rollback table and runbooks.
+- Integration with main: merged through PR #136, including the reviewed fixes (cloud discovery policy injection, schema
+  bounds, UTC test dates and browser fixtures).
 
 ### Pending: functional
 
@@ -54,12 +61,21 @@ the CORE domain cutover, and resolved ownership in inventory and findings with o
   application-principal and team selection, finding creation, notification export, and campaign launch and mixed-team
   ticket batching from the workbench (it still uses per-asset CMDB support groups on the legacy ticket path).
 - Exception and suppression UI across vulnerability, AI, BOM/CBOM and campaign contexts, including the false-positive
-  decision path (the campaign FALSE_POSITIVE bucket reads 0 until it exists).
+  decision path (the campaign FALSE_POSITIVE bucket reads 0 until it exists). This needs a data and status design, not
+  only UI: nothing sets the `MANUAL_FALSE_POSITIVE` close reason, there is no FALSE_POSITIVE finding status, a
+  vulnerability false positive is a free-text suppression, and governed suppression requests are CRYPTO-only.
+- Every CVE ticket caller sends a routing preview hash. Besides the workbench, the Findings bulk action, Finding detail,
+  Vuln Repo CVE assets and Configurations create CVE tickets without one; only the single-finding ticket dialog sends it.
 - The final consumer wave: AI Grid consumers and the remaining dashboards and exports.
 
 **Cleanup and general availability (§16.7), not started.** Remove the legacy endpoints, rules, UI and storage
 (`owner_group`, `support_group`, `ownership_rules`, the owner-group edit and free-text columns and filters), the
 compatibility adapter and the transition flags; run the full writer and reader scan. Irreversible, and only after sign-off.
+Measured scope at main `eb344716`: about 11 legacy writer paths (including `OwnershipRuleService`, the finding workflow
+`ownerGroup` field, AI Grid finding and owner services, CI resolution, CMDB ingestion, software-identity
+`support_group` and the projection refresh), about 20 backend reader files and about 25 frontend reader files (largest:
+ConfigurationsPage, FindingsPage and the API client; also AI Grid reporting and the CBOM portfolio). Because a customer
+will be live before cleanup, cleanup needs a data plan for that customer's legacy values, saved filters and rules.
 
 **Gaps inside Release 2**
 
@@ -71,25 +87,156 @@ compatibility adapter and the transition flags; run the full writer and reader s
   dark comparison does not break unmapped values down by key.
 - A campaign's assignee is stored on the campaign only; nothing writes `findings.assignee_principal_id`.
 - Jira component, label or team-field mapping (needs a customer Jira); the routed group is text only.
-- The backfill of existing campaigns is not built (moot while there are no customers).
-- Enabling the `tickets` read wave stops CVE workbench ticket creation until the workbench sends a routing preview hash
-  (Release 3 workbench work, or keep the wave off for tenants that use it).
+- The backfill of existing campaigns is not built. It is not needed for a customer onboarded fresh at V80, but it is
+  required before canonical campaigns are enabled for any tenant that already has campaigns.
+- Enabling the `tickets` read wave stops CVE ticket creation on every screen that does not send a routing preview hash:
+  the CVE workbench, Findings bulk action, Finding detail, Vuln Repo CVE assets and Configurations (Release 3 work, or
+  keep the wave off for tenants that use them).
+- ~~Nothing writes the owner-team snapshot columns on suppression requests.~~ Fixed on branch `fix/ownership-post-merge-hardening`: requests record
+  the live owner (team and assignment) when created and again at every terminal decision. See the post-merge review.
 
 ### Pending: before any release (not code)
 
 A production tenant-key wrapper (none exists; the KMS spike is open); a real ServiceNow instance and real samples for
 package keys, CBOM fingerprints, cloud tags and an AWS organization; a benchmark environment at the expected size; a
 browser, accessibility and visual pass of the new screens; dashboards, alerts and the kill-switch drill; verification
-that the release includes the reviewed integration fixes from [PR #136](https://github.com/AxC-SG/SG/pull/136); and
+that the deployed artifact includes the integration fixes merged in [PR #136](https://github.com/AxC-SG/SG/pull/136); and
 per-tenant enablement in the documented order. Release 1 also still has its own open items: the
 KMS spike, benchmarks at expected size, the 100k and 300k user search plans, a real ServiceNow CMDB sample and live
 verification. The full list is in the qualification document, §5.
+
+Added by the post-merge review (details in the next section):
+
+- Decide the first customer's pilot ownership scope: all domains LEGACY with read waves off, or CORE canonical. This
+  decides whether the tenant-key wrapper is on the customer's critical path and which ownership model the customer sees.
+- Decide the V26 campaign recipient-data disposition for existing lab tenants (a customer onboarded fresh at V80 has no
+  recipient data to lose).
+- ~~A populated-tenant upgrade test from V23 to V80~~ (done on branch `fix/ownership-post-merge-hardening`, V23 to V81); ownership and campaign
+  assertions in the first-customer qualification are still open.
+- A finding-link backlog gate before enabling the campaigns and tickets read waves. The backlog is now reported, and
+  campaign adds and ticket routing now link findings on demand (see the post-merge review). The gate itself is
+  proposed, not built; it now only has to cover occurrences that are not registered yet.
+- ~~A fix or gate for ownership-triggered full-tenant re-evaluation (V77) before CLOUD_BOM leaves LEGACY.~~ Fixed by
+  tenant V81 on branch `fix/ownership-post-merge-hardening`.
+- A read-only migration-history check for the V24–V26 version overlap on dev and lab databases.
+
+## Review against main after the Release 2 merge
+
+Reviewed November 22, 2026 against main `eb344716`. The ownership code itself (ownership services, campaigns,
+ticketing, tenant keys and the ownership, campaign, CBOM and workbench screens) is unchanged since the merge at
+`877e7ff7`; every Done, Pending and Gap item above was re-checked and still holds. The changes below come from the code
+merged around it.
+
+### Schema and recovery
+
+- Packaged heads are platform V31 and tenant V80; `TenantSchemaCompatibility`, `application.yml`,
+  `application-prod.yml` and `MigrationCatalogTest` all use 80. The next tenant migration is V81. **Update:** on
+  branch `fix/ownership-post-merge-hardening` the tenant head is V81 and all four use 81; the next tenant migration is V82.
+- A tenant upgrading from V23 moves to V80, not V27. The Release 2 binary (`877e7ff7`) accepts only V27, and the current
+  binary rejects anything below V80, so neither can run against the other's schema. Recovery is the snapshot procedure
+  or a qualified forward fix.
+- `OwnershipReleaseTwoSchemaUpgradePostgresIntegrationTest` migrates only to V27. No test takes a populated ownership
+  tenant through V28–V80, and no first-customer test involves ownership or campaigns. **Update:** the test now also
+  takes a populated V23 tenant to the packaged head (V81); see below. The first-customer gap remains.
+- Tenant V28–V30 (central vulnerability catalog) were reportedly renumbered from V24–V26 during the PR #142 merge. Any
+  dev or lab database that applied the earlier branch may record catalog DDL at the version numbers ownership uses.
+  Check migration history read-only before any upgrade rehearsal.
+- V77 drops `schedule_inventory_intelligence` without `IF EXISTS`, so it fails on cloned or adopted tenants that lack
+  the trigger. This is the same class as the known `ownership_effective_for` clone gap.
+
+### New risks
+
+| Priority | Risk | Proposed handling |
+|---|---|---|
+| P2 | Ownership links findings in a background job (about 10,000 per minute per tenant). First-customer volumes reach 500,000 software deltas. A finding added to a campaign before it is linked is recorded as UNOWNED permanently (the ledger is insert-only), and ticket routing sends unlinked findings to the tenant default. | Gate the campaigns and tickets read waves on a zero link backlog, or link on demand when a finding is added. **Mostly addressed:** the backlog is visible in the qualification report, and campaign adds and ticket routing link findings on demand (item 5 below). The gate for unregistered occurrences is proposed, not built. |
+| ~~P2~~ | With incremental correlation off (the V77 default), any `inventory_components` update bumps the tenant intelligence revision, including ownership setting or clearing `ownership_subject_id`. Each occurrence batch (up to 5,000 rows) can trigger a full-tenant re-evaluation and contends on one platform row. | **Fixed** by tenant V81: ownership-only updates no longer bump the revision. |
+| P3 | Legacy `owner_group` is still the live value for non-canonical domains, and the new incremental correlation path writes it more often (`FindingCorrelationMutationService`). Manual finding creation and the AI Grid confirm-owner endpoint (`PUT /ai-artifacts/{id}/owner`) also write it. | No change to the design. Account for these writers in cleanup and in pilot expectations. |
+
+No later change bypasses ownership: linking runs by query (`OwnershipMaintenanceJob`), so new inventory and finding
+paths are picked up. SCCM staging, SSM collection, software identity changes and the TanStack table upgrade do not
+affect ownership keys, links or screens. No new legacy ownership readers or writers were added after the merge.
+
+### Changes after the review (branch `fix/ownership-post-merge-hardening`, not pushed)
+
+These are the code items from this review. Release 3, cleanup, the KMS tenant-key wrapper and deployment were not
+touched.
+
+1. **Tenant V81** (`V81__ownership_only_component_updates.sql`) replaces `schedule_inventory_correlation()` from V77
+   (V77 is unchanged). With incremental correlation off, an `inventory_components` UPDATE that changes only
+   `ownership_subject_id` returns without bumping `platform.tenant_intelligence_processing.required_revision`. Any
+   other column change, including one made together with the subject, still bumps it. The incremental branch already
+   ignored the column. `TenantSchemaCompatibility`, `application.yml`, `application-prod.yml` and
+   `MigrationCatalogTest` now use 81. Test: `OwnershipOccurrenceRevisionPostgresIntegrationTest` runs the real
+   `registerOccurrences` path, then the `retireOccurrences` clear, then real inventory changes. Restoring the V77
+   function body on the same database makes the ownership-only update bump the revision again.
+2. **Populated upgrade.** `OwnershipReleaseTwoSchemaUpgradePostgresIntegrationTest` has a second case. At V23 it seeds a
+   team, subject, claim, OWNED assignment, linked asset and finding, a campaign member, a notify group with
+   `group_email`, a ticket attempt and a suppression request with an owner snapshot. It migrates to the packaged head
+   (V81). Every row survives, the effective view still resolves the owner, and the only loss is the documented V26
+   `group_email` drop. The schema then matches a tenant provisioned straight to the head.
+3. **Link backlog visibility.** Every domain's qualification report (`OwnershipCutoverService.qualify`) now carries two
+   evidence entries (not go gates), and the cutover panel shows them:
+   - `evidence.linkBacklogOpenFindings`: open or suppressed findings of a kind that is already canonically owned
+     (VULNERABILITY with an asset once CORE has left LEGACY; CRYPTO once CLOUD_BOM is CANONICAL) and that have no
+     subject yet.
+   - `evidence.linkBacklogOccurrences`: active BOM and CBOM occurrences on linked assets that are not registered yet.
+
+   The report also runs after CANONICAL, so operators can watch the backlog drain before enabling a wave.
+   **Proposal (not built):**
+   - *Gate.* Read waves are static configuration (`app.ownership.read-waves.*`), so code cannot refuse to enable one.
+     Put the gate in the enablement runbook and in `OwnershipReadAdapter`: while a tenant is in the campaigns or
+     tickets wave and its backlog is above 0, keep the legacy path for unlinked findings only (no UNOWNED snapshot,
+     legacy ticket routing). Also report the backlog through a metric or alert, so a backlog that grows after
+     enablement is seen.
+   - *Link on demand.* Built; see item 5. With it, the gate only has to cover occurrences that are not registered yet.
+4. **Suppression owner snapshots.** `FindingSuppressionRequestService` writes `owner_team_id_at_request` and
+   `ownership_assignment_id_at_request` on create. On every terminal state (approved, rejected, cancelled, expired) it
+   writes `owner_team_id_at_decision` and `ownership_assignment_id_at_decision`, from the live owner through
+   `CampaignLedger.ownerNow`, the read `CampaignException` uses. A finding whose domain is not canonical records no team.
+   Tests: `FindingSuppressionOwnerSnapshotPostgresIntegrationTest` (the owner changes between request and decision; a
+   non-canonical domain records nulls) and `FindingSuppressionRequestServiceTest`.
+5. **Link on demand.** `FindingSubjectAdapterRegistry.linkFindings(ids)` links a set of unlinked findings in the
+   caller's transaction, with the same rules as the maintenance job. VULNERABILITY findings link once CORE has left
+   LEGACY, or once CLOUD_BOM is CANONICAL (then to the v2 target). The subjects of their unlinked assets are
+   registered first (`InventorySubjectAdapter.linkAssets(ids)`). CRYPTO findings link only once CLOUD_BOM is
+   CANONICAL. Rows are taken with `FOR UPDATE SKIP LOCKED` and written only while `ownership_subject_id IS NULL`, so
+   the call is idempotent and never waits on or deadlocks with the job.
+   - *Campaigns.* Every `CampaignLedger` insert path links its candidate set before the owner-at-add snapshot: create
+     (CVE scope and finding IDs), add findings, scope extension and the reconciler. The reconciler's candidate query
+     uses `now()`, which is the transaction start, so the linked set and the inserted set are the same batch. Nothing
+     is linked while no domain is CANONICAL, because the snapshot is `LEGACY_PENDING_MIGRATION` then anyway.
+   - *Tickets.* On the canonical path, `TicketRoutingService.plan` links eligible unlinked findings before it reads the
+     owner. Preview and create both call `plan`, so the routing hash still matches. The two preview methods in
+     `TicketingService` are therefore read-write transactions now; the endpoint is a POST limited to writer roles.
+   - *Cost.* Linking a 5,000-member create adds about 2.4 seconds locally (2.3 → 4.7 seconds for the create-bound
+     test). The statements join `unnest(ids)` instead of `id = ANY (ids)`. With stale statistics on a freshly loaded
+     table, the planner evaluated `ANY` row by row, and the first version took 22 seconds.
+   - *Still open.* A row the job holds at that moment is skipped and keeps the old behavior. A software occurrence
+     that is not registered yet links the finding to its asset (v1); the switch batch moves it later, but a snapshot
+     taken before that records the asset owner. The campaign preview (`CampaignService.preview`) is read-only and does
+     not link, so its owner distribution can show Unowned for a finding that create then records as owned.
+   - Tests: `FindingSubjectAdapterPostgresIntegrationTest` (assets registered on demand, idempotence, LEGACY no-op,
+     v2 and CRYPTO targets, a row held by another transaction is skipped without waiting),
+     `CampaignLedgerPostgresIntegrationTest` (create, reconciler and finding-ID paths record the real owner, nothing is
+     linked while no domain is CANONICAL) and `TicketRoutingPostgresIntegrationTest` (an unlinked finding routes to its
+     team on the single-finding and CVE paths, with the preview hash accepted at create).
+
+Also updated: the stale V16/V27 head lines in `CLAUDE.md` and `backend/CLAUDE.md`.
+
+### First customer
+
+The first-customer plan requires explicit Ownership Release 2 clearance before enablement. The no-customer assumption
+in section 1 no longer holds for future work. A customer onboarded fresh at V80 loses no recipient data to V26. However,
+the campaign backfill and the irreversible cleanup will now run against a live customer and need a data plan. If the
+pilot keeps every domain LEGACY with read waves off, the customer runs on the legacy model (`ownership_rules` and
+free-text `owner_group`); the canonical model becomes visible only when a domain is switched and its waves are enabled.
+Release 3 AI Grid work matters for the pilot only if Static AI Grid is in scope.
 
 ## 1. Executive decision
 
 Scoutgrid will deliver an identity-aware ownership MVP that imports people and groups, resolves asset ownership from enterprise and cloud sources, and projects the resolved owner onto findings, campaigns and tickets.
 
-The MVP is a clean replacement of the current free-text ownership implementation. There are no customers whose ownership rules, `owner_group` values, saved owner filters or AI Grid owner history must be preserved. Expand/contract deployment steps and temporary compatibility readers are retained only for release safety; they are not a data-migration or legacy-product commitment.
+The MVP is a clean replacement of the current free-text ownership implementation. When this plan was written there were no customers whose ownership rules, `owner_group` values, saved owner filters or AI Grid owner history had to be preserved. A first customer is now being prepared (see the post-merge review): it is onboarded fresh, so Release 1 and Release 2 need no data migration for it, but work that runs after it is live (the campaign backfill, Release 3 consumer waves and cleanup) must preserve or explicitly migrate its data. Expand/contract deployment steps and temporary compatibility readers are retained for release safety.
 
 The MVP includes:
 
@@ -591,7 +738,7 @@ Automated suppression-rule boundary for MVP:
 - Remove only the legacy ownership-rule engine and Ownership Rules UI; do not delete shared condition-matching code required by suppression.
 - Suppression predicates may use the existing approved non-ownership finding/risk fields.
 - Suppression predicates must not use `ownerGroup`, `ownerTeamId`, `ownershipStatus`, raw `supportGroup` or assignee identity during MVP.
-- Existing/demo suppression rules using ownership text may be deleted and reseeded because there are no customers.
+- Demo suppression rules using ownership text may be deleted and reseeded. Customer suppression rules must be migrated or reviewed with the customer, not deleted.
 - Since ownership is not a suppression predicate, assignment changes do not trigger suppression-rule reevaluation in MVP.
 - Owner-aware automated suppression is deferred until targeted reevaluation, impact preview and rollback are implemented.
 
@@ -984,7 +1131,7 @@ Replace columns and filters:
 | Assigned To free text | Authorized Scoutgrid application principal |
 | Empty owner | Explicit Ownership Status |
 
-Default ownership columns: Owner Team, Ownership Status, Assignee and optional Ownership Source. Saved queues store `ownerTeamId`; incompatible existing saved owner filters may be deleted because there are no customers.
+Default ownership columns: Owner Team, Ownership Status, Assignee and optional Ownership Source. Saved queues store `ownerTeamId`; incompatible demo saved owner filters may be deleted; a customer's saved owner filters must be migrated to `ownerTeamId` or the customer notified before removal.
 
 During domain migration, findings from later domains show a **Pending Migration** badge and their legacy owner label. Exact reviewed mappings may participate in `ownerTeamId` filtering; unmapped legacy labels appear only in the Pending Migration bucket and cannot be auto-routed.
 
@@ -1591,7 +1738,7 @@ Exit: all required MVP capabilities and section 18 gates pass; every ownership d
 - Complete expected and 3x scale, penetration, restore, provider outage, cursor reset and reconciliation exercises.
 - Observe every canonical consumer for the approved stability window.
 - Run the full repository writer/reader scan and contract migration from section 15.5.
-- Remove legacy endpoints/rules/UI/storage, compatibility adapter and transition/read flags only after evidence approval.
+- Remove legacy endpoints/rules/UI/storage, compatibility adapter and transition/read flags only after evidence approval and an approved data plan for live customer tenants.
 - Finalize operational runbooks, dashboards, on-call ownership and release evidence.
 
 Exit: section 18 scorecard passes, cleanup is irreversible only after sign-off, and accountable product/architecture/security/SRE/QA owners approve general availability.

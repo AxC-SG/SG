@@ -1,7 +1,7 @@
 # Phase 3 schedule matrix
 
 Current ownership integration checkpoint (November 17, 2026): lab-only, release-blocked; see the
-[integration review](../../docs/ownership-release-2-integration-review.md). AWS/GCP discovery policy injection is
+[integration review](../Ownership/ownership-release-2-integration-review.md). AWS/GCP discovery policy injection is
 restored and tested under API, worker and schema-migrator roles. The new campaign reconciler defaults to every 15
 minutes on worker/all nodes and is independent of ownership read waves; cron `-` disables that scheduled work.
 Checked-in annotations and local wiring tests do not establish deployed schedules or elapsed-time qualification.
