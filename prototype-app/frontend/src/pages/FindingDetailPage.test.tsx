@@ -170,6 +170,21 @@ describe('FindingDetailPage', () => {
     expect(body.suppressedUntil).toBeUndefined();
   });
 
+  it('requires a justification before marking a false positive and never defaults one', async () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    vi.spyOn(cveWorkbenchApi, 'getCveDetail').mockRejectedValue(new Error('skip'));
+    vi.spyOn(cveWorkbenchApi, 'getSavedAiSolution').mockRejectedValue(new Error('skip'));
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }));
+    renderWithFinding(FINDING);
+    fireEvent.click(screen.getByRole('button', { name: 'False Positive' }));
+    const submit = within(screen.getByRole('dialog', { name: 'Mark as False Positive' })).getByRole('button', { name: 'Mark False Positive' });
+    expect(submit).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Justification'), { target: { value: '   ' } });
+    expect(submit).toBeDisabled();
+    expect(workflowBodies(fetchSpy)).toHaveLength(0);
+  });
+
   it('blocks Defer until an expiry is chosen, then sends a DEFERRED exception with it', async () => {
     vi.spyOn(api, 'listAssets').mockResolvedValue([]);
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
@@ -260,21 +275,20 @@ describe('FindingDetailPage', () => {
     // The direct attempt is refused by policy: the page offers the request flow instead of a generic error.
     fireEvent.click(screen.getByRole('button', { name: 'False Positive' }));
     fireEvent.change(screen.getByLabelText('Justification'), { target: { value: 'Scanner misread' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Mark False Positive' }));
+    const markFalsePositive = screen.getByRole('button', { name: 'Mark False Positive' });
+    expect(markFalsePositive).toBeEnabled();
+    fireEvent.click(markFalsePositive);
 
     const dialog = await screen.findByRole('dialog', { name: 'Request exception' });
     expect(within(dialog).getByText(/Tenant policy requires an approved request/)).toBeInTheDocument();
     expect(screen.queryByText(/EXCEPTION_REQUEST_REQUIRED/)).not.toBeInTheDocument();
-    // The justification carries over; a false positive asks for no expiry but every request needs a control.
+    // The justification carries over; a false positive asks for neither an expiry nor a compensating control.
     expect(within(dialog).getByLabelText('Reason')).toHaveValue('Scanner misread');
     expect(within(dialog).queryByLabelText('Expires')).not.toBeInTheDocument();
-    const submit = within(dialog).getByRole('button', { name: 'Submit Request' });
-    expect(submit).toBeDisabled();
-    fireEvent.change(within(dialog).getByLabelText('Compensating control'), { target: { value: 'Vendor confirmed' } });
-    fireEvent.click(submit);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Submit Request' }));
 
     await waitFor(() => expect(request).toHaveBeenCalledWith(FINDING.id, {
-      reason: 'Scanner misread', compensatingControl: 'Vendor confirmed', proposedSuppressedUntil: null, exceptionType: 'FALSE_POSITIVE',
+      reason: 'Scanner misread', compensatingControl: null, proposedSuppressedUntil: null, exceptionType: 'FALSE_POSITIVE',
     }));
     expect(await screen.findByText('Exception request submitted for tenant-admin review.')).toBeInTheDocument();
   });

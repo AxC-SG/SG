@@ -160,6 +160,32 @@ class FindingExceptionSummaryPostgresIntegrationTest {
     }
 
     @Test
+    void falsePositiveAndDeferredRequestsNeedNoCompensatingControlButAcceptedRiskDoes() {
+        UUID host = ownedHost(payments);
+        UUID subject = inventory.subjectForAsset(host).orElseThrow();
+        Instant until = Instant.now().plus(30, ChronoUnit.DAYS);
+
+        UUID fp = vulnerabilityFinding(host, subject);
+        suppressions.create(fp, new FindingSuppressionRequestCreate("Scanner misread", null, null,
+                com.prototype.vulnwatch.domain.FindingExceptionType.FALSE_POSITIVE));
+        assertThat(summaries.summary(fp).exceptionState()).isEqualTo("REQUESTED");
+
+        UUID deferred = vulnerabilityFinding(host, subject);
+        suppressions.create(deferred, new FindingSuppressionRequestCreate("Patch window", "  ", until,
+                com.prototype.vulnwatch.domain.FindingExceptionType.DEFERRED));
+        assertThat(jdbc.queryForObject("SELECT compensating_control FROM finding_suppression_requests WHERE finding_id = ?",
+                String.class, deferred)).isNull();
+
+        UUID risk = vulnerabilityFinding(host, subject);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> suppressions.create(risk,
+                new FindingSuppressionRequestCreate("Air-gapped", " ", until,
+                        com.prototype.vulnwatch.domain.FindingExceptionType.ACCEPTED_RISK)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("compensating control");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM finding_suppression_requests WHERE finding_id = ?", Integer.class, risk))
+                .isZero();
+    }
+
+    @Test
     void anUnknownFindingIsNotFound() {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> summaries.summary(UUID.randomUUID()))
                 .isInstanceOf(EntityNotFoundException.class);

@@ -266,7 +266,8 @@ export type FindingBulkWorkflowResponse = {
 
 export type FindingSuppressionRequestCreate = {
   reason: string;
-  compensatingControl: string;
+  /** Required only for an accepted risk; the server rejects an accepted risk without one. */
+  compensatingControl?: string | null;
   /** Null only where the policy allows no expiry (a false positive). */
   proposedSuppressedUntil: string | null;
   /** Absent reads as DEFERRED on the server. */

@@ -9,6 +9,7 @@ import { severityClassName, formatLabel } from '../features/cve-workbench/format
 import type { FindingTicketResponse } from '../features/connect/types';
 import type { Finding } from '../features/findings/types';
 import { InventoryOverviewPanel, type OverviewField } from '../features/inventory/InventoryOverviewPanel';
+import { FalsePositiveDialog } from '../features/findings/FalsePositiveDialog';
 import { ExceptionRequestDialog } from '../features/findings/ExceptionRequestDialog';
 import { ExceptionSummaryPanel } from '../features/findings/ExceptionSummaryPanel';
 import { EXCEPTION_REQUEST_REQUIRED_MESSAGE, isExceptionRequestRequired } from '../features/findings/exceptionPolicy';
@@ -60,6 +61,8 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
   const canCreateIncident = hasRole(actor, 'PLATFORM_OWNER') || hasRole(actor, 'TENANT_ADMIN') || hasRole(actor, 'SECURITY_ANALYST');
   const [tab, setTab] = React.useState<AiFindingDetailTab>('overview');
   const [requestOpen, setRequestOpen] = React.useState(false);
+  const [fpOpen, setFpOpen] = React.useState(false);
+  const [fpReason, setFpReason] = React.useState('');
   const [incidentResult, setIncidentResult] = React.useState<FindingTicketResponse | null>(null);
   const returnTo = searchParams.get('returnTo')?.trim() || (
     typeof location.state === 'object' && location.state && 'returnTo' in location.state
@@ -89,13 +92,15 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['ai-security-finding', findingId] }),
   });
   const falsePositiveMutation = useMutation({
-    mutationFn: () => api.updateFindingWorkflow(findingId, {
+    mutationFn: (reason: string) => api.updateFindingWorkflow(findingId, {
       status: 'SUPPRESSED',
       exceptionType: 'FALSE_POSITIVE',
-      suppressionReason: 'False positive',
+      suppressionReason: reason,
       actor: actor?.principal,
     }),
+    onError: () => setFpOpen(false),
     onSuccess: () => {
+      setFpOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['ai-security-finding', findingId] });
       void queryClient.invalidateQueries({ queryKey: ['finding-exception', findingId] });
     },
@@ -237,7 +242,7 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
               className="fd3-action-btn fd3-action-btn--fp"
               disabled={falsePositiveMutation.isPending}
               title="Suppresses the finding as a false positive exception under the tenant policy."
-              onClick={() => falsePositiveMutation.mutate()}
+              onClick={() => setFpOpen(true)}
             >
               Mark false positive (exception)
             </button>
@@ -290,8 +295,12 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
 
       </div>
 
+      {fpOpen && (
+        <FalsePositiveDialog busy={falsePositiveMutation.isPending} onClose={() => setFpOpen(false)}
+          onSubmit={(reason) => { setFpReason(reason); falsePositiveMutation.mutate(reason); }} />
+      )}
       {requestOpen && (
-        <ExceptionRequestDialog findingId={findingId} type="FALSE_POSITIVE" initialReason="False positive"
+        <ExceptionRequestDialog findingId={findingId} type="FALSE_POSITIVE" initialReason={fpReason}
           onClose={() => setRequestOpen(false)}
           onSubmitted={() => void queryClient.invalidateQueries({ queryKey: ['finding-exception', findingId] })} />
       )}
@@ -328,9 +337,9 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
               findingId={findingId}
               finding={{
                 status: finding.status as Finding['status'],
-                exceptionType: undefined,
-                suppressionReason: undefined,
-                suppressedUntil: undefined,
+                exceptionType: finding.exceptionType ?? undefined,
+                suppressionReason: finding.suppressionReason ?? undefined,
+                suppressedUntil: finding.suppressedUntil ?? undefined,
                 suppressedByRuleId: undefined,
                 suppressedByRuleName: undefined,
               }}

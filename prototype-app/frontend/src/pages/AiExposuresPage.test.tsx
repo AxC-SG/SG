@@ -81,8 +81,14 @@ describe('AiExposuresPage', () => {
     );
 
     fireEvent.click(await screen.findByRole('button', { name: 'Mark false positive' }));
+    // The justification is mandatory: there is no default reason.
+    const dialog = await screen.findByRole('dialog', { name: 'Mark as False Positive' });
+    const submit = within(dialog).getByRole('button', { name: 'Mark False Positive' });
+    expect(submit).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText('Justification'), { target: { value: 'Scanner misread' } });
+    fireEvent.click(submit);
     await waitFor(() => expect(workflow).toHaveBeenCalledWith('finding-9', expect.objectContaining({
-      status: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', actor: 'analyst@example.com',
+      status: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Scanner misread', actor: 'analyst@example.com',
     })));
     expect(await screen.findByText('Exposure marked as a false positive.')).toBeInTheDocument();
     expect(disposition).not.toHaveBeenCalled();
@@ -101,14 +107,18 @@ describe('AiExposuresPage', () => {
     );
 
     fireEvent.click(await screen.findByRole('button', { name: 'Mark false positive' }));
+    fireEvent.change(within(await screen.findByRole('dialog', { name: 'Mark as False Positive' })).getByLabelText('Justification'),
+      { target: { value: 'Scanner misread' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mark False Positive' }));
     expect(await screen.findByText(/Tenant policy requires an approved request/)).toBeInTheDocument();
     expect(screen.queryByText('The false positive could not be saved. Try again.')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Request exception' }));
     const dialog = await screen.findByRole('dialog', { name: 'Request exception' });
-    fireEvent.change(within(dialog).getByLabelText('Compensating control'), { target: { value: 'Vendor confirmed' } });
+    // The justification carries over and a false positive request needs no compensating control.
+    expect(within(dialog).getByLabelText('Reason')).toHaveValue('Scanner misread');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Submit Request' }));
     await waitFor(() => expect(request).toHaveBeenCalledWith('finding-9', expect.objectContaining({
-      exceptionType: 'FALSE_POSITIVE', compensatingControl: 'Vendor confirmed', proposedSuppressedUntil: null,
+      exceptionType: 'FALSE_POSITIVE', reason: 'Scanner misread', compensatingControl: null, proposedSuppressedUntil: null,
     })));
   });
 

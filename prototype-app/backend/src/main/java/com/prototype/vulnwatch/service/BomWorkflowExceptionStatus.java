@@ -5,6 +5,7 @@ import com.prototype.vulnwatch.domain.Finding;
 import com.prototype.vulnwatch.domain.FindingExceptionType;
 import com.prototype.vulnwatch.domain.FindingStatus;
 import java.util.Collection;
+import java.util.List;
 
 /**
  * BOM workflow's FALSE_POSITIVE and ACCEPTED_RISK are derived from the linked findings' exception type (Ownership
@@ -33,5 +34,24 @@ final class BomWorkflowExceptionStatus {
             }
         }
         return acceptedRisk ? BomWorkflowStatus.ACCEPTED_RISK : BomWorkflowStatus.FALSE_POSITIVE;
+    }
+
+    /**
+     * The status a reader shows for a stored workflow: a currently excepted linked finding decides FALSE_POSITIVE or
+     * ACCEPTED_RISK. A stored legacy value is ignored once the finding is no longer excepted (reopened, resolved or
+     * gone), so a stale row never keeps saying "false positive".
+     */
+    static BomWorkflowStatus effective(BomWorkflowStatus stored, Finding linked) {
+        BomWorkflowStatus excepted = linked == null ? null : fromFindings(List.of(linked));
+        if (excepted != null) {
+            return excepted;
+        }
+        if (stored != BomWorkflowStatus.FALSE_POSITIVE && stored != BomWorkflowStatus.ACCEPTED_RISK) {
+            return stored;
+        }
+        if (linked == null) {
+            return BomWorkflowStatus.UNDER_INVESTIGATION;
+        }
+        return linked.getStatus() == FindingStatus.OPEN ? BomWorkflowStatus.REMEDIATION_OPEN : BomWorkflowStatus.RESOLVED;
     }
 }

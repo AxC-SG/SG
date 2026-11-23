@@ -963,7 +963,7 @@ public class AiSecurityApiService {
                                when f.risk_score >= 7 then 'HIGH' when f.risk_score >= 4 then 'MEDIUM' else 'LOW' end) severity,
                            f.status, f.title, f.evidence::text evidence_json,
                            f.first_observed_at, f.last_observed_at, f.closed_at resolved_at,
-                           f.closed_reason,
+                           f.closed_reason, f.exception_type, f.suppression_reason, f.suppressed_until,
                            coalesce(review.disposition, 'UNREVIEWED') as disposition
                       from findings f
                       """ + FINDING_CONTEXT + FINDING_PATHS + """
@@ -1655,7 +1655,7 @@ public class AiSecurityApiService {
                            when f.risk_score >= 7 then 'HIGH' when f.risk_score >= 4 then 'MEDIUM' else 'LOW' end) severity,
                        f.status, f.title, f.evidence::text evidence_json,
                        f.first_observed_at, f.last_observed_at, f.closed_at resolved_at,
-                       f.closed_reason,
+                       f.closed_reason, f.exception_type, f.suppression_reason, f.suppressed_until,
                        coalesce(review.disposition, 'UNREVIEWED') as disposition
                   from findings f
                   """ + FINDING_CONTEXT + FINDING_PATHS + """
@@ -1773,7 +1773,8 @@ public class AiSecurityApiService {
                 instant(rs, "first_observed_at"),
                 instant(rs, "last_observed_at"),
                 instant(rs, "resolved_at"),
-                rs.getString("closed_reason"),rs.getString("finding_kind"),readPathSummaries(rs.getString("path_summaries")));
+                rs.getString("closed_reason"),rs.getString("finding_kind"),readPathSummaries(rs.getString("path_summaries")),
+                rs.getString("exception_type"), rs.getString("suppression_reason"), instant(rs, "suppressed_until"));
     }
 
     private RunResponse run(SyncRun run) {
@@ -1945,7 +1946,9 @@ public class AiSecurityApiService {
             String artifactName, String evidenceSource, String evidenceClass,
             String severity, String status, String title, Map<String, Object> evidence,
             String reviewDisposition, Instant firstObservedAt, Instant lastObservedAt, Instant resolvedAt
-            , String closedReason, String findingKind, List<ExposurePathSummary> exposurePaths
+            , String closedReason, String findingKind, List<ExposurePathSummary> exposurePaths,
+            /** DEFERRED, FALSE_POSITIVE or ACCEPTED_RISK on a SUPPRESSED finding; null otherwise or on a row with no stored type. */
+            String exceptionType, String suppressionReason, Instant suppressedUntil
     ) {
     }
 

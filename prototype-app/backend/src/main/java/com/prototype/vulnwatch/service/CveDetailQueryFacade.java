@@ -734,7 +734,7 @@ public class CveDetailQueryFacade {
         return dto;
     }
 
-    private List<CveDetailController.MatchedSoftwareDto> buildBomCorrelatedMatchedSoftware(
+    List<CveDetailController.MatchedSoftwareDto> buildBomCorrelatedMatchedSoftware(
             Tenant tenant,
             String vulnerabilityKey,
             List<CveDetailController.MatchedSoftwareDto> existingRows
@@ -971,11 +971,10 @@ public class CveDetailQueryFacade {
                 : findingRepository.findAllById(ids).stream().collect(Collectors.toMap(Finding::getId, finding -> finding));
     }
 
-    /** A linked finding's exception type decides false positive / accepted risk; the stored status is legacy for those. */
+    /** The linked finding's exception type decides false positive / accepted risk; a stored legacy value never does. */
     private BomWorkflowStatus effectiveWorkflowStatus(BomComponentWorkflow workflow, Map<UUID, Finding> findingsById) {
         Finding finding = workflow.getFindingId() == null ? null : findingsById.get(workflow.getFindingId());
-        BomWorkflowStatus excepted = finding == null ? null : BomWorkflowExceptionStatus.fromFindings(List.of(finding));
-        return excepted != null ? excepted : workflow.getWorkflowStatus();
+        return BomWorkflowExceptionStatus.effective(workflow.getWorkflowStatus(), finding);
     }
 
     private BomWorkflowStatus preferBomWorkflowStatus(BomWorkflowStatus left, BomWorkflowStatus right) {

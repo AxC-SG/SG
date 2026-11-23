@@ -1114,7 +1114,8 @@ public class BomIngestionOrchestrator {
         return workflow;
     }
 
-    private BomComponentWorkflow buildProgressedWorkflow(
+    /** Package-private for tests. Never writes the legacy FALSE_POSITIVE or ACCEPTED_RISK: readers derive those from the finding. */
+    BomComponentWorkflow buildProgressedWorkflow(
             Tenant tenant,
             BomComponent component,
             BomComponentVulnerabilityLink link,
@@ -1138,16 +1139,10 @@ public class BomIngestionOrchestrator {
             if (!matchingFindings.isEmpty()) {
                 boolean hasOpen = matchingFindings.stream().anyMatch(finding -> finding.getStatus() == FindingStatus.OPEN);
                 boolean allResolved = matchingFindings.stream().allMatch(finding -> finding.getStatus() != FindingStatus.OPEN);
-                BomWorkflowStatus excepted = BomWorkflowExceptionStatus.fromFindings(matchingFindings);
                 if (hasOpen) {
                     workflow.setWorkflowStatus(BomWorkflowStatus.REMEDIATION_OPEN);
                     workflow.setFindingId(matchingFindings.get(0).getId());
                     workflow.setWorkflowReason("BOM evidence correlates to inventory and has open remediation findings");
-                } else if (excepted != null) {
-                    workflow.setWorkflowStatus(excepted);
-                    workflow.setFindingId(matchingFindings.get(0).getId());
-                    workflow.setWorkflowReason("BOM evidence correlates to inventory and all linked findings are "
-                            + (excepted == BomWorkflowStatus.FALSE_POSITIVE ? "false positives" : "accepted risks"));
                 } else if (allResolved) {
                     workflow.setWorkflowStatus(BomWorkflowStatus.RESOLVED);
                     workflow.setFindingId(matchingFindings.get(0).getId());
