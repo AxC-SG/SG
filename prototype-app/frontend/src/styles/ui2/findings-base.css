@@ -2206,10 +2206,6 @@
   max-width: 440px;
 }
 
-:where(html[data-ui='2']) .fpl-action-modal--wide {
-  max-width: 520px;
-}
-
 :where(html[data-ui='2']) .fpl-queue-modal {
   max-width: 460px;
 }

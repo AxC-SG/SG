@@ -9,8 +9,8 @@ import type {
   FindingQueueUpsertRequest,
   FindingsFilterModel
 } from '../features/findings/types';
-import type { CreateServiceNowIncidentRequest } from '../features/cve-workbench/types';
-import { cveWorkbenchApi } from '../features/cve-workbench/api';
+import { CveTicketRoutingDialog } from '../features/findings/CveTicketRoutingDialog';
+import type { CveTicketTarget } from '../features/findings/useCveTicketRouting';
 import { MultiGroupBy, type MultiGroupByOption } from '../components/MultiGroupBy';
 import { PageFreshnessStatus, latestFreshnessValue } from '../components/PageFreshnessStatus';
 import { Dialog } from '../components/Dialog';
@@ -251,11 +251,9 @@ export function FindingsPage() {
   const [deferExpiry, setDeferExpiry] = React.useState('');
   const [fpJustification, setFpJustification] = React.useState('');
   const [duplicateOf, setDuplicateOf] = React.useState('');
-  const [incidentNotes, setIncidentNotes] = React.useState('');
-  const [incidentPriority, setIncidentPriority] = React.useState('3');
-  const [incidentAssignedTo, setIncidentAssignedTo] = React.useState('');
-  const [incidentAssignmentGroup, setIncidentAssignmentGroup] = React.useState('');
-  const [incidentDueDate, setIncidentDueDate] = React.useState('');
+  // CVE ticket dialogs open one after another, one per selected CVE; the run's counts feed the closing notice.
+  const [ticketQueue, setTicketQueue] = React.useState<CveTicketTarget[]>([]);
+  const ticketRun = React.useRef({ cves: 0, tickets: 0, total: 0 });
   const [assignGroupTarget, setAssignGroupTarget] = React.useState('');
   const [queueDialogMode, setQueueDialogMode] = React.useState<'create' | 'edit' | null>(null);
   const [queueDialogTarget, setQueueDialogTarget] = React.useState<FindingQueueDefinition | null>(null);
@@ -668,13 +666,11 @@ export function FindingsPage() {
   const allSelected = rows.length>0 && selectedIds.size===rows.length;
 
   // ── actions ────────────────────────────────────────────────────────────────
-  type ActionType = 'create-incident'|'defer'|'resolve'|'false-positive'|'duplicate'|'delete'|'assign';
+  type ActionType = 'defer'|'resolve'|'false-positive'|'duplicate'|'delete'|'assign';
   function openAction(t: ActionType) { if (!hasSelection) return; setShowMoreActions(false); setActionError(''); setActionNotice(null); setActionModal(t); }
   function closeModal() {
     setActionModal(null); setActionError('');
     setDeferReason(''); setDeferExpiry(''); setFpJustification(''); setDuplicateOf('');
-    setIncidentNotes(''); setIncidentPriority('3'); setIncidentAssignedTo('');
-    setIncidentAssignmentGroup(''); setIncidentDueDate('');
     setAssignGroupTarget('');
   }
   function publishActionNotice(message: string, tone: 'info' | 'success' | 'error' = 'success') {
@@ -718,30 +714,37 @@ export function FindingsPage() {
       closeModal();
     } catch(e) { setActionError(String(e)); } finally { setActionLoading(false); }
   }
-  async function handleCreateIncident() {
-    setActionLoading(true);
-    try {
-      const byCve = new Map<string,Finding[]>();
-      for (const f of selectedFindings) { const l=byCve.get(f.vulnerabilityId)??[]; l.push(f); byCve.set(f.vulnerabilityId,l); }
-      publishActionNotice(`Submitting ServiceNow incident creation for ${selectedFindings.length.toLocaleString()} finding${selectedFindings.length === 1 ? '' : 's'}…`, 'info');
-      for (const [cveId, findings] of byCve) {
-        const top = findings.reduce((b,f)=>(SEVERITY_ORDER[f.severity]??5)<(SEVERITY_ORDER[b.severity]??5)?f:b, findings[0]!);
-        const payload: CreateServiceNowIncidentRequest = {
+  function startTicketRun() {
+    if (!hasSelection) return;
+    setShowMoreActions(false); setActionNotice(null);
+    const byCve = new Map<string,Finding[]>();
+    for (const f of selectedFindings) { const l=byCve.get(f.vulnerabilityId)??[]; l.push(f); byCve.set(f.vulnerabilityId,l); }
+    const targets: CveTicketTarget[] = Array.from(byCve, ([cveId, findings]) => {
+      const top = findings.reduce((b,f)=>(SEVERITY_ORDER[f.severity]??5)<(SEVERITY_ORDER[b.severity]??5)?f:b, findings[0]!);
+      return {
+        cveId,
+        componentIds: findings.map(f=>f.componentId),
+        base: {
           findingTitle: `${cveId} — Vulnerability Remediation`,
-          severity: top.severity, cvssScore: undefined,
-          inKev: findings.some(f=>f.inKev), priority: incidentPriority,
-          dueDate: incidentDueDate||undefined, assignedTo: incidentAssignedTo.trim()||undefined,
-          notes: incidentNotes.trim()||undefined,
-          affectedAssets: findings.map(f=>({ componentId:f.componentId, assetName:f.assetName, assetIdentifier:f.assetIdentifier, assetType:f.assetType, packageName:f.packageName, packageVersion:f.packageVersion, assignmentGroup:incidentAssignmentGroup.trim()||undefined })),
-        };
-        await cveWorkbenchApi.createServiceNowIncident(cveId, payload);
-      }
-      void findingsQuery.refetch();
-      setSelectedIds(new Set());
-      publishActionNotice(`ServiceNow incident creation completed for ${selectedFindings.length.toLocaleString()} finding${selectedFindings.length === 1 ? '' : 's'} across ${byCve.size.toLocaleString()} CVE${byCve.size === 1 ? '' : 's'}.`);
-      closeModal();
-    } catch(e) { setActionNotice(null); setActionError(String(e)); }
-    finally { setActionLoading(false); }
+          severity: top.severity, inKev: findings.some(f=>f.inKev), priority: '3',
+          affectedAssets: findings.map(f=>({ componentId:f.componentId, assetName:f.assetName, assetIdentifier:f.assetIdentifier, assetType:f.assetType, packageName:f.packageName, packageVersion:f.packageVersion })),
+        },
+      };
+    });
+    ticketRun.current = { cves: 0, tickets: 0, total: targets.length };
+    setTicketQueue(targets);
+  }
+  function finishTicketRun() {
+    const { cves, tickets, total } = ticketRun.current;
+    if (cves === 0) { publishActionNotice('No tickets were created.', 'info'); return; }
+    void findingsQuery.refetch();
+    setSelectedIds(new Set());
+    publishActionNotice(`Created tickets for ${cves.toLocaleString()} of ${total.toLocaleString()} CVE${total === 1 ? '' : 's'} (${tickets.toLocaleString()} ticket${tickets === 1 ? '' : 's'}).`);
+  }
+  function advanceTicketQueue() {
+    const rest = ticketQueue.slice(1);
+    setTicketQueue(rest);
+    if (rest.length === 0) finishTicketRun();
   }
 
   // ── column filter popover ──────────────────────────────────────────────────
@@ -924,7 +927,7 @@ export function FindingsPage() {
     if (!actionModal) return null;
     const n = selectedIds.size;
     const TITLES: Record<ActionType,string> = {
-      'create-incident':'Create ServiceNow Incident','defer':'Defer Findings',
+      'defer':'Defer Findings',
       'resolve':`Resolve ${n} Finding${n!==1?'s':''}`,
       'false-positive':'Mark as False Positive',
       'assign':`Assign ${n} Finding${n!==1?'s':''} to Group`,
@@ -934,28 +937,13 @@ export function FindingsPage() {
     return (
       <Dialog isOpen labelledBy="fpl-action-title" onClose={closeModal} busy={actionLoading}
         busyMessage="Updating the selected findings… this dialog can be closed when the request finishes."
-        className={`fd3-modal fpl-action-modal${actionModal==='create-incident' ? ' fpl-action-modal--wide' : ''}`}>
+        className="fd3-modal fpl-action-modal">
           <div className="fd3-modal-header">
             <span id="fpl-action-title">{TITLES[actionModal]}</span>
             <button type="button" className="fd3-modal-close" aria-label="Close" onClick={closeModal} disabled={actionLoading}>✕</button>
           </div>
           <div className="fd3-modal-body">
             {actionError && <div className="notice error" role="alert" style={{marginBottom:12}}>{actionError}</div>}
-            {actionModal==='create-incident' && (
-              <div className="fpl-form">
-                <div className="fpl-form-row"><label htmlFor="fpl-incident-priority">Priority</label>
-                  <select id="fpl-incident-priority" value={incidentPriority} onChange={e=>setIncidentPriority(e.target.value)} className="fpl-form-select">
-                    <option value="1">1 - Critical</option><option value="2">2 - High</option>
-                    <option value="3">3 - Moderate</option><option value="4">4 - Low</option>
-                  </select>
-                </div>
-                <div className="fpl-form-row"><label htmlFor="fpl-incident-assignee">Assigned To</label><input id="fpl-incident-assignee" className="fpl-form-input" value={incidentAssignedTo} onChange={e=>setIncidentAssignedTo(e.target.value)} placeholder="username or email"/></div>
-                <div className="fpl-form-row"><label htmlFor="fpl-incident-group">Assignment Group</label><input id="fpl-incident-group" className="fpl-form-input" value={incidentAssignmentGroup} onChange={e=>setIncidentAssignmentGroup(e.target.value)} placeholder="Security Operations"/></div>
-                <div className="fpl-form-row"><label htmlFor="fpl-incident-due">Due Date</label><input id="fpl-incident-due" type="date" className="fpl-form-input" value={incidentDueDate} onChange={e=>setIncidentDueDate(e.target.value)}/></div>
-                <div className="fpl-form-row"><label htmlFor="fpl-incident-notes">Notes</label><textarea id="fpl-incident-notes" className="fpl-form-textarea" rows={3} value={incidentNotes} onChange={e=>setIncidentNotes(e.target.value)} placeholder="Remediation context…"/></div>
-                <div className="fpl-form-info">Creating for <strong>{n}</strong> finding(s) across <strong>{new Set(selectedFindings.map(f=>f.vulnerabilityId)).size}</strong> CVE(s).</div>
-              </div>
-            )}
             {actionModal==='defer' && (
               <div className="fpl-form">
                 <p className="fpl-form-desc">Suppress {n} finding(s) until a specified date.</p>
@@ -984,27 +972,16 @@ export function FindingsPage() {
                 <div className="fpl-form-row"><label htmlFor="fpl-duplicate-of">Duplicate Of</label><input id="fpl-duplicate-of" className="fpl-form-input mono" value={duplicateOf} onChange={e=>setDuplicateOf(e.target.value)} placeholder="Finding ID or Incident ID"/></div>
               </div>
             )}
-            {actionModal==='assign' && (() => {
-              const groups = Array.from(new Set(selectedFindings.map(f=>f.ownerGroup).filter(Boolean))) as string[];
-              return (
-                <div className="fpl-form">
-                  <p className="fpl-form-desc">Assign <strong>{n}</strong> finding{n!==1?'s':''} to an assignment group.</p>
-                  <div className="fpl-form-row">
-                    <label htmlFor="fpl-assign-group">Assignment Group</label>
-                    {groups.length > 0
-                      ? <select id="fpl-assign-group" className="fpl-form-select" value={assignGroupTarget} onChange={e=>setAssignGroupTarget(e.target.value)}>
-                          <option value="">— select group —</option>
-                          {groups.map(g=><option key={g} value={g}>{g}</option>)}
-                          <option value="__custom__">Other…</option>
-                        </select>
-                      : null}
-                    {(groups.length === 0 || assignGroupTarget === '__custom__') &&
-                      <input id={groups.length === 0 ? 'fpl-assign-group' : undefined} aria-label={groups.length > 0 ? 'Other assignment group' : undefined} className="fpl-form-input" value={assignGroupTarget==='__custom__'?'':assignGroupTarget}
-                        onChange={e=>setAssignGroupTarget(e.target.value)} placeholder="Enter group name"/>}
-                  </div>
+            {actionModal==='assign' && (
+              <div className="fpl-form">
+                <p className="fpl-form-desc">Assign <strong>{n}</strong> finding{n!==1?'s':''} to an assignment group.</p>
+                <div className="fpl-form-row">
+                  <label htmlFor="fpl-assign-group">Assignment Group</label>
+                  <input id="fpl-assign-group" className="fpl-form-input" value={assignGroupTarget}
+                    onChange={e=>setAssignGroupTarget(e.target.value)} placeholder="Enter group name"/>
                 </div>
-              );
-            })()}
+              </div>
+            )}
             {actionModal==='delete' && (
               <div className="fpl-form">
                 <p className="fpl-form-desc" style={{color:'var(--dp-critical)'}}>
@@ -1023,14 +1000,13 @@ export function FindingsPage() {
                 </button>
               : <button className="btn btn-primary" disabled={actionLoading}
                   onClick={()=>{
-                    if (actionModal==='create-incident') void handleCreateIncident();
-                    else if (actionModal==='defer') void handleDefer();
+                    if (actionModal==='defer') void handleDefer();
                     else if (actionModal==='resolve') void handleResolve();
                     else if (actionModal==='false-positive') void handleFalsePos();
                     else if (actionModal==='duplicate') void handleDuplicate();
                     else if (actionModal==='assign') void handleAssign();
                   }}>
-                  {actionLoading ? 'Working…' : actionModal==='create-incident' ? 'Create Incident' : actionModal==='defer' ? 'Defer' : actionModal==='resolve' ? 'Resolve' : actionModal==='false-positive' ? 'Mark False Positive' : actionModal==='assign' ? 'Assign' : 'Mark Duplicate'}
+                  {actionLoading ? 'Working…' : actionModal==='defer' ? 'Defer' : actionModal==='resolve' ? 'Resolve' : actionModal==='false-positive' ? 'Mark False Positive' : actionModal==='assign' ? 'Assign' : 'Mark Duplicate'}
                 </button>
             }
           </div>
@@ -1209,7 +1185,7 @@ export function FindingsPage() {
             </button>
             {showMoreActions && (
               <div className="fpl-more-menu">
-                <button className="fpl-more-item" onClick={()=>openAction('create-incident')} disabled={!hasSelection || !canMutateFindings}>+ Create Incident</button>
+                <button className="fpl-more-item" onClick={startTicketRun} disabled={!hasSelection || !canMutateFindings}>+ Create Incident</button>
                 <button className="fpl-more-item" onClick={()=>openAction('defer')} disabled={!hasSelection || !canMutateFindings}>Defer</button>
                 <button className="fpl-more-item" onClick={()=>openAction('false-positive')} disabled={!hasSelection || !canMutateFindings}>False Positive</button>
                 <button className="fpl-more-item" onClick={()=>openAction('duplicate')} disabled={!hasSelection || !canMutateFindings}>Duplicate</button>
@@ -1367,6 +1343,10 @@ export function FindingsPage() {
       </div>
 
       {renderModal()}
+      {ticketQueue[0] && (
+        <CveTicketRoutingDialog key={ticketQueue[0].cveId} target={ticketQueue[0]} open onClose={advanceTicketQueue}
+          onCreated={(tickets)=>{ ticketRun.current.cves += 1; ticketRun.current.tickets += tickets.length; }}/>
+      )}
       {renderQueueDialog()}
     </div>
   );
