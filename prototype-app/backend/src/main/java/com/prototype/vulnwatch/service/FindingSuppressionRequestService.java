@@ -168,14 +168,10 @@ public class FindingSuppressionRequestService {
     public void suppressDirectly(UUID findingId, FindingSuppressionRequestCreate input) {
         RequestActor actor = requireTenantAdmin();
         Finding finding = finding(findingId);
-        if (input.exceptionType() == null) {
-            mutationService.suppress(finding, input.reason(), input.proposedSuppressedUntil(), null, null,
-                    SuppressionMutationSource.DIRECT_TENANT_ADMIN, actor.userId());
-            return;
-        }
-        exceptionPolicy.check(finding, input.exceptionType(), input.proposedSuppressedUntil(),
+        FindingExceptionType type = input.exceptionType() == null ? FindingExceptionType.DEFERRED : input.exceptionType();
+        exceptionPolicy.check(finding, type, input.proposedSuppressedUntil(),
                 SuppressionMutationSource.DIRECT_TENANT_ADMIN, input.compensatingControl());
-        mutationService.suppress(finding, input.exceptionType(), input.reason(), input.proposedSuppressedUntil(), null,
+        mutationService.suppress(finding, type, input.reason(), input.proposedSuppressedUntil(), null,
                 null, SuppressionMutationSource.DIRECT_TENANT_ADMIN, actor.userId());
     }
 

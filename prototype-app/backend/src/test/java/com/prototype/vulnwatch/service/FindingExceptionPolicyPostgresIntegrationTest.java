@@ -25,12 +25,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.web.server.ResponseStatusException;
 
 /** One exception policy for every finding kind (Ownership Release 3 B2), against the real tenant schema. */
 @PostgresIntegrationTest
@@ -122,7 +121,7 @@ class FindingExceptionPolicyPostgresIntegrationTest {
         Finding direct = findings.findById(other).orElseThrow();
         assertThatThrownBy(() -> mutations.suppress(direct, "now needs a request", Instant.now().plus(5, ChronoUnit.DAYS),
                 null, null, SuppressionMutationSource.DIRECT_TENANT_ADMIN, "admin-1"))
-                .isInstanceOfSatisfying(ResponseStatusException.class,
+                .isInstanceOfSatisfying(ExceptionPolicyConflictException.class,
                         e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
 
         // An approved request still applies, but now only within the row's 30-day maximum.
@@ -134,6 +133,63 @@ class FindingExceptionPolicyPostgresIntegrationTest {
         suppressions.decide(request.id(), new FindingSuppressionDecisionRequest("APPROVE", "ok"));
         assertThat(jdbc.queryForObject("SELECT exception_type FROM findings WHERE id = ?", String.class, other))
                 .isEqualTo("FALSE_POSITIVE");
+    }
+
+    @Test
+    void directSuppressionHonoursTheRowMaximumWithOrWithoutAType() {
+        savePolicy(false, 30);
+        UUID id = vulnerabilityFinding();
+        Instant sixtyDays = Instant.now().plus(60, ChronoUnit.DAYS);
+        assertThatThrownBy(() -> suppressions.suppressDirectly(id,
+                new FindingSuppressionRequestCreate("r", "WAF rule", sixtyDays)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> suppressions.suppressDirectly(id,
+                new FindingSuppressionRequestCreate("r", "WAF rule", sixtyDays, FindingExceptionType.ACCEPTED_RISK)))
+                .isInstanceOf(IllegalArgumentException.class);
+        suppressions.suppressDirectly(id, new FindingSuppressionRequestCreate("r", "WAF rule",
+                Instant.now().plus(10, ChronoUnit.DAYS), FindingExceptionType.ACCEPTED_RISK));
+        assertThat(jdbc.queryForObject("SELECT exception_type FROM findings WHERE id = ?", String.class, id))
+                .isEqualTo("ACCEPTED_RISK");
+    }
+
+    @Test
+    void falsePositiveRequestWithoutExpiryIsCreatedAndApproved() {
+        UUID id = vulnerabilityFinding();
+        var created = suppressions.create(id, new FindingSuppressionRequestCreate("Not exploitable", "n/a", null,
+                FindingExceptionType.FALSE_POSITIVE));
+        assertThat(created.proposedSuppressedUntil()).isNull();
+        assertThat(suppressions.list()).extracting(r -> r.id()).contains(created.id());
+        suppressions.decide(created.id(), new FindingSuppressionDecisionRequest("APPROVE", "ok"));
+        assertThat(jdbc.queryForMap("SELECT exception_type, suppressed_until FROM findings WHERE id = ?", id))
+                .containsEntry("exception_type", "FALSE_POSITIVE").containsEntry("suppressed_until", null);
+        assertThatThrownBy(() -> suppressions.create(vulnerabilityFinding(), new FindingSuppressionRequestCreate(
+                "r", "c", null, FindingExceptionType.DEFERRED))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void systemCopyIgnoresNonCryptoRowGates() {
+        UUID source = vulnerabilityFinding();
+        Finding from = findings.findById(source).orElseThrow();
+        mutations.suppress(from, FindingExceptionType.FALSE_POSITIVE, "dup", null, null, null,
+                SuppressionMutationSource.DIRECT_TENANT_ADMIN, "admin-1");
+        findings.save(from);
+        savePolicy(true, 30);
+        UUID target = vulnerabilityFinding();
+        Finding copy = findings.findById(target).orElseThrow();
+        mutations.copySuppression(findings.findById(source).orElseThrow(), copy, "system");
+        findings.save(copy);
+        assertThat(jdbc.queryForObject("SELECT exception_type FROM findings WHERE id = ?", String.class, target))
+                .isEqualTo("FALSE_POSITIVE");
+    }
+
+    private void savePolicy(boolean requestRequired, int maxDays) {
+        FindingExceptionPolicyRow row = new FindingExceptionPolicyRow();
+        row.setTenantId(tenant.getId());
+        row.setFindingKind("VULNERABILITY");
+        row.setSeverity("HIGH");
+        row.setMaxDays(maxDays);
+        row.setRequestRequired(requestRequired);
+        policies.saveAndFlush(row);
     }
 
     @Test

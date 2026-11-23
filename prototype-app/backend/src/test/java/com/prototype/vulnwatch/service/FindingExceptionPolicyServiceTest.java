@@ -23,10 +23,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.http.HttpStatus;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
 
 @ExtendWith(MockitoExtension.class)
 class FindingExceptionPolicyServiceTest {
@@ -152,12 +151,43 @@ class FindingExceptionPolicyServiceTest {
                 .thenReturn(Optional.of(row));
 
         assertEquals(new FindingExceptionPolicyService.ExceptionPolicy(7, true, false), policy.policyFor(finding));
-        ResponseStatusException direct = assertThrows(ResponseStatusException.class, () -> policy.enforce(finding,
+        ExceptionPolicyConflictException direct = assertThrows(ExceptionPolicyConflictException.class, () -> policy.enforce(finding,
                 FindingExceptionType.DEFERRED, TOMORROW, SuppressionMutationSource.DIRECT_TENANT_ADMIN));
         assertEquals(HttpStatus.CONFLICT, direct.getStatusCode());
         assertDoesNotThrow(() -> policy.enforce(finding, FindingExceptionType.DEFERRED, TOMORROW,
                 SuppressionMutationSource.APPROVED_REQUEST));
         assertThrows(IllegalArgumentException.class, () -> policy.check(finding, FindingExceptionType.DEFERRED,
                 NOW.plusSeconds(8L * 86400), SuppressionMutationSource.APPROVED_REQUEST));
+    }
+
+    @Test
+    void fourArgCheckRejectsAcceptedRiskBecauseItHasNoControl() {
+        assertThrows(IllegalArgumentException.class, () -> policy.check(finding, FindingExceptionType.ACCEPTED_RISK,
+                TOMORROW, SuppressionMutationSource.APPROVED_REQUEST));
+    }
+
+    @Test
+    void systemCopyIsExemptFromNonCryptoRowGatesButCryptoStaysGated() {
+        FindingExceptionPolicyRow row = new FindingExceptionPolicyRow();
+        row.setMaxDays(30);
+        row.setRequestRequired(true);
+        row.setDistinctApprover(true);
+        when(rows.findByTenantIdAndFindingKindAndSeverity(TENANT_ID, "VULNERABILITY", "HIGH")).thenReturn(Optional.of(row));
+        assertDoesNotThrow(() -> policy.enforce(finding, FindingExceptionType.DEFERRED, null,
+                SuppressionMutationSource.SYSTEM_COPY));
+        assertThrows(ExceptionPolicyConflictException.class, () -> policy.enforce(finding, FindingExceptionType.DEFERRED,
+                TOMORROW, SuppressionMutationSource.AUTOMATED_RULE));
+
+        finding.setFindingKind("CRYPTO");
+        finding.setSeverityOverride("CRITICAL");
+        assertEquals("CRITICAL_REQUIRES_APPROVAL", cryptoCode(() -> policy.enforce(finding, FindingExceptionType.DEFERRED,
+                TOMORROW, SuppressionMutationSource.SYSTEM_COPY)));
+    }
+
+    @Test
+    void cryptoFalsePositiveWithoutExpiryPasses() {
+        finding.setFindingKind("CRYPTO");
+        assertDoesNotThrow(() -> policy.check(finding, FindingExceptionType.FALSE_POSITIVE, null,
+                SuppressionMutationSource.APPROVED_REQUEST));
     }
 }

@@ -10,9 +10,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
 
 /**
  * One exception policy for every finding kind (Ownership Release 3, B2). A tenant row in finding_exception_policy
@@ -56,9 +54,9 @@ public class FindingExceptionPolicyService {
         return policyFor(finding, severity, settings);
     }
 
-    /** Checks a mutation whose compensating control is validated elsewhere (the canonical writer has none). */
+    /** Checks without a compensating control, so ACCEPTED_RISK is rejected; the canonical writer uses {@link #enforce}. */
     public void check(Finding finding, FindingExceptionType type, Instant until, SuppressionMutationSource source) {
-        check(finding, type, until, source, null, false, false);
+        check(finding, type, until, source, null, true, false);
     }
 
     /**
@@ -115,7 +113,8 @@ public class FindingExceptionPolicyService {
                 && (compensatingControl == null || compensatingControl.isBlank())) {
             throw new IllegalArgumentException("An accepted risk requires a compensating control");
         }
-        if (policy.requestRequired() && source != SuppressionMutationSource.APPROVED_REQUEST) {
+        boolean copy = !crypto && source == SuppressionMutationSource.SYSTEM_COPY;
+        if (policy.requestRequired() && source != SuppressionMutationSource.APPROVED_REQUEST && !copy) {
             if (crypto && isCriticalOrUnknown(severity)) {
                 denyCrypto("CRITICAL_REQUIRES_APPROVAL",
                         "Critical or unknown-severity CRYPTO findings require an approved suppression request");
@@ -123,7 +122,7 @@ public class FindingExceptionPolicyService {
             requestRequired(crypto, "REQUEST_REQUIRED",
                     "Tenant policy requires an approved suppression request for " + severity + " findings");
         }
-        if (policy.distinctApprover() && source != SuppressionMutationSource.APPROVED_REQUEST) {
+        if (policy.distinctApprover() && source != SuppressionMutationSource.APPROVED_REQUEST && !copy) {
             requestRequired(crypto, "DISTINCT_APPROVER_REQUIRED", "Tenant policy requires an approved suppression request");
         }
         if (crypto && source == SuppressionMutationSource.DIRECT_TENANT_ADMIN) {
@@ -184,6 +183,6 @@ public class FindingExceptionPolicyService {
         if (crypto) {
             denyCrypto(code, message);
         }
-        throw new ResponseStatusException(HttpStatus.CONFLICT, message);
+        throw new ExceptionPolicyConflictException(code, message);
     }
 }
