@@ -741,22 +741,19 @@ describe('FindingsPage', () => {
     });
   });
 
-  it('creates a ServiceNow incident for the selected finding', async () => {
-    vi.spyOn(api, 'listFindings').mockResolvedValue(pageOf([buildFinding()]));
-    vi.spyOn(api, 'getFindingSummary').mockResolvedValue(FINDING_SUMMARY);
-    vi.spyOn(api, 'getFindingDistributions').mockResolvedValue(FINDING_DISTRIBUTIONS);
-    vi.spyOn(api, 'getFindingBacklogHealth').mockResolvedValue(FINDING_BACKLOG_HEALTH);
+  it('bulkTicketPreviewsEachCveWithSelectedComponents', async () => {
+    const { listFindings } = mockFindingsWorkspace();
+    listFindings.mockResolvedValue(pageOf([
+      buildFinding({ id: 'finding-1', displayId: 'F-001', componentId: 'cmp-1', vulnerabilityId: 'CVE-2026-1234' }),
+      buildFinding({ id: 'finding-2', displayId: 'F-002', componentId: 'cmp-2', vulnerabilityId: 'CVE-2026-1234' }),
+      buildFinding({ id: 'finding-3', displayId: 'F-003', componentId: 'cmp-3', vulnerabilityId: 'CVE-2026-5678' }),
+      buildFinding({ id: 'finding-4', displayId: 'F-004', componentId: 'cmp-4', vulnerabilityId: 'CVE-2026-5678' }),
+    ]));
     vi.spyOn(api, 'getFindingProjectionStatus').mockResolvedValue(FINDING_PROJECTION_STATUS);
-    vi.spyOn(api, 'listFindingQueues').mockResolvedValue(FINDING_QUEUES);
-    vi.spyOn(api, 'listFindingFilters').mockResolvedValue(FILTER_VALUES);
-    vi.spyOn(api, 'getRiskPolicy').mockResolvedValue(RISK_POLICY);
-    const createIncidentSpy = vi.spyOn(cveWorkbenchApi, 'createServiceNowIncident').mockResolvedValue([{
-      incidentNumber: 'INC000200',
-      sysId: 'sys-200',
-      url: 'https://example.service-now.com/nav_to.do?uri=incident.do?sys_id=sys-200',
-      status: 'created',
-      message: 'Incident created successfully',
-    }]);
+    const previewSpy = vi.spyOn(api, 'previewTickets').mockResolvedValue({
+      canonical: false, batches: [], unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: null, expiresAt: null,
+    });
+    const createSpy = vi.spyOn(cveWorkbenchApi, 'createCveTickets').mockResolvedValue([]);
 
     renderWithProviders(
       <ActorContextState.Provider value={ACTOR}>
@@ -765,32 +762,31 @@ describe('FindingsPage', () => {
     );
 
     await screen.findByText('F-001');
-    fireEvent.click(screen.getByRole('checkbox', { name: /Select row/i }));
+    const boxes = screen.getAllByRole('checkbox', { name: /Select row/i });
+    // Select findings 1, 3 and 4: one component of the first CVE and both of the second.
+    fireEvent.click(boxes[0]!);
+    fireEvent.click(boxes[2]!);
+    fireEvent.click(boxes[3]!);
     fireEvent.click(screen.getByTitle(/More actions/i));
     fireEvent.click(screen.getByRole('button', { name: /\+ Create Incident/i }));
-    fireEvent.change(screen.getByPlaceholderText(/username or email/i), { target: { value: 'resolver@example.com' } });
-    fireEvent.change(screen.getByPlaceholderText(/Security Operations/i), { target: { value: 'Security Operations' } });
-    fireEvent.change(screen.getByPlaceholderText(/Remediation context/i), { target: { value: 'Escalate to resolver team.' } });
-    fireEvent.click(screen.getByRole('button', { name: /Create Incident/i }));
 
-    await waitFor(() => {
-      expect(createIncidentSpy).toHaveBeenCalledWith('CVE-2026-1234', expect.objectContaining({
-        findingTitle: 'CVE-2026-1234 — Vulnerability Remediation',
-        severity: 'CRITICAL',
-        priority: '3',
-        assignedTo: 'resolver@example.com',
-        notes: 'Escalate to resolver team.',
-        affectedAssets: [expect.objectContaining({
-          assetName: 'web-prod-01',
-          assetIdentifier: 'web-prod-01.example.com',
-          assignmentGroup: 'Security Operations',
-        })],
-      }));
-    });
+    // One dialog at a time: the second CVE is previewed only after the first dialog closes.
+    let dialog = await screen.findByRole('dialog', { name: 'Create tickets' });
+    await waitFor(() => expect(previewSpy).toHaveBeenCalledTimes(1));
+    expect(previewSpy).toHaveBeenLastCalledWith(expect.objectContaining({ cveId: 'CVE-2026-1234', componentIds: ['cmp-1'] }));
+    await within(dialog).findByText(/follows the existing behaviour/);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create ticket' }));
 
-    await waitFor(() => {
-      expect(screen.getByText(/ServiceNow incident creation completed/i)).toBeInTheDocument();
-    });
+    await waitFor(() => expect(previewSpy).toHaveBeenCalledTimes(2));
+    expect(previewSpy).toHaveBeenLastCalledWith(expect.objectContaining({ cveId: 'CVE-2026-5678', componentIds: ['cmp-3', 'cmp-4'] }));
+    dialog = await screen.findByRole('dialog', { name: 'Create tickets' });
+    await within(dialog).findByText(/follows the existing behaviour/);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create ticket' }));
+
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(2));
+    expect(createSpy.mock.calls[0]![1].componentIds).toEqual(['cmp-1']);
+    expect(createSpy.mock.calls[1]![1].componentIds).toEqual(['cmp-3', 'cmp-4']);
+    expect(await screen.findByText(/Created tickets for 2 of 2 CVEs/i)).toBeInTheDocument();
   });
 
 });

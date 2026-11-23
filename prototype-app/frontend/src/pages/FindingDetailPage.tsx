@@ -1,5 +1,6 @@
 import { CryptoTicketAttempts } from '../features/findings/CryptoTicketAttempts';
 import { FindingCreateTicketAction } from '../features/findings/FindingCreateTicketAction';
+import { FindingTicketDialog } from '../features/findings/FindingTicketDialog';
 import { OwnerChangedSinceTicketNote } from '../features/findings/OwnerChangedSinceTicketNote';
 import { CryptoVerificationDialog, type CryptoVerificationMode } from '../features/findings/CryptoVerificationDialog';
 import React from 'react';
@@ -15,7 +16,7 @@ import { canRunSecurityWorkflow, hasRole } from '../features/auth/roles';
 import { PageFreshnessStatus, latestFreshnessValue } from '../components/PageFreshnessStatus';
 import { cveWorkbenchApi } from '../features/cve-workbench/api';
 import type { AiSolutionApiResponse } from '../features/cve-workbench/api';
-import type { CveDetail, ServiceNowIncidentResponse, CreateServiceNowIncidentRequest } from '../features/cve-workbench/types';
+import type { CveDetail } from '../features/cve-workbench/types';
 import type { HostAssetSummary } from '../features/inventory/api-types';
 import { useRiskPolicyQuery } from '../features/cve-workbench/queries';
 import { computeFindingPriorityScore, riskScoreLabel } from '../lib/riskScoring';
@@ -190,7 +191,7 @@ function FixDescriptionDetail({ description }: { description: string }) {
 
 // ─── main component ───────────────────────────────────────────────────────────
 
-type ActionType = 'create-incident' | 'defer' | 'resolve' | 'under-investigation' | 'false-positive' | 'reopen';
+type ActionType = 'defer' | 'resolve' | 'under-investigation' | 'false-positive' | 'reopen';
 
 function isAccessOrMissing(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 403 || error.status === 404);
@@ -243,12 +244,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
   const [verificationMode, setVerificationMode] = React.useState<CryptoVerificationMode | null>(null);
   const [verificationMessage, setVerificationMessage] = React.useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [fpJustification, setFpJustification] = React.useState('');
-  const [incidentPriority, setIncidentPriority] = React.useState('3');
-  const [incidentAssignedTo, setIncidentAssignedTo] = React.useState('');
-  const [incidentAssignmentGroup, setIncidentAssignmentGroup] = React.useState('');
-  const [incidentDueDate, setIncidentDueDate] = React.useState('');
-  const [incidentNotes, setIncidentNotes] = React.useState('');
-  const [incidentResult, setIncidentResult] = React.useState<ServiceNowIncidentResponse[] | null>(null);
+  const [ticketDialogOpen, setTicketDialogOpen] = React.useState(false);
 
   const [activeTab, setActiveTab] = React.useState<'overview' | 'affected-assets'>('overview');
 
@@ -407,7 +403,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
 
   // ── modal helpers ──────────────────────────────────────────────────────────
   function openModal(t: ActionType) {
-    setActionModal(t); setActionError(''); setActionDone(''); setIncidentResult(null);
+    setActionModal(t); setActionError(''); setActionDone('');
   }
   function openCryptoSuppression(mode: 'REQUEST' | 'DIRECT') {
     setSuppressionMode(mode);
@@ -416,8 +412,6 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
   function closeModal() {
     setActionModal(null); setActionError(''); setActionDone('');
     setDeferReason(''); setDeferExpiry(''); setCompensatingControl(''); setFpJustification('');
-    setIncidentPriority('3'); setIncidentAssignedTo(''); setIncidentAssignmentGroup('');
-    setIncidentDueDate(''); setIncidentNotes(''); setIncidentResult(null);
   }
   async function applyWorkflow(payload: Record<string, unknown>, successMsg: string) {
     setActionLoading(true); setActionError('');
@@ -500,44 +494,10 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
   async function handleReopen() {
     await applyWorkflow({ status: 'OPEN', actor: actor?.principal }, 'Finding re-opened successfully.');
   }
-  async function handleCreateIncident() {
-    setActionLoading(true); setActionError('');
-    const f = currentFinding!;
-    try {
-      const payload: CreateServiceNowIncidentRequest = {
-        findingTitle: `${f.vulnerabilityId} — Vulnerability Remediation`,
-        severity: f.severity,
-        cvssScore: undefined,
-        inKev: f.inKev,
-        priority: incidentPriority,
-        dueDate: incidentDueDate || undefined,
-        assignedTo: incidentAssignedTo.trim() || undefined,
-        notes: incidentNotes.trim() || undefined,
-        affectedAssets: [{
-          componentId: f.componentId,
-          assetName: f.assetName,
-          assetIdentifier: f.assetIdentifier,
-          assetType: f.assetType,
-          packageName: f.packageName,
-          packageVersion: f.packageVersion,
-          assignmentGroup: incidentAssignmentGroup.trim() || undefined,
-        }],
-      };
-      const results = await cveWorkbenchApi.createServiceNowIncident(f.vulnerabilityId, payload);
-      setIncidentResult(results);
-      if (results[0]?.incidentNumber) {
-        setCurrentFinding(f => f ? { ...f, incidentId: results[0]!.incidentNumber } : f);
-      }
-      setActionDone('Incident created successfully.');
-    } catch (e) { setActionError(String(e)); }
-    finally { setActionLoading(false); }
-  }
-
   // ── modal render ───────────────────────────────────────────────────────────
   function renderModal() {
     if (!actionModal) return null;
     const TITLES: Record<ActionType, string> = {
-      'create-incident': 'Create ServiceNow Incident',
       'defer': isCryptoFinding
         ? (suppressionMode === 'DIRECT' ? 'Suppress Cryptographic Finding' : 'Request Cryptographic Suppression')
         : 'Defer Finding',
@@ -555,54 +515,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
           </div>
           <div className="fd3-modal-body">
             {actionError && <div className="notice error" role="alert" style={{ marginBottom: 12 }}>{actionError}</div>}
-            {actionDone && !incidentResult && <div className="notice success" role="status" style={{ marginBottom: 12 }}>{actionDone}</div>}
-
-            {actionModal === 'create-incident' && !actionDone && (
-              <div className="fd3-form">
-                <div className="fd3-form-row">
-                  <label>Finding</label>
-                  <span className="fd3-form-readonly mono">{currentFinding!.displayId || currentFinding!.id} · {currentFinding!.vulnerabilityId}</span>
-                </div>
-                <div className="fd3-form-row">
-                  <label htmlFor="fd3-incident-priority">Priority</label>
-                  <select id="fd3-incident-priority" value={incidentPriority} onChange={e => setIncidentPriority(e.target.value)} className="fd3-form-select">
-                    <option value="1">1 - Critical</option>
-                    <option value="2">2 - High</option>
-                    <option value="3">3 - Moderate</option>
-                    <option value="4">4 - Low</option>
-                  </select>
-                </div>
-                <div className="fd3-form-row">
-                  <label htmlFor="fd3-incident-assignee">Assigned To</label>
-                  <input id="fd3-incident-assignee" className="fd3-form-input" value={incidentAssignedTo} onChange={e => setIncidentAssignedTo(e.target.value)} placeholder="username or email" />
-                </div>
-                <div className="fd3-form-row">
-                  <label htmlFor="fd3-incident-group">Assignment Group</label>
-                  <input id="fd3-incident-group" className="fd3-form-input" value={incidentAssignmentGroup} onChange={e => setIncidentAssignmentGroup(e.target.value)} placeholder="Security Operations" />
-                </div>
-                <div className="fd3-form-row">
-                  <label htmlFor="fd3-incident-due">Due Date</label>
-                  <input id="fd3-incident-due" type="date" className="fd3-form-input" value={incidentDueDate} onChange={e => setIncidentDueDate(e.target.value)} />
-                </div>
-                <div className="fd3-form-row">
-                  <label htmlFor="fd3-incident-notes">Notes</label>
-                  <textarea id="fd3-incident-notes" className="fd3-form-textarea" rows={3} value={incidentNotes} onChange={e => setIncidentNotes(e.target.value)} placeholder="Remediation context…" />
-                </div>
-              </div>
-            )}
-
-            {actionModal === 'create-incident' && incidentResult && (
-              <div className="fd3-incident-result">
-                {incidentResult.map((r, i) => (
-                  <div key={i} className={`fd3-incident-card${r.status === 'created' ? '' : ' fd3-incident-card--error'}`}>
-                    {r.status === 'created'
-                      ? <><strong>✓ Incident Created:</strong> {r.incidentNumber}</>
-                      : <><strong>✗ Error:</strong> {r.message}</>
-                    }
-                  </div>
-                ))}
-              </div>
-            )}
+            {actionDone && <div className="notice success" role="status" style={{ marginBottom: 12 }}>{actionDone}</div>}
 
             {actionModal === 'defer' && !actionDone && (
               <div className="fd3-form">
@@ -668,15 +581,13 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                   <button type="button" className="btn btn-primary"
                     disabled={actionLoading || (actionModal === 'defer' && isCryptoFinding && (!deferReason || !deferExpiry || !compensatingControl.trim()))}
                     onClick={() => {
-                      if (actionModal === 'create-incident') void handleCreateIncident();
-                      else if (actionModal === 'defer') void handleDefer();
+                      if (actionModal === 'defer') void handleDefer();
                       else if (actionModal === 'resolve') void handleResolve();
                       else if (actionModal === 'under-investigation') void handleUnderInvestigation();
                       else if (actionModal === 'false-positive') void handleFalsePositive();
                       else if (actionModal === 'reopen') void handleReopen();
                     }}>
                     {actionLoading ? 'Working…'
-                      : actionModal === 'create-incident' ? 'Create Incident'
                       : actionModal === 'defer' ? (isCryptoFinding ? (suppressionMode === 'DIRECT' ? 'Suppress' : 'Submit Request') : 'Defer')
                       : actionModal === 'resolve' ? 'Resolve'
                       : actionModal === 'under-investigation' ? 'Set Under Investigation'
@@ -739,7 +650,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
           <span className="fd3-readonly-note" role="note">Read-only access: workflow actions are not available.</span>
         ) : (
         <div className="fd3-actions" role="group" aria-label="Finding actions">
-          <button type="button" className="fd3-action-btn fd3-action-btn--incident" onClick={() => openModal('create-incident')}>+ Create Incident</button>
+          <button type="button" className="fd3-action-btn fd3-action-btn--incident" onClick={() => setTicketDialogOpen(true)}>+ Create Incident</button>
           {currentFinding.status === 'OPEN' && (
             <>
               <button type="button" className="fd3-action-btn" onClick={() => openModal('under-investigation')}>Under Investigation</button>
@@ -766,6 +677,9 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
         </div>
         )}
       </div>
+
+      <FindingTicketDialog findingId={currentFinding.id} isOpen={ticketDialogOpen} onClose={() => setTicketDialogOpen(false)}
+        onCreated={() => void api.getFinding(currentFinding.id).then(setCurrentFinding)} />
 
       <FindingCreateTicketAction
         findingId={currentFinding.id}

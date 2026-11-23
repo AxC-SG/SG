@@ -427,6 +427,21 @@ describe('FindingDetailPage', () => {
       expect(screen.queryByRole('button', { name: 'Create ticket' })).not.toBeInTheDocument();
     });
 
+    it('findingDetailCreateIncidentOpensRoutingDialog', async () => {
+      mockBase();
+      const preview = vi.spyOn(api, 'previewTickets').mockResolvedValue({
+        canonical: false, batches: [], unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: null, expiresAt: null,
+      });
+      const legacy = vi.spyOn(cveWorkbenchApi, 'createServiceNowIncident');
+      renderWithFinding(FINDING);
+      fireEvent.click(await screen.findByRole('button', { name: /\+ Create Incident/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'Create ticket' });
+      expect(await within(dialog).findByText(/follows the existing behaviour/)).toBeInTheDocument();
+      expect(preview).toHaveBeenCalledWith({ findingIds: [FINDING.id] });
+      expect(screen.queryByText('Create ServiceNow Incident')).not.toBeInTheDocument();
+      expect(legacy).not.toHaveBeenCalled();
+    });
+
     it('creates a ticket with the canonical preview and refreshes on a routing change', async () => {
       mockBase();
       vi.spyOn(api, 'previewTickets').mockResolvedValue(preview('h1', 'SN-PAY', 'Payments'));
