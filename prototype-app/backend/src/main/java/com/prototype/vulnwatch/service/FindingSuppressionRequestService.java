@@ -83,7 +83,8 @@ public class FindingSuppressionRequestService {
         request.setDecisionDueAt(now.plus(deadlineDays, ChronoUnit.DAYS));
         request.setRequestedType(type);
         request.setReason(input.reason().trim());
-        request.setCompensatingControl(input.compensatingControl().trim());
+        request.setCompensatingControl(input.compensatingControl() == null || input.compensatingControl().isBlank()
+                ? null : input.compensatingControl().trim());
         request.setProposedSuppressedUntil(input.proposedSuppressedUntil());
         OwnerAtAdd owner = ownerSnapshots.ownerNow(findingId);
         request.setOwnerTeamIdAtRequest(owner == null ? null : owner.teamId());

@@ -510,7 +510,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
     await applyWorkflow({
       status: 'SUPPRESSED',
       exceptionType: 'FALSE_POSITIVE',
-      suppressionReason: fpJustification.trim() || 'False positive',
+      suppressionReason: fpJustification.trim(),
       actor: actor?.principal,
     }, 'Finding marked as False Positive.');
   }
@@ -638,6 +638,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                   <button type="button" className="btn btn-secondary" onClick={closeModal} disabled={actionLoading}>Cancel</button>
                   <button type="button" className="btn btn-primary"
                     disabled={actionLoading || (actionModal === 'defer' && !deferExpiry) || (actionModal === 'defer' && isCryptoFinding && (!deferReason || !compensatingControl.trim()))
+                      || (actionModal === 'false-positive' && !fpJustification.trim())
                       || (actionModal === 'accept-risk' && (!riskJustification.trim() || !deferExpiry || !compensatingControl.trim()))}
                     onClick={() => {
                       if (actionModal === 'defer') void handleDefer();

@@ -763,7 +763,10 @@ describe('FindingsPage', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /Select row/i }));
     fireEvent.click(screen.getByTitle(/More actions/i));
     fireEvent.click(screen.getByRole('button', { name: /^False Positive$/i }));
-    fireEvent.click(document.querySelector('.fd3-modal .btn-primary') as HTMLButtonElement);
+    const submit = document.querySelector('.fd3-modal .btn-primary') as HTMLButtonElement;
+    expect(submit).toBeDisabled();
+    fireEvent.change(document.querySelector('.fd3-modal textarea') as HTMLTextAreaElement, { target: { value: 'Scanner misread' } });
+    fireEvent.click(submit);
 
     expect(await screen.findByText(/Tenant policy requires an approved request for this exception/)).toBeInTheDocument();
     expect(screen.queryByText(/EXCEPTION_REQUEST_REQUIRED/)).not.toBeInTheDocument();

@@ -37,6 +37,7 @@ class AiExposureFalsePositivePostgresIntegrationTest {
     @Autowired private TenantSchemaExecutionService tenantExecution;
     @Autowired private NamedParameterJdbcTemplate jdbc;
     @Autowired private AiGridApiService api;
+    @Autowired private com.prototype.vulnwatch.aisecurity.service.AiSecurityApiService aiFindings;
 
     @Test
     void exposureFalsePositiveSuppressesFindingAsFalsePositive() {
@@ -60,6 +61,28 @@ class AiExposureFalsePositivePostgresIntegrationTest {
             assertEquals(1, jdbc.queryForObject(
                     "select count(*) from finding_events where finding_id=:id and event_type='SUPPRESSED'"
                             + " and exception_type='FALSE_POSITIVE'", Map.of("id", finding), Integer.class));
+            return null;
+        });
+    }
+
+    @Test
+    void theAiFindingResponseCarriesTheExceptionTypeSoTheScreenNeverGuessesIt() {
+        Tenant tenant = tenant("fp-response");
+        tenantExecution.run(tenant, () -> {
+            UUID finding = seedFinding(tenant);
+            UUID exposure = seedExposure(tenant, finding);
+            jdbc.update("""
+                    insert into finding_subjects (id, tenant_id, finding_id, subject_type, subject_id, subject_role)
+                    values (:id, :tenantId, :finding, 'EXPOSURE_PATH', :exposure, 'PRIMARY')
+                    """, Map.of("id", UUID.randomUUID(), "tenantId", tenant.getId(), "finding", finding, "exposure", exposure));
+            assertNull(aiFindings.finding(tenant, finding).exceptionType());
+
+            api.dispositionExposure(tenant, exposure, "FALSE_POSITIVE", "analyst@example.test", "Scanner misread");
+
+            var response = aiFindings.finding(tenant, finding);
+            assertEquals("FALSE_POSITIVE", response.exceptionType());
+            assertEquals("Scanner misread", response.suppressionReason());
+            assertNull(response.suppressedUntil());
             return null;
         });
     }

@@ -641,6 +641,10 @@ export type AiSecurityFinding = {
   lastObservedAt: string;
   resolvedAt: string | null;
   closedReason?: string | null;
+  /** On a SUPPRESSED finding; absent or null on a row with no stored type. */
+  exceptionType?: 'DEFERRED' | 'FALSE_POSITIVE' | 'ACCEPTED_RISK' | null;
+  suppressionReason?: string | null;
+  suppressedUntil?: string | null;
 };
 
 export type AiSecurityPolicy = {

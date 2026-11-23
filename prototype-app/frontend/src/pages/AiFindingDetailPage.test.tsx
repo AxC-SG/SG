@@ -167,8 +167,12 @@ describe('AiFindingDetailPage', () => {
     await screen.findByText('AIF-101B8AF0');
 
     fireEvent.click(screen.getByRole('button', { name: 'Mark false positive (exception)' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Mark as False Positive' });
+    expect(within(dialog).getByRole('button', { name: 'Mark False Positive' })).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText('Justification'), { target: { value: 'Scanner misread' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mark False Positive' }));
     await waitFor(() => expect(workflow).toHaveBeenCalledWith('finding-1', expect.objectContaining({
-      status: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', actor: 'admin@example.com',
+      status: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Scanner misread', actor: 'admin@example.com',
     })));
   });
 
@@ -198,11 +202,30 @@ describe('AiFindingDetailPage', () => {
     renderAsTenantAdmin(<AiFindingDetailPage findingId="finding-1" />);
     await screen.findByText('AIF-101B8AF0');
     fireEvent.click(screen.getByRole('button', { name: 'Mark false positive (exception)' }));
+    fireEvent.change(within(await screen.findByRole('dialog', { name: 'Mark as False Positive' })).getByLabelText('Justification'),
+      { target: { value: 'Scanner misread' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mark False Positive' }));
 
     expect(await screen.findByText(/Tenant policy requires an approved request/)).toBeInTheDocument();
     expect(screen.queryByText(/False positive could not be saved/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Request exception' }));
     expect(await screen.findByRole('dialog', { name: 'Request exception' })).toBeInTheDocument();
+  });
+
+  it('labels a suppressed AI false positive by its type even for a viewer who cannot load the summary', async () => {
+    vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding({
+      status: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Scanner misread', suppressedUntil: null }));
+    vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([buildPolicy()]);
+    const summary = vi.spyOn(api, 'getFindingExceptionSummary');
+
+    renderWithProviders(<AiFindingDetailPage findingId="finding-1" />);
+
+    const panel = await screen.findByLabelText('Exception');
+    expect(within(panel).getByText('Type').nextSibling).toHaveTextContent('False Positive');
+    expect(within(panel).queryByText('Deferred')).not.toBeInTheDocument();
+    expect(within(panel).queryByText('Expires')).not.toBeInTheDocument();
+    expect(within(panel).getByText('Reopening').nextSibling).toHaveTextContent(/No expiry/);
+    expect(summary).not.toHaveBeenCalled();
   });
 
   it('shows the shared exception panel for a suppressed AI finding', async () => {

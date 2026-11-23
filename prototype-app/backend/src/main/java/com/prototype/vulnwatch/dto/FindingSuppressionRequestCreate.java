@@ -8,7 +8,8 @@ import java.time.Instant;
 /** A null {@code exceptionType} reads as DEFERRED. A null expiry is allowed only where the policy allows it (FALSE_POSITIVE). */
 public record FindingSuppressionRequestCreate(
         @NotBlank String reason,
-        @NotBlank String compensatingControl,
+        /** Required only for ACCEPTED_RISK; the policy check rejects an accepted risk without one. */
+        String compensatingControl,
         @Future Instant proposedSuppressedUntil,
         FindingExceptionType exceptionType
 ) {

@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { AsyncSection } from '../components/AsyncSection';
 import { useActor } from '../features/auth/context';
+import { FalsePositiveDialog } from '../features/findings/FalsePositiveDialog';
 import { ExceptionRequestDialog } from '../features/findings/ExceptionRequestDialog';
 import { EXCEPTION_REQUEST_REQUIRED_MESSAGE, isExceptionRequestRequired } from '../features/findings/exceptionPolicy';
 import type { AiGridExposureSummary } from '../features/ai-security/types';
@@ -30,14 +31,18 @@ function ExposureDetail({ exposureId }: { exposureId: string }) {
     },
   });
   const [requestOpen, setRequestOpen] = React.useState(false);
+  const [fpOpen, setFpOpen] = React.useState(false);
+  const [fpReason, setFpReason] = React.useState('');
   const falsePositive = useMutation({
-    mutationFn: (findingId: string) => api.updateFindingWorkflow(findingId, {
+    mutationFn: ({ findingId, reason }: { findingId: string; reason: string }) => api.updateFindingWorkflow(findingId, {
       status: 'SUPPRESSED',
       exceptionType: 'FALSE_POSITIVE',
-      suppressionReason: 'False positive',
+      suppressionReason: reason,
       actor: actor?.principal,
     }),
+    onError: () => setFpOpen(false),
     onSuccess: async () => {
+      setFpOpen(false);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['ai-grid-exposures'] }),
         queryClient.invalidateQueries({ queryKey: ['ai-grid-exposure', exposureId] }),
@@ -91,13 +96,17 @@ function ExposureDetail({ exposureId }: { exposureId: string }) {
       )}
       {falsePositive.isError && !isExceptionRequestRequired(falsePositive.error) && <div className="notice error" role="alert">The false positive could not be saved. Try again.</div>}
       {requestOpen && summary.findingId && (
-        <ExceptionRequestDialog findingId={summary.findingId} type="FALSE_POSITIVE" initialReason="False positive"
+        <ExceptionRequestDialog findingId={summary.findingId} type="FALSE_POSITIVE" initialReason={fpReason}
           onClose={() => setRequestOpen(false)} />
       )}
       {falsePositive.isSuccess && <div className="notice success" role="status">Exposure marked as a false positive.</div>}
       <div className="button-row"><button type="button" className="btn btn-primary" disabled={disposition.isPending} onClick={() => disposition.mutate('ACCEPTED')}>Accept exposure</button>
         {summary.findingId ? <button type="button" className="btn btn-secondary" disabled={falsePositive.isPending}
-          onClick={() => falsePositive.mutate(summary.findingId!)}>Mark false positive</button> : null}</div>
+          onClick={() => setFpOpen(true)}>Mark false positive</button> : null}
+      {fpOpen && (
+        <FalsePositiveDialog busy={falsePositive.isPending} onClose={() => setFpOpen(false)}
+          onSubmit={(reason) => { setFpReason(reason); falsePositive.mutate({ findingId: summary.findingId!, reason }); }} />
+      )}</div>
     </section>
   );
 }

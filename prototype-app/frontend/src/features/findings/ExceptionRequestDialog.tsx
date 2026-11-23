@@ -22,7 +22,7 @@ const TYPE_LABEL: Record<ExceptionType, string> = {
 
 /**
  * The request flow for any finding kind: shown when tenant policy refuses a direct exception with the policy 409.
- * A false positive needs no expiry; a deferral and an accepted risk need one. Every request needs a compensating control.
+ * A false positive needs no expiry; a deferral and an accepted risk need one. Only an accepted risk needs a compensating control.
  */
 export function ExceptionRequestDialog({ findingId, type, initialReason = '', initialExpiry = '', onClose, onSubmitted }: Props) {
   const [reason, setReason] = React.useState(initialReason);
@@ -32,7 +32,8 @@ export function ExceptionRequestDialog({ findingId, type, initialReason = '', in
   const [error, setError] = React.useState('');
   const [done, setDone] = React.useState(false);
   const needsExpiry = type !== 'FALSE_POSITIVE';
-  const ready = reason.trim() !== '' && control.trim() !== '' && (!needsExpiry || expiry !== '');
+  const needsControl = type === 'ACCEPTED_RISK';
+  const ready = reason.trim() !== '' && (!needsControl || control.trim() !== '') && (!needsExpiry || expiry !== '');
 
   async function submit() {
     setBusy(true);
@@ -40,7 +41,7 @@ export function ExceptionRequestDialog({ findingId, type, initialReason = '', in
     try {
       await api.requestFindingSuppression(findingId, {
         reason: reason.trim(),
-        compensatingControl: control.trim(),
+        compensatingControl: control.trim() || null,
         proposedSuppressedUntil: expiry ? new Date(expiry).toISOString() : null,
         exceptionType: type,
       });
@@ -78,6 +79,7 @@ export function ExceptionRequestDialog({ findingId, type, initialReason = '', in
               <textarea id="exception-request-control" className="fd3-form-textarea" rows={3} value={control}
                 onChange={(e) => setControl(e.target.value)}
                 placeholder="Describe the control that reduces risk while this exception is in force." />
+              <small className="fd3-muted">{needsControl ? 'Required for an accepted risk.' : 'Optional.'}</small>
             </div>
             {needsExpiry && (
               <div className="fd3-form-row">

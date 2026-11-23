@@ -44,7 +44,7 @@ public class FindingSuppressionRequest {
     @Column(nullable = false, columnDefinition = "text")
     private String reason;
 
-    @Column(name = "compensating_control", nullable = false, columnDefinition = "text")
+    @Column(name = "compensating_control", columnDefinition = "text")
     private String compensatingControl;
 
     @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
