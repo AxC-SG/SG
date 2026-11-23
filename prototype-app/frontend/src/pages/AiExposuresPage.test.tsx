@@ -1,8 +1,33 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { Route, Routes } from 'react-router-dom';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
+import { ActorContextState } from '../features/auth/context';
 import { renderWithProviders } from '../test/test-utils';
 import { AiExposuresPage } from './AiExposuresPage';
+
+const ANALYST = {
+  creator: false, principal: 'analyst@example.com', userId: 'user-1', tenantId: 'tenant-1',
+  tenantName: 'Acme', roles: ['ROLE_SECURITY_ANALYST'],
+};
+
+function exposureDetail(findingId: string | null) {
+  return {
+    exposure: {
+      id: 'exposure-1', correlationId: 'R2_EXTERNAL_SENSITIVE_ACCESS', correlationVersion: '2.0.0',
+      title: 'Externally reachable AI path', severity: 'CRITICAL', state: 'VALIDATED_EXPOSURE', status: 'OPEN',
+      confidence: 0.9, rootCauseArtifactId: 'artifact-1', firstObservedAt: '2026-08-01T00:00:00Z',
+      lastObservedAt: '2026-08-02T00:00:00Z', findingId, affectedSystems: 1, impact: 'impact',
+      rootCause: 'cause', breakpoint: 'break', confidenceMethod: 'HOST',
+    },
+    observations: [],
+    associations: [],
+  };
+}
+
+function ExposureRoute() {
+  return <Routes><Route path="/findings/ai/exposures/:exposureId" element={<AiExposuresPage />} /></Routes>;
+}
 
 describe('AiExposuresPage', () => {
   afterEach(() => vi.restoreAllMocks());
@@ -43,5 +68,32 @@ describe('AiExposuresPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry exposures' }));
     expect(await screen.findByText('No exposure paths observed.')).toBeInTheDocument();
     expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('markFalsePositiveSucceeds', async () => {
+    vi.spyOn(api, 'getAiGridExposure').mockResolvedValue(exposureDetail('finding-9') as never);
+    const workflow = vi.spyOn(api, 'updateFindingWorkflow').mockResolvedValue({} as never);
+    const disposition = vi.spyOn(api, 'dispositionAiGridExposure').mockResolvedValue(undefined as never);
+
+    renderWithProviders(
+      <ActorContextState.Provider value={ANALYST}><ExposureRoute /></ActorContextState.Provider>,
+      { route: '/findings/ai/exposures/exposure-1' },
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark false positive' }));
+    await waitFor(() => expect(workflow).toHaveBeenCalledWith('finding-9', expect.objectContaining({
+      status: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', actor: 'analyst@example.com',
+    })));
+    expect(await screen.findByText('Exposure marked as a false positive.')).toBeInTheDocument();
+    expect(disposition).not.toHaveBeenCalled();
+  });
+
+  it('offers no false positive action while the exposure has no finding', async () => {
+    vi.spyOn(api, 'getAiGridExposure').mockResolvedValue(exposureDetail(null) as never);
+
+    renderWithProviders(<ExposureRoute />, { route: '/findings/ai/exposures/exposure-1' });
+
+    expect(await screen.findByRole('button', { name: 'Accept exposure' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark false positive' })).not.toBeInTheDocument();
   });
 });

@@ -158,6 +158,20 @@ describe('AiFindingDetailPage', () => {
     await waitFor(() => expect(review).toHaveBeenCalledWith('finding-1', 'CONFIRMED'));
   });
 
+  it('marks a false positive through the common workflow with an exception type', async () => {
+    vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding());
+    vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([buildPolicy()]);
+    const workflow = vi.spyOn(api, 'updateFindingWorkflow').mockResolvedValue({} as never);
+
+    renderAsTenantAdmin(<AiFindingDetailPage findingId="finding-1" />);
+    await screen.findByText('AIF-101B8AF0');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mark false positive' }));
+    await waitFor(() => expect(workflow).toHaveBeenCalledWith('finding-1', expect.objectContaining({
+      status: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', actor: 'admin@example.com',
+    })));
+  });
+
   it('navigates back to the AI findings list', async () => {
     vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding());
     vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([buildPolicy()]);
