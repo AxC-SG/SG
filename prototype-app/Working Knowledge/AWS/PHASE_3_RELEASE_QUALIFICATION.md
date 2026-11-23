@@ -2,7 +2,7 @@
 
 **Ownership integration checkpoint — November 17, 2026:** the candidate combining main `8c76d3db` with ownership
 `1282d2a9` is accepted for lab-only integration and remains release-blocked. See the
-[integration review](../../docs/ownership-release-2-integration-review.md). Tenant V23 → V27 is a forward schema
+[integration review](../Ownership/ownership-release-2-integration-review.md). Tenant V23 → V27 is a forward schema
 release, requiring the existing stopped-runtime/snapshot/migrator procedure; runtime-only Lab reconcile must refuse it.
 V26 removes existing campaign recipient emails and the replacement write path needs an unimplemented deployed key
 wrapper. Empty read waves are not a database or complete campaign-behavior rollback. Prior AWS release evidence does

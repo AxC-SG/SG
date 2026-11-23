@@ -1,7 +1,7 @@
 # Ownership MVP — Phase 0A Architecture Gate Design
 
 Status: Release 1 design implemented; live qualification gates remain open
-Source plan: `docs/ownership-capability-mvp-plan.md` §16.2  
+Source plan: `Working Knowledge/Ownership/ownership-capability-mvp-plan.md` §16.2  
 Baseline: `main` @ `98155ae6` — tenant migrations V1–V19, platform migrations V1–V10.  
 Renumbered 2026-11-11 (`761fb5ab`) after `main` reached platform V15 / tenant V20: this work is now platform **V16** and
 tenant **V21–V23**. Every version below uses the renumbered values.
@@ -298,7 +298,7 @@ switch (publication, identity-source enablement, domain authority) so unfinished
 
 ## 11. Release 1 progress and handoff (updated 2026-11-12)
 
-Start here in a new session. The plan is `docs/ownership-capability-mvp-plan.md`; this document records what is built.
+Start here in a new session. The plan is `Working Knowledge/Ownership/ownership-capability-mvp-plan.md`; this document records what is built.
 
 ### 11.1 Where the work is
 

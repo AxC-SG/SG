@@ -3,7 +3,7 @@
 ## Ownership Release 2 integration — November 17, 2026
 
 The combined ownership/AWS/CI/CD candidate is **lab-only and release-blocked**; see the
-[integration review](../docs/ownership-release-2-integration-review.md). Packaged heads are now platform V31 and tenant V81 (V16/V27 at this integration); base and prod
+[integration review](<../Working Knowledge/Ownership/ownership-release-2-integration-review.md>). Packaged heads are now platform V31 and tenant V81 (V16/V27 at this integration); base and prod
 schema bounds must agree with `TenantSchemaCompatibility` and the packaged catalog. Preserve Spring injection of the
 runtime-role guard in AWS and GCP discovery: API and schema-migrator nodes must not sweep scheduled discovery.
 `CloudDiscoveryRuntimeRoleTest` covers the wiring for both providers and all three roles.
@@ -228,7 +228,7 @@ Newer, less-obvious controllers worth knowing about: `CampaignController` (`/api
 
 ## Ownership and tenant data keys
 
-See root `CLAUDE.md` → Identity and Ownership for the model and [the Phase 0A design](../docs/ownership-phase-0a-design.md) §8.1 and §11 for what is built and open.
+See root `CLAUDE.md` → Identity and Ownership for the model and [the Phase 0A design](<../Working Knowledge/Ownership/ownership-phase-0a-design.md>) §8.1 and §11 for what is built and open.
 
 - `service/ownership/` owns the ownership tables through single writers; do not insert or update `ownership_*`, `team*` or `directory_*` rows from other services. Controllers guard every method with `@PreAuthorize("@ownershipAuthorization.can('ACTION')")`; add a new action to the `OwnershipAuthorization` matrix and to `OwnershipAuthorizationPostgresIntegrationTest`.
 - Directory PII is encrypted per tenant through `TenantDataCipher` (`enc:t1:` prefix, AAD `tenantId|purpose|keyVersion`). Exact lookups use HMAC blind indexes and name search uses HMAC prefix tokens; never add a plaintext PII index. Writes call the tenant-key readiness check first and fail with 503 when it fails.
