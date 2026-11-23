@@ -10,6 +10,7 @@ import type {
   FindingsFilterModel
 } from '../features/findings/types';
 import { CveTicketRoutingDialog } from '../features/findings/CveTicketRoutingDialog';
+import { countCreatedTickets } from '../features/findings/ticketRouting';
 import type { CveTicketTarget } from '../features/findings/useCveTicketRouting';
 import { MultiGroupBy, type MultiGroupByOption } from '../components/MultiGroupBy';
 import { PageFreshnessStatus, latestFreshnessValue } from '../components/PageFreshnessStatus';
@@ -1348,7 +1349,7 @@ export function FindingsPage() {
       {ticketQueue[0] && (
         <CveTicketRoutingDialog key={ticketQueue[0].cveId} target={ticketQueue[0]} open onClose={advanceTicketQueue}
           onCreated={(tickets)=>{
-            const made = tickets.filter(t=>!!t.ticketKey && !/^(error|fail)/i.test(t.status ?? '')).length;
+            const made = countCreatedTickets(tickets);
             ticketRun.current.tickets += made; ticketRun.current.failed += tickets.length - made;
             if (made > 0) ticketRun.current.cves += 1;
           }}/>

@@ -15,6 +15,7 @@ import {
 import type { VulnerabilitySourceFilterConfig, VulnerabilitySourceFilterConfigRequest, VulnerabilitySourceSystem } from '../features/connect/types';
 import { useRiskPolicyQuery } from '../features/cve-workbench/queries';
 import { cveWorkbenchApi } from '../features/cve-workbench/api';
+import { countCreatedTickets } from '../features/findings/ticketRouting';
 import { AsyncSection } from '../components/AsyncSection';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { OwnershipDirectoryHub } from '../features/ownership/OwnershipDirectoryHub';
@@ -3101,7 +3102,7 @@ function AutoFindingRulesSection({ canEdit }: { canEdit: boolean }) {
           priority: priorityFromSeverity(cve.severity),
           notes: `Auto-created by rule: ${rule.name}`,
           solutionInfo,
-          affectedAssets: detail.matchedSoftware.map((software) => ({
+          affectedAssets: detail.matchedSoftware.filter((software) => !!software.componentId).map((software) => ({
             componentId: software.componentId,
             assetName: software.assetName,
             assetIdentifier: software.assetIdentifier,
@@ -3370,10 +3371,24 @@ function AutoFindingRulesSection({ canEdit }: { canEdit: boolean }) {
             }
             if (!rule.createFindings || (result != null && ((result.createdCount ?? 0) > 0 || (result.reopenedCount ?? 0) > 0))) {
               const snowPayload = buildServiceNowIncidentPayload(cve, detail);
+              // No unattended server mode: preview this CVE's exact components, create with the preview's hash only when
+              // every finding routes, otherwise skip and report it.
+              const previewComponentIds = snowPayload.affectedAssets.map((asset) => asset.componentId);
               try {
-                const snowRaw = await cveWorkbenchApi.createServiceNowIncident(cve.externalId, snowPayload);
-                const snowResults = Array.isArray(snowRaw) ? snowRaw : [snowRaw];
-                totalIncidents += snowResults.filter((incident) => incident?.status === 'created').length || snowResults.length;
+                const preview = await api.previewTickets({ cveId: cve.externalId, componentIds: previewComponentIds });
+                if (preview.canonical && preview.unroutable.length > 0) {
+                  totalSkipped += 1;
+                  cveErrors.push(`${cve.externalId}: ${preview.unroutable.length} findings need routing (conflict or no group)`);
+                } else if (preview.canonical) {
+                  const tickets = await cveWorkbenchApi.createCveTickets(cve.externalId, {
+                    ...snowPayload, routingHash: preview.routingHash ?? undefined,
+                  });
+                  totalIncidents += countCreatedTickets(tickets);
+                } else {
+                  const snowRaw = await cveWorkbenchApi.createServiceNowIncident(cve.externalId, snowPayload);
+                  const snowResults = Array.isArray(snowRaw) ? snowRaw : [snowRaw];
+                  totalIncidents += snowResults.filter((incident) => incident?.status === 'created').length || snowResults.length;
+                }
               } catch (snowErr) {
                 cveErrors.push(`${cve.externalId} ServiceNow: ${snowErr instanceof Error ? snowErr.message : String(snowErr)}`);
               }

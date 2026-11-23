@@ -12,6 +12,9 @@ import { useFindingsQuery } from '../features/findings/queries';
 import type { Finding } from '../features/findings/types';
 import type { ExistingFindingBehavior, FindingCreationMode } from '../features/cve-workbench/types';
 import { ownershipAssignedTo, ownershipSupportGroup } from '../features/cve-workbench/vendor-helpers';
+import { CveTicketRoutingDialog } from '../features/findings/CveTicketRoutingDialog';
+import type { CveTicketTarget } from '../features/findings/useCveTicketRouting';
+import { countCreatedTickets } from '../features/findings/ticketRouting';
 import { useActor } from '../features/auth/context';
 
 const PRIORITY_COLORS: Record<string, { bg: string; color: string; border: string }> = {
@@ -72,6 +75,7 @@ export function VulnRepoCveAssetsPage() {
   const [cfgTags, setCfgTags] = React.useState('');
   const [cfgAssignment, setCfgAssignment] = React.useState('Assign to lead analyst');
   const [cfgServiceNow, setCfgServiceNow] = React.useState(false);
+  const [ticketTarget, setTicketTarget] = React.useState<CveTicketTarget | null>(null);
   const [cfgNotes, setCfgNotes] = React.useState('');
   const [existingFindingBehavior, setExistingFindingBehavior] = React.useState<ExistingFindingBehavior>('ADD_TO_EXISTING');
 
@@ -327,8 +331,22 @@ export function VulnRepoCveAssetsPage() {
       if (result.reopenedCount > 0) parts.push(`Reopened ${result.reopenedCount}.`);
       if (result.alreadyOpenCount > 0) parts.push(`${result.alreadyOpenCount} already open.`);
       if (cfgServiceNow && result.createdCount + result.reopenedCount > 0) {
-        try {
-          const response = await cveWorkbenchApi.createServiceNowIncident(cveId, {
+        const affectedAssets = (detailQuery.data?.matchedSoftware ?? []).filter((sw) => seenComponentIds.has(sw.componentId)).map((sw) => ({
+          componentId: sw.componentId,
+          assetName: sw.assetName,
+          assetIdentifier: sw.assetIdentifier,
+          assetType: sw.assetType,
+          packageName: sw.packageName,
+          packageVersion: sw.version ?? undefined,
+          // Legacy routing only: with canonical routing the dialog's preview decides the group.
+          assignmentGroup: cfgAssignment === 'Assign by support group' ? ownershipSupportGroup(sw) : undefined,
+          assignedTo: cfgAssignment === 'Assign by asset owner' ? ownershipAssignedTo(sw) : undefined,
+        }));
+        // The routing dialog previews and confirms these exact components before any ticket is created.
+        setTicketTarget({
+          cveId,
+          componentIds: affectedAssets.map((asset) => asset.componentId),
+          base: {
             findingTitle: cfgTitle.trim() || cveId,
             severity: cfgPriority.toUpperCase(),
             priority: cfgPriority.toUpperCase(),
@@ -340,25 +358,9 @@ export function VulnRepoCveAssetsPage() {
             notes: justification,
             solutionInfo: detailQuery.data?.fixes?.map((fix) => fix.summary).join('\n'),
             assignedTo: cfgAssignment === 'Assign to lead analyst' ? persistedRunbookState?.leadAnalyst || actor?.userId || undefined : undefined,
-            affectedAssets: (detailQuery.data?.matchedSoftware ?? []).filter((sw) => seenComponentIds.has(sw.componentId)).map((sw) => ({
-              componentId: sw.componentId,
-              assetName: sw.assetName,
-              assetIdentifier: sw.assetIdentifier,
-              assetType: sw.assetType,
-              packageName: sw.packageName,
-              packageVersion: sw.version ?? undefined,
-              assignmentGroup: cfgAssignment === 'Assign by support group' ? ownershipSupportGroup(sw) : undefined,
-              assignedTo: cfgAssignment === 'Assign by asset owner' ? ownershipAssignedTo(sw) : undefined,
-            })),
-          });
-          const incidents = Array.isArray(response) ? response : [response];
-          parts.push(...incidents.map((incident) => incident.status === 'error'
-            ? `ServiceNow ticket failed: ${incident.message}`
-            : `ServiceNow incident ${incident.incidentNumber} created.`));
-          await findingsQuery.refetch();
-        } catch (error) {
-          parts.push(`ServiceNow ticket failed: ${error instanceof Error ? error.message : String(error)}`);
-        }
+            affectedAssets,
+          },
+        });
       }
       setCreateMsg(parts.length > 0 ? parts.join(' ') : 'No eligible components found for the selected assets.');
     } catch (error) {
@@ -525,6 +527,16 @@ export function VulnRepoCveAssetsPage() {
         </div>
       )}
     </section>
+
+      {ticketTarget && (
+        <CveTicketRoutingDialog key={ticketTarget.cveId} target={ticketTarget} open onClose={() => setTicketTarget(null)}
+          onCreated={(tickets) => {
+            const made = countCreatedTickets(tickets);
+            const failed = tickets.length - made;
+            setCreateMsg((prev) => [prev, `${made} ticket${made === 1 ? '' : 's'} created${failed > 0 ? `, ${failed} failed` : ''}.`].filter(Boolean).join(' '));
+            void findingsQuery.refetch();
+          }} />
+      )}
 
       {/* Finding Configuration Modal */}
       {showConfigModal && (
