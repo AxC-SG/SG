@@ -892,6 +892,7 @@ public class CveDetailQueryFacade {
         dto.eolDaysRemaining = null;
         dto.eolSupportEndDate = null;
         dto.supportPhase = workflowStatus == null ? null : workflowStatus.name();
+        // Evidence only; ownership is read from the canonical owner (ownership-coverage), never from this value.
         dto.supportGroup = asset != null ? asset.getSupportGroup() : null;
         dto.softwareIdentityId = correlatedInstance != null && correlatedInstance.getSoftwareIdentity() != null
                 ? correlatedInstance.getSoftwareIdentity().getId()

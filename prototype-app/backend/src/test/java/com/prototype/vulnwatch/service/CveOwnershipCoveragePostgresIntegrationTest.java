@@ -12,6 +12,7 @@ import com.prototype.vulnwatch.service.CveOwnershipCoverageService.CveOwnershipC
 import com.prototype.vulnwatch.service.ownership.InventorySubjectAdapter;
 import com.prototype.vulnwatch.service.ownership.OwnershipClaimService;
 import com.prototype.vulnwatch.service.ownership.OwnershipClaimService.ClaimRequest;
+import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
 import com.prototype.vulnwatch.service.ownership.TeamNamespaceService;
 import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
 import com.prototype.vulnwatch.support.PostgresITSupport;
@@ -35,8 +36,6 @@ import org.springframework.web.server.ResponseStatusException;
 class CveOwnershipCoveragePostgresIntegrationTest {
 
     private static final LocalPostgresTestDatabase.DatabaseConfig DATABASE = LocalPostgresTestDatabase.provision("cve_coverage");
-    private static final int PERF_ASSETS = 25_000;
-    private static final int OCCURRENCES_PER_ASSET = 4;
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
@@ -55,7 +54,6 @@ class CveOwnershipCoveragePostgresIntegrationTest {
 
     private Tenant tenant;
     private Vulnerability vulnerability;
-    private UUID sbomHost;
 
     @BeforeEach
     void setUp() {
@@ -181,12 +179,21 @@ class CveOwnershipCoveragePostgresIntegrationTest {
 
     @Test
     void coverageAt100kOccurrencesUnderOneSecond() {
+        long p95 = measure(CveCoverageSeed.WIDE, true);
+        assertThat(p95).as("coverage p95 over 20 runs, ms (cache off, 25,000 hosts x 4)").isLessThan(1000);
+    }
+
+    /** Every occurrence is its own subject: the live walk's worst case. Recorded, not gated; the cache run gates it. */
+    @Test
+    void coverageWithOneSubjectPerOccurrenceIsMeasured() {
+        long p95 = measure(CveCoverageSeed.FLAT, false);
+        assertThat(p95).isPositive();
+    }
+
+    private long measure(CveCoverageSeed.Shape shape, boolean explain) {
         List<UUID> perfTeams = new ArrayList<>();
         for (int i = 0; i < 20; i++) perfTeams.add(teams.createTeam("Perf " + i, null, null, "admin").id());
-        UUID seedAsset = host();
-        UUID claimSubject = seedAsset;
-        UUID claimId = claim(claimSubject, perfTeams.get(0), "cmdb:perf");
-        seedBulk(perfTeams, claimId);
+        CveCoverageSeed.seed(jdbc, tenant.getId(), vulnerability.getId(), perfTeams, shape);
         jdbc.execute("ANALYZE");
 
         coverage.coverage(tenant, vulnerability.getExternalId());
@@ -199,49 +206,28 @@ class CveOwnershipCoveragePostgresIntegrationTest {
         }
         Collections.sort(millis);
         long p95 = millis.get(18);
-        System.out.println("COVERAGE_SLO occurrences=" + (PERF_ASSETS * OCCURRENCES_PER_ASSET) + " runs=" + millis + " p95Ms=" + p95);
-
-        System.out.println("COVERAGE_EXPLAIN_BEGIN");
-        jdbc.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + CveOwnershipCoverageService.CANONICAL_SQL, String.class, vulnerability.getExternalId())
-                .forEach(System.out::println);
-        System.out.println("COVERAGE_EXPLAIN_END");
-        assertThat(last.buckets().stream().mapToInt(CoverageBucket::occurrences).sum()).isEqualTo(PERF_ASSETS * OCCURRENCES_PER_ASSET);
-        assertThat(last.buckets()).extracting(CoverageBucket::bucket).contains("TEAM", "UNOWNED");
-        assertThat(p95).as("coverage p95 over 20 runs, ms").isLessThan(1000);
+        System.out.println("COVERAGE_SLO cache=off shape=" + shape + " runs=" + millis + " p95Ms=" + p95);
+        if (explain) {
+            System.out.println("COVERAGE_EXPLAIN_BEGIN");
+            jdbc.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + OwnershipReadAdapter.coverageSql(true, false), String.class, vulnerability.getExternalId())
+                    .forEach(System.out::println);
+            System.out.println("COVERAGE_EXPLAIN_END");
+        }
+        assertSeededShape(last, shape);
+        return p95;
     }
 
-    private void seedBulk(List<UUID> perfTeams, UUID claimId) {
-        String teamArray = "ARRAY[" + String.join(",", perfTeams.stream().map(t -> "'" + t + "'::uuid").toList()) + "]";
-        sbomHost = jdbc.queryForObject("SELECT id FROM assets LIMIT 1", UUID.class);
-        UUID upload = UUID.randomUUID();
-        jdbc.update("INSERT INTO sbom_uploads (id, asset_id, format, status, original_filename, uploaded_at) VALUES (?, ?, 'CYCLONEDX', 'SUCCESS', 'b.json', now())",
-                upload, sbomHost);
-        jdbc.update("""
-                INSERT INTO assets (id, business_criticality, created_at, identifier, name, state, type)
-                SELECT md5('asset' || g)::uuid, 'HIGH', now(), 'perf-' || g, 'perf-' || g, 'ACTIVE', 'HOST' FROM generate_series(1, ?) g""", PERF_ASSETS);
-        jdbc.update("""
-                INSERT INTO ownership_subject (id, subject_type, source_object_id, context_key)
-                SELECT md5('subject' || g)::uuid, 'HOST', md5('asset' || g)::uuid::text, '' FROM generate_series(1, ?) g""", PERF_ASSETS);
-        jdbc.update("UPDATE assets SET ownership_subject_id = md5('subject' || substr(identifier, 6))::uuid WHERE identifier LIKE 'perf-%'");
-        // Every tenth asset has no assignment (UNOWNED); the rest spread over the teams.
-        jdbc.update("""
-                INSERT INTO ownership_assignment (id, subject_id, status, team_id, winning_claim_id, winning_priority, winning_source_kind, reason,
-                    resolver_version, input_watermark, resolved_at)
-                SELECT gen_random_uuid(), md5('subject' || g)::uuid, 'OWNED', (%s)[1 + g %% 20], ?, 2, 'SERVICENOW', 'DIRECT', 1, repeat('0', 64), now()
-                  FROM generate_series(1, ?) g WHERE g %% 10 <> 0""".formatted(teamArray), claimId, PERF_ASSETS);
-        jdbc.update("""
-                INSERT INTO inventory_components (id, component_status, ecosystem, ingested_at, last_observed_at, package_name, purl, version, asset_id, sbom_upload_id)
-                SELECT md5('component' || a || '-' || c)::uuid, 'ACTIVE', 'npm', now(), now(), 'pkg' || c, 'pkg:npm/pkg' || c || '@1.0.0', '1.0.0',
-                       md5('asset' || a)::uuid, ?
-                  FROM generate_series(1, ?) a CROSS JOIN generate_series(1, ?) c""", upload, PERF_ASSETS, OCCURRENCES_PER_ASSET);
-        jdbc.update("""
-                INSERT INTO findings (id, tenant_id, created_at, updated_at, creation_source, display_id, matched_by, risk_score, confidence_score, status,
-                    finding_kind, vulnerability_id, asset_id, component_id, ownership_subject_id)
-                SELECT md5('finding' || a || '-' || c)::uuid, ?, now(), now(), 'AUTOMATIC', 'P-' || a || '-' || c, 'CPE', 7.0, 0.9,
-                       CASE WHEN c = 4 AND a %% 5 = 0 THEN 'SUPPRESSED' ELSE 'OPEN' END, 'VULNERABILITY', ?, md5('asset' || a)::uuid,
-                       md5('component' || a || '-' || c)::uuid, md5('subject' || a)::uuid
-                  FROM generate_series(1, ?) a CROSS JOIN generate_series(1, ?) c""".replace("%%", "%"), tenant.getId(), vulnerability.getId(), PERF_ASSETS, OCCURRENCES_PER_ASSET);
-        jdbc.update("UPDATE findings SET exception_type = CASE WHEN id::text < '8' THEN 'FALSE_POSITIVE' ELSE 'ACCEPTED_RISK' END WHERE status = 'SUPPRESSED'");
+    static void assertSeededShape(CveOwnershipCoverage result, CveCoverageSeed.Shape shape) {
+        assertThat(result.canonical()).isTrue();
+        assertThat(result.buckets().stream().mapToInt(CoverageBucket::occurrences).sum()).isEqualTo(shape.occurrences());
+        List<CoverageBucket> teamBuckets = result.buckets().stream().filter(b -> b.bucket().equals("TEAM")).toList();
+        assertThat(teamBuckets).as("one bucket per owning team").hasSize(20);
+        assertThat(teamBuckets.stream().mapToInt(CoverageBucket::assets).sum()).isEqualTo(shape.hosts() - shape.unownedHosts() - shape.conflictHosts());
+        CoverageBucket conflict = result.buckets().stream().filter(b -> b.bucket().equals("CONFLICT")).findFirst().orElseThrow();
+        assertThat(conflict.assets()).isEqualTo(shape.conflictHosts());
+        CoverageBucket unowned = result.buckets().stream().filter(b -> b.bucket().equals("UNOWNED")).findFirst().orElseThrow();
+        assertThat(unowned.assets()).isEqualTo(shape.unownedHosts());
+        assertThat(result.buckets()).hasSize(22);
     }
 
     private CoverageBucket bucket(CveOwnershipCoverage result, String kind, UUID team) {

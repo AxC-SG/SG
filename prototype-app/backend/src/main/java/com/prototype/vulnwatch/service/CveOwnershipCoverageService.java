@@ -41,51 +41,6 @@ public class CveOwnershipCoverageService {
     /** Exception outcomes reported per bucket; the active and closed outcomes are not exception states. */
     private static final Set<String> EXCEPTION_OUTCOMES = Set.of("FALSE_POSITIVE", "ACCEPTED_RISK", "SUPPRESSED");
 
-    private static final String OUTCOME = CampaignOutcomeClassifier.sql("status", "closed_reason", "exception_type", "false", "false");
-
-    static final String CANONICAL_SQL = """
-            WITH fx AS (
-                SELECT f.status, f.closed_reason, f.exception_type, f.asset_id, f.component_id, f.ownership_subject_id AS sid
-                  FROM findings f
-                  JOIN vulnerabilities v ON v.id = f.vulnerability_id
-                 WHERE v.external_id = ? AND f.finding_kind = 'VULNERABILITY'
-            ), eff AS (
-                SELECT s.sid, e.ownership_status, e.owner_team_id, COALESCE(e.ownership_stale, false) AS stale
-                  FROM (SELECT DISTINCT sid FROM fx WHERE sid IS NOT NULL) s
-                 CROSS JOIN LATERAL ownership_effective_for(s.sid) e
-            ), classified AS (
-                SELECT CASE WHEN eff.ownership_status = 'OWNED' AND eff.owner_team_id IS NOT NULL THEN 'TEAM'
-                            WHEN eff.ownership_status = 'CONFLICT' THEN 'CONFLICT'
-                            ELSE 'UNOWNED' END AS bucket,
-                       CASE WHEN eff.ownership_status = 'OWNED' THEN eff.owner_team_id END AS team_id,
-                       NULL::text AS label, COALESCE(eff.stale, false) AS stale,
-                       fx.status, fx.asset_id, fx.component_id, %s AS outcome
-                  FROM fx LEFT JOIN eff ON eff.sid = fx.sid
-            )
-            SELECT bucket, team_id, label, outcome, GROUPING(outcome) AS outcome_grouped, count(DISTINCT asset_id) AS assets,
-                   count(DISTINCT component_id) AS occurrences, count(*) FILTER (WHERE status = 'OPEN') AS open_findings,
-                   count(*) AS findings, count(*) FILTER (WHERE stale) AS stale
-              FROM classified
-             GROUP BY GROUPING SETS ((bucket, team_id, label), (bucket, team_id, label, outcome))
-            """.formatted(OUTCOME);
-
-    private static final String LEGACY_SQL = """
-            WITH classified AS (
-                SELECT 'PENDING_MIGRATION'::text AS bucket, NULL::uuid AS team_id, f.owner_group AS label, false AS stale,
-                       f.status, f.closed_reason, f.exception_type, f.asset_id, f.component_id
-                  FROM findings f
-                  JOIN vulnerabilities v ON v.id = f.vulnerability_id
-                 WHERE v.external_id = ? AND f.finding_kind = 'VULNERABILITY'
-            ), outcomes AS (
-                SELECT bucket, team_id, label, stale, status, asset_id, component_id, %s AS outcome FROM classified
-            )
-            SELECT bucket, team_id, label, outcome, GROUPING(outcome) AS outcome_grouped, count(DISTINCT asset_id) AS assets,
-                   count(DISTINCT component_id) AS occurrences, count(*) FILTER (WHERE status = 'OPEN') AS open_findings,
-                   count(*) AS findings, 0 AS stale
-              FROM outcomes
-             GROUP BY GROUPING SETS ((bucket, team_id, label), (bucket, team_id, label, outcome))
-            """.formatted(OUTCOME);
-
     private final JdbcTemplate jdbc;
     private final OwnershipReadAdapter readAdapter;
 
@@ -104,21 +59,18 @@ public class CveOwnershipCoverageService {
 
         boolean canonical = readAdapter.canonical(Consumer.CAMPAIGNS, Domain.CORE);
         Map<String, Row> rows = new LinkedHashMap<>();
-        int[] stale = {0};
-        jdbc.query(canonical ? CANONICAL_SQL : LEGACY_SQL, rs -> {
-            String bucket = rs.getString("bucket");
-            UUID teamId = rs.getObject("team_id", UUID.class);
-            String label = rs.getString("label");
-            Row row = rows.computeIfAbsent(bucket + "|" + teamId + "|" + label, k -> new Row(bucket, teamId, label));
-            if (rs.getInt("outcome_grouped") == 0) {
-                if (EXCEPTION_OUTCOMES.contains(rs.getString("outcome"))) row.states.put(rs.getString("outcome"), rs.getInt("findings"));
+        int stale = 0;
+        for (OwnershipReadAdapter.CveCoverageRow r : readAdapter.cveCoverage(canonical, cveId)) {
+            Row row = rows.computeIfAbsent(r.bucket() + "|" + r.teamId() + "|" + r.label(), k -> new Row(r.bucket(), r.teamId(), r.label()));
+            if (r.outcome() != null) {
+                if (EXCEPTION_OUTCOMES.contains(r.outcome())) row.states.put(r.outcome(), r.findings());
             } else {
-                row.assets = rs.getInt("assets");
-                row.occurrences = rs.getInt("occurrences");
-                row.open = rs.getInt("open_findings");
-                stale[0] += rs.getInt("stale");
+                row.assets = r.assets();
+                row.occurrences = r.occurrences();
+                row.open = r.openFindings();
+                stale += r.stale();
             }
-        }, cveId);
+        }
 
         Map<UUID, String> names = teamNames(rows.values().stream().map(r -> r.teamId).filter(Objects::nonNull).distinct().toList());
         List<CoverageBucket> buckets = new ArrayList<>();
@@ -129,7 +81,7 @@ public class CveOwnershipCoverageService {
         buckets.sort(Comparator.comparingInt((CoverageBucket b) -> order(b.bucket()))
                 .thenComparing(b -> b.teamName() == null ? "" : b.teamName(), String.CASE_INSENSITIVE_ORDER)
                 .thenComparing(b -> b.teamId() == null ? "" : b.teamId().toString()));
-        return new CveOwnershipCoverage(cveId, canonical, List.copyOf(buckets), stale[0]);
+        return new CveOwnershipCoverage(cveId, canonical, List.copyOf(buckets), stale);
     }
 
     private Map<UUID, String> teamNames(List<UUID> ids) {

@@ -11,7 +11,12 @@ import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.domain.TenantMembership;
 import com.prototype.vulnwatch.repo.AppUserRepository;
 import com.prototype.vulnwatch.repo.TenantMembershipRepository;
+import com.prototype.vulnwatch.domain.Vulnerability;
+import com.prototype.vulnwatch.domain.VulnerabilitySource;
+import com.prototype.vulnwatch.repo.VulnerabilityRepository;
+import com.prototype.vulnwatch.service.TenantContext;
 import com.prototype.vulnwatch.service.TenantService;
+import org.springframework.jdbc.core.JdbcTemplate;
 import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
 import com.prototype.vulnwatch.support.PostgresControllerIntegrationTest;
 import com.prototype.vulnwatch.support.PostgresITSupport;
@@ -53,6 +58,8 @@ class CveOwnershipCoverageAuthorizationPostgresIntegrationTest {
     @Autowired private AppUserRepository users;
     @Autowired private TenantMembershipRepository memberships;
     @Autowired private TenantService tenantService;
+    @Autowired private VulnerabilityRepository vulnerabilities;
+    @Autowired private JdbcTemplate jdbc;
 
     @ParameterizedTest(name = "{0} reads coverage")
     @ValueSource(strings = {"TENANT_ADMIN", "SECURITY_ANALYST", "READ_ONLY_AUDITOR", "INVENTORY_ADMIN"})
@@ -61,6 +68,56 @@ class CveOwnershipCoverageAuthorizationPostgresIntegrationTest {
                 .andReturn().getResponse().getStatus();
         // Readers pass authorization and reach the service, which answers 404 for a CVE this tenant does not know.
         assertThat(status).as(role).isEqualTo(READERS.contains(role) ? 404 : 403);
+    }
+
+    @ParameterizedTest(name = "{0} gets 200 and the coverage shape")
+    @ValueSource(strings = {"TENANT_ADMIN", "SECURITY_ANALYST", "READ_ONLY_AUDITOR"})
+    void permittedRolesGetTheCoverageBody(String role) throws Exception {
+        String cve = seedFinding();
+        MvcResult result = mvc.perform(get("/api/cve-detail/" + cve + "/ownership-coverage").header("Authorization", "Bearer " + token(role)))
+                .andExpect(status().isOk()).andReturn();
+        com.fasterxml.jackson.databind.JsonNode body = json.readTree(result.getResponse().getContentAsString());
+        assertThat(body.get("cveId").asText()).isEqualTo(cve);
+        assertThat(body.get("canonical").asBoolean()).as("no read wave is on in this IT, so the domain is pending migration").isFalse();
+        assertThat(body.get("staleCount").asInt()).isZero();
+        assertThat(body.get("buckets")).hasSize(1);
+        com.fasterxml.jackson.databind.JsonNode bucket = body.get("buckets").get(0);
+        assertThat(bucket.get("bucket").asText()).isEqualTo("PENDING_MIGRATION");
+        assertThat(bucket.get("assets").asInt()).isEqualTo(1);
+        assertThat(bucket.get("openFindings").asInt()).isEqualTo(1);
+        assertThat(bucket.path("teamId").isNull() || bucket.path("teamId").isMissingNode()).as("a pending-migration bucket has no team").isTrue();
+        assertThat(bucket.get("exceptionStates").isObject()).isTrue();
+    }
+
+    private String seedFinding() {
+        Tenant tenant = tenantService.getDefaultTenant();
+        TenantContext.clear();
+        TenantContext.setCurrentTenantId(tenant.getId());
+        TenantContext.setCurrentSchemaName(tenant.getSchemaName());
+        try {
+            Vulnerability v = new Vulnerability();
+            v.setExternalId("CVE-2099-" + UUID.randomUUID().toString().substring(0, 6));
+            v.setSource(VulnerabilitySource.NVD);
+            v.setTitle("Coverage controller test CVE");
+            v.setDescriptionSnippet("test");
+            v.setSeverity("HIGH");
+            v.setCvssScore(8.5);
+            v.setPublishedAt(Instant.now());
+            v.setLastModifiedAt(Instant.now());
+            Vulnerability saved = vulnerabilities.save(v);
+            UUID asset = UUID.randomUUID();
+            jdbc.update("INSERT INTO assets (id, business_criticality, created_at, identifier, name, state, type) VALUES (?, 'HIGH', now(), ?, ?, 'ACTIVE', 'HOST')",
+                    asset, asset.toString(), asset.toString());
+            UUID id = UUID.randomUUID();
+            jdbc.update("""
+                    INSERT INTO findings (id, tenant_id, created_at, updated_at, creation_source, display_id, matched_by, risk_score, confidence_score, status,
+                        finding_kind, asset_id, vulnerability_id, owner_group)
+                    VALUES (?, ?, now(), now(), 'AUTOMATIC', ?, 'TEST', 5.0, 1.0, 'OPEN', 'VULNERABILITY', ?, ?, 'Legacy Group')""",
+                    id, tenant.getId(), "K-" + id.toString().substring(0, 8), asset, saved.getId());
+            return saved.getExternalId();
+        } finally {
+            TenantContext.clear();
+        }
     }
 
     @ParameterizedTest(name = "{0} analyst-only action")
