@@ -539,6 +539,23 @@ describe('ConfigurationsPage', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('conditionPickerHasNoOwnerFields', async () => {
+    mockBaseApis();
+    renderConfigPageAsTenantAdmin({ route: pathForConfigurationsView('suppress') });
+
+    fireEvent.click(await screen.findByRole('button', { name: '+ New Suppression Rule' }));
+    const tableSelect = screen.getAllByRole('combobox')
+      .find((select) => within(select).queryByRole('option', { name: 'Asset Inventory' })) as HTMLSelectElement;
+    fireEvent.change(tableSelect, { target: { value: 'ASSET' } });
+
+    const columnSelect = screen.getAllByRole('combobox')
+      .find((select) => within(select).queryByRole('option', { name: 'Business Criticality' })) as HTMLSelectElement;
+    const labels = within(columnSelect).getAllByRole('option').map((option) => option.textContent);
+    expect(labels).toContain('Environment');
+    expect(labels).not.toContain('Owner');
+    expect(Array.from(columnSelect.options).map((option) => option.value)).not.toContain('owner');
+  });
+
   it('shows a suppression load failure with Retry', async () => {
     mockBaseApis();
     vi.spyOn(api, 'listSuppressionRules').mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce([suppressionRule()]);

@@ -63,6 +63,16 @@ public class ApiExceptionHandler {
         return error("EXCEPTION_REQUEST_REQUIRED", ex.getReason());
     }
 
+    /** A suppression rule keyed on ownership or assignee identity is refused: 400 naming the field. */
+    @ExceptionHandler(com.prototype.vulnwatch.service.SuppressionRuleOwnershipPredicateException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public Map<String, Object> handleSuppressionRuleOwnershipPredicate(
+            com.prototype.vulnwatch.service.SuppressionRuleOwnershipPredicateException ex) {
+        Map<String, Object> body = error("SUPPRESSION_RULE_OWNERSHIP_PREDICATE", ex.getReason());
+        body.put("field", ex.getFieldKey());
+        return body;
+    }
+
     @ExceptionHandler(NoResourceFoundException.class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
     public Map<String, Object> handleMissingRoute(NoResourceFoundException ex) {

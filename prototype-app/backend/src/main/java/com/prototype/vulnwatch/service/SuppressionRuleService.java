@@ -12,9 +12,14 @@ import com.prototype.vulnwatch.repo.FindingRepository;
 import com.prototype.vulnwatch.repo.OrgCveRecordRepository;
 import com.prototype.vulnwatch.repo.SuppressionRuleRepository;
 import com.prototype.vulnwatch.repo.VulnerabilityTargetRepository;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.NoSuchElementException;
 import java.util.UUID;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -28,6 +33,12 @@ import org.slf4j.LoggerFactory;
 @Service
 public class SuppressionRuleService {
     private static final Logger LOG = LoggerFactory.getLogger(SuppressionRuleService.class);
+    private static final ObjectMapper CONDITIONS = new ObjectMapper();
+    /** Condition columns (lower-cased, separators removed) that are ownership predicates; MVP 6.14 and 8.5. */
+    private static final Set<String> OWNERSHIP_COLUMNS =
+            Set.of("owner", "ownerteam", "ownergroup", "ownerteamid", "ownershipstatus", "supportgroup");
+    /** Assignee identity columns, matched by prefix: assignee, assigneeId, assignedTo, assigned_to_email, and so on. */
+    private static final List<String> ASSIGNEE_PREFIXES = List.of("assignee", "assignedto");
 
     private final SuppressionRuleRepository repo;
     private final FindingRepository findingRepository;
@@ -103,6 +114,7 @@ public class SuppressionRuleService {
 
     public SuppressionRuleResponse create(Tenant tenant, SuppressionRuleRequest req) {
         return tenantSchemaExecutionService.run(tenant, () -> executeWrite(() -> {
+            rejectOwnershipPredicate(req.conditionsJson());
             SuppressionRule rule = new SuppressionRule();
             rule.setTenant(tenant);
             applyRequest(rule, req);
@@ -115,6 +127,7 @@ public class SuppressionRuleService {
             SuppressionRule rule = repo.findById(id)
                     .filter(r -> r.getTenant().getId().equals(tenant.getId()))
                     .orElseThrow(() -> new NoSuchElementException("Suppression rule not found: " + id));
+            rejectOwnershipPredicate(req.conditionsJson());
             applyRequest(rule, req);
             rule.touch();
             return toResponseInCurrentTenantSchema(repo.save(rule));
@@ -150,6 +163,9 @@ public class SuppressionRuleService {
                         "Only APPROVED rules can be executed. Rule \"" + rule.getName() + "\" is " + rule.getState() + ".");
             }
 
+            if (skipOwnershipPredicateRule(rule)) {
+                return 0;
+            }
             if (rule.getRecordType() == SuppressionRule.RecordType.CVE) {
                 return executeCveRuleInCurrentTenantSchema(rule);
             }
@@ -224,6 +240,9 @@ public class SuppressionRuleService {
                 tenantSchemaExecutionService.run(tenant, () -> executeWrite(() -> {
                     for (SuppressionRule rule : repo.findAllForUpdate()) {
                         if (rule.getState() == SuppressionRule.State.APPROVED) {
+                            if (skipOwnershipPredicateRule(rule)) {
+                                continue;
+                            }
                             if (rule.getRecordType() == SuppressionRule.RecordType.CVE) {
                                 executeCveRuleInCurrentTenantSchema(rule);
                             } else {
@@ -237,6 +256,56 @@ public class SuppressionRuleService {
     }
 
     // ── private helpers ──────────────────────────────────────────────────────
+
+    /**
+     * Ownership never drives suppression (MVP 6.14 and 8.5). A rule stored before this check existed is skipped, not
+     * migrated; only its ID and the field key are logged, never a condition value.
+     */
+    private boolean skipOwnershipPredicateRule(SuppressionRule rule) {
+        String forbidden = forbiddenOwnershipField(rule.getConditionsJson());
+        if (forbidden == null) {
+            return false;
+        }
+        LOG.warn("Skipping suppression rule {}: condition field {} is an ownership predicate", rule.getId(), forbidden);
+        return true;
+    }
+
+    private static void rejectOwnershipPredicate(String conditionsJson) {
+        String forbidden = forbiddenOwnershipField(conditionsJson);
+        if (forbidden != null) {
+            throw new SuppressionRuleOwnershipPredicateException(forbidden);
+        }
+    }
+
+    /** The first {@code TABLE.column} key that is an ownership or assignee predicate, or null when there is none. */
+    static String forbiddenOwnershipField(String conditionsJson) {
+        if (conditionsJson == null || conditionsJson.isBlank()) {
+            return null;
+        }
+        List<Map<String, Object>> conditions;
+        try {
+            conditions = CONDITIONS.readValue(conditionsJson, new TypeReference<>() {});
+        } catch (Exception unparseable) {
+            return null;
+        }
+        if (conditions == null) {
+            return null;
+        }
+        for (Map<String, Object> condition : conditions) {
+            Object column = condition == null ? null : condition.get("column");
+            if (column == null || !isOwnershipColumn(column.toString())) {
+                continue;
+            }
+            Object table = condition.get("table");
+            return (table == null ? "" : table.toString().toUpperCase(Locale.ROOT) + ".") + column;
+        }
+        return null;
+    }
+
+    private static boolean isOwnershipColumn(String column) {
+        String key = column.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+        return OWNERSHIP_COLUMNS.contains(key) || ASSIGNEE_PREFIXES.stream().anyMatch(key::startsWith);
+    }
 
     private int executeFindingRuleInCurrentTenantSchema(SuppressionRule rule) {
         List<Finding> openFindings = findingRepository.findForMaintenance(FindingStatus.OPEN, null);
