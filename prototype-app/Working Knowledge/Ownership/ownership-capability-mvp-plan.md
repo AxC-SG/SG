@@ -56,7 +56,7 @@ the CORE domain cutover, and resolved ownership in inventory and findings with o
 
 ### Pending: functional
 
-**Release 3 (§16.6), not started**
+**Release 3: in progress (§16.6).** The gate contract is [ownership-phase-0c-contracts.md](ownership-phase-0c-contracts.md); decisions D1–D7 are approved and migration numbers are pending.
 
 - Entra ID and Okta synchronization (initial and delta or incremental).
 - AI Grid producers and consumers on the common model: AI systems and artifacts, AI-BOM, and the posture and exposure
