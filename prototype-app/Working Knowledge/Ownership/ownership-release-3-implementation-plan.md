@@ -35,7 +35,7 @@ task says so.
 
 | # | Assumed decision | Tasks affected if it changes |
 |---|---|---|
-| D1 | The pilot keeps every domain LEGACY with read waves off. Everything is built dark and behind authority checks. | None (the code dispatches either way); only the enablement runbook changes |
+| D1 | **Approved by the user, November 23, 2026,** with these terms: deployed and pilot tenants stay LEGACY until the KMS tenant-key wrapper exists and the Release 2 block is cleared; local and test tenants are switched to canonical as each workstream lands, so the new paths are exercised; cleanup (§16.7) is its own short phase right after Release 3. The pilot keeps every domain LEGACY with read waves off. Everything is built dark and behind authority checks. | None (the code dispatches either way); only the enablement runbook changes |
 | D2 | **Approved by the user, November 23, 2026.** A false positive is `findings.exception_type = FALSE_POSITIVE` on status SUPPRESSED. No new status value. | B1–B7 |
 | D3 | **Approved by the user, November 23, 2026.** Entra and Okta produce identities, groups and team membership. They produce no ownership claims in Release 3. **This departs from the MVP plan:** §6.8 lists "Entra/Okta: explicitly configured ownership attribute/group only, optional enrichment" and §6.9 gives it priority 6. Neither section says which subject such a claim would target, and §2 does not require it. T0.1 must record the deviation, or define the subject and add a task D6. | D1–D5 (and a D6 if the deviation is rejected) |
 | D4 | Legacy AI Grid owner rows are dropped as §6.12 says. They are not converted or exported, because all data is disposable test data. | None |
