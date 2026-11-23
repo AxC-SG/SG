@@ -5,6 +5,8 @@ import com.prototype.vulnwatch.domain.AssetType;
 import com.prototype.vulnwatch.domain.Finding;
 import com.prototype.vulnwatch.domain.FindingCreationSource;
 import com.prototype.vulnwatch.domain.FindingDecisionState;
+import com.prototype.vulnwatch.domain.FindingExceptionType;
+import com.prototype.vulnwatch.domain.FindingSuppressionRequest;
 import com.prototype.vulnwatch.domain.FindingStatus;
 import com.prototype.vulnwatch.domain.FixRecord;
 import com.prototype.vulnwatch.domain.Tenant;
@@ -56,6 +58,10 @@ public final class FindingFilterSpecifications {
                 .and(bySupportGroup(filter.supportGroup()))
                 .and(byPatchAvailable(filter.patchAvailable()))
                 .and(bySuppressedUntilBand(filter.suppressedUntilBand()))
+                .and(byExceptionType(filter.exceptionType()))
+                .and(byExceptionState(filter.exceptionState()))
+                .and(bySuppressionRuleId(filter.suppressionRuleId()))
+                .and(byExpiringWithinDays(filter.expiringWithinDays()))
                 .and(byAssetType(filter.assetType()))
                 .and((root, query, builder) -> builder.or(builder.isNull(root.get("findingKind")),
                         builder.notEqual(root.get("findingKind"), "AI_RUNTIME")))
@@ -512,6 +518,95 @@ public final class FindingFilterSpecifications {
                 );
                 default -> null;
             };
+        };
+    }
+
+    /** Exception states a filter may select: an applied exception still in force, one past its expiry, or a pending request. */
+    public static final Set<String> EXCEPTION_STATES = Set.of("ACTIVE", "EXPIRED", "REQUESTED");
+
+    /** Valid exception types in a filter; a SUPPRESSED row with no stored type is a DEFERRED one. */
+    static Set<FindingExceptionType> exceptionTypes(List<String> values) {
+        Set<FindingExceptionType> types = new HashSet<>();
+        for (String value : normalizeFilterValues(values)) {
+            try {
+                types.add(FindingExceptionType.valueOf(value.toUpperCase(Locale.ROOT)));
+            } catch (IllegalArgumentException ignored) {
+                // An unknown type selects nothing it could match; the remaining values still apply.
+            }
+        }
+        return types;
+    }
+
+    static Set<String> exceptionStates(List<String> values) {
+        Set<String> states = new HashSet<>();
+        for (String value : normalizeFilterValues(values)) {
+            String upper = value.toUpperCase(Locale.ROOT);
+            if (EXCEPTION_STATES.contains(upper)) {
+                states.add(upper);
+            }
+        }
+        return states;
+    }
+
+    private static Specification<Finding> byExceptionType(List<String> values) {
+        if (values == null || values.isEmpty()) {
+            return Specification.unrestricted();
+        }
+        Set<FindingExceptionType> types = exceptionTypes(values);
+        return (root, query, cb) -> {
+            if (types.isEmpty()) {
+                return cb.disjunction();
+            }
+            jakarta.persistence.criteria.Predicate typed = root.get("exceptionType").in(types);
+            jakarta.persistence.criteria.Predicate typeMatches = types.contains(FindingExceptionType.DEFERRED)
+                    ? cb.or(typed, cb.isNull(root.get("exceptionType"))) : typed;
+            return cb.and(cb.equal(root.get("status"), FindingStatus.SUPPRESSED), typeMatches);
+        };
+    }
+
+    private static Specification<Finding> byExceptionState(List<String> values) {
+        if (values == null || values.isEmpty()) {
+            return Specification.unrestricted();
+        }
+        Set<String> states = exceptionStates(values);
+        Instant now = Instant.now();
+        return (root, query, cb) -> {
+            List<jakarta.persistence.criteria.Predicate> any = new ArrayList<>();
+            jakarta.persistence.criteria.Predicate suppressed = cb.equal(root.get("status"), FindingStatus.SUPPRESSED);
+            jakarta.persistence.criteria.Path<Instant> until = root.get("suppressedUntil");
+            if (states.contains("ACTIVE")) {
+                any.add(cb.and(suppressed, cb.or(cb.isNull(until), cb.greaterThanOrEqualTo(until, now))));
+            }
+            if (states.contains("EXPIRED")) {
+                any.add(cb.and(suppressed, cb.isNotNull(until), cb.lessThan(until, now)));
+            }
+            if (states.contains("REQUESTED")) {
+                jakarta.persistence.criteria.Subquery<Integer> pending = query.subquery(Integer.class);
+                jakarta.persistence.criteria.Root<FindingSuppressionRequest> request = pending.from(FindingSuppressionRequest.class);
+                pending.select(cb.literal(1)).where(cb.equal(request.get("finding"), root), cb.equal(request.get("status"), "REQUESTED"));
+                any.add(cb.exists(pending));
+            }
+            return any.isEmpty() ? cb.disjunction() : cb.or(any.toArray(jakarta.persistence.criteria.Predicate[]::new));
+        };
+    }
+
+    private static Specification<Finding> bySuppressionRuleId(java.util.UUID ruleId) {
+        if (ruleId == null) {
+            return Specification.unrestricted();
+        }
+        return (root, query, cb) -> cb.equal(root.get("suppressedByRuleId"), ruleId);
+    }
+
+    private static Specification<Finding> byExpiringWithinDays(Integer days) {
+        if (days == null) {
+            return Specification.unrestricted();
+        }
+        Instant now = Instant.now();
+        Instant until = now.plus(days, ChronoUnit.DAYS);
+        return (root, query, cb) -> {
+            jakarta.persistence.criteria.Path<Instant> suppressedUntil = root.get("suppressedUntil");
+            return cb.and(cb.equal(root.get("status"), FindingStatus.SUPPRESSED), cb.isNotNull(suppressedUntil),
+                    cb.greaterThanOrEqualTo(suppressedUntil, now), cb.lessThan(suppressedUntil, until));
         };
     }
 }

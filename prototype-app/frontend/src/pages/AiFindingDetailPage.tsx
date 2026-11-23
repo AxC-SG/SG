@@ -7,7 +7,11 @@ import { useActor } from '../features/auth/context';
 import { hasRole } from '../features/auth/roles';
 import { severityClassName, formatLabel } from '../features/cve-workbench/formatting';
 import type { FindingTicketResponse } from '../features/connect/types';
+import type { Finding } from '../features/findings/types';
 import { InventoryOverviewPanel, type OverviewField } from '../features/inventory/InventoryOverviewPanel';
+import { ExceptionRequestDialog } from '../features/findings/ExceptionRequestDialog';
+import { ExceptionSummaryPanel } from '../features/findings/ExceptionSummaryPanel';
+import { EXCEPTION_REQUEST_REQUIRED_MESSAGE, isExceptionRequestRequired } from '../features/findings/exceptionPolicy';
 
 type AiFindingDetailPageProps = {
   findingId: string;
@@ -55,6 +59,7 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
   const canManageWorkflow = hasRole(actor, 'TENANT_ADMIN') || hasRole(actor, 'SECURITY_ANALYST');
   const canCreateIncident = hasRole(actor, 'PLATFORM_OWNER') || hasRole(actor, 'TENANT_ADMIN') || hasRole(actor, 'SECURITY_ANALYST');
   const [tab, setTab] = React.useState<AiFindingDetailTab>('overview');
+  const [requestOpen, setRequestOpen] = React.useState(false);
   const [incidentResult, setIncidentResult] = React.useState<FindingTicketResponse | null>(null);
   const returnTo = searchParams.get('returnTo')?.trim() || (
     typeof location.state === 'object' && location.state && 'returnTo' in location.state
@@ -90,7 +95,10 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
       suppressionReason: 'False positive',
       actor: actor?.principal,
     }),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['ai-security-finding', findingId] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['ai-security-finding', findingId] });
+      void queryClient.invalidateQueries({ queryKey: ['finding-exception', findingId] });
+    },
   });
   const incidentMutation = useMutation({
     mutationFn: () => {
@@ -219,17 +227,19 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
           <button
             className="fd3-action-btn fd3-action-btn--fp"
             disabled={reviewMutation.isPending}
+            title="Records your review of the evidence. It does not suppress the finding."
             onClick={() => reviewMutation.mutate('FALSE_POSITIVE')}
           >
-            False Positive
+            Review: false positive
           </button>
           {canManageWorkflow && finding.status !== 'SUPPRESSED' && (
             <button
               className="fd3-action-btn fd3-action-btn--fp"
               disabled={falsePositiveMutation.isPending}
+              title="Suppresses the finding as a false positive exception under the tenant policy."
               onClick={() => falsePositiveMutation.mutate()}
             >
-              Mark false positive
+              Mark false positive (exception)
             </button>
           )}
         </div>
@@ -250,7 +260,13 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
               )}
             </div>
           )}
-          {falsePositiveMutation.isError && (
+          {falsePositiveMutation.isError && isExceptionRequestRequired(falsePositiveMutation.error) && (
+            <div className="notice" role="alert">
+              {EXCEPTION_REQUEST_REQUIRED_MESSAGE}{' '}
+              <button type="button" className="btn btn-secondary" onClick={() => setRequestOpen(true)}>Request exception</button>
+            </div>
+          )}
+          {falsePositiveMutation.isError && !isExceptionRequestRequired(falsePositiveMutation.error) && (
             <div className="notice error">False positive could not be saved: {String(falsePositiveMutation.error)}</div>
           )}
           {workflowMutation.isError && (
@@ -273,6 +289,12 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
         >Artifact</button>}
 
       </div>
+
+      {requestOpen && (
+        <ExceptionRequestDialog findingId={findingId} type="FALSE_POSITIVE" initialReason="False positive"
+          onClose={() => setRequestOpen(false)}
+          onSubmitted={() => void queryClient.invalidateQueries({ queryKey: ['finding-exception', findingId] })} />
+      )}
 
       {tab === 'overview' && (
         <div className="fd3-body">
@@ -302,6 +324,21 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
                 {finding.resolvedAt && <KVRow label="Resolved at">{fmtDt(finding.resolvedAt)}</KVRow>}
               </div>
             </Panel>
+            <ExceptionSummaryPanel
+              findingId={findingId}
+              finding={{
+                status: finding.status as Finding['status'],
+                exceptionType: undefined,
+                suppressionReason: undefined,
+                suppressedUntil: undefined,
+                suppressedByRuleId: undefined,
+                suppressedByRuleName: undefined,
+              }}
+              canViewDetail={canManageWorkflow}
+              target={finding.artifactId
+                ? <button type="button" className="btn-link" onClick={() => navigate(pathForInventoryAiAsset(finding.artifactId!))}>{finding.artifactName}</button>
+                : undefined}
+            />
           </div>
 
           <div className="fd3-col fd3-col-right">

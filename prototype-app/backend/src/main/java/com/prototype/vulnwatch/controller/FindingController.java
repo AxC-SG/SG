@@ -1,11 +1,11 @@
 package com.prototype.vulnwatch.controller;
 
-import com.prototype.vulnwatch.domain.Finding;
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.dto.FindingBacklogHealthResponse;
 import com.prototype.vulnwatch.dto.FindingBulkWorkflowRequest;
 import com.prototype.vulnwatch.dto.FindingBulkWorkflowResponse;
 import com.prototype.vulnwatch.dto.FindingDistributionsResponse;
+import com.prototype.vulnwatch.dto.FindingExceptionSummaryResponse;
 import com.prototype.vulnwatch.dto.FindingFilterValuesResponse;
 import com.prototype.vulnwatch.dto.FindingProjectionStatusResponse;
 import com.prototype.vulnwatch.dto.FindingQueueDefinitionResponse;
@@ -22,6 +22,7 @@ import com.prototype.vulnwatch.dto.FindingVerificationRequest;
 import com.prototype.vulnwatch.dto.FindingVerificationResponse;
 import com.prototype.vulnwatch.security.SensitiveTenantAction;
 import com.prototype.vulnwatch.service.FindingAnalyticsService;
+import com.prototype.vulnwatch.service.FindingExceptionSummaryService;
 import com.prototype.vulnwatch.service.FindingListProjectionService;
 import com.prototype.vulnwatch.service.FindingProjectionOperationsService;
 import com.prototype.vulnwatch.service.FindingQueueService;
@@ -57,6 +58,7 @@ public class FindingController {
     private final FindingWorkflowService findingWorkflowService;
     private final FindingSuppressionRequestService findingSuppressionRequestService;
     private final FindingVerificationService findingVerificationService;
+    private final FindingExceptionSummaryService findingExceptionSummaryService;
 
     public FindingController(
             WorkspaceService workspaceService,
@@ -66,7 +68,8 @@ public class FindingController {
             FindingQueueService findingQueueService,
             FindingWorkflowService findingWorkflowService,
             FindingSuppressionRequestService findingSuppressionRequestService,
-            FindingVerificationService findingVerificationService
+            FindingVerificationService findingVerificationService,
+            FindingExceptionSummaryService findingExceptionSummaryService
     ) {
         this.workspaceService = workspaceService;
         this.findingQueryService = findingQueryService;
@@ -76,6 +79,7 @@ public class FindingController {
         this.findingWorkflowService = findingWorkflowService;
         this.findingSuppressionRequestService = findingSuppressionRequestService;
         this.findingVerificationService = findingVerificationService;
+        this.findingExceptionSummaryService = findingExceptionSummaryService;
     }
 
     @GetMapping
@@ -216,11 +220,24 @@ public class FindingController {
     @PutMapping("/{findingId}/workflow")
     @PreAuthorize("hasAnyRole('TENANT_ADMIN','SECURITY_ANALYST')")
     @SensitiveTenantAction("finding.workflow.updated")
-    public Finding updateWorkflow(
+    public FindingResponse updateWorkflow(
             @PathVariable UUID findingId,
             @RequestBody FindingWorkflowUpdateRequest request
     ) {
-        return findingWorkflowService.updateWorkflow(findingId, request);
+        // The same response mapping as GET /{findingId}: the entity never serializes, so the compensating control
+        // stays off this response and is read only through the exception summary.
+        Tenant tenant = workspaceService.getWorkspace();
+        findingWorkflowService.updateWorkflow(findingId, request);
+        return findingQueryService.listEntitiesByTenantAndIds(tenant, List.of(findingId)).stream()
+                .findFirst()
+                .map(findingQueryService::toResponse)
+                .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Finding not found: " + findingId));
+    }
+
+    @GetMapping("/{findingId}/exception")
+    @PreAuthorize("hasAnyRole('TENANT_ADMIN','SECURITY_ANALYST')")
+    public FindingExceptionSummaryResponse exceptionSummary(@PathVariable UUID findingId) {
+        return findingExceptionSummaryService.summary(findingId);
     }
 
     @PostMapping("/{findingId}/suppression-requests")

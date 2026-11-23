@@ -108,7 +108,11 @@ public class FindingQueueResolutionService {
                 null,
                 null,
                 adHocFilter.ownerTeamId() != null ? adHocFilter.ownerTeamId() : queueFilter.ownerTeamId(),
-                coalesceText(adHocFilter.ownershipStatus(), queueFilter.ownershipStatus())
+                coalesceText(adHocFilter.ownershipStatus(), queueFilter.ownershipStatus()),
+                coalesceList(adHocFilter.exceptionType(), queueFilter.exceptionType()),
+                coalesceList(adHocFilter.exceptionState(), queueFilter.exceptionState()),
+                adHocFilter.suppressionRuleId() != null ? adHocFilter.suppressionRuleId() : queueFilter.suppressionRuleId(),
+                adHocFilter.expiringWithinDays() != null ? adHocFilter.expiringWithinDays() : queueFilter.expiringWithinDays()
         );
     }
 

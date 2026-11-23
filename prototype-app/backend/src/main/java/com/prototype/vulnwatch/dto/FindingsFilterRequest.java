@@ -45,6 +45,16 @@ public class FindingsFilterRequest {
     /** Canonical owner team ID and resolved status (OWNED, UNOWNED, CONFLICT); ownership plan §9.7. */
     private java.util.UUID ownerTeamId;
     private String ownershipStatus;
+    /** Exception filters (Ownership Release 3, B7); exception state, never ownership. */
+    private List<String> exceptionType;
+    private List<String> exceptionState;
+    private java.util.UUID suppressionRuleId;
+    /** {@code expiringSoon=true} selects suppressions expiring within {@code expiringSoonDays} (default 14). */
+    private Boolean expiringSoon;
+    private Integer expiringSoonDays;
+
+    public static final int DEFAULT_EXPIRING_SOON_DAYS = 14;
+    private static final int MAX_EXPIRING_SOON_DAYS = 365;
 
     public FindingsFilter toFilter() {
         return new FindingsFilter(
@@ -71,8 +81,57 @@ public class FindingsFilterRequest {
                 null,
                 assetType, groupField, groupValue, findingKind,
                 affectedAiResourceId, hasAffectedAiResource,
-                ownerTeamId, ownershipStatus
+                ownerTeamId, ownershipStatus,
+                exceptionType, exceptionState, suppressionRuleId, expiringWithinDays()
         );
+    }
+
+    private Integer expiringWithinDays() {
+        if (!Boolean.TRUE.equals(expiringSoon)) {
+            return null;
+        }
+        int days = expiringSoonDays == null ? DEFAULT_EXPIRING_SOON_DAYS : expiringSoonDays;
+        return Math.max(1, Math.min(days, MAX_EXPIRING_SOON_DAYS));
+    }
+
+    public List<String> getExceptionType() {
+        return exceptionType;
+    }
+
+    public void setExceptionType(List<String> exceptionType) {
+        this.exceptionType = exceptionType;
+    }
+
+    public List<String> getExceptionState() {
+        return exceptionState;
+    }
+
+    public void setExceptionState(List<String> exceptionState) {
+        this.exceptionState = exceptionState;
+    }
+
+    public java.util.UUID getSuppressionRuleId() {
+        return suppressionRuleId;
+    }
+
+    public void setSuppressionRuleId(java.util.UUID suppressionRuleId) {
+        this.suppressionRuleId = suppressionRuleId;
+    }
+
+    public Boolean getExpiringSoon() {
+        return expiringSoon;
+    }
+
+    public void setExpiringSoon(Boolean expiringSoon) {
+        this.expiringSoon = expiringSoon;
+    }
+
+    public Integer getExpiringSoonDays() {
+        return expiringSoonDays;
+    }
+
+    public void setExpiringSoonDays(Integer expiringSoonDays) {
+        this.expiringSoonDays = expiringSoonDays;
     }
 
     public java.util.UUID getOwnerTeamId() {

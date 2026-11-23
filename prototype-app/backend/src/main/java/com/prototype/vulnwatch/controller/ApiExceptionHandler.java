@@ -53,6 +53,16 @@ public class ApiExceptionHandler {
         return error(ex.getReasonCode(), ex.getMessage());
     }
 
+    /**
+     * A non-CRYPTO exception that tenant policy only allows through an approved request: 409 with a stable code so a
+     * screen can offer the request flow instead of showing a generic error.
+     */
+    @ExceptionHandler(com.prototype.vulnwatch.service.ExceptionPolicyConflictException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public Map<String, Object> handleExceptionPolicyConflict(com.prototype.vulnwatch.service.ExceptionPolicyConflictException ex) {
+        return error("EXCEPTION_REQUEST_REQUIRED", ex.getReason());
+    }
+
     @ExceptionHandler(NoResourceFoundException.class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
     public Map<String, Object> handleMissingRoute(NoResourceFoundException ex) {

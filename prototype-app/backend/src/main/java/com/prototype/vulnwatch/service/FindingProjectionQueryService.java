@@ -233,6 +233,7 @@ public class FindingProjectionQueryService {
             params.addValue("patchAvailable", filter.patchAvailable());
         }
         appendSuppressedUntilBand(where, params, filter.suppressedUntilBand());
+        appendExceptionFilters(where, params, filter);
         if (FindingFilterSpecifications.hasText(filter.groupField()) && filter.groupValue() != null) {
             where.append(" AND ").append(groupExpression(filter.groupField())).append(" = :groupValue");
             params.addValue("groupValue", filter.groupValue());
@@ -305,6 +306,48 @@ public class FindingProjectionQueryService {
                     " AND status = 'SUPPRESSED' AND suppressed_until IS NOT NULL AND suppressed_until < :suppressedNow"
             );
             default -> { }
+        }
+    }
+
+    /** Exception filters, mirroring {@link FindingFilterSpecifications} (the projection has no exception columns). */
+    private void appendExceptionFilters(StringBuilder where, MapSqlParameterSource params, FindingsFilter filter) {
+        if (!filter.hasExceptionFilter()) {
+            return;
+        }
+        Instant now = Instant.now();
+        params.addValue("exceptionNow", Timestamp.from(now));
+        if (filter.exceptionType() != null && !filter.exceptionType().isEmpty()) {
+            var types = FindingFilterSpecifications.exceptionTypes(filter.exceptionType());
+            if (types.isEmpty()) {
+                where.append(" AND 1 = 0");
+            } else {
+                where.append(" AND finding_id IN (SELECT ef.id FROM findings ef WHERE ef.status = 'SUPPRESSED'"
+                        + " AND coalesce(ef.exception_type, 'DEFERRED') IN (:exceptionTypes))");
+                params.addValue("exceptionTypes", types.stream().map(Enum::name).toList());
+            }
+        }
+        if (filter.exceptionState() != null && !filter.exceptionState().isEmpty()) {
+            var states = FindingFilterSpecifications.exceptionStates(filter.exceptionState());
+            List<String> any = new java.util.ArrayList<>();
+            if (states.contains("ACTIVE")) {
+                any.add("(status = 'SUPPRESSED' AND (suppressed_until IS NULL OR suppressed_until >= :exceptionNow))");
+            }
+            if (states.contains("EXPIRED")) {
+                any.add("(status = 'SUPPRESSED' AND suppressed_until IS NOT NULL AND suppressed_until < :exceptionNow)");
+            }
+            if (states.contains("REQUESTED")) {
+                any.add("finding_id IN (SELECT r.finding_id FROM finding_suppression_requests r WHERE r.status = 'REQUESTED')");
+            }
+            where.append(any.isEmpty() ? " AND 1 = 0" : " AND (" + String.join(" OR ", any) + ")");
+        }
+        if (filter.suppressionRuleId() != null) {
+            where.append(" AND finding_id IN (SELECT rf.id FROM findings rf WHERE rf.suppressed_by_rule_id = :suppressionRuleId)");
+            params.addValue("suppressionRuleId", filter.suppressionRuleId());
+        }
+        if (filter.expiringWithinDays() != null) {
+            where.append(" AND status = 'SUPPRESSED' AND suppressed_until IS NOT NULL AND suppressed_until >= :exceptionNow"
+                    + " AND suppressed_until < :exceptionUntil");
+            params.addValue("exceptionUntil", Timestamp.from(now.plus(filter.expiringWithinDays(), ChronoUnit.DAYS)));
         }
     }
 

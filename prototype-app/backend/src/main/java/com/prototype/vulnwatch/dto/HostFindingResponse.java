@@ -20,6 +20,8 @@ public record HostFindingResponse(
         String creationSource,
         Instant dueAt,
         Instant firstObservedAt,
-        Instant lastObservedAt
+        Instant lastObservedAt,
+        /** DEFERRED, FALSE_POSITIVE or ACCEPTED_RISK on a SUPPRESSED finding; null otherwise. */
+        String exceptionType
 ) {
 }

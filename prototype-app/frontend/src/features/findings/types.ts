@@ -1,5 +1,12 @@
 import type { OwnershipSummary } from '../../types/ownership';
 
+export type ExceptionType = 'DEFERRED' | 'FALSE_POSITIVE' | 'ACCEPTED_RISK';
+/** ACTIVE: applied and in force; EXPIRED: applied and past its expiry; REQUESTED: a request is pending. */
+export type ExceptionState = 'ACTIVE' | 'EXPIRED' | 'REQUESTED';
+
+/** The server's default "expiring soon" window. */
+export const DEFAULT_EXPIRING_SOON_DAYS = 14;
+
 export type Finding = {
   id: string;
   displayId: string;
@@ -35,7 +42,7 @@ export type Finding = {
   suppressedByRuleId?: string;
   suppressedByRuleName?: string;
   /** Why a SUPPRESSED finding is suppressed; absent on rows written before the type existed. */
-  exceptionType?: 'DEFERRED' | 'FALSE_POSITIVE' | 'ACCEPTED_RISK';
+  exceptionType?: ExceptionType;
   evidence: string;
   precedenceTrace?: string;
   vexStatus?: string;
@@ -122,6 +129,13 @@ export type FindingsFilterModel = {
   /** Canonical owner team (stable ID) and resolved status; server-side, cursor paging only (ownership plan §9.7). */
   ownerTeamId?: string;
   ownershipStatus?: 'OWNED' | 'UNOWNED' | 'CONFLICT';
+  /** Exception filters; exception state, never ownership. */
+  exceptionType?: ExceptionType[];
+  exceptionState?: ExceptionState[];
+  suppressionRuleId?: string;
+  /** Suppressions expiring within `expiringSoonDays` (the server defaults to 14). */
+  expiringSoon?: boolean;
+  expiringSoonDays?: number;
 };
 
 export type FindingQueueKind = 'BUILT_IN' | 'PERSONAL';
@@ -238,7 +252,8 @@ export type FindingBulkWorkflowRequest = {
   dueAt?: string;
   suppressionReason?: string;
   suppressedUntil?: string;
-  exceptionType?: 'DEFERRED' | 'FALSE_POSITIVE' | 'ACCEPTED_RISK';
+  exceptionType?: ExceptionType;
+  compensatingControl?: string;
   actor?: string;
 };
 
@@ -252,7 +267,10 @@ export type FindingBulkWorkflowResponse = {
 export type FindingSuppressionRequestCreate = {
   reason: string;
   compensatingControl: string;
-  proposedSuppressedUntil: string;
+  /** Null only where the policy allows no expiry (a false positive). */
+  proposedSuppressedUntil: string | null;
+  /** Absent reads as DEFERRED on the server. */
+  exceptionType?: ExceptionType;
 };
 
 export type FindingSuppressionRequest = FindingSuppressionRequestCreate & {
@@ -263,11 +281,13 @@ export type FindingSuppressionRequest = FindingSuppressionRequestCreate & {
   requestedBy: string;
   requestedAt: string;
   decisionDueAt: string;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'EXPIRED';
+  /** The server writes REQUESTED for a pending request; PENDING is accepted for older fixtures. */
+  status: 'REQUESTED' | 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'EXPIRED';
   decidedBy?: string | null;
   decidedAt?: string | null;
   decisionReason?: string | null;
   appliedEventId?: string | null;
+  exceptionType?: ExceptionType;
 };
 
 export type FindingSuppressionDecision = {
@@ -337,4 +357,30 @@ export type VulnerabilityDetail = {
   lastModifiedAt?: string;
   inKev: boolean;
   relatedOpenFindings: number;
+};
+
+export type ExceptionTeamRef = { id: string; name?: string | null };
+
+/** `GET /findings/{id}/exception`: the exception panel's read model; the only response that carries the compensating control. */
+export type FindingExceptionSummary = {
+  findingId: string;
+  findingKind?: string | null;
+  findingStatus: Finding['status'];
+  exceptionType?: ExceptionType | null;
+  exceptionState: 'ACTIVE' | 'EXPIRED' | 'REQUESTED' | 'NONE';
+  reason?: string | null;
+  compensatingControl?: string | null;
+  suppressedUntil?: string | null;
+  suppressionRuleId?: string | null;
+  suppressionRuleName?: string | null;
+  /** The finding's live owner team and ownership status; null while its domain is not canonical. */
+  currentOwnerTeam?: ExceptionTeamRef | null;
+  currentOwnershipStatus?: string | null;
+  requestStatus?: string | null;
+  requestedBy?: string | null;
+  requestedAt?: string | null;
+  ownerTeamAtRequest?: ExceptionTeamRef | null;
+  decidedBy?: string | null;
+  decidedAt?: string | null;
+  ownerTeamAtDecision?: ExceptionTeamRef | null;
 };

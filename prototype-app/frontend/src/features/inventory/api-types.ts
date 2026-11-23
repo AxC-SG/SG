@@ -44,6 +44,10 @@ export type HostAssetSummary = {
   openFindingCount: number;
   totalFindingCount: number;
   unresolvedReviewCount: number;
+  /** Disjoint with the open count: suppressed findings that are neither a false positive nor an accepted risk. */
+  suppressedFindingCount?: number;
+  falsePositiveFindingCount?: number;
+  acceptedRiskFindingCount?: number;
 };
 
 export type HostAliasRecord = {
@@ -102,6 +106,7 @@ export type HostFindingRecord = {
   dueAt?: string;
   firstObservedAt?: string;
   lastObservedAt?: string;
+  exceptionType?: 'DEFERRED' | 'FALSE_POSITIVE' | 'ACCEPTED_RISK' | null;
 };
 
 export type HostApplicableCveRecord = {

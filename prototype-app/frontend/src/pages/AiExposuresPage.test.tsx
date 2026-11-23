@@ -1,7 +1,7 @@
 import { Route, Routes } from 'react-router-dom';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api } from '../api/client';
+import { ApiError, api } from '../api/client';
 import { ActorContextState } from '../features/auth/context';
 import { renderWithProviders } from '../test/test-utils';
 import { AiExposuresPage } from './AiExposuresPage';
@@ -86,6 +86,30 @@ describe('AiExposuresPage', () => {
     })));
     expect(await screen.findByText('Exposure marked as a false positive.')).toBeInTheDocument();
     expect(disposition).not.toHaveBeenCalled();
+  });
+
+  it('offers the request flow when tenant policy refuses a direct false positive', async () => {
+    vi.spyOn(api, 'getAiGridExposure').mockResolvedValue(exposureDetail('finding-9') as never);
+    vi.spyOn(api, 'updateFindingWorkflow').mockRejectedValue(new ApiError(
+      '[EXCEPTION_REQUEST_REQUIRED] Tenant policy requires an approved suppression request', 409,
+      { code: 'EXCEPTION_REQUEST_REQUIRED', error: 'Tenant policy requires an approved suppression request' }));
+    const request = vi.spyOn(api, 'requestFindingSuppression').mockResolvedValue({} as never);
+
+    renderWithProviders(
+      <ActorContextState.Provider value={ANALYST}><ExposureRoute /></ActorContextState.Provider>,
+      { route: '/findings/ai/exposures/exposure-1' },
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark false positive' }));
+    expect(await screen.findByText(/Tenant policy requires an approved request/)).toBeInTheDocument();
+    expect(screen.queryByText('The false positive could not be saved. Try again.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Request exception' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Request exception' });
+    fireEvent.change(within(dialog).getByLabelText('Compensating control'), { target: { value: 'Vendor confirmed' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Submit Request' }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith('finding-9', expect.objectContaining({
+      exceptionType: 'FALSE_POSITIVE', compensatingControl: 'Vendor confirmed', proposedSuppressedUntil: null,
+    })));
   });
 
   it('offers no false positive action while the exposure has no finding', async () => {

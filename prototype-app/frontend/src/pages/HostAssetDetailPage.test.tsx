@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
 import { renderWithProviders } from '../test/test-utils';
@@ -56,6 +56,20 @@ describe('HostAssetDetailPage', () => {
       expect(screen.getByText('web-prod-01')).toBeInTheDocument()
     );
     expect(screen.getByText(/Last updated/i)).toBeInTheDocument();
+  });
+
+  it('hostDetailShowsExceptionCounts', async () => {
+    vi.spyOn(api, 'getHostAssetDetail').mockResolvedValue(buildHostDetail({
+      openFindingCount: 4, suppressedFindingCount: 2, falsePositiveFindingCount: 3, acceptedRiskFindingCount: 1,
+    }));
+    renderWithProviders(<HostAssetDetailPage assetId="asset-1" />);
+
+    const counts = await screen.findByLabelText('Finding exception counts');
+    const value = (label: string) => within(counts).getByText(label).nextSibling;
+    expect(value('Open')).toHaveTextContent('4');
+    expect(value('Suppressed')).toHaveTextContent('2');
+    expect(value('False positive')).toHaveTextContent('3');
+    expect(value('Accepted risk')).toHaveTextContent('1');
   });
 
   it('renders host identifier below host name', async () => {

@@ -12,6 +12,7 @@ import com.prototype.vulnwatch.domain.BomComponentWorkflow;
 import com.prototype.vulnwatch.domain.BomIngestionRecord;
 import com.prototype.vulnwatch.domain.BomVulnerabilityRelationType;
 import com.prototype.vulnwatch.domain.BomWorkflowStatus;
+import com.prototype.vulnwatch.domain.Finding;
 import com.prototype.vulnwatch.domain.Ci;
 import com.prototype.vulnwatch.domain.ComponentVulnerabilityState;
 import com.prototype.vulnwatch.domain.ImpactState;
@@ -32,6 +33,7 @@ import com.prototype.vulnwatch.repo.BomComponentWorkflowRepository;
 import com.prototype.vulnwatch.repo.BomIngestionRecordRepository;
 import com.prototype.vulnwatch.repo.CiRepository;
 import com.prototype.vulnwatch.repo.ComponentVulnerabilityStateRepository;
+import com.prototype.vulnwatch.repo.FindingRepository;
 import com.prototype.vulnwatch.repo.FixRecordRepository;
 import com.prototype.vulnwatch.repo.OrgCveRecordRepository;
 import com.prototype.vulnwatch.repo.SoftwareInstanceRepository;
@@ -86,6 +88,7 @@ public class CveDetailQueryFacade {
     private final AssetRepository assetRepository;
     private final CiRepository ciRepository;
     private final SoftwareInstanceRepository softwareInstanceRepository;
+    private final FindingRepository findingRepository;
 
     public CveDetailQueryFacade(
             VulnerabilityRepository vulnerabilityRepository,
@@ -111,7 +114,8 @@ public class CveDetailQueryFacade {
             BomComponentWorkflowRepository bomComponentWorkflowRepository,
             AssetRepository assetRepository,
             CiRepository ciRepository,
-            SoftwareInstanceRepository softwareInstanceRepository
+            SoftwareInstanceRepository softwareInstanceRepository,
+            FindingRepository findingRepository
     ) {
         this.vulnerabilityRepository = vulnerabilityRepository;
         this.orgCveRecordRepository = orgCveRecordRepository;
@@ -137,6 +141,7 @@ public class CveDetailQueryFacade {
         this.assetRepository = assetRepository;
         this.ciRepository = ciRepository;
         this.softwareInstanceRepository = softwareInstanceRepository;
+        this.findingRepository = findingRepository;
     }
 
     public ResponseEntity<CveDetailController.CveDetailResponse> getCveDetail(String cveId) {
@@ -769,13 +774,14 @@ public class CveDetailQueryFacade {
         Map<UUID, BomIngestionRecord> bomRecordsById = bomIngestionRecordRepository.findAllById(bomIds).stream()
                 .collect(Collectors.toMap(BomIngestionRecord::getId, record -> record));
 
-        Map<UUID, BomWorkflowStatus> workflowStatusByComponentId =
-                bomComponentWorkflowRepository.findByBomComponentIdIn(componentIds).stream()
-                        .collect(Collectors.toMap(
-                                BomComponentWorkflow::getBomComponentId,
-                                BomComponentWorkflow::getWorkflowStatus,
-                                this::preferBomWorkflowStatus
-                        ));
+        List<BomComponentWorkflow> workflows = bomComponentWorkflowRepository.findByBomComponentIdIn(componentIds);
+        Map<UUID, Finding> findingsById = linkedFindings(workflows);
+        Map<UUID, BomWorkflowStatus> workflowStatusByComponentId = workflows.stream()
+                .collect(Collectors.toMap(
+                        BomComponentWorkflow::getBomComponentId,
+                        workflow -> effectiveWorkflowStatus(workflow, findingsById),
+                        this::preferBomWorkflowStatus
+                ));
 
         Set<UUID> assetIds = bomRecordsById.values().stream()
                 .map(BomIngestionRecord::getAssetId)
@@ -956,6 +962,20 @@ public class CveDetailQueryFacade {
                 || (!rawVersion.isBlank() && rawVersion.contains(bomVersion))
                 || (!versionEvidence.isBlank() && versionEvidence.contains(bomVersion));
         return versionMatch ? 3 : 1;
+    }
+
+    private Map<UUID, Finding> linkedFindings(List<BomComponentWorkflow> workflows) {
+        Set<UUID> ids = workflows.stream().map(BomComponentWorkflow::getFindingId).filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        return ids.isEmpty() ? Map.of()
+                : findingRepository.findAllById(ids).stream().collect(Collectors.toMap(Finding::getId, finding -> finding));
+    }
+
+    /** A linked finding's exception type decides false positive / accepted risk; the stored status is legacy for those. */
+    private BomWorkflowStatus effectiveWorkflowStatus(BomComponentWorkflow workflow, Map<UUID, Finding> findingsById) {
+        Finding finding = workflow.getFindingId() == null ? null : findingsById.get(workflow.getFindingId());
+        BomWorkflowStatus excepted = finding == null ? null : BomWorkflowExceptionStatus.fromFindings(List.of(finding));
+        return excepted != null ? excepted : workflow.getWorkflowStatus();
     }
 
     private BomWorkflowStatus preferBomWorkflowStatus(BomWorkflowStatus left, BomWorkflowStatus right) {

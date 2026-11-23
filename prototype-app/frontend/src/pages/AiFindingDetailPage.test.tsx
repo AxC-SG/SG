@@ -1,7 +1,7 @@
-import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api } from '../api/client';
+import { ApiError, api } from '../api/client';
 import { ActorContextState } from '../features/auth/context';
 import type { ActorContext } from '../features/auth/types';
 import type { AiSecurityArtifact, AiSecurityFinding, AiSecurityPolicy } from '../features/ai-security/types';
@@ -166,10 +166,60 @@ describe('AiFindingDetailPage', () => {
     renderAsTenantAdmin(<AiFindingDetailPage findingId="finding-1" />);
     await screen.findByText('AIF-101B8AF0');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Mark false positive' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark false positive (exception)' }));
     await waitFor(() => expect(workflow).toHaveBeenCalledWith('finding-1', expect.objectContaining({
       status: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', actor: 'admin@example.com',
     })));
+  });
+
+  it('labels the evidence-only review and the canonical exception so they cannot be confused', async () => {
+    vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding());
+    vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([buildPolicy()]);
+    const review = vi.spyOn(api, 'reviewAiSecurityFinding').mockResolvedValue(buildFinding({ reviewDisposition: 'FALSE_POSITIVE' }));
+    const workflow = vi.spyOn(api, 'updateFindingWorkflow').mockResolvedValue({} as never);
+
+    renderAsTenantAdmin(<AiFindingDetailPage findingId="finding-1" />);
+    await screen.findByText('AIF-101B8AF0');
+
+    expect(screen.getByRole('button', { name: 'Review: false positive' })).toHaveAttribute('title', expect.stringMatching(/does not suppress/));
+    expect(screen.getByRole('button', { name: 'Mark false positive (exception)' })).toHaveAttribute('title', expect.stringMatching(/exception/));
+    fireEvent.click(screen.getByRole('button', { name: 'Review: false positive' }));
+    await waitFor(() => expect(review).toHaveBeenCalledWith('finding-1', 'FALSE_POSITIVE'));
+    expect(workflow).not.toHaveBeenCalled();
+  });
+
+  it('offers the request flow when tenant policy refuses a direct false positive', async () => {
+    vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding());
+    vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([buildPolicy()]);
+    vi.spyOn(api, 'updateFindingWorkflow').mockRejectedValue(new ApiError(
+      '[EXCEPTION_REQUEST_REQUIRED] Tenant policy requires an approved suppression request', 409,
+      { code: 'EXCEPTION_REQUEST_REQUIRED', error: 'Tenant policy requires an approved suppression request' }));
+
+    renderAsTenantAdmin(<AiFindingDetailPage findingId="finding-1" />);
+    await screen.findByText('AIF-101B8AF0');
+    fireEvent.click(screen.getByRole('button', { name: 'Mark false positive (exception)' }));
+
+    expect(await screen.findByText(/Tenant policy requires an approved request/)).toBeInTheDocument();
+    expect(screen.queryByText(/False positive could not be saved/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Request exception' }));
+    expect(await screen.findByRole('dialog', { name: 'Request exception' })).toBeInTheDocument();
+  });
+
+  it('shows the shared exception panel for a suppressed AI finding', async () => {
+    vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding({ status: 'SUPPRESSED' }));
+    vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([buildPolicy()]);
+    vi.spyOn(api, 'getFindingExceptionSummary').mockResolvedValue({
+      findingId: 'finding-1', findingKind: 'AI_POSTURE', findingStatus: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE',
+      exceptionState: 'ACTIVE', reason: 'Scanner misread', decidedBy: 'admin@example.com', decidedAt: '2026-11-02T00:00:00Z',
+      currentOwnerTeam: { id: 't1', name: 'AI Platform' }, currentOwnershipStatus: 'OWNED', ownerTeamAtDecision: { id: 't1', name: 'AI Platform' },
+    });
+
+    renderAsTenantAdmin(<AiFindingDetailPage findingId="finding-1" />);
+
+    const panel = await screen.findByLabelText('Exception');
+    expect(await within(panel).findByText(/^admin@example\.com, /)).toBeInTheDocument();
+    expect(within(panel).getByText('Current owner').nextSibling).toHaveTextContent('AI Platform');
+    expect(within(panel).getByText('Target')).toBeInTheDocument();
   });
 
   it('navigates back to the AI findings list', async () => {

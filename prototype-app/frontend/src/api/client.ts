@@ -15,6 +15,7 @@ import type {
   FindingDistributions,
   FindingFilterValues,
   FindingProjectionStatus,
+  FindingExceptionSummary,
   FindingSuppressionDecision,
   FindingSuppressionRequest,
   FindingSuppressionRequestCreate,
@@ -1252,6 +1253,13 @@ function buildFindingsSearchParams(params?: FindingsFilterModel): URLSearchParam
   if (params?.hasAffectedAiResource != null) searchParams.set('hasAffectedAiResource', String(params.hasAffectedAiResource));
   if (params?.ownerTeamId) searchParams.set('ownerTeamId', params.ownerTeamId);
   if (params?.ownershipStatus) searchParams.set('ownershipStatus', params.ownershipStatus);
+  params?.exceptionType?.forEach((value) => searchParams.append('exceptionType', value));
+  params?.exceptionState?.forEach((value) => searchParams.append('exceptionState', value));
+  if (params?.suppressionRuleId) searchParams.set('suppressionRuleId', params.suppressionRuleId);
+  if (params?.expiringSoon) {
+    searchParams.set('expiringSoon', 'true');
+    if (params.expiringSoonDays != null) searchParams.set('expiringSoonDays', String(params.expiringSoonDays));
+  }
   return searchParams;
 }
 
@@ -1322,6 +1330,8 @@ export const api = {
     return request<FindingPage>(`/findings${suffix}`);
   },
   getFinding: (findingId: string) => request<Finding>(`/findings/${encodeURIComponent(findingId)}`),
+  getFindingExceptionSummary: (findingId: string) =>
+    request<FindingExceptionSummary>(`/findings/${encodeURIComponent(findingId)}/exception`),
   listFindingSuppressionRequests: () => request<FindingSuppressionRequest[]>('/findings/suppression-requests'),
   requestFindingSuppression: (findingId: string, payload: FindingSuppressionRequestCreate) =>
     request<FindingSuppressionRequest>(`/findings/${encodeURIComponent(findingId)}/suppression-requests`, {

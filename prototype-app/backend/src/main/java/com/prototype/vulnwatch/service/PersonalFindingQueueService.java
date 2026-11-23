@@ -301,7 +301,11 @@ public class PersonalFindingQueueService {
                 null,
                 // Saved queues keep the stable owner team (plan §9.7), never a display name.
                 filter.ownerTeamId(),
-                trimToNull(filter.ownershipStatus())
+                trimToNull(filter.ownershipStatus()),
+                filter.exceptionType(),
+                filter.exceptionState(),
+                filter.suppressionRuleId(),
+                filter.expiringWithinDays()
         );
     }
 

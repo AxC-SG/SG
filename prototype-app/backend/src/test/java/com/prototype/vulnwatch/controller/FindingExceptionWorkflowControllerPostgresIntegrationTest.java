@@ -89,7 +89,9 @@ class FindingExceptionWorkflowControllerPostgresIntegrationTest {
     void underInvestigationSetsDecisionStateAndKeepsStatusOpen() throws Exception {
         UUID finding = finding(null);
 
-        put(finding, "{\"decisionState\":\"UNDER_INVESTIGATION\",\"actor\":\"analyst\"}").andExpect(status().isOk());
+        put(finding, "{\"decisionState\":\"UNDER_INVESTIGATION\",\"actor\":\"analyst\"}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.decisionState").value("UNDER_INVESTIGATION"))
+                .andExpect(jsonPath("$.status").value("OPEN"));
 
         enter();
         assertThat(jdbc.queryForMap("SELECT status, decision_state FROM findings WHERE id = ?", finding))
@@ -205,7 +207,8 @@ class FindingExceptionWorkflowControllerPostgresIntegrationTest {
 
         mvc.perform(asTenantAnalyst(authedPut("/api/findings/{id}/workflow", finding)).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"SUPPRESSED\",\"exceptionType\":\"FALSE_POSITIVE\",\"suppressionReason\":\"x\"}"))
-                .andExpect(status().isConflict());
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EXCEPTION_REQUEST_REQUIRED"));
 
         enter();
         assertThat(jdbc.queryForObject("SELECT status FROM findings WHERE id = ?", String.class, finding)).isEqualTo("OPEN");
@@ -216,12 +219,21 @@ class FindingExceptionWorkflowControllerPostgresIntegrationTest {
         UUID finding = finding(null);
         String until = Instant.now().plus(30, ChronoUnit.DAYS).toString();
         put(finding, "{\"status\":\"SUPPRESSED\",\"exceptionType\":\"ACCEPTED_RISK\",\"suppressionReason\":\"r\","
-                + "\"suppressedUntil\":\"" + until + "\",\"compensatingControl\":\"WAF rule 42\"}").andExpect(status().isOk());
+                + "\"suppressedUntil\":\"" + until + "\",\"compensatingControl\":\"WAF rule 42\"}").andExpect(status().isOk())
+                // The response is the finding mapping: the type and decision state, never the control text.
+                .andExpect(jsonPath("$.status").value("SUPPRESSED"))
+                .andExpect(jsonPath("$.exceptionType").value("ACCEPTED_RISK"))
+                .andExpect(jsonPath("$.compensatingControl").doesNotExist());
         enter();
         assertThat(jdbc.queryForObject("SELECT compensating_control FROM findings WHERE id = ?", String.class, finding))
                 .isEqualTo("WAF rule 42");
         mvc.perform(authedGet("/api/findings/{id}", finding)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.exceptionType").value("ACCEPTED_RISK"));
+                .andExpect(jsonPath("$.exceptionType").value("ACCEPTED_RISK"))
+                .andExpect(jsonPath("$.compensatingControl").doesNotExist());
+        // The control is readable only through the role-gated exception summary.
+        mvc.perform(authedGet("/api/findings/{id}/exception", finding)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.exceptionState").value("ACTIVE"))
+                .andExpect(jsonPath("$.compensatingControl").value("WAF rule 42"));
 
         // A reason edit that resends the expiry but not the control passes the check and keeps the stored control.
         put(finding, "{\"suppressionReason\":\"edited\",\"suppressedUntil\":\"" + until + "\"}").andExpect(status().isOk());
