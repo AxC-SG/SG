@@ -50,6 +50,13 @@ public class FindingEvent {
     @Column(name = "exception_type", length = 24)
     private FindingExceptionType exceptionType;
 
+    /** Owner snapshot at the decision (V23); immutable with the event, so a later owner change never rewrites it. */
+    @Column(name = "owner_team_id")
+    private UUID ownerTeamId;
+
+    @Column(name = "ownership_assignment_id")
+    private UUID ownershipAssignmentId;
+
     @Column(nullable = false)
     private Instant createdAt = Instant.now();
 
@@ -103,6 +110,19 @@ public class FindingEvent {
 
     public void setExceptionType(FindingExceptionType exceptionType) {
         this.exceptionType = exceptionType;
+    }
+
+    public UUID getOwnerTeamId() {
+        return ownerTeamId;
+    }
+
+    public UUID getOwnershipAssignmentId() {
+        return ownershipAssignmentId;
+    }
+
+    public void setOwnerSnapshot(UUID ownerTeamId, UUID ownershipAssignmentId) {
+        this.ownerTeamId = ownerTeamId;
+        this.ownershipAssignmentId = ownershipAssignmentId;
     }
 
     public Instant getCreatedAt() {
