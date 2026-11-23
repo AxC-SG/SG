@@ -3,7 +3,8 @@ import { ticketRoutingChangedPreview } from '../../api/client';
 import { Dialog } from '../../components/Dialog';
 import type { BatchOverride, FindingTicketResponse, TicketPreview } from '../connect/types';
 import { MAX_OVERRIDE_REASON, routingSourceLabel } from './ticketRouting';
-import { batchOverrideKey, useCveTicketRouting } from './useCveTicketRouting';
+import { useQueryClient } from '@tanstack/react-query';
+import { batchOverrideKey, cveTicketPreviewKey, useCveTicketRouting } from './useCveTicketRouting';
 import type { CveTicketTarget, TicketChoice } from './useCveTicketRouting';
 
 type Draft = { group: string; reason: string };
@@ -20,15 +21,16 @@ export function CveTicketRoutingDialog({ target, open, onClose, onCreated }: {
   const [choice, setChoice] = React.useState<TicketChoice>({});
   const [editing, setEditing] = React.useState<string | null>(null);
   const [draft, setDraft] = React.useState<Draft>({ group: '', reason: '' });
-  const [fresh, setFresh] = React.useState<TicketPreview | null>(null);
-  const [acknowledged, setAcknowledged] = React.useState(false);
+  const client = useQueryClient();
+  const [routingChanged, setRoutingChanged] = React.useState(false);
+  // The routing hash the user confirmed after a 409; a different preview needs a new confirmation.
+  const [acknowledgedHash, setAcknowledgedHash] = React.useState<string | null>(null);
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const { preview: query, create } = useCveTicketRouting(target, choice, open);
-  const preview = fresh ?? query.data ?? null;
-  const routingChanged = fresh !== null;
+  const preview = query.data ?? null;
 
-  const applyChoice = (next: TicketChoice) => { setFresh(null); setAcknowledged(false); setError(null); setChoice(next); };
+  const applyChoice = (next: TicketChoice) => { setRoutingChanged(false); setError(null); setChoice(next); };
   const startEdit = (key: string) => {
     const existing = choice.batchOverrides?.[key];
     setEditing(key);
@@ -43,6 +45,19 @@ export function CveTicketRoutingDialog({ target, open, onClose, onCreated }: {
     setEditing(null);
   };
 
+  // A 409's preview becomes the query's data, so what is shown, confirmed and sent are the same. Overrides for batches
+  // that no longer exist are dropped.
+  const acceptChanged = (changed: TicketPreview) => {
+    const keys = new Set(changed.batches.map((batch) => batchOverrideKey(batch.bucket, batch.teamId)));
+    if (changed.unroutable.some((item) => item.bucket === 'CONFLICT')) keys.add('CONFLICT');
+    const kept = Object.entries(choice.batchOverrides ?? {}).filter(([key]) => keys.has(key));
+    const next: TicketChoice = { ...choice, batchOverrides: kept.length > 0 ? Object.fromEntries(kept) : undefined };
+    client.setQueryData(cveTicketPreviewKey(target, next), changed);
+    setChoice(next);
+    setEditing(null);
+    setRoutingChanged(true);
+  };
+
   const submit = async () => {
     setPending(true);
     setError(null);
@@ -52,7 +67,7 @@ export function CveTicketRoutingDialog({ target, open, onClose, onCreated }: {
       onClose();
     } catch (err) {
       const changed = ticketRoutingChangedPreview(err);
-      if (changed) { setFresh(changed); setAcknowledged(false); }
+      if (changed) acceptChanged(changed);
       else setError(err instanceof Error ? err.message : 'The tickets could not be created.');
     } finally {
       setPending(false);
@@ -62,7 +77,7 @@ export function CveTicketRoutingDialog({ target, open, onClose, onCreated }: {
   const canonical = preview?.canonical === true;
   const routable = !canonical || (!!preview?.routingHash && preview.batches.length > 0);
   const canCreate = preview !== null && !pending && !query.isFetching && editing === null
-    && routable && (!routingChanged || acknowledged);
+    && routable && (!routingChanged || (acknowledgedHash !== null && acknowledgedHash === preview.routingHash));
 
   const overrideForm = (key: string) => (
     <div className="ticket-override">
@@ -95,8 +110,8 @@ export function CveTicketRoutingDialog({ target, open, onClose, onCreated }: {
 
   return (
     <Dialog isOpen={open} title="Create tickets" onClose={onClose} busy={pending} busyMessage="Creating the tickets…">
-      {query.isPending && fresh === null && <p className="muted" role="status">Checking where these tickets would go…</p>}
-      {query.isError && fresh === null && <div className="notice error" role="alert">The routing preview could not be loaded.</div>}
+      {query.isPending && <p className="muted" role="status">Checking where these tickets would go…</p>}
+      {query.isError && <div className="notice error" role="alert">The routing preview could not be loaded.</div>}
       {routingChanged && <div className="notice warning" role="alert">Routing changed; review and confirm again</div>}
       {error && <div className="notice error" role="alert">{error}</div>}
       {preview && !canonical && (
@@ -136,7 +151,8 @@ export function CveTicketRoutingDialog({ target, open, onClose, onCreated }: {
           )}
           {routingChanged && (
             <label>
-              <input type="checkbox" checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} />
+              <input type="checkbox" checked={acknowledgedHash !== null && acknowledgedHash === preview.routingHash}
+                onChange={(event) => setAcknowledgedHash(event.target.checked ? preview.routingHash : null)} />
               <span>I have reviewed the updated routing</span>
             </label>
           )}

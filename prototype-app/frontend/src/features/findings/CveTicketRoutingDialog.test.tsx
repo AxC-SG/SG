@@ -11,7 +11,14 @@ const TEAM_ID = '11111111-2222-3333-4444-555555555555';
 const target: CveTicketTarget = {
   cveId: 'CVE-2026-1',
   componentIds: ['c1', 'c2'],
-  base: { findingTitle: 'CVE-2026-1', severity: 'HIGH', inKev: false, priority: '2', affectedAssets: [] },
+  base: {
+    findingTitle: 'CVE-2026-1', severity: 'HIGH', inKev: false, priority: '2',
+    affectedAssets: [
+      { componentId: 'c1', packageName: 'pkg-a' },
+      { componentId: 'c2', packageName: 'pkg-b' },
+      { componentId: 'extra', packageName: 'pkg-x' },
+    ],
+  },
 };
 
 const canonical = (overrides: Partial<TicketPreview> = {}): TicketPreview => ({
@@ -62,7 +69,7 @@ describe('CveTicketRoutingDialog', () => {
     })));
     fireEvent.click(await screen.findByRole('button', { name: 'Create ticket' }));
     await waitFor(() => expect(create).toHaveBeenCalledWith('CVE-2026-1', {
-      ...target.base, componentIds: ['c1', 'c2'], routingHash: 'h1',
+      ...target.base, affectedAssets: target.base.affectedAssets.slice(0, 2), componentIds: ['c1', 'c2'], routingHash: 'h1',
       batchOverrides: { [`TEAM:${TEAM_ID}`]: { assignmentGroup: 'SN-OTHER', reason: 'Shared service' } },
     }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith([]));
@@ -74,7 +81,7 @@ describe('CveTicketRoutingDialog', () => {
     open();
     expect(await screen.findByText(/follows the existing behaviour/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Create ticket' }));
-    await waitFor(() => expect(create).toHaveBeenCalledWith('CVE-2026-1', { ...target.base, componentIds: ['c1', 'c2'] }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith('CVE-2026-1', { ...target.base, affectedAssets: target.base.affectedAssets.slice(0, 2), componentIds: ['c1', 'c2'] }));
   });
 
   it('routingChangedReplacesPreviewAndBlocksCreate', async () => {
@@ -83,9 +90,10 @@ describe('CveTicketRoutingDialog', () => {
       batches: [{ bucket: 'TEAM', teamId: TEAM_ID, teamName: 'Platform', assignmentGroup: 'SN-PLAT', routingSource: 'TEAM_MAPPING', findingIds: ['f1'] }],
       routingHash: 'h2',
     });
-    vi.spyOn(cveWorkbenchApi, 'createCveTickets').mockRejectedValue(
-      new ApiError('changed', 409, { code: 'TICKET_ROUTING_CHANGED', preview: fresh }));
-    open();
+    const create = vi.spyOn(cveWorkbenchApi, 'createCveTickets')
+      .mockRejectedValueOnce(new ApiError('changed', 409, { code: 'TICKET_ROUTING_CHANGED', preview: fresh }))
+      .mockResolvedValueOnce([]);
+    const { onCreated } = open();
     await screen.findByText('Payments');
     fireEvent.click(screen.getByRole('button', { name: 'Create ticket' }));
     expect(await screen.findByText('Routing changed; review and confirm again')).toBeInTheDocument();
@@ -94,6 +102,47 @@ describe('CveTicketRoutingDialog', () => {
     expect(screen.getByRole('button', { name: 'Create ticket' })).toBeDisabled();
     fireEvent.click(screen.getByRole('checkbox', { name: /reviewed the updated routing/i }));
     expect(screen.getByRole('button', { name: 'Create ticket' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Create ticket' }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+    expect(create.mock.calls[1][1]).toEqual(expect.objectContaining({ routingHash: 'h2' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith([]));
+  });
+
+  it('dropsOverridesForBatchesMissingFromTheFreshPreview', async () => {
+        const fresh = canonical({
+      batches: [{ bucket: 'UNOWNED', teamId: null, teamName: null, assignmentGroup: 'SN-DEFAULT', routingSource: 'TENANT_DEFAULT', findingIds: ['f3'] }],
+      routingHash: 'h2',
+    });
+    // The refetch after the override is dropped agrees with the fresh preview.
+    const preview = vi.spyOn(api, 'previewTickets').mockResolvedValueOnce(canonical()).mockResolvedValueOnce(canonical()).mockResolvedValue(fresh);
+    const create = vi.spyOn(cveWorkbenchApi, 'createCveTickets')
+      .mockRejectedValueOnce(new ApiError('changed', 409, { code: 'TICKET_ROUTING_CHANGED', preview: fresh }))
+      .mockResolvedValueOnce([]);
+    open();
+    await screen.findByText('Payments');
+    fireEvent.click(screen.getByRole('button', { name: 'Override Payments' }));
+    fireEvent.change(screen.getByLabelText('Override assignment group'), { target: { value: 'SN-OTHER' } });
+    fireEvent.change(screen.getByLabelText('Reason for the override'), { target: { value: 'Shared service' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply override' }));
+    await waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
+    fireEvent.click(await screen.findByRole('button', { name: 'Create ticket' }));
+    await screen.findByText('Routing changed; review and confirm again');
+    fireEvent.click(screen.getByRole('checkbox', { name: /reviewed the updated routing/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create ticket' }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+    expect(create.mock.calls[1][1].batchOverrides).toBeUndefined();
+    expect(create.mock.calls[1][1].routingHash).toBe('h2');
+  });
+
+  it('blocksCreateWhenAnAssetIsMissingForAComponent', async () => {
+    vi.spyOn(api, 'previewTickets').mockResolvedValue(canonical());
+    const create = vi.spyOn(cveWorkbenchApi, 'createCveTickets').mockResolvedValue([]);
+    const short: CveTicketTarget = { ...target, base: { ...target.base, affectedAssets: target.base.affectedAssets.slice(0, 1) } };
+    renderWithProviders(<CveTicketRoutingDialog target={short} open onClose={vi.fn()} onCreated={vi.fn()} />);
+    await screen.findByText('Payments');
+    fireEvent.click(screen.getByRole('button', { name: 'Create ticket' }));
+    expect(await screen.findByText(/missing for 1 selected component/)).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('overrideRequiresReason', async () => {
