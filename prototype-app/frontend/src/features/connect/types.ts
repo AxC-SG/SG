@@ -250,7 +250,10 @@ export type CreateFindingTicketRequest = {
   overrideReason?: string;
 };
 
-export type TicketRoutingBucket = 'TEAM' | 'UNOWNED' | 'OVERRIDE';
+export type TicketRoutingBucket = 'TEAM' | 'UNOWNED' | 'CONFLICT' | 'OVERRIDE';
+
+/** One batch's override; the key is `TEAM:<lowercase uuid>`, `UNOWNED` or `CONFLICT`. The reason is required, at most 500 characters. */
+export type BatchOverride = { assignmentGroup: string; reason: string };
 export type TicketRoutingSource = 'TEAM_MAPPING' | 'TENANT_DEFAULT' | 'USER_SELECTED' | 'OVERRIDE';
 
 export type TicketPreviewRequest = {
@@ -260,6 +263,8 @@ export type TicketPreviewRequest = {
   selectedAssignmentGroup?: string;
   assignmentGroupOverride?: string;
   overrideReason?: string;
+  /** Exclusive with `assignmentGroupOverride`. */
+  batchOverrides?: Record<string, BatchOverride>;
 };
 
 export type TicketPreview = {
