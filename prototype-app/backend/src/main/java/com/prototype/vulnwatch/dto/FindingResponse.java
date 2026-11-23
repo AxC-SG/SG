@@ -79,6 +79,8 @@ public record FindingResponse(
         String verificationEvidence,
         Instant verificationRequestedAt,
         Instant verificationCompletedAt,
-        String verificationActor
+        String verificationActor,
+        /** DEFERRED, FALSE_POSITIVE or ACCEPTED_RISK on a SUPPRESSED finding; null otherwise. */
+        String exceptionType
 ) {
 }

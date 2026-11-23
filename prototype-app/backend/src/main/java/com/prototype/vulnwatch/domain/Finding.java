@@ -154,6 +154,10 @@ public class Finding {
     @Column(name = "exception_type", length = 24)
     private FindingExceptionType exceptionType;
 
+    /** The compensating control of an ACCEPTED_RISK exception; null for every other type. Only the canonical writer sets it. */
+    @Column(name = "compensating_control", columnDefinition = "text")
+    private String compensatingControl;
+
     @Basic(fetch = FetchType.LAZY)
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
@@ -366,6 +370,7 @@ public class Finding {
         // findings_exception_type_status_check: a type only exists on SUPPRESSED rows, so any other status drops it.
         if (status != FindingStatus.SUPPRESSED) {
             this.exceptionType = null;
+            this.compensatingControl = null;
         }
     }
 
@@ -376,6 +381,15 @@ public class Finding {
     /** Writer boundary: callers other than the canonical suppression service are rejected by CanonicalSuppressionBoundaryTest. */
     public void setExceptionType(FindingExceptionType exceptionType) {
         this.exceptionType = exceptionType;
+    }
+
+    public String getCompensatingControl() {
+        return compensatingControl;
+    }
+
+    /** Writer boundary, as {@link #setExceptionType}. */
+    public void setCompensatingControl(String compensatingControl) {
+        this.compensatingControl = compensatingControl;
     }
 
     public FindingDecisionState getDecisionState() {

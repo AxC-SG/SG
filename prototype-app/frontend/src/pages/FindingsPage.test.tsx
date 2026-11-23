@@ -687,6 +687,47 @@ describe('FindingsPage', () => {
     });
   });
 
+  it('sends false positives and duplicates as FALSE_POSITIVE exceptions and labels them by type', async () => {
+    vi.spyOn(api, 'listFindings').mockResolvedValue(pageOf([
+      buildFinding({ status: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Scanner misread' }),
+    ]));
+    vi.spyOn(api, 'getFindingSummary').mockResolvedValue(FINDING_SUMMARY);
+    vi.spyOn(api, 'getFindingDistributions').mockResolvedValue(FINDING_DISTRIBUTIONS);
+    vi.spyOn(api, 'getFindingBacklogHealth').mockResolvedValue(FINDING_BACKLOG_HEALTH);
+    vi.spyOn(api, 'getFindingProjectionStatus').mockResolvedValue(FINDING_PROJECTION_STATUS);
+    vi.spyOn(api, 'listFindingQueues').mockResolvedValue(FINDING_QUEUES);
+    vi.spyOn(api, 'listFindingFilters').mockResolvedValue(FILTER_VALUES);
+    vi.spyOn(api, 'getRiskPolicy').mockResolvedValue(RISK_POLICY);
+    const bulkUpdateSpy = vi.spyOn(api, 'bulkUpdateFindingWorkflow').mockResolvedValue({
+      targeted: 1, updated: 1, failed: 0, message: 'Updated 1 finding',
+    });
+
+    renderWithProviders(
+      <ActorContextState.Provider value={ACTOR}>
+        <FindingsPage />
+      </ActorContextState.Provider>
+    );
+
+    await screen.findByText('F-001');
+    expect(screen.getByText('False Positive')).toBeInTheDocument();
+    expect(screen.queryByText('Deferred')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /Select row/i }));
+    fireEvent.click(screen.getByTitle(/More actions/i));
+    fireEvent.click(screen.getByRole('button', { name: /^False Positive$/i }));
+    fireEvent.change(document.querySelector('.fd3-modal textarea') as HTMLTextAreaElement, { target: { value: 'Scanner misread' } });
+    fireEvent.click(document.querySelector('.fd3-modal .btn-primary') as HTMLButtonElement);
+    await waitFor(() => expect(bulkUpdateSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+      workflowStatus: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Scanner misread' })));
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /Select row/i }));
+    fireEvent.click(screen.getByTitle(/More actions/i));
+    fireEvent.click(screen.getByRole('button', { name: /^Duplicate$/i }));
+    fireEvent.click(document.querySelector('.fd3-modal .btn-primary') as HTMLButtonElement);
+    await waitFor(() => expect(bulkUpdateSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+      workflowStatus: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Duplicate' })));
+  });
+
   it('defers and deletes selected findings through the bulk action flows', async () => {
     vi.spyOn(api, 'listFindings').mockResolvedValue(pageOf([buildFinding()]));
     vi.spyOn(api, 'getFindingSummary').mockResolvedValue(FINDING_SUMMARY);
@@ -725,6 +766,7 @@ describe('FindingsPage', () => {
       expect(bulkUpdateSpy).toHaveBeenLastCalledWith(expect.objectContaining({
         findingIds: ['finding-1'],
         workflowStatus: 'SUPPRESSED',
+        exceptionType: 'DEFERRED',
         suppressionReason: 'PENDING_PATCH',
         suppressedUntil: '2026-06-30T00:00:00.000Z',
         actor: 'analyst@example.com',

@@ -57,11 +57,34 @@ public class CanonicalSuppressionMutationService {
             SuppressionMutationSource source,
             String actor
     ) {
+        return suppress(finding, type, reason, suppressedUntil, ruleId, ruleName, source, actor, null);
+    }
+
+    /**
+     * As above, also storing the compensating control of an ACCEPTED_RISK. A blank control on a re-suppress of an
+     * existing ACCEPTED_RISK keeps the stored one; every other type stores none.
+     */
+    public FindingEvent suppress(
+            Finding finding,
+            FindingExceptionType type,
+            String reason,
+            Instant suppressedUntil,
+            UUID ruleId,
+            String ruleName,
+            SuppressionMutationSource source,
+            String actor,
+            String compensatingControl
+    ) {
         exceptionPolicy.enforce(finding, type == null ? FindingExceptionType.DEFERRED : type, suppressedUntil, source);
         FindingStatus previous = finding.getStatus();
         FindingExceptionType effectiveType = type == null ? FindingExceptionType.DEFERRED : type;
+        String control = trimToNull(compensatingControl);
+        if (control == null && previous == FindingStatus.SUPPRESSED && finding.getExceptionType() == effectiveType) {
+            control = finding.getCompensatingControl();
+        }
         finding.setStatus(FindingStatus.SUPPRESSED);
         finding.setExceptionType(effectiveType);
+        finding.setCompensatingControl(effectiveType == FindingExceptionType.ACCEPTED_RISK ? control : null);
         finding.setSuppressionReason(trimToNull(reason));
         finding.setSuppressedUntil(suppressedUntil);
         finding.setSuppressedByRuleId(ruleId);
@@ -73,6 +96,7 @@ public class CanonicalSuppressionMutationService {
 
     public FindingEvent clearMetadata(Finding finding, String actor, String eventType, String summary) {
         finding.setExceptionType(null);
+        finding.setCompensatingControl(null);
         finding.setSuppressionReason(null);
         finding.setSuppressedUntil(null);
         finding.setSuppressedByRuleId(null);
@@ -99,6 +123,7 @@ public class CanonicalSuppressionMutationService {
         finding.setStatus(FindingStatus.OPEN);
         finding.setDecisionState(FindingDecisionState.AFFECTED);
         finding.setExceptionType(null);
+        finding.setCompensatingControl(null);
         finding.setSuppressionReason(null);
         finding.setSuppressedUntil(null);
         finding.setSuppressedByRuleId(null);
@@ -113,7 +138,7 @@ public class CanonicalSuppressionMutationService {
         }
         return suppress(target, source.getExceptionType(), source.getSuppressionReason(), source.getSuppressedUntil(),
                 source.getSuppressedByRuleId(), source.getSuppressedByRuleName(),
-                SuppressionMutationSource.SYSTEM_COPY, actor);
+                SuppressionMutationSource.SYSTEM_COPY, actor, source.getCompensatingControl());
     }
 
     private FindingEvent event(Finding finding, String type, String actor, String summary,

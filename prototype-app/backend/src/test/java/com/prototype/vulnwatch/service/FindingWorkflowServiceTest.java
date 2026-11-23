@@ -150,7 +150,7 @@ class FindingWorkflowServiceTest {
         verify(exceptionPolicy).check(finding, FindingExceptionType.FALSE_POSITIVE, null,
                 SuppressionMutationSource.DIRECT_TENANT_ADMIN, null);
         verify(mutations).suppress(finding, FindingExceptionType.FALSE_POSITIVE, "Scanner misread the banner", null, null, null,
-                SuppressionMutationSource.DIRECT_TENANT_ADMIN, "analyst");
+                SuppressionMutationSource.DIRECT_TENANT_ADMIN, "analyst", null);
         assertEquals("Scanner misread the banner", finding.getSuppressionReason());
     }
 
@@ -185,7 +185,7 @@ class FindingWorkflowServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.updateWorkflow(finding.getId(),
                 new FindingWorkflowUpdateRequest("SUPPRESSED", null, null, null, "risk", null, "analyst",
                         "ACCEPTED_RISK", null, "WAF rule")));
-        verify(mutations, never()).suppress(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(mutations, never()).suppress(any(), any(), any(), any(), any(), any(), any(), any(), any());
         assertEquals(FindingStatus.OPEN, finding.getStatus());
     }
 
