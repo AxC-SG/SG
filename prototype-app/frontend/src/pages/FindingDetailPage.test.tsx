@@ -201,6 +201,102 @@ describe('FindingDetailPage', () => {
     expect(screen.getByText('Deferral Date')).toBeInTheDocument();
   });
 
+  it('labelComesFromExceptionType', () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    // The stored type wins over a contradicting reason prefix: this row is an accepted risk, not a false positive.
+    renderWithFinding({
+      ...FINDING, status: 'SUPPRESSED', exceptionType: 'ACCEPTED_RISK',
+      suppressionReason: 'FALSE_POSITIVE: copied from an old ticket', suppressedUntil: '2099-06-30T00:00:00Z',
+    });
+    expect(screen.getAllByText('Accepted Risk').length).toBeGreaterThan(0);
+    expect(screen.queryByText('False Positive')).not.toBeInTheDocument();
+  });
+
+  it('acceptRiskRequiresExpiryAndControl', async () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    vi.spyOn(cveWorkbenchApi, 'getCveDetail').mockRejectedValue(new Error('skip'));
+    vi.spyOn(cveWorkbenchApi, 'getSavedAiSolution').mockRejectedValue(new Error('skip'));
+    // A fresh Response per call: the exception panel also reads the summary through fetch.
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }));
+    renderWithFinding(FINDING);
+    fireEvent.click(screen.getByRole('button', { name: 'Accept Risk' }));
+    const dialog = screen.getByRole('dialog', { name: 'Accept Risk' });
+    const submit = within(dialog).getByRole('button', { name: 'Accept Risk' });
+    expect(submit).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText('Justification'), { target: { value: 'Host is air-gapped' } });
+    expect(submit).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Expires'), { target: { value: '2099-06-30' } });
+    expect(submit).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Compensating control'), { target: { value: 'No inbound network path' } });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(workflowBodies(fetchSpy)).toHaveLength(1));
+    expect(workflowBodies(fetchSpy)[0]).toMatchObject({
+      status: 'SUPPRESSED', exceptionType: 'ACCEPTED_RISK', suppressionReason: 'Host is air-gapped',
+      suppressedUntil: '2099-06-30T00:00:00.000Z', compensatingControl: 'No inbound network path' });
+    expect(await screen.findByText('Risk accepted.')).toBeInTheDocument();
+  });
+
+  it('nonCryptoRequestFlowShownWhenPolicyRequires', async () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    vi.spyOn(cveWorkbenchApi, 'getCveDetail').mockRejectedValue(new Error('skip'));
+    vi.spyOn(cveWorkbenchApi, 'getSavedAiSolution').mockRejectedValue(new Error('skip'));
+    vi.spyOn(api, 'listFindingSuppressionRequests').mockResolvedValue([]);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => (init?.method === 'PUT'
+      ? new Response(JSON.stringify({
+        code: 'EXCEPTION_REQUEST_REQUIRED', error: 'Tenant policy requires an approved suppression request for CRITICAL findings',
+      }), { status: 409, headers: { 'content-type': 'application/json' } })
+      : new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })));
+    const request = vi.spyOn(api, 'requestFindingSuppression').mockResolvedValue({
+      id: 'request-1', findingId: FINDING.id, findingKind: 'VULNERABILITY', severityAtRequest: 'CRITICAL',
+      requestedBy: ANALYST.principal, requestedAt: '2026-11-02T00:00:00Z', decisionDueAt: '2026-11-16T00:00:00Z',
+      reason: 'Scanner misread', compensatingControl: 'Vendor confirmed', proposedSuppressedUntil: null, status: 'REQUESTED',
+    });
+    renderWithFinding(FINDING);
+
+    // The direct attempt is refused by policy: the page offers the request flow instead of a generic error.
+    fireEvent.click(screen.getByRole('button', { name: 'False Positive' }));
+    fireEvent.change(screen.getByLabelText('Justification'), { target: { value: 'Scanner misread' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mark False Positive' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Request exception' });
+    expect(within(dialog).getByText(/Tenant policy requires an approved request/)).toBeInTheDocument();
+    expect(screen.queryByText(/EXCEPTION_REQUEST_REQUIRED/)).not.toBeInTheDocument();
+    // The justification carries over; a false positive asks for no expiry but every request needs a control.
+    expect(within(dialog).getByLabelText('Reason')).toHaveValue('Scanner misread');
+    expect(within(dialog).queryByLabelText('Expires')).not.toBeInTheDocument();
+    const submit = within(dialog).getByRole('button', { name: 'Submit Request' });
+    expect(submit).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText('Compensating control'), { target: { value: 'Vendor confirmed' } });
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(request).toHaveBeenCalledWith(FINDING.id, {
+      reason: 'Scanner misread', compensatingControl: 'Vendor confirmed', proposedSuppressedUntil: null, exceptionType: 'FALSE_POSITIVE',
+    }));
+    expect(await screen.findByText('Exception request submitted for tenant-admin review.')).toBeInTheDocument();
+  });
+
+  it('shows the exception panel with owners kept apart for a suppressed finding', async () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    vi.spyOn(api, 'getFindingExceptionSummary').mockResolvedValue({
+      findingId: FINDING.id, findingKind: 'VULNERABILITY', findingStatus: 'SUPPRESSED', exceptionType: 'ACCEPTED_RISK',
+      exceptionState: 'ACTIVE', reason: 'Air-gapped', compensatingControl: 'No inbound path', suppressedUntil: '2099-06-30T00:00:00Z',
+      currentOwnerTeam: { id: 't-id', name: 'Identity' }, currentOwnershipStatus: 'OWNED',
+      requestedBy: 'analyst@example.com', requestedAt: '2026-11-01T00:00:00Z', ownerTeamAtRequest: { id: 't-pay', name: 'Payments' },
+      decidedBy: 'admin@example.com', decidedAt: '2026-11-02T00:00:00Z', ownerTeamAtDecision: { id: 't-id', name: 'Identity' },
+    });
+    renderWithFinding({ ...FINDING, status: 'SUPPRESSED', exceptionType: 'ACCEPTED_RISK', suppressionReason: 'Air-gapped', suppressedUntil: '2099-06-30T00:00:00Z' });
+
+    const panel = await screen.findByLabelText('Exception');
+    expect(await within(panel).findByText('No inbound path')).toBeInTheDocument();
+    expect(within(panel).getByText('Owner at request').nextSibling).toHaveTextContent('Payments');
+    expect(within(panel).getByText('Owner at decision').nextSibling).toHaveTextContent('Identity');
+    expect(within(panel).getByText('Current owner').nextSibling).toHaveTextContent('Identity');
+  });
+
   it('falls back to the old reason prefix for rows without an exception type', () => {
     vi.spyOn(api, 'listAssets').mockResolvedValue([]);
     renderWithFinding({ ...FINDING, status: 'SUPPRESSED', suppressionReason: 'FALSE_POSITIVE: legacy row' });

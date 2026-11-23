@@ -4,6 +4,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { AsyncSection } from '../components/AsyncSection';
 import { useActor } from '../features/auth/context';
+import { ExceptionRequestDialog } from '../features/findings/ExceptionRequestDialog';
+import { EXCEPTION_REQUEST_REQUIRED_MESSAGE, isExceptionRequestRequired } from '../features/findings/exceptionPolicy';
 import type { AiGridExposureSummary } from '../features/ai-security/types';
 
 function readableJson(value: string): string {
@@ -27,6 +29,7 @@ function ExposureDetail({ exposureId }: { exposureId: string }) {
       ]);
     },
   });
+  const [requestOpen, setRequestOpen] = React.useState(false);
   const falsePositive = useMutation({
     mutationFn: (findingId: string) => api.updateFindingWorkflow(findingId, {
       status: 'SUPPRESSED',
@@ -80,7 +83,17 @@ function ExposureDetail({ exposureId }: { exposureId: string }) {
         <li key={`${item.role}-${item.systemId ?? item.artifactId}-${index}`}>{item.role}: <span className="mono">{item.systemId ?? item.artifactId}</span></li>
       ))}</ul></section>
       {disposition.isError && <div className="notice error" role="alert">The exposure disposition could not be saved. Try again.</div>}
-      {falsePositive.isError && <div className="notice error" role="alert">The false positive could not be saved. Try again.</div>}
+      {falsePositive.isError && isExceptionRequestRequired(falsePositive.error) && (
+        <div className="notice" role="alert">
+          {EXCEPTION_REQUEST_REQUIRED_MESSAGE}{' '}
+          <button type="button" className="btn btn-secondary" onClick={() => setRequestOpen(true)}>Request exception</button>
+        </div>
+      )}
+      {falsePositive.isError && !isExceptionRequestRequired(falsePositive.error) && <div className="notice error" role="alert">The false positive could not be saved. Try again.</div>}
+      {requestOpen && summary.findingId && (
+        <ExceptionRequestDialog findingId={summary.findingId} type="FALSE_POSITIVE" initialReason="False positive"
+          onClose={() => setRequestOpen(false)} />
+      )}
       {falsePositive.isSuccess && <div className="notice success" role="status">Exposure marked as a false positive.</div>}
       <div className="button-row"><button type="button" className="btn btn-primary" disabled={disposition.isPending} onClick={() => disposition.mutate('ACCEPTED')}>Accept exposure</button>
         {summary.findingId ? <button type="button" className="btn btn-secondary" disabled={falsePositive.isPending}

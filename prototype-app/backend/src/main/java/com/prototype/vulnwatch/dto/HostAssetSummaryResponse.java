@@ -29,6 +29,10 @@ public record HostAssetSummaryResponse(
         int installedSoftwareCount,
         int openFindingCount,
         int totalFindingCount,
-        int unresolvedReviewCount
+        int unresolvedReviewCount,
+        /** Disjoint buckets of the host's findings: SUPPRESSED that is neither a false positive nor an accepted risk. */
+        int suppressedFindingCount,
+        int falsePositiveFindingCount,
+        int acceptedRiskFindingCount
 ) {
 }

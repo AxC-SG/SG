@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import React from 'react';
+import { ExceptionCounts } from '../features/findings/ExceptionCounts';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { MultiGroupBy, type MultiGroupByOption } from '../components/MultiGroupBy';
 import { PageFreshnessStatus, latestFreshnessValue } from '../components/PageFreshnessStatus';
@@ -324,6 +325,7 @@ function HostRow({
           high={record.highFindingCount}
           other={Math.max(0, record.openFindingCount - record.criticalFindingCount - record.highFindingCount)}
         />
+        <ExceptionCounts host={record.detail.host} layout="inline" />
       </td>
       <td>
         <span className={`status-pill ${record.isOnline ? 'status-active' : 'status-inactive'}`}>

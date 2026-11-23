@@ -1,9 +1,13 @@
 import { SUPPRESSION_KIND_LABEL, suppressionKind } from '../features/findings/suppressionKind';
 import React from 'react';
+import { useQuery } from '@tanstack/react-query';
 import ReactDOM from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { pathForFindingDetail, pathForConnectView, pathForVulnRepoView } from '../app/routes';
+import { DEFAULT_EXPIRING_SOON_DAYS } from '../features/findings/types';
 import type {
+  ExceptionState,
+  ExceptionType,
   Finding,
   FindingBulkWorkflowRequest,
   FindingQueueDefinition,
@@ -11,6 +15,7 @@ import type {
   FindingsFilterModel
 } from '../features/findings/types';
 import { CveTicketRoutingDialog } from '../features/findings/CveTicketRoutingDialog';
+import { describeExceptionError } from '../features/findings/exceptionPolicy';
 import { countCreatedTickets } from '../features/findings/ticketRouting';
 import type { CveTicketTarget } from '../features/findings/useCveTicketRouting';
 import { MultiGroupBy, type MultiGroupByOption } from '../components/MultiGroupBy';
@@ -234,6 +239,18 @@ export function FindingsPage() {
   const canonicalFindingOwnership = findingsOwnershipCoverage.data?.authorityState === 'CANONICAL';
   const ownerTeamsQuery = useOwnershipTeamsQuery('', 'ACTIVE', canonicalFindingOwnership);
   const ownerTeams = ownerTeamsQuery.data ?? [];
+  // Exception filters (MVP §9.9): exception state, independent of the owner filters above.
+  const [exceptionTypeFilter, setExceptionTypeFilter] = React.useState<'' | ExceptionType>('');
+  const [exceptionStateFilter, setExceptionStateFilter] = React.useState<'' | ExceptionState>('');
+  const [suppressionRuleFilter, setSuppressionRuleFilter] = React.useState('');
+  const [expiringSoonFilter, setExpiringSoonFilter] = React.useState(false);
+  const suppressionRulesQuery = useQuery({
+    queryKey: ['suppression-rules'],
+    queryFn: () => api.listSuppressionRules(),
+    enabled: canMutateFindings,
+    staleTime: 60_000,
+  });
+  const suppressionRules = suppressionRulesQuery.data ?? [];
   const [incidentLinked, setIncidentLinked] = React.useState(false);
   const [groupBy, setGroupBy] = React.useState<string[]>([]);
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set());
@@ -284,8 +301,14 @@ export function FindingsPage() {
     assetType: assetTypeFilter.length > 0 ? assetTypeFilter : undefined,
     ownerTeamId: canonicalFindingOwnership && ownerTeamFilter ? ownerTeamFilter : undefined,
     ownershipStatus: canonicalFindingOwnership && ownershipStatusFilter ? ownershipStatusFilter : undefined,
+    exceptionType: exceptionTypeFilter ? [exceptionTypeFilter] : undefined,
+    exceptionState: exceptionStateFilter ? [exceptionStateFilter] : undefined,
+    suppressionRuleId: suppressionRuleFilter || undefined,
+    expiringSoon: expiringSoonFilter || undefined,
+    expiringSoonDays: expiringSoonFilter ? DEFAULT_EXPIRING_SOON_DAYS : undefined,
   }), [colFilters, dueDateBand, assetTypeFilter, groupFilter, unassignedOnly, incidentLinked,
-    canonicalFindingOwnership, ownerTeamFilter, ownershipStatusFilter]);
+    canonicalFindingOwnership, ownerTeamFilter, ownershipStatusFilter,
+    exceptionTypeFilter, exceptionStateFilter, suppressionRuleFilter, expiringSoonFilter]);
 
   const availableQueues = queuesQuery.data ?? [];
   const {
@@ -436,6 +459,11 @@ export function FindingsPage() {
       suppressedUntilBand: adHocFilters.suppressedUntilBand ?? baseFilter.suppressedUntilBand,
       ownerTeamId: adHocFilters.ownerTeamId ?? baseFilter.ownerTeamId,
       ownershipStatus: adHocFilters.ownershipStatus ?? baseFilter.ownershipStatus,
+      exceptionType: adHocFilters.exceptionType ?? baseFilter.exceptionType,
+      exceptionState: adHocFilters.exceptionState ?? baseFilter.exceptionState,
+      suppressionRuleId: adHocFilters.suppressionRuleId ?? baseFilter.suppressionRuleId,
+      expiringSoon: adHocFilters.expiringSoon ?? baseFilter.expiringSoon,
+      expiringSoonDays: adHocFilters.expiringSoonDays ?? baseFilter.expiringSoonDays,
     };
   }
 
@@ -613,6 +641,10 @@ export function FindingsPage() {
     setDueDateBand(null);
     setOwnerTeamFilter('');
     setOwnershipStatusFilter('');
+    setExceptionTypeFilter('');
+    setExceptionStateFilter('');
+    setSuppressionRuleFilter('');
+    setExpiringSoonFilter(false);
     setPage(0);
   }
 
@@ -637,6 +669,10 @@ export function FindingsPage() {
   if (dueDateBand)         activeChips.push({ key:'dueDateBand', label:'SLA', value: fmt(dueDateBand), onRemove:()=>setDueDateBand(null) });
   if (assetTypeFilter.length>0) activeChips.push({ key:'assetType', label:'Asset Type', value: assetTypeFilter.map(fmt).join(', '), onRemove:()=>setAssetTypeFilter([]) });
   if (canonicalFindingOwnership && ownerTeamFilter) activeChips.push({ key:'ownerTeam', label:'Owner Team', value: ownerTeams.find(t=>t.id===ownerTeamFilter)?.name ?? 'Selected team', onRemove:()=>setOwnerTeamFilter('') });
+  if (exceptionTypeFilter) activeChips.push({ key:'exceptionType', label:'Exception Type', value: fmt(exceptionTypeFilter), onRemove:()=>setExceptionTypeFilter('') });
+  if (exceptionStateFilter) activeChips.push({ key:'exceptionState', label:'Exception State', value: fmt(exceptionStateFilter), onRemove:()=>setExceptionStateFilter('') });
+  if (suppressionRuleFilter) activeChips.push({ key:'suppressionRule', label:'Suppression Rule', value: suppressionRules.find(r=>r.id===suppressionRuleFilter)?.name ?? 'Selected rule', onRemove:()=>setSuppressionRuleFilter('') });
+  if (expiringSoonFilter) activeChips.push({ key:'expiringSoon', label:'Expiring', value: `Within ${DEFAULT_EXPIRING_SOON_DAYS} days`, onRemove:()=>setExpiringSoonFilter(false) });
   if (canonicalFindingOwnership && ownershipStatusFilter) activeChips.push({ key:'ownershipStatus', label:'Ownership', value: fmt(ownershipStatusFilter), onRemove:()=>setOwnershipStatusFilter('') });
 
   // ── selection ──────────────────────────────────────────────────────────────
@@ -695,9 +731,9 @@ export function FindingsPage() {
   }
   async function handleResolve()     { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'RESOLVED',actor:actor?.principal}); publishActionNotice(`Resolved ${count.toLocaleString()} finding${count === 1 ? '' : 's'}.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
   async function handleReopen()      { if (!hasSelection) return; setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'OPEN',actor:actor?.principal}); publishActionNotice(`Reopened ${count.toLocaleString()} finding${count === 1 ? '' : 's'}.`); } catch(e){publishActionNotice(`Could not reopen the selected findings: ${e instanceof Error ? e.message : String(e)}`, 'error');} finally{setActionLoading(false); setShowMoreActions(false);} }
-  async function handleDefer()       { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',exceptionType:'DEFERRED',suppressionReason:deferReason||'DEFERRED',suppressedUntil:new Date(deferExpiry).toISOString(),actor:actor?.principal}); publishActionNotice(`Deferred ${count.toLocaleString()} finding${count === 1 ? '' : 's'}.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
-  async function handleFalsePos()    { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',exceptionType:'FALSE_POSITIVE',suppressionReason:fpJustification.trim()||'False positive',actor:actor?.principal}); publishActionNotice(`Marked ${count.toLocaleString()} finding${count === 1 ? '' : 's'} as false positive.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
-  async function handleDuplicate()   { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',exceptionType:'FALSE_POSITIVE',suppressionReason:`Duplicate${duplicateOf?': '+duplicateOf:''}`,actor:actor?.principal}); publishActionNotice(`Marked ${count.toLocaleString()} finding${count === 1 ? '' : 's'} as duplicate.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
+  async function handleDefer()       { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',exceptionType:'DEFERRED',suppressionReason:deferReason||'DEFERRED',suppressedUntil:new Date(deferExpiry).toISOString(),actor:actor?.principal}); publishActionNotice(`Deferred ${count.toLocaleString()} finding${count === 1 ? '' : 's'}.`); closeModal(); } catch(e){setActionError(describeExceptionError(e));} finally{setActionLoading(false);} }
+  async function handleFalsePos()    { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',exceptionType:'FALSE_POSITIVE',suppressionReason:fpJustification.trim()||'False positive',actor:actor?.principal}); publishActionNotice(`Marked ${count.toLocaleString()} finding${count === 1 ? '' : 's'} as false positive.`); closeModal(); } catch(e){setActionError(describeExceptionError(e));} finally{setActionLoading(false);} }
+  async function handleDuplicate()   { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',exceptionType:'FALSE_POSITIVE',suppressionReason:`Duplicate${duplicateOf?': '+duplicateOf:''}`,actor:actor?.principal}); publishActionNotice(`Marked ${count.toLocaleString()} finding${count === 1 ? '' : 's'} as duplicate.`); closeModal(); } catch(e){setActionError(describeExceptionError(e));} finally{setActionLoading(false);} }
   async function handleAssign()      { setActionLoading(true); try { const count = selectedFindings.length; await execAll({assignedTo:assignGroupTarget,actor:actor?.principal}); publishActionNotice(`Assigned ${count.toLocaleString()} finding${count === 1 ? '' : 's'}${assignGroupTarget ? ` to ${assignGroupTarget}` : ''}.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
   async function handleDelete() {
     setActionLoading(true);
@@ -1099,6 +1135,40 @@ export function FindingsPage() {
               </label>
             </div>
           )}
+
+          <div className="fpl-owner-filters" role="group" aria-label="Exception filters">
+            <label>
+              <span>Exception type</span>
+              <select value={exceptionTypeFilter} onChange={e=>{ setExceptionTypeFilter(e.target.value as '' | ExceptionType); setPage(0); }}>
+                <option value="">Any type</option>
+                <option value="DEFERRED">Deferred</option>
+                <option value="FALSE_POSITIVE">False positive</option>
+                <option value="ACCEPTED_RISK">Accepted risk</option>
+              </select>
+            </label>
+            <label>
+              <span>Exception state</span>
+              <select value={exceptionStateFilter} onChange={e=>{ setExceptionStateFilter(e.target.value as '' | ExceptionState); setPage(0); }}>
+                <option value="">Any state</option>
+                <option value="ACTIVE">Active</option>
+                <option value="EXPIRED">Expired</option>
+                <option value="REQUESTED">Requested</option>
+              </select>
+            </label>
+            {canMutateFindings && (
+              <label>
+                <span>Suppression rule</span>
+                <select value={suppressionRuleFilter} onChange={e=>{ setSuppressionRuleFilter(e.target.value); setPage(0); }}>
+                  <option value="">Any rule</option>
+                  {suppressionRules.map(rule => <option key={rule.id} value={rule.id}>{rule.name}</option>)}
+                </select>
+              </label>
+            )}
+            <label>
+              <input type="checkbox" checked={expiringSoonFilter} onChange={e=>{ setExpiringSoonFilter(e.target.checked); setPage(0); }} />
+              <span>Expiring within {DEFAULT_EXPIRING_SOON_DAYS} days</span>
+            </label>
+          </div>
 
           <ActiveFilterChips filters={activeChips} onClearAll={clearAllFilters} />
         </div>

@@ -107,6 +107,39 @@ class AssetOwnershipCompatibilityPostgresIntegrationTest {
         assertThat(detail.host().supportGroup()).isEqualTo("SN-NET-OPS");
     }
 
+    @Test
+    void hostSummaryCountsOpenSuppressedFalsePositiveAndAcceptedRiskAsSeparateBuckets() {
+        UUID host = asset("web-2", "HOST");
+        ci(host);
+        finding(host, "OPEN", null);
+        finding(host, "OPEN", null);
+        finding(host, "SUPPRESSED", null);
+        finding(host, "SUPPRESSED", "DEFERRED");
+        finding(host, "SUPPRESSED", "FALSE_POSITIVE");
+        finding(host, "SUPPRESSED", "ACCEPTED_RISK");
+        finding(host, "RESOLVED", null);
+
+        HostAssetDetailResponse detail = hosts.getHostDetail(tenant, host, null);
+
+        assertThat(detail.host().openFindingCount()).isEqualTo(2);
+        // A suppression with no type or a DEFERRED one is "suppressed"; the false positive and accepted risk are their own buckets.
+        assertThat(detail.host().suppressedFindingCount()).isEqualTo(2);
+        assertThat(detail.host().falsePositiveFindingCount()).isEqualTo(1);
+        assertThat(detail.host().acceptedRiskFindingCount()).isEqualTo(1);
+        assertThat(detail.host().totalFindingCount()).isEqualTo(7);
+        assertThat(detail.findings()).extracting(f -> f.exceptionType()).containsExactlyInAnyOrder(
+                null, null, null, null, "DEFERRED", "FALSE_POSITIVE", "ACCEPTED_RISK");
+    }
+
+    private void finding(UUID asset, String status, String exceptionType) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO findings (id, tenant_id, created_at, updated_at, creation_source, display_id, matched_by, risk_score, confidence_score,
+                    status, finding_kind, asset_id, exception_type, suppression_reason)
+                VALUES (?, ?, now(), now(), 'AUTOMATIC', ?, 'TEST', 5.0, 1.0, ?, 'CRYPTO', ?, ?, CASE WHEN ? = 'SUPPRESSED' THEN 'r' END)""",
+                id, tenant.getId(), "H-" + id.toString().substring(0, 8), status, asset, exceptionType, status);
+    }
+
     private Map<UUID, AssetResponse> list() {
         return assets.listAssets(tenant).stream().collect(Collectors.toMap(AssetResponse::id, r -> r));
     }

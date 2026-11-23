@@ -4,6 +4,7 @@ import com.prototype.vulnwatch.domain.Asset;
 import com.prototype.vulnwatch.domain.Ci;
 import com.prototype.vulnwatch.domain.CiAlias;
 import com.prototype.vulnwatch.domain.Finding;
+import com.prototype.vulnwatch.domain.FindingExceptionType;
 import com.prototype.vulnwatch.domain.FindingStatus;
 import com.prototype.vulnwatch.domain.SoftwareIdentity;
 import com.prototype.vulnwatch.domain.SoftwareInstance;
@@ -138,6 +139,10 @@ public class HostInventoryReadService {
 
         List<Finding> findings = findingsByAssetId.getOrDefault(asset.getId(), List.of());
         long openFindingCount = findings.stream().filter(finding -> finding.getStatus() == FindingStatus.OPEN).count();
+        long falsePositiveCount = countException(findings, FindingExceptionType.FALSE_POSITIVE);
+        long acceptedRiskCount = countException(findings, FindingExceptionType.ACCEPTED_RISK);
+        long suppressedCount = findings.stream().filter(finding -> finding.getStatus() == FindingStatus.SUPPRESSED).count()
+                - falsePositiveCount - acceptedRiskCount;
         int unresolvedReviewCount = unresolvedReviewCount(aliases, software);
 
         return new HostAssetSummaryResponse(
@@ -166,8 +171,17 @@ public class HostInventoryReadService {
                 software.size(),
                 Math.toIntExact(openFindingCount),
                 findings.size(),
-                unresolvedReviewCount
+                unresolvedReviewCount,
+                Math.toIntExact(suppressedCount),
+                Math.toIntExact(falsePositiveCount),
+                Math.toIntExact(acceptedRiskCount)
         );
+    }
+
+    private static long countException(List<Finding> findings, FindingExceptionType type) {
+        return findings.stream()
+                .filter(finding -> finding.getStatus() == FindingStatus.SUPPRESSED && finding.getExceptionType() == type)
+                .count();
     }
 
     private int unresolvedReviewCount(List<CiAlias> aliases, List<SoftwareInstance> software) {
@@ -284,7 +298,8 @@ public class HostInventoryReadService {
                 finding.getCreationSource() == null ? null : finding.getCreationSource().name(),
                 finding.getDueAt(),
                 finding.getFirstObservedAt(),
-                finding.getLastObservedAt()
+                finding.getLastObservedAt(),
+                finding.getExceptionType() == null ? null : finding.getExceptionType().name()
         );
     }
 

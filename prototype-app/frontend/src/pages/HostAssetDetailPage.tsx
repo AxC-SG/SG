@@ -13,6 +13,8 @@ import { PageFreshnessStatus, latestFreshnessValue } from '../components/PageFre
 import { severityClassName } from '../features/cve-workbench/formatting';
 import type { HostAssetDetail } from '../features/inventory/api-types';
 import { useHostAssetDetailQuery } from '../features/inventory/queries';
+import { ExceptionCounts } from '../features/findings/ExceptionCounts';
+import { SUPPRESSION_KIND_LABEL, suppressionKind } from '../features/findings/suppressionKind';
 import { readHostAssetIdFromSearch } from '../features/inventory/searchState';
 import { FixContextPanel } from '../features/fix-intelligence/FixContextPanel';
 import { isCanonicalOwnership, ownershipAssignmentKind, resolvedOwnerLabel } from '../features/ownership/resolvedOwnership';
@@ -426,7 +428,11 @@ function buildFindingRows(findings: HostAssetDetail['findings'], returnTo: strin
           ) : '-'
         },
         status: {
-          content: <span className={statusClass(finding.status)}>{finding.status ?? 'UNKNOWN'}</span>
+          content: <span className={statusClass(finding.status)}>
+            {finding.status === 'SUPPRESSED' && finding.exceptionType
+              ? SUPPRESSION_KIND_LABEL[suppressionKind({ exceptionType: finding.exceptionType })]
+              : finding.status ?? 'UNKNOWN'}
+          </span>
         },
         creationSource: {
           content: <span className="fpl-assigned">{finding.creationSource === 'MANUAL' ? 'Manual' : 'Automatic'}</span>
@@ -715,6 +721,10 @@ function HostDetailSections({ assetId, hostDetail, loadingDetail, loadFailed = f
               </div>
             </Panel>
           )}
+
+          <Panel title="Finding exceptions">
+            <ExceptionCounts host={hostDetail.host} />
+          </Panel>
 
           <Panel title={isCanonicalOwnership(hostDetail.ownership) ? 'Observed ownership evidence' : 'Ownership'}>
             <div className="fd3-kv-table">

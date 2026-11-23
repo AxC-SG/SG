@@ -24,6 +24,7 @@ import com.prototype.vulnwatch.dto.FindingCountBucketResponse;
 import com.prototype.vulnwatch.dto.FindingDistributionsResponse;
 import com.prototype.vulnwatch.dto.FindingFilterValuesResponse;
 import com.prototype.vulnwatch.dto.FindingPageResponse;
+import com.prototype.vulnwatch.dto.FindingResponse;
 import com.prototype.vulnwatch.dto.FindingQueueDefinitionResponse;
 import com.prototype.vulnwatch.dto.FindingQueueUpsertRequest;
 import com.prototype.vulnwatch.dto.FindingSummaryResponse;
@@ -63,6 +64,7 @@ class FindingControllerTest {
     @Mock private FindingWorkflowService findingWorkflowService;
     @Mock private FindingSuppressionRequestService findingSuppressionRequestService;
     @Mock private com.prototype.vulnwatch.service.FindingVerificationService findingVerificationService;
+    @Mock private com.prototype.vulnwatch.service.FindingExceptionSummaryService findingExceptionSummaryService;
 
     private MockMvc mockMvc;
     private Tenant tenant;
@@ -78,7 +80,8 @@ class FindingControllerTest {
                 findingQueueService,
                 findingWorkflowService,
                 findingSuppressionRequestService,
-                findingVerificationService
+                findingVerificationService,
+                findingExceptionSummaryService
         );
         mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
         tenant = new Tenant();
@@ -308,6 +311,9 @@ class FindingControllerTest {
         ReflectionTestUtils.setField(updated, "id", findingId);
         updated.setStatus(FindingStatus.RESOLVED);
         when(findingWorkflowService.updateWorkflow(eq(findingId), any())).thenReturn(updated);
+        when(workspaceService.getWorkspace()).thenReturn(tenant);
+        when(findingQueryService.listEntitiesByTenantAndIds(tenant, List.of(findingId))).thenReturn(List.of(updated));
+        when(findingQueryService.toResponse(updated)).thenReturn(responseFor(findingId, FindingStatus.RESOLVED));
 
         FindingWorkflowUpdateRequest req = new FindingWorkflowUpdateRequest(
                 "RESOLVED", null, null, null, null, null, "analyst@example.com");
@@ -316,7 +322,10 @@ class FindingControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("RESOLVED"));
+                .andExpect(jsonPath("$.status").value("RESOLVED"))
+                // The FindingResponse mapping, not the entity: no compensating control can serialize here.
+                .andExpect(jsonPath("$.compensatingControl").doesNotExist())
+                .andExpect(jsonPath("$.tenant").doesNotExist());
 
         verify(findingWorkflowService).updateWorkflow(eq(findingId), any());
     }
@@ -379,5 +388,75 @@ class FindingControllerTest {
                 .andExpect(jsonPath("$.deleted").value(1));
 
         verify(findingWorkflowService).bulkDelete(List.of(id1));
+    }
+
+    private static FindingResponse responseFor(UUID id, FindingStatus status) {
+        return new FindingResponse(
+                id,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                false,
+                null,
+                0.0,
+                0.0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                status,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                java.util.Map.of(),
+                List.of(),
+                null,
+                null,
+                0L,
+                null,
+                null,
+                null,
+                null,
+                false,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null);
     }
 }

@@ -25,6 +25,15 @@ class ApiExceptionHandlerTest {
     }
 
     @Test
+    void policyRequiringARequestIsA409WithAStableCode() {
+        Map<String, Object> response = handler.handleExceptionPolicyConflict(new com.prototype.vulnwatch.service.ExceptionPolicyConflictException(
+                "REQUEST_REQUIRED", "Tenant policy requires an approved suppression request for HIGH findings"));
+
+        assertEquals("EXCEPTION_REQUEST_REQUIRED", response.get("code"));
+        assertEquals("Tenant policy requires an approved suppression request for HIGH findings", response.get("error"));
+    }
+
+    @Test
     void preservesQuotaCodeAndRetryAfterOnQuotaExceeded() {
         Map<String, Object> response = handler.handleQuotaExceeded(
                 new QuotaExceededException("TENANT_SBOM_RATE_LIMIT_EXCEEDED", "Too many requests", 120)

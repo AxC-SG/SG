@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api } from '../api/client';
+import { ApiError, api } from '../api/client';
 import { ActorContextState } from '../features/auth/context';
 import type { ActorContext } from '../features/auth/types';
 import { cveWorkbenchApi } from '../features/cve-workbench/api';
@@ -710,7 +710,8 @@ describe('FindingsPage', () => {
 
     await screen.findByText('F-001');
     expect(screen.getByText('False Positive')).toBeInTheDocument();
-    expect(screen.queryByText('Deferred')).not.toBeInTheDocument();
+    // The exception-type filter also lists "Deferred" as an option; only the row's label matters here.
+    expect(screen.queryByText('Deferred', { ignore: 'option' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('checkbox', { name: /Select row/i }));
     fireEvent.click(screen.getByTitle(/More actions/i));
@@ -726,6 +727,73 @@ describe('FindingsPage', () => {
     fireEvent.click(document.querySelector('.fd3-modal .btn-primary') as HTMLButtonElement);
     await waitFor(() => expect(bulkUpdateSpy).toHaveBeenLastCalledWith(expect.objectContaining({
       workflowStatus: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Duplicate' })));
+  });
+
+  it('bulkFalsePositiveSendsExceptionType', async () => {
+    const { listFindings } = mockFindingsWorkspace();
+    listFindings.mockResolvedValue(pageOf([buildFinding()]));
+    const bulk = vi.spyOn(api, 'bulkUpdateFindingWorkflow').mockResolvedValue({
+      targeted: 1, updated: 1, failed: 0, message: 'Updated 1 finding',
+    });
+    renderWithProviders(<ActorContextState.Provider value={ACTOR}><FindingsPage /></ActorContextState.Provider>);
+
+    await screen.findByText('F-001');
+    fireEvent.click(screen.getByRole('checkbox', { name: /Select row/i }));
+    fireEvent.click(screen.getByTitle(/More actions/i));
+    fireEvent.click(screen.getByRole('button', { name: /^False Positive$/i }));
+    fireEvent.change(document.querySelector('.fd3-modal textarea') as HTMLTextAreaElement, { target: { value: 'Scanner misread' } });
+    fireEvent.click(document.querySelector('.fd3-modal .btn-primary') as HTMLButtonElement);
+
+    await waitFor(() => expect(bulk).toHaveBeenCalledTimes(1));
+    expect(bulk.mock.calls[0]![0]).toMatchObject({
+      workflowStatus: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Scanner misread' });
+    // A false positive needs no expiry.
+    expect(bulk.mock.calls[0]![0].suppressedUntil).toBeUndefined();
+  });
+
+  it('explains a bulk exception the tenant policy only allows as a request', async () => {
+    const { listFindings } = mockFindingsWorkspace();
+    listFindings.mockResolvedValue(pageOf([buildFinding()]));
+    vi.spyOn(api, 'bulkUpdateFindingWorkflow').mockRejectedValue(new ApiError(
+      '[EXCEPTION_REQUEST_REQUIRED] Tenant policy requires an approved suppression request for HIGH findings', 409,
+      { code: 'EXCEPTION_REQUEST_REQUIRED', error: 'Tenant policy requires an approved suppression request for HIGH findings' }));
+    renderWithProviders(<ActorContextState.Provider value={ACTOR}><FindingsPage /></ActorContextState.Provider>);
+
+    await screen.findByText('F-001');
+    fireEvent.click(screen.getByRole('checkbox', { name: /Select row/i }));
+    fireEvent.click(screen.getByTitle(/More actions/i));
+    fireEvent.click(screen.getByRole('button', { name: /^False Positive$/i }));
+    fireEvent.click(document.querySelector('.fd3-modal .btn-primary') as HTMLButtonElement);
+
+    expect(await screen.findByText(/Tenant policy requires an approved request for this exception/)).toBeInTheDocument();
+    expect(screen.queryByText(/EXCEPTION_REQUEST_REQUIRED/)).not.toBeInTheDocument();
+  });
+
+  it('sends the exception filters to the server and shows each as a removable chip', async () => {
+    const { listFindings } = mockFindingsWorkspace();
+    vi.spyOn(api, 'listSuppressionRules').mockResolvedValue([{
+      id: 'rule-1', name: 'Dev hosts', state: 'APPROVED', recordType: 'FINDING', conditionsJson: '[]', conditionLogic: 'AND',
+      createdAt: '2026-04-01T00:00:00Z', updatedAt: '2026-04-01T00:00:00Z', suppressedCount: 3,
+    }]);
+    renderWithProviders(<ActorContextState.Provider value={ACTOR}><FindingsPage /></ActorContextState.Provider>,
+      { route: '/findings?queue=all-findings' });
+    await screen.findByText('F-001');
+    await screen.findByRole('option', { name: 'Dev hosts' });
+
+    fireEvent.change(screen.getByLabelText('Exception type'), { target: { value: 'ACCEPTED_RISK' } });
+    fireEvent.change(screen.getByLabelText('Exception state'), { target: { value: 'ACTIVE' } });
+    fireEvent.change(screen.getByLabelText('Suppression rule'), { target: { value: 'rule-1' } });
+    fireEvent.click(screen.getByLabelText('Expiring within 14 days'));
+
+    await waitFor(() => expect(listFindings).toHaveBeenLastCalledWith(expect.objectContaining({
+      exceptionType: ['ACCEPTED_RISK'], exceptionState: ['ACTIVE'], suppressionRuleId: 'rule-1',
+      expiringSoon: true, expiringSoonDays: 14,
+    })));
+    expect(screen.getByRole('button', { name: 'Remove filter Exception Type: Accepted Risk' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove filter Suppression Rule: Dev hosts' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove filter Expiring: Within 14 days' }));
+    await waitFor(() => expect(listFindings).toHaveBeenLastCalledWith(expect.not.objectContaining({ expiringSoon: true })));
   });
 
   it('defers and deletes selected findings through the bulk action flows', async () => {
@@ -758,7 +826,7 @@ describe('FindingsPage', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /Select row/i }));
     fireEvent.click(screen.getByTitle(/More actions/i));
     fireEvent.click(screen.getByRole('button', { name: /^Defer$/i }));
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'PENDING_PATCH' } });
+    fireEvent.change(within(screen.getByRole('dialog')).getByRole('combobox'), { target: { value: 'PENDING_PATCH' } });
     fireEvent.change(document.querySelector('.fd3-modal input[type="date"]') as HTMLInputElement, { target: { value: '2026-06-30' } });
     fireEvent.click(document.querySelector('.fd3-modal .btn-primary') as HTMLButtonElement);
 
