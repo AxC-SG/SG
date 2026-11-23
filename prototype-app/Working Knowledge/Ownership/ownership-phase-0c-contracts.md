@@ -519,13 +519,104 @@ public CveOwnershipCoverage coverage(Tenant tenant, String cveId);
   findings. It groups by team ID, not name. When the domain is not canonical, every row is PENDING_MIGRATION with the
   legacy label. `exceptionStates` uses `CampaignOutcomeClassifier.sql` (§3.1). `supportGroup` stays on the DTO as
   evidence only.
-- **SLO (MVP §13):** coverage p95 under 1 second at 100,000 affected occurrences. **OPEN, to be fixed by Task C2:** the
-  `EXPLAIN (ANALYZE, BUFFERS)` output of the seeded IT is recorded here when measured. If the SLO is missed, add a
+- **SLO (MVP §13):** coverage p95 under 1 second at 100,000 affected occurrences. **Met (Task C2, p95 260 ms; evidence below).** If the SLO is missed in future, add a
   projection table `cve_ownership_coverage_cache` keyed by `(tenant_id, cve_external_id)`, holding only stable IDs and
   counts, refreshed within 60 seconds of ownership propagation and reconciled as in MVP §12.4. That adds a migration
   to `M-INV`.
 
-**EXPLAIN evidence:** not yet measured.
+**EXPLAIN evidence (measured, Task C2):** `CveOwnershipCoveragePostgresIntegrationTest.coverageAt100kOccurrencesUnderOneSecond`
+seeds 25,000 hosts x 4 occurrences = 100,000 findings for one CVE (20 teams, every tenth host unowned, every twentieth
+occurrence suppressed) with `generate_series`, runs `ANALYZE`, then times 20 runs after one warm-up on local PostgreSQL.
+**Result: p95 260 ms (runs 233-264 ms) against the 1,000 ms SLO.** The SLO is met by the set-based query alone, so
+`cve_ownership_coverage_cache` was **not** added and no migration was taken (tenant head stays V88). The query walks the
+effective owner once per distinct finding subject (25,000 walks, not 100,000) and groups by team ID with
+`GROUPING SETS`. Plan from the IT (`EXPLAIN (ANALYZE, BUFFERS)`, long key/expression lines elided), execution 263 ms:
+
+```
+GroupAggregate  (cost=118223.87..121098.88 rows=10001 width=156) (actual time=204.095..258.424 rows=44 loops=1)
+  Buffers: shared hit=170906, temp read=1682 written=1684
+  CTE fx
+    ->  Nested Loop  (cost=0.00..5906.01 rows=100000 width=245) (actual time=0.005..22.001 rows=100000 loops=1)
+          Join Filter: (v.id = f.vulnerability_id)
+          Buffers: shared hit=3406
+          ->  Seq Scan on vulnerabilities v  (cost=0.00..1.01 rows=1 width=16) (actual time=0.002..0.003 rows=1 loops=1)
+                Filter: ((external_id)::text = 'CVE-2099-4c9179'::text)
+                Buffers: shared hit=1
+          ->  Seq Scan on findings f  (cost=0.00..4655.00 rows=100000 width=261) (actual time=0.002..17.865 rows=100000 loops=1)
+                Filter: ((finding_kind)::text = 'VULNERABILITY'::text)
+                Buffers: shared hit=3405
+  ->  Sort  (cost=112317.85..112567.85 rows=100000 width=661) (actual time=201.866..214.094 rows=100000 loops=1)
+        Sort Method: external merge  Disk: 7200kB
+        Buffers: shared hit=170906, temp read=1682 written=1684
+        ->  Hash Left Join  (cost=37970.03..45220.03 rows=100000 width=661) (actual time=140.777..173.962 rows=100000 loops=1)
+              Hash Cond: (fx.sid = fx_1.sid)
+              Buffers: shared hit=170906, temp read=782 written=782
+              ->  CTE Scan on fx  (cost=0.00..5875.00 rows=100000 width=596) (actual time=0.008..18.208 rows=100000 loops=1)
+                    Buffers: shared hit=2, temp read=782 written=1
+              ->  Hash  (cost=37967.53..37967.53 rows=200 width=65) (actual time=140.766..140.769 rows=25000 loops=1)
+                    Buckets: 32768 (originally 1024)  Batches: 1 (originally 1)  Memory Usage: 1956kB
+                    Buffers: shared hit=170904, temp written=781
+                    ->  Nested Loop  (cost=2418.24..37967.53 rows=200 width=65) (actual time=49.665..138.184 rows=25000 loops=1)
+                          Buffers: shared hit=170904, temp written=781
+                          ->  HashAggregate  (cost=2248.75..2250.75 rows=200 width=16) (actual time=49.644..51.498 rows=25000 loops=1)
+                                Batches: 1  Memory Usage: 1825kB
+                                Buffers: shared hit=3404, temp written=781
+                                ->  CTE Scan on fx fx_1  (cost=0.00..2000.00 rows=99500 width=16) (actual time=0.000..41.632 rows=100000 loops=1)
+                                      Filter: (sid IS NOT NULL)
+                                      Buffers: shared hit=3404, temp written=781
+                          ->  Subquery Scan on e  (cost=169.49..178.57 rows=1 width=49) (actual time=0.003..0.003 rows=1 loops=25000)
+                                Buffers: shared hit=167500
+                                ->  Nested Loop Left Join  (cost=169.49..178.56 rows=1 width=187) (actual time=0.003..0.003 rows=1 loops=25000)
+                                      Join Filter: ((NOT walk.cycle) AND (NOT walk.missing) AND (walk.depth <= 6))
+                                      Buffers: shared hit=167500
+                                      CTE walk
+                                        ->  Recursive Union  (cost=0.00..168.93 rows=11 width=54) (actual time=0.000..0.001 rows=1 loops=25000)
+                                              Buffers: shared hit=72500
+                                              ->  Result  (cost=0.00..0.01 rows=1 width=54) (actual time=0.000..0.000 rows=1 loops=25000)
+                                              ->  Nested Loop Left Join  (cost=0.57..16.88 rows=1 width=54) (actual time=0.001..0.001 rows=0 loops=25000)
+                                                    Buffers: shared hit=72500
+                                                    ->  Nested Loop  (cost=0.29..8.55 rows=1 width=52) (actual time=0.001..0.001 rows=0 loops=25000)
+                                                          Join Filter: (w.current_id = e_1.child_subject_id)
+                                                          Buffers: shared hit=72500
+                                                          ->  Nested Loop Left Join  (cost=0.29..8.54 rows=1 width=52) (actual time=0.001..0.001 rows= ...
+                                                                Filter: (a_1.id IS NULL)
+                                                                Rows Removed by Filter: 1
+                                                                Buffers: shared hit=72500
+                                                                ->  WorkTable Scan on walk w  (cost=0.00..0.22 rows=1 width=52) (actual time=0.000..0. ...
+                                                                      Filter: ((NOT cycle) AND (NOT missing) AND (depth <= 6))
+                                                                ->  Index Scan using ownership_assignment_direct_idx on ownership_assignment a_1  (cos ...
+                                                                      Index Cond: (subject_id = w.current_id)
+                                                                      Filter: ((role)::text = 'TECHNICAL_OWNER'::text)
+                                                                      Buffers: shared hit=72500
+                                                          ->  Seq Scan on ownership_subject_edge e_1  (cost=0.00..0.00 rows=1 width=32) (actual time=0 ...
+                                                                Filter: (((edge_type)::text = 'OWNERSHIP_PARENT'::text) AND ((status)::text = 'ACTIVE'::text))
+                                                    ->  Index Scan using ownership_subject_pkey on ownership_subject p  (cost=0.29..8.31 rows=1 width= ...
+                                                          Index Cond: (id = e_1.parent_subject_id)
+                                                          Filter: ((lifecycle_status)::text = 'ACTIVE'::text)
+                                      ->  Limit  (cost=0.28..0.28 rows=1 width=54) (actual time=0.002..0.002 rows=1 loops=25000)
+                                            Buffers: shared hit=72500
+                                            ->  Sort  (cost=0.28..0.30 rows=11 width=54) (actual time=0.002..0.002 rows=1 loops=25000)
+                                                  Sort Method: quicksort  Memory: 25kB
+                                                  Buffers: shared hit=72500
+                                                  ->  CTE Scan on walk  (cost=0.00..0.22 rows=11 width=54) (actual time=0.000..0.002 rows=1 loops=25000)
+                                                        Buffers: shared hit=72500
+                                      ->  Index Scan using ownership_assignment_direct_idx on ownership_assignment a  (cost=0.29..8.31 rows=1 width=56 ...
+                                            Index Cond: (subject_id = walk.current_id)
+                                            Filter: ((role)::text = 'TECHNICAL_OWNER'::text)
+                                            Buffers: shared hit=72500
+                                      SubPlan 3
+                                        ->  Seq Scan on ownership_claim c  (cost=0.00..1.02 rows=1 width=0) (actual time=0.000..0.000 rows=0 loops=22500)
+                                              Filter: ((subject_id = a.subject_id) AND ((role)::text = 'TECHNICAL_OWNER'::text) AND ((status)::text =  ...
+                                              Rows Removed by Filter: 1
+                                              Buffers: shared hit=22500
+Planning:
+  Buffers: shared hit=13
+Planning Time: 0.730 ms
+Execution Time: 263.101 ms
+```
+
+Revisit the projection fallback if a tenant's CVE reaches many times this size or the effective cache cannot absorb
+per-subject walks; the lower bound is the 25,000 `ownership_effective_for` calls (about 140 ms of the 263 ms).
 
 ### 4.6 Other storage points
 
