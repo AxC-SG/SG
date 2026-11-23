@@ -1,6 +1,8 @@
 package com.prototype.vulnwatch.dto;
 
+import com.prototype.vulnwatch.ticketing.TicketRoutingService.BatchOverride;
 import java.util.List;
+import java.util.Map;
 
 public record CreateServiceNowIncidentRequest(
         String findingTitle,
@@ -23,13 +25,15 @@ public record CreateServiceNowIncidentRequest(
         String selectedAssignmentGroup,
         /** Sends every batch as one ticket to this group; needs {@code overrideReason}. */
         String assignmentGroupOverride,
-        String overrideReason
+        String overrideReason,
+        /** Per-batch overrides keyed {@code TEAM:<uuid>}, {@code UNOWNED} or {@code CONFLICT}; exclusive with {@code assignmentGroupOverride}. */
+        Map<String, BatchOverride> batchOverrides
 ) {
     public CreateServiceNowIncidentRequest(String findingTitle, String severity, Double cvssScore, Double epssScore, boolean inKev,
                                            String priority, String dueDate, String assignedTo, String notes, String solutionInfo,
                                            String taskSlaDueDate, List<AffectedAsset> affectedAssets) {
         this(findingTitle, severity, cvssScore, epssScore, inKev, priority, dueDate, assignedTo, notes, solutionInfo, taskSlaDueDate,
-                affectedAssets, null, null, null, null);
+                affectedAssets, null, null, null, null, Map.of());
     }
 
     public record AffectedAsset(

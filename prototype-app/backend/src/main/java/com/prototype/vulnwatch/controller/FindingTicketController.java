@@ -65,7 +65,8 @@ public class FindingTicketController {
      * routing source, findings), the unroutable and excluded findings and the {@code routingHash} create must send.
      */
     public record TicketPreviewRequest(List<UUID> findingIds, String cveId, List<String> componentIds, String selectedAssignmentGroup,
-                                       String assignmentGroupOverride, String overrideReason) { }
+                                       String assignmentGroupOverride, String overrideReason,
+                                       java.util.Map<String, TicketRoutingService.BatchOverride> batchOverrides) { }
 
     @PostMapping("/api/tickets/preview")
     @PreAuthorize("hasAnyRole('PLATFORM_OWNER','TENANT_ADMIN','SECURITY_ANALYST')")
@@ -73,7 +74,7 @@ public class FindingTicketController {
         Tenant tenant = workspaceService.getWorkspace();
         if (request == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "findingIds or a CVE is required");
         TicketRoutingService.Choice choice = new TicketRoutingService.Choice(request.selectedAssignmentGroup(),
-                request.assignmentGroupOverride(), request.overrideReason());
+                request.assignmentGroupOverride(), request.overrideReason(), request.batchOverrides());
         if (request.cveId() != null && !request.cveId().isBlank()) {
             return ticketingService.previewForCve(tenant, request.cveId().trim(), request.componentIds(), choice);
         }
@@ -91,7 +92,8 @@ public class FindingTicketController {
         TicketingService.TicketContext context = new TicketingService.TicketContext(actor, "DEFAULT",
                 request == null ? null : request.routingHash(),
                 request == null ? TicketRoutingService.Choice.none()
-                        : new TicketRoutingService.Choice(request.selectedAssignmentGroup(), request.assignmentGroupOverride(), request.overrideReason()));
+                        : new TicketRoutingService.Choice(request.selectedAssignmentGroup(), request.assignmentGroupOverride(), request.overrideReason(),
+                                request.batchOverrides()));
         TicketRef ref = remediation == null
                 ? ticketingService.createTicketForFinding(tenant, findingId, toTicketRequest(request), context)
                 : remediation.createTicket(tenant, findingId, toTicketRequest(request), context);
