@@ -80,7 +80,7 @@ class FindingSuppressionRequestServiceTest {
                 () -> service.decide(request.getId(), new FindingSuppressionDecisionRequest("APPROVE", "ok")));
 
         assertEquals("DISTINCT_APPROVER_REQUIRED", error.getReasonCode());
-        verify(mutations, never()).suppress(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(mutations, never()).suppress(any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -94,7 +94,7 @@ class FindingSuppressionRequestServiceTest {
                 () -> service.decide(request.getId(), new FindingSuppressionDecisionRequest("APPROVE", "ok")));
 
         assertEquals("CRITICAL_REMEDIATION_REQUIRED", error.getReasonCode());
-        verify(mutations, never()).suppress(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(mutations, never()).suppress(any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -106,7 +106,7 @@ class FindingSuppressionRequestServiceTest {
         FindingEvent event = new FindingEvent();
         UUID eventId = UUID.randomUUID();
         ReflectionTestUtils.setField(event, "id", eventId);
-        when(mutations.suppress(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(event);
+        when(mutations.suppress(any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(event);
         when(requests.save(request)).thenReturn(request);
         UUID team = UUID.randomUUID();
         UUID assignment = UUID.randomUUID();
@@ -119,7 +119,7 @@ class FindingSuppressionRequestServiceTest {
         assertEquals(assignment, request.getOwnershipAssignmentIdAtDecision());
         assertEquals(eventId, response.appliedEventId());
         verify(mutations).suppress(finding, FindingExceptionType.DEFERRED, "temporary exception", request.getProposedSuppressedUntil(), null, null,
-                SuppressionMutationSource.APPROVED_REQUEST, "admin-2");
+                SuppressionMutationSource.APPROVED_REQUEST, "admin-2", "isolated network");
     }
 
     @Test
@@ -148,13 +148,13 @@ class FindingSuppressionRequestServiceTest {
         when(memberships.countByTenantIdAndRoleAndStatus(tenant.getId(), "TENANT_ADMIN", "ACTIVE")).thenReturn(2L);
         FindingEvent event = new FindingEvent();
         ReflectionTestUtils.setField(event, "id", UUID.randomUUID());
-        when(mutations.suppress(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(event);
+        when(mutations.suppress(any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(event);
         when(requests.save(request)).thenReturn(request);
 
         service.decide(request.getId(), new FindingSuppressionDecisionRequest("APPROVE", "reviewed"));
 
         verify(mutations).suppress(finding, FindingExceptionType.FALSE_POSITIVE, "temporary exception",
-                request.getProposedSuppressedUntil(), null, null, SuppressionMutationSource.APPROVED_REQUEST, "admin-2");
+                request.getProposedSuppressedUntil(), null, null, SuppressionMutationSource.APPROVED_REQUEST, "admin-2", "isolated network");
     }
 
     private FindingSuppressionRequest pending(String requestedBy) {

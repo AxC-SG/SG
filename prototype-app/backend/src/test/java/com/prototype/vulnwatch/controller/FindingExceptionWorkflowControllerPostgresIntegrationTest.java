@@ -1,9 +1,11 @@
 package com.prototype.vulnwatch.controller;
 
 import static com.prototype.vulnwatch.support.AuthRequest.asTenantAnalyst;
+import static com.prototype.vulnwatch.support.AuthRequest.authedGet;
 import static com.prototype.vulnwatch.support.AuthRequest.authedPost;
 import static com.prototype.vulnwatch.support.AuthRequest.authedPut;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.prototype.vulnwatch.domain.Tenant;
@@ -207,6 +209,40 @@ class FindingExceptionWorkflowControllerPostgresIntegrationTest {
 
         enter();
         assertThat(jdbc.queryForObject("SELECT status FROM findings WHERE id = ?", String.class, finding)).isEqualTo("OPEN");
+    }
+
+    @Test
+    void acceptedRiskStoresControlAndReasonEditKeepsItAndReopenClearsIt() throws Exception {
+        UUID finding = finding(null);
+        String until = Instant.now().plus(30, ChronoUnit.DAYS).toString();
+        put(finding, "{\"status\":\"SUPPRESSED\",\"exceptionType\":\"ACCEPTED_RISK\",\"suppressionReason\":\"r\","
+                + "\"suppressedUntil\":\"" + until + "\",\"compensatingControl\":\"WAF rule 42\"}").andExpect(status().isOk());
+        enter();
+        assertThat(jdbc.queryForObject("SELECT compensating_control FROM findings WHERE id = ?", String.class, finding))
+                .isEqualTo("WAF rule 42");
+        mvc.perform(authedGet("/api/findings/{id}", finding)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.exceptionType").value("ACCEPTED_RISK"));
+
+        // A reason edit that resends the expiry but not the control passes the check and keeps the stored control.
+        put(finding, "{\"suppressionReason\":\"edited\",\"suppressedUntil\":\"" + until + "\"}").andExpect(status().isOk());
+        enter();
+        assertThat(jdbc.queryForMap("SELECT suppression_reason, exception_type, compensating_control FROM findings WHERE id = ?", finding))
+                .containsEntry("suppression_reason", "edited").containsEntry("exception_type", "ACCEPTED_RISK")
+                .containsEntry("compensating_control", "WAF rule 42");
+
+        put(finding, "{\"status\":\"OPEN\"}").andExpect(status().isOk());
+        enter();
+        assertThat(jdbc.queryForMap("SELECT status, exception_type, compensating_control FROM findings WHERE id = ?", finding))
+                .containsEntry("status", "OPEN").containsEntry("exception_type", null).containsEntry("compensating_control", null);
+    }
+
+    @Test
+    void nonAcceptedRiskStoresNoControl() throws Exception {
+        UUID finding = finding(null);
+        put(finding, "{\"status\":\"SUPPRESSED\",\"exceptionType\":\"FALSE_POSITIVE\",\"suppressionReason\":\"x\","
+                + "\"compensatingControl\":\"ignored\"}").andExpect(status().isOk());
+        enter();
+        assertThat(jdbc.queryForObject("SELECT compensating_control FROM findings WHERE id = ?", String.class, finding)).isNull();
     }
 
     @Test

@@ -1,3 +1,4 @@
+import { SUPPRESSION_KIND_LABEL, suppressionKind } from '../features/findings/suppressionKind';
 import React from 'react';
 import ReactDOM from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -140,11 +141,7 @@ function statusClass(s: string | null | undefined)   { return `status-pill statu
 function statusLabel(row: Finding): string {
   const status = textValue(row.status).toUpperCase();
   if (status === 'SUPPRESSED') {
-    if (row.suppressedByRuleId) return 'Suppressed';
-    const r = (row.suppressionReason ?? '').toUpperCase();
-    if (r.includes('FALSE_POSITIVE')) return 'False Positive';
-    if (r.includes('DUPLICATE')) return 'Duplicate';
-    return 'Deferred';
+    return SUPPRESSION_KIND_LABEL[suppressionKind(row)];
   }
   if (status === 'AUTO_CLOSED') return 'Closed';
   return fmt(status);
@@ -685,6 +682,7 @@ export function FindingsPage() {
       dueAt: payload.dueAt as string | undefined,
       suppressionReason: payload.suppressionReason as string | undefined,
       suppressedUntil: payload.suppressedUntil as string | undefined,
+      exceptionType: payload.exceptionType as FindingBulkWorkflowRequest['exceptionType'],
       actor: payload.actor as string | undefined,
     });
     await Promise.all([
@@ -697,9 +695,9 @@ export function FindingsPage() {
   }
   async function handleResolve()     { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'RESOLVED',actor:actor?.principal}); publishActionNotice(`Resolved ${count.toLocaleString()} finding${count === 1 ? '' : 's'}.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
   async function handleReopen()      { if (!hasSelection) return; setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'OPEN',actor:actor?.principal}); publishActionNotice(`Reopened ${count.toLocaleString()} finding${count === 1 ? '' : 's'}.`); } catch(e){publishActionNotice(`Could not reopen the selected findings: ${e instanceof Error ? e.message : String(e)}`, 'error');} finally{setActionLoading(false); setShowMoreActions(false);} }
-  async function handleDefer()       { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',suppressionReason:deferReason||'DEFERRED',suppressedUntil:deferExpiry?new Date(deferExpiry).toISOString():undefined,actor:actor?.principal}); publishActionNotice(`Deferred ${count.toLocaleString()} finding${count === 1 ? '' : 's'}.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
-  async function handleFalsePos()    { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',suppressionReason:`FALSE_POSITIVE${fpJustification?': '+fpJustification:''}`,actor:actor?.principal}); publishActionNotice(`Marked ${count.toLocaleString()} finding${count === 1 ? '' : 's'} as false positive.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
-  async function handleDuplicate()   { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',suppressionReason:`DUPLICATE${duplicateOf?': '+duplicateOf:''}`,actor:actor?.principal}); publishActionNotice(`Marked ${count.toLocaleString()} finding${count === 1 ? '' : 's'} as duplicate.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
+  async function handleDefer()       { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',exceptionType:'DEFERRED',suppressionReason:deferReason||'DEFERRED',suppressedUntil:new Date(deferExpiry).toISOString(),actor:actor?.principal}); publishActionNotice(`Deferred ${count.toLocaleString()} finding${count === 1 ? '' : 's'}.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
+  async function handleFalsePos()    { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',exceptionType:'FALSE_POSITIVE',suppressionReason:fpJustification.trim()||'False positive',actor:actor?.principal}); publishActionNotice(`Marked ${count.toLocaleString()} finding${count === 1 ? '' : 's'} as false positive.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
+  async function handleDuplicate()   { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',exceptionType:'FALSE_POSITIVE',suppressionReason:`Duplicate${duplicateOf?': '+duplicateOf:''}`,actor:actor?.principal}); publishActionNotice(`Marked ${count.toLocaleString()} finding${count === 1 ? '' : 's'} as duplicate.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
   async function handleAssign()      { setActionLoading(true); try { const count = selectedFindings.length; await execAll({assignedTo:assignGroupTarget,actor:actor?.principal}); publishActionNotice(`Assigned ${count.toLocaleString()} finding${count === 1 ? '' : 's'}${assignGroupTarget ? ` to ${assignGroupTarget}` : ''}.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
   async function handleDelete() {
     setActionLoading(true);
@@ -1001,7 +999,7 @@ export function FindingsPage() {
                   style={{background:'#ef4444',color:'#fff',borderColor:'#ef4444'}}>
                   {actionLoading ? 'Deleting…' : `Delete ${n} Finding${n!==1?'s':''}`}
                 </button>
-              : <button className="btn btn-primary" disabled={actionLoading}
+              : <button className="btn btn-primary" disabled={actionLoading || (actionModal==='defer' && !deferExpiry)}
                   onClick={()=>{
                     if (actionModal==='defer') void handleDefer();
                     else if (actionModal==='resolve') void handleResolve();

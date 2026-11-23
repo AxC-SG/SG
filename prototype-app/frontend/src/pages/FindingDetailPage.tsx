@@ -1,3 +1,4 @@
+import { SUPPRESSION_KIND_LABEL, hasExpiry, suppressionKind } from '../features/findings/suppressionKind';
 import { CryptoTicketAttempts } from '../features/findings/CryptoTicketAttempts';
 import { FindingCreateTicketAction } from '../features/findings/FindingCreateTicketAction';
 import { FindingTicketDialog } from '../features/findings/FindingTicketDialog';
@@ -60,11 +61,7 @@ function statusLabel(f: Finding): string {
   if (f.status === 'RESOLVED') return 'Resolved';
   if (f.status === 'AUTO_CLOSED') return 'Closed';
   if (f.status === 'SUPPRESSED') {
-    if (f.suppressedByRuleId) return 'Suppressed';
-    const r = (f.suppressionReason ?? '').toUpperCase();
-    if (r.includes('FALSE_POSITIVE')) return 'False Positive';
-    if (r.includes('DUPLICATE')) return 'Duplicate';
-    return 'Deferred';
+    return SUPPRESSION_KIND_LABEL[suppressionKind(f)];
   }
   if (f.status === 'OPEN' && f.decisionState === 'UNDER_INVESTIGATION') return 'Under Investigation';
   if (f.status === 'OPEN') return 'Open';
@@ -425,7 +422,9 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
         if (payload.decisionState) updates.decisionState = payload.decisionState as Finding['decisionState'];
         if (payload.suppressionReason) updates.suppressionReason = payload.suppressionReason as string;
         if (payload.suppressedUntil) updates.suppressedUntil = payload.suppressedUntil as string;
+        if (payload.status === 'SUPPRESSED') updates.exceptionType = (payload.exceptionType as Finding['exceptionType']) ?? 'DEFERRED';
         if (payload.status === 'OPEN') {
+          updates.exceptionType = undefined;
           updates.suppressedByRuleId = undefined;
           updates.suppressedByRuleName = undefined;
           updates.suppressionReason = undefined;
@@ -466,8 +465,9 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
     }
     await applyWorkflow({
       status: 'SUPPRESSED',
+      exceptionType: 'DEFERRED',
       suppressionReason: deferReason || 'DEFERRED',
-      suppressedUntil: deferExpiry ? new Date(deferExpiry).toISOString() : undefined,
+      suppressedUntil: new Date(deferExpiry).toISOString(),
       actor: actor?.principal,
     }, 'Finding deferred successfully.');
   }
@@ -485,7 +485,8 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
   async function handleFalsePositive() {
     await applyWorkflow({
       status: 'SUPPRESSED',
-      suppressionReason: `FALSE_POSITIVE${fpJustification ? ': ' + fpJustification : ''}`,
+      exceptionType: 'FALSE_POSITIVE',
+      suppressionReason: fpJustification.trim() || 'False positive',
       actor: actor?.principal,
     }, 'Finding marked as False Positive.');
   }
@@ -580,7 +581,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
               : <>
                   <button type="button" className="btn btn-secondary" onClick={closeModal} disabled={actionLoading}>Cancel</button>
                   <button type="button" className="btn btn-primary"
-                    disabled={actionLoading || (actionModal === 'defer' && isCryptoFinding && (!deferReason || !deferExpiry || !compensatingControl.trim()))}
+                    disabled={actionLoading || (actionModal === 'defer' && !deferExpiry) || (actionModal === 'defer' && isCryptoFinding && (!deferReason || !compensatingControl.trim()))}
                     onClick={() => {
                       if (actionModal === 'defer') void handleDefer();
                       else if (actionModal === 'resolve') void handleResolve();
@@ -804,7 +805,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                     ? <span className={overdue ? 'fd3-overdue' : undefined}>{fmtDate(currentFinding.dueAt)}{overdue && ' ⚠'}</span>
                     : <span className="fd3-muted">—</span>}
                 </KVRow>
-                {currentFinding.status === 'SUPPRESSED' && !currentFinding.suppressedByRuleId && !((currentFinding.suppressionReason ?? '').toUpperCase().includes('FALSE_POSITIVE')) && (
+                {currentFinding.status === 'SUPPRESSED' && !currentFinding.suppressedByRuleId && hasExpiry(suppressionKind(currentFinding)) && (
                   <KVRow label="Deferral Date">{fmtDate(currentFinding.suppressedUntil)}</KVRow>
                 )}
                 {currentFinding.suppressedByRuleName && (

@@ -34,6 +34,8 @@ export type Finding = {
   suppressedUntil?: string;
   suppressedByRuleId?: string;
   suppressedByRuleName?: string;
+  /** Why a SUPPRESSED finding is suppressed; absent on rows written before the type existed. */
+  exceptionType?: 'DEFERRED' | 'FALSE_POSITIVE' | 'ACCEPTED_RISK';
   evidence: string;
   precedenceTrace?: string;
   vexStatus?: string;
@@ -236,6 +238,7 @@ export type FindingBulkWorkflowRequest = {
   dueAt?: string;
   suppressionReason?: string;
   suppressedUntil?: string;
+  exceptionType?: 'DEFERRED' | 'FALSE_POSITIVE' | 'ACCEPTED_RISK';
   actor?: string;
 };
 

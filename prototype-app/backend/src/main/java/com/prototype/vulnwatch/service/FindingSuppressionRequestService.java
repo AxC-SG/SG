@@ -133,7 +133,7 @@ public class FindingSuppressionRequestService {
                 FindingEvent event = mutationService.suppress(request.getFinding(), request.getRequestedType(),
                         request.getReason(),
                         request.getProposedSuppressedUntil(), null, null,
-                        SuppressionMutationSource.APPROVED_REQUEST, actor.userId());
+                        SuppressionMutationSource.APPROVED_REQUEST, actor.userId(), request.getCompensatingControl());
                 finish(request, "APPROVED", actor.userId(), input.reason(), now);
                 request.setAppliedEventId(event.getId());
             }
@@ -172,7 +172,7 @@ public class FindingSuppressionRequestService {
         exceptionPolicy.check(finding, type, input.proposedSuppressedUntil(),
                 SuppressionMutationSource.DIRECT_TENANT_ADMIN, input.compensatingControl());
         mutationService.suppress(finding, type, input.reason(), input.proposedSuppressedUntil(), null,
-                null, SuppressionMutationSource.DIRECT_TENANT_ADMIN, actor.userId());
+                null, SuppressionMutationSource.DIRECT_TENANT_ADMIN, actor.userId(), input.compensatingControl());
     }
 
     @Scheduled(zone = "UTC", cron = "0 */15 * * * *")

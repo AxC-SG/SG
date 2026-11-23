@@ -149,6 +149,64 @@ describe('FindingDetailPage', () => {
     expect(screen.getByRole('button', { name: '← Back to Findings' })).toBeInTheDocument();
   });
 
+  function workflowBodies(fetchSpy: { mock: { calls: unknown[][] } }) {
+    return fetchSpy.mock.calls
+      .filter((call) => String(call[0]).includes('/workflow') && (call[1] as RequestInit | undefined)?.method === 'PUT')
+      .map((call) => JSON.parse(String((call[1] as RequestInit).body)) as Record<string, unknown>);
+  }
+
+  it('marks a false positive with the exception type and an unprefixed reason', async () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }));
+    renderWithFinding(FINDING);
+    fireEvent.click(screen.getByRole('button', { name: 'False Positive' }));
+    fireEvent.change(screen.getByLabelText('Justification'), { target: { value: 'Scanner misread banner' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mark False Positive' }));
+
+    await waitFor(() => expect(workflowBodies(fetchSpy)).toHaveLength(1));
+    const body = workflowBodies(fetchSpy)[0]!;
+    expect(body).toMatchObject({ status: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Scanner misread banner' });
+    expect(body.suppressedUntil).toBeUndefined();
+  });
+
+  it('blocks Defer until an expiry is chosen, then sends a DEFERRED exception with it', async () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }));
+    renderWithFinding(FINDING);
+    fireEvent.click(screen.getByRole('button', { name: 'Defer' }));
+    const dialog = screen.getByRole('dialog', { name: 'Defer Finding' });
+    const submit = within(dialog).getByRole('button', { name: 'Defer' });
+    expect(submit).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Expires'), { target: { value: '2099-06-30' } });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(workflowBodies(fetchSpy)).toHaveLength(1));
+    expect(workflowBodies(fetchSpy)[0]).toMatchObject({
+      status: 'SUPPRESSED', exceptionType: 'DEFERRED', suppressedUntil: '2099-06-30T00:00:00.000Z' });
+  });
+
+  it('labels a suppressed finding by its exception type and shows the deferral date only for deferrals', () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    const { unmount } = renderWithFinding({ ...FINDING, status: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Scanner misread banner' });
+    expect(screen.getAllByText('False Positive').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Deferred')).not.toBeInTheDocument();
+    expect(screen.queryByText('Deferral Date')).not.toBeInTheDocument();
+    unmount();
+
+    renderWithFinding({ ...FINDING, status: 'SUPPRESSED', exceptionType: 'DEFERRED', suppressionReason: 'PENDING_PATCH', suppressedUntil: '2099-06-30T00:00:00Z' });
+    expect(screen.getAllByText('Deferred').length).toBeGreaterThan(0);
+    expect(screen.getByText('Deferral Date')).toBeInTheDocument();
+  });
+
+  it('falls back to the old reason prefix for rows without an exception type', () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    renderWithFinding({ ...FINDING, status: 'SUPPRESSED', suppressionReason: 'FALSE_POSITIVE: legacy row' });
+    expect(screen.getAllByText('False Positive').length).toBeGreaterThan(0);
+  });
+
   it('opens workflow actions in a named dialog with labelled fields', () => {
     renderWithFinding(FINDING);
     fireEvent.click(screen.getByRole('button', { name: 'Defer' }));

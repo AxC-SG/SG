@@ -294,12 +294,18 @@ public class FindingWorkflowService {
             type = finding.getStatus() == FindingStatus.SUPPRESSED && finding.getExceptionType() != null
                     ? finding.getExceptionType() : FindingExceptionType.DEFERRED;
         }
-        if (exceptionPolicy != null) {
-            exceptionPolicy.check(finding, type, request.suppressedUntil(), SuppressionMutationSource.DIRECT_TENANT_ADMIN,
-                    request.compensatingControl());
+        if (exceptionPolicy == null) {
+            throw new IllegalStateException("The finding exception policy is not configured");
         }
+        // An edit that does not resend the control is checked against, and keeps, the stored one.
+        String control = trimToNull(request.compensatingControl());
+        if (control == null && type == FindingExceptionType.ACCEPTED_RISK && finding.getStatus() == FindingStatus.SUPPRESSED
+                && finding.getExceptionType() == FindingExceptionType.ACCEPTED_RISK) {
+            control = finding.getCompensatingControl();
+        }
+        exceptionPolicy.check(finding, type, request.suppressedUntil(), SuppressionMutationSource.DIRECT_TENANT_ADMIN, control);
         suppressionMutations.suppress(finding, type, trimToNull(request.suppressionReason()), request.suppressedUntil(),
-                ruleId, ruleName, SuppressionMutationSource.DIRECT_TENANT_ADMIN, actor);
+                ruleId, ruleName, SuppressionMutationSource.DIRECT_TENANT_ADMIN, actor, control);
     }
 
     private static FindingExceptionType parseExceptionType(String value) {
