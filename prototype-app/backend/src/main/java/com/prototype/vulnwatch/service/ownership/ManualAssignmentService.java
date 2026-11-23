@@ -104,11 +104,19 @@ public class ManualAssignmentService {
         Instant now = clock.instant();
         Preview preview = preview(subjectId, teamId);
         if (analystPrincipal != null) {
+            // Scope (a): the subject has an open finding assigned to the analyst. Scope (b): the subject is in the current
+            // affected set of an open CVE investigation led by the analyst, derived here from the investigation, never from
+            // anything the client sent.
             Integer scoped = jdbc.queryForObject("""
-                    SELECT count(*) FROM findings WHERE ownership_subject_id = ? AND assignee_principal_id = ? AND status = 'OPEN'
-                    """, Integer.class, subjectId, analystPrincipal);
+                    SELECT count(*) FROM findings f
+                     WHERE f.ownership_subject_id = ? AND f.status = 'OPEN'
+                       AND (f.assignee_principal_id = ?
+                            OR f.vulnerability_id IN (SELECT i.vulnerability_id FROM investigations i
+                                                       WHERE i.lead_principal_id = ? AND i.status <> 'CLOSED'))
+                    """, Integer.class, subjectId, analystPrincipal, analystPrincipal);
             if (scoped == null || scoped == 0) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Analysts can assign owners only for subjects of findings assigned to them");
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Analysts can assign owners only for subjects of findings assigned to them or affected by a CVE investigation they lead");
             }
             Instant max = now.plus(ANALYST_MAX_EXPIRY);
             if (expiresAt == null) expiresAt = max;

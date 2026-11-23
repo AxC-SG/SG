@@ -13,5 +13,6 @@ public record InvestigationRunbookResponse(
         Map<String, String> agentConfidence,   // taskId → "HIGH"|"MEDIUM"|"LOW"
         Map<String, Object> agentSuggestions,  // componentId → AgentComponentSuggestion
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        java.util.UUID leadPrincipalId
 ) {}
