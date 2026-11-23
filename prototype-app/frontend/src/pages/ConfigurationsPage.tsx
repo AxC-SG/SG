@@ -178,6 +178,11 @@ const FINDINGS_SCORE_COLUMNS: Record<string, Array<{ value: string; label: strin
   ],
 };
 
+/** Suppression rules never key on ownership (MVP 6.14 and 8.5); scoring and legacy ownership rules keep 'owner'. */
+const SUPPRESSION_COLUMNS: Record<string, Array<{ value: string; label: string }>> = Object.fromEntries(
+  Object.entries(FINDINGS_SCORE_COLUMNS).map(([table, columns]) => [table, columns.filter((column) => column.value !== 'owner')]),
+);
+
 // ── Findings Score — column types, operators, condition evaluation ─────────
 
 type ColumnDataType = 'numeric' | 'string' | 'boolean' | 'enum';
@@ -2317,7 +2322,7 @@ function SuppressionSection({ canEdit }: { canEdit: boolean }) {
       const updated = { ...c, [field]: val };
       // reset column/operator/value when table changes
       if (field === 'table') {
-        updated.column = FINDINGS_SCORE_COLUMNS[val]?.[0]?.value ?? 'severity';
+        updated.column = SUPPRESSION_COLUMNS[val]?.[0]?.value ?? 'severity';
         const colType = getColumnDataType(val, updated.column);
         updated.operator = defaultOperatorForType(colType);
         updated.value = colType === 'boolean' ? 'true' : '';
@@ -2647,7 +2652,7 @@ function SuppressionSection({ canEdit }: { canEdit: boolean }) {
                     style={{ width: 160, margin: 0, fontSize: '0.8rem' }}
                     onChange={(e) => updateCondition(i, 'column', e.target.value)}
                   >
-                    {(FINDINGS_SCORE_COLUMNS[cond.table] ?? []).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+                    {(SUPPRESSION_COLUMNS[cond.table] ?? []).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
                   </select>
                   <select
                     value={cond.operator}

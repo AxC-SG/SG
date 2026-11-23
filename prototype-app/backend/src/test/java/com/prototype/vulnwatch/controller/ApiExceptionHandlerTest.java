@@ -34,6 +34,15 @@ class ApiExceptionHandlerTest {
     }
 
     @Test
+    void ownershipPredicateInASuppressionRuleIsA400NamingTheField() {
+        Map<String, Object> response = handler.handleSuppressionRuleOwnershipPredicate(
+                new com.prototype.vulnwatch.service.SuppressionRuleOwnershipPredicateException("ASSET.owner"));
+
+        assertEquals("SUPPRESSION_RULE_OWNERSHIP_PREDICATE", response.get("code"));
+        assertEquals("ASSET.owner", response.get("field"));
+    }
+
+    @Test
     void preservesQuotaCodeAndRetryAfterOnQuotaExceeded() {
         Map<String, Object> response = handler.handleQuotaExceeded(
                 new QuotaExceededException("TENANT_SBOM_RATE_LIMIT_EXCEEDED", "Too many requests", 120)
