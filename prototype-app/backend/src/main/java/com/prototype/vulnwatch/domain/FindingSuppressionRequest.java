@@ -51,7 +51,7 @@ public class FindingSuppressionRequest {
     @Column(name = "exception_type", nullable = false, length = 24)
     private FindingExceptionType exceptionType = FindingExceptionType.DEFERRED;
 
-    @Column(name = "proposed_suppressed_until", nullable = false)
+    @Column(name = "proposed_suppressed_until")
     private Instant proposedSuppressedUntil;
 
     @Column(nullable = false, length = 32)

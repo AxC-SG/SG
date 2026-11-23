@@ -3,14 +3,13 @@ package com.prototype.vulnwatch.dto;
 import com.prototype.vulnwatch.domain.FindingExceptionType;
 import jakarta.validation.constraints.Future;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import java.time.Instant;
 
-/** A null {@code exceptionType} reads as DEFERRED. */
+/** A null {@code exceptionType} reads as DEFERRED. A null expiry is allowed only where the policy allows it (FALSE_POSITIVE). */
 public record FindingSuppressionRequestCreate(
         @NotBlank String reason,
         @NotBlank String compensatingControl,
-        @NotNull @Future Instant proposedSuppressedUntil,
+        @Future Instant proposedSuppressedUntil,
         FindingExceptionType exceptionType
 ) {
     public FindingSuppressionRequestCreate(String reason, String compensatingControl, Instant proposedSuppressedUntil) {

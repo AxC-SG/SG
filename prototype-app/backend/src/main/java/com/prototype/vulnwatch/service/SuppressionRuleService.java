@@ -261,11 +261,12 @@ public class SuppressionRuleService {
                     auditEventService.record("finding.suppression.rule_denied", "finding", finding.getId().toString(),
                             "{\"ruleId\":\"" + rule.getId() + "\",\"reasonCode\":\""
                                     + denied.getReasonCode() + "\"}", "DENIED");
-                } catch (org.springframework.web.server.ResponseStatusException denied) {
+                } catch (ExceptionPolicyConflictException denied) {
                     deniedCount++;
                     // A tenant policy row that requires an approved request is finding-local too.
                     auditEventService.record("finding.suppression.rule_denied", "finding", finding.getId().toString(),
-                            "{\"ruleId\":\"" + rule.getId() + "\",\"reasonCode\":\"REQUEST_REQUIRED\"}", "DENIED");
+                            "{\"ruleId\":\"" + rule.getId() + "\",\"reasonCode\":\""
+                                    + denied.getReasonCode() + "\"}", "DENIED");
                 }
             }
         }
@@ -274,7 +275,7 @@ public class SuppressionRuleService {
             findingRepository.saveAll(toSuppress);
         }
         if (deniedCount > 0) {
-            LOG.info("Suppression rule {} applied={} denied_by_crypto_policy={}",
+            LOG.info("Suppression rule {} applied={} denied_by_exception_policy={}",
                     rule.getId(), toSuppress.size(), deniedCount);
         }
         return toSuppress.size();
