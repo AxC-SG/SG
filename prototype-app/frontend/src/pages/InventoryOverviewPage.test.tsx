@@ -152,6 +152,7 @@ function mockAllResolved() {
   vi.spyOn(api, 'listInventoryComponents').mockResolvedValue(EMPTY_COMPONENT_PAGE);
   vi.spyOn(api, 'listApplicableSoftware').mockResolvedValue(EMPTY_SW_APPLICABLE_PAGE);
   vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+  vi.spyOn(api, 'listHostOverview').mockResolvedValue([]);
 }
 
 function mockAllPending() {
@@ -163,9 +164,37 @@ function mockAllPending() {
   vi.spyOn(api, 'listInventoryComponents').mockReturnValue(new Promise(() => {}));
   vi.spyOn(api, 'listApplicableSoftware').mockReturnValue(new Promise(() => {}));
   vi.spyOn(api, 'listAssets').mockReturnValue(new Promise(() => {}));
+  vi.spyOn(api, 'listHostOverview').mockReturnValue(new Promise(() => {}));
 }
 
 describe('InventoryOverviewPage', () => {
+  it('cancels the pending overview request when leaving the page', async () => {
+    mockAllPending();
+    const view = renderWithProviders(<InventoryOverviewPage />);
+    await waitFor(() => expect(api.listHostOverview).toHaveBeenCalledTimes(1));
+    const signal = vi.mocked(api.listHostOverview).mock.calls[0][0];
+    expect(signal?.aborted).toBe(false);
+    view.unmount();
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it('loads overview signals once instead of requesting every host detail', async () => {
+    mockAllResolved();
+    const hosts = Array.from({ length: 300 }, (_, index) => ({
+      id: `host-${index}`, type: 'HOST' as const, name: `Host ${index}`, identifier: `host-${index}`,
+      businessCriticality: 'HIGH' as const, state: 'ACTIVE' as const,
+    }));
+    vi.mocked(api.listAssets).mockResolvedValue(hosts);
+    vi.mocked(api.listHostOverview).mockResolvedValue(hosts.map((host) => ({
+      assetId: host.id, operatingSystem: 'Windows', openFindingCount: 0,
+    })));
+    const detail = vi.spyOn(api, 'getHostAssetDetail');
+    renderWithProviders(<InventoryOverviewPage />);
+    await screen.findByText('Windows');
+    expect(api.listHostOverview).toHaveBeenCalledTimes(1);
+    expect(detail).not.toHaveBeenCalled();
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
@@ -192,6 +221,7 @@ describe('InventoryOverviewPage', () => {
     vi.spyOn(api, 'listInventoryComponents').mockResolvedValue(EMPTY_COMPONENT_PAGE);
     vi.spyOn(api, 'listApplicableSoftware').mockResolvedValue(EMPTY_SW_APPLICABLE_PAGE);
     vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+  vi.spyOn(api, 'listHostOverview').mockResolvedValue([]);
 
     renderWithProviders(<InventoryOverviewPage />);
 

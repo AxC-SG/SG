@@ -1466,6 +1466,7 @@ export const api = {
     ),
   getSloStatus: () => request<SloStatus>('/slo/status'),
   listAssets: () => request<Asset[]>('/assets'),
+  listHostOverview: (signal?: AbortSignal) => request<Array<{ assetId: string; operatingSystem: string; openFindingCount: number }>>('/assets/hosts/overview', { signal }),
   getHostAssetDetail: (assetId: string, params?: { sourceSystem?: string }) => {
     const searchParams = new URLSearchParams();
     if (params?.sourceSystem && params.sourceSystem.trim().length > 0) {
