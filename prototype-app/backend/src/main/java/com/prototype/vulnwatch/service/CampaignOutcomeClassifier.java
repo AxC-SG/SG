@@ -14,8 +14,8 @@ import java.util.stream.Collectors;
  * the closure metadata.
  *
  * <p>{@link #sql} renders the same rules as a SQL {@code CASE}, so counts, buckets and filters are computed in the
- * database from one rule table; {@code CampaignOutcomeClassifierPostgresIntegrationTest} checks that both agree for
- * every status and reason.
+ * database from one rule table; {@code FindingExceptionModelPostgresIntegrationTest} checks that both agree for
+ * every status, reason and exception type.
  */
 public final class CampaignOutcomeClassifier {
 
