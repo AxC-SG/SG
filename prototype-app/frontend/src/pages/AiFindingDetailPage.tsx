@@ -83,6 +83,15 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
       api.updateFindingWorkflow(findingId, { status, actor: actor?.principal }),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['ai-security-finding', findingId] }),
   });
+  const falsePositiveMutation = useMutation({
+    mutationFn: () => api.updateFindingWorkflow(findingId, {
+      status: 'SUPPRESSED',
+      exceptionType: 'FALSE_POSITIVE',
+      suppressionReason: 'False positive',
+      actor: actor?.principal,
+    }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['ai-security-finding', findingId] }),
+  });
   const incidentMutation = useMutation({
     mutationFn: () => {
       const current = findingQuery.data;
@@ -214,10 +223,19 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
           >
             False Positive
           </button>
+          {canManageWorkflow && finding.status !== 'SUPPRESSED' && (
+            <button
+              className="fd3-action-btn fd3-action-btn--fp"
+              disabled={falsePositiveMutation.isPending}
+              onClick={() => falsePositiveMutation.mutate()}
+            >
+              Mark false positive
+            </button>
+          )}
         </div>
       </div>
 
-      {(incidentMutation.isError || incidentResult || workflowMutation.isError) && (
+      {(incidentMutation.isError || incidentResult || workflowMutation.isError || falsePositiveMutation.isError) && (
         <div className="fd3-topbar" style={{ borderTop: 'none' }}>
           {incidentMutation.isError && (
             <div className="notice error">Incident could not be created: {String(incidentMutation.error)}</div>
@@ -231,6 +249,9 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
                 </a></>
               )}
             </div>
+          )}
+          {falsePositiveMutation.isError && (
+            <div className="notice error">False positive could not be saved: {String(falsePositiveMutation.error)}</div>
           )}
           {workflowMutation.isError && (
             <div className="notice error">Status could not be updated: {String(workflowMutation.error)}</div>

@@ -35,6 +35,13 @@ public class AiGridApiService {
         this.assessmentWorker = worker;
     }
 
+    private org.springframework.beans.factory.ObjectProvider<com.prototype.vulnwatch.service.FindingWorkflowService> findingWorkflow;
+    @org.springframework.beans.factory.annotation.Autowired
+    void configureFindingWorkflow(
+            org.springframework.beans.factory.ObjectProvider<com.prototype.vulnwatch.service.FindingWorkflowService> workflow) {
+        this.findingWorkflow = workflow;
+    }
+
     public AiGridApiService(NamedParameterJdbcTemplate jdbc, TenantSchemaExecutionService tenantExecution,
                             TransactionTemplate transactions, AiGridAssessmentService assessments,
                             AiGridOwnershipService ownership, AiGridRunMetricsService metrics,
@@ -660,20 +667,34 @@ public class AiGridApiService {
         });
     }
 
+    /**
+     * FALSE_POSITIVE is a routing value, not a stored disposition: it applies the canonical FALSE_POSITIVE exception to
+     * the exposure's AI_EXPOSURE finding (so the tenant exception policy applies) and records the disposition REJECTED.
+     */
     public void dispositionExposure(Tenant tenant, UUID exposureId, String disposition, String actor, String reason) {
-        if (!List.of("ACCEPTED", "REJECTED", "RISK_ACCEPTED", "NEEDS_EVIDENCE").contains(disposition))
+        boolean falsePositive = "FALSE_POSITIVE".equals(disposition);
+        if (!falsePositive && !List.of("ACCEPTED", "REJECTED", "RISK_ACCEPTED", "NEEDS_EVIDENCE").contains(disposition))
             throw new IllegalArgumentException("Invalid exposure disposition");
         tenantExecution.run(tenant, () -> transactions.executeWithoutResult(status -> {
-            Integer exists = jdbc.queryForObject("select count(*) from ai_grid_exposure_paths where id=:id",
-                    Map.of("id", exposureId), Integer.class);
-            if (exists == null || exists == 0) throw new org.springframework.web.server.ResponseStatusException(
+            List<UUID> findingIds = jdbc.query("select finding_id from ai_grid_exposure_paths where id=:id",
+                    Map.of("id", exposureId), (rs, n) -> rs.getObject(1, UUID.class));
+            if (findingIds.isEmpty()) throw new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.NOT_FOUND, "AI exposure not found");
+            if (falsePositive) {
+                UUID findingId = findingIds.get(0);
+                if (findingId == null) throw new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.CONFLICT,
+                        "The exposure has no finding to mark as a false positive");
+                findingWorkflow.getObject().updateWorkflow(findingId,
+                        new com.prototype.vulnwatch.dto.FindingWorkflowUpdateRequest("SUPPRESSED", null, null, null,
+                                reason, null, actor, "FALSE_POSITIVE", null, null));
+            }
             jdbc.update("""
                     insert into ai_grid_exposure_dispositions
                         (id,tenant_id,exposure_path_id,disposition,reason,actor)
                     values (:id,:tenantId,:exposureId,:disposition,:reason,:actor)
                     """, new MapSqlParameterSource().addValue("id", UUID.randomUUID()).addValue("tenantId", tenant.getId())
-                    .addValue("exposureId", exposureId).addValue("disposition", disposition)
+                    .addValue("exposureId", exposureId).addValue("disposition", falsePositive ? "REJECTED" : disposition)
                     .addValue("reason", reason).addValue("actor", actor));
         }));
     }
