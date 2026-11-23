@@ -287,15 +287,19 @@ public class InvestigationService {
 
     /** Validates and sets the lead principal / coordinating team. The team is a label; it never touches ownership. */
     private void applyOwnership(Tenant tenant, Investigation investigation, UUID leadPrincipalId, UUID coordinatingTeamId, String actor) {
+        String cve = investigation.getVulnerability().getExternalId();
+        UUID originalLead = investigation.getLeadPrincipalId();
         if (leadPrincipalId != null && !leadPrincipalId.equals(investigation.getLeadPrincipalId())) {
+            ownershipRules.requireMaySetLeadOrTeam(originalLead, cve);
             ownershipRules.requireActiveLead(tenant.getId(), leadPrincipalId);
             investigation.setLeadPrincipalId(leadPrincipalId);
-            logActivity(investigation, InvestigationActivity.ActivityType.ASSIGNED, "Lead principal changed", actor);
+            logActivity(investigation, InvestigationActivity.ActivityType.ASSIGNED, "Lead principal set to " + leadPrincipalId, actor);
         }
         if (coordinatingTeamId != null && !coordinatingTeamId.equals(investigation.getCoordinatingTeamId())) {
+            ownershipRules.requireMaySetLeadOrTeam(originalLead, cve);
             ownershipRules.requireActiveTeam(coordinatingTeamId);
             investigation.setCoordinatingTeamId(coordinatingTeamId);
-            logActivity(investigation, InvestigationActivity.ActivityType.ASSIGNED, "Coordinating team changed", actor);
+            logActivity(investigation, InvestigationActivity.ActivityType.ASSIGNED, "Coordinating team set to " + coordinatingTeamId, actor);
         }
     }
 
