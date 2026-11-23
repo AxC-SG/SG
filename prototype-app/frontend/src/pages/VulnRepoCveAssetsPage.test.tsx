@@ -77,15 +77,26 @@ describe('VulnRepoCveAssetsPage', () => {
     expect(ticket).not.toHaveBeenCalled();
   });
 
-  it('creates the requested ServiceNow ticket and keeps finding success visible if ticketing fails', async () => {
+  it('cveAssetsTicketUsesRoutingDialog', async () => {
     vi.spyOn(cveWorkbenchApi, 'createManualFindings').mockResolvedValue({ cveId: CVE_ID, eligibleComponentCount: 1, createdCount: 1, reopenedCount: 0, alreadyOpenCount: 0, message: 'Created' });
-    const ticket = vi.spyOn(cveWorkbenchApi, 'createServiceNowIncident').mockRejectedValue(new Error('ServiceNow is not configured'));
+    const legacy = vi.spyOn(cveWorkbenchApi, 'createServiceNowIncident');
+    const previewSpy = vi.spyOn(api, 'previewTickets').mockResolvedValue({
+      canonical: true,
+      batches: [{ bucket: 'TEAM', teamId: 'team-1', teamName: 'Payments', assignmentGroup: 'SN-PAY', routingSource: 'TEAM_MAPPING', findingIds: ['f1'] }],
+      unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: 'hash-1', expiresAt: null,
+    });
+    const ticket = vi.spyOn(cveWorkbenchApi, 'createCveTickets').mockResolvedValue([{ provider: 'servicenow', providerName: 'ServiceNow', ticketKey: 'INC1', status: 'created' }]);
     await openFindingConfig();
-    fireEvent.change(screen.getByLabelText('Finding ownership'), { target: { value: 'Assign by support group' } });
     fireEvent.click(screen.getByLabelText('Create tickets in ServiceNow'));
     fireEvent.click(screen.getByRole('button', { name: 'Create Findings (1)' }));
-    expect(await screen.findByText(/Created 1 finding\(s\).*ServiceNow ticket failed: ServiceNow is not configured/)).toBeVisible();
-    expect(ticket).toHaveBeenCalledWith(CVE_ID, expect.objectContaining({ affectedAssets: [expect.objectContaining({ componentId: 'cmp-1', assignmentGroup: 'Platform Team' })] }));
+    expect(await screen.findByText('Payments')).toBeInTheDocument();
+    expect(previewSpy).toHaveBeenCalledWith(expect.objectContaining({ cveId: CVE_ID, componentIds: ['cmp-1'] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create ticket' }));
+    await waitFor(() => expect(ticket).toHaveBeenCalledWith(CVE_ID, expect.objectContaining({
+      routingHash: 'hash-1', componentIds: ['cmp-1'], affectedAssets: [expect.objectContaining({ componentId: 'cmp-1' })],
+    })));
+    expect(await screen.findByText(/Created 1 finding\(s\).*1 ticket created/)).toBeVisible();
+    expect(legacy).not.toHaveBeenCalled();
   });
 
   it('preserves a grouped creation error instead of silently creating a different finding type', async () => {

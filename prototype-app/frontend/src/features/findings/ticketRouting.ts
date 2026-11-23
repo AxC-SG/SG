@@ -6,6 +6,11 @@ import { canCreateTickets } from '../auth/roles';
 
 export const MAX_OVERRIDE_REASON = 500;
 
+/** Tickets that were really raised: they carry a key and did not come back as an error or failure. */
+export function countCreatedTickets(tickets: ReadonlyArray<{ ticketKey?: string | null; status?: string | null }>): number {
+  return tickets.filter((t) => !!t.ticketKey && !/^(error|fail)/i.test(t.status ?? '')).length;
+}
+
 /** A finding can get a ticket here only while it is open, has none yet and the actor may create tickets. */
 export function canCreateFindingTicket(actor: ActorContext | null, status: string, incidentId?: string | null): boolean {
   return status === 'OPEN' && !incidentId && canCreateTickets(actor);
