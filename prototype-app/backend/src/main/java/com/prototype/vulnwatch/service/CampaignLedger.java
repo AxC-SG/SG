@@ -296,8 +296,11 @@ public class CampaignLedger {
                             String assetIdentifier, String environment, String packageName, String cveId, String incidentId,
                             Instant addedAt, String addedBy, String addSource, OwnerAtAdd ownerAtAdd, String campaignExceptionStatus) { }
 
-    public record MemberFilter(List<Outcome> outcomes, boolean includeHidden, Grouping grouping, String bucket, UUID teamId) {
-        public static MemberFilter all() { return new MemberFilter(List.of(), true, Grouping.CURRENT, null, null); }
+    public record MemberFilter(List<Outcome> outcomes, boolean includeHidden, Grouping grouping, String bucket, UUID teamId, String query) {
+        public MemberFilter(List<Outcome> outcomes, boolean includeHidden, Grouping grouping, String bucket, UUID teamId) {
+            this(outcomes, includeHidden, grouping, bucket, teamId, null);
+        }
+        public static MemberFilter all() { return new MemberFilter(List.of(), true, Grouping.CURRENT, null, null, null); }
     }
 
     /** Cursor-paged members ordered by {@code (added_at, finding_id)} (§4.5). */
@@ -539,6 +542,11 @@ public class CampaignLedger {
             where.append(" AND m.outcome IN (").append(filter.outcomes().stream().map(o -> "'" + o.name() + "'").collect(Collectors.joining(","))).append(")");
         } else if (!filter.includeHidden()) {
             where.append(" AND m.outcome NOT IN (" + EXCEPTED_ELIGIBLE + ")");
+        }
+        if (filter.query() != null && !filter.query().isBlank()) {
+            String like = "%" + filter.query().strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+            where.append(" AND (m.display_id ILIKE ? OR m.title ILIKE ? OR m.asset_name ILIKE ? OR m.package_name ILIKE ?)");
+            for (int i = 0; i < 4; i++) args.add(like);
         }
         if (filter.teamId() != null) {
             where.append(" AND m.bucket = 'TEAM' AND m.bucket_team = ?");

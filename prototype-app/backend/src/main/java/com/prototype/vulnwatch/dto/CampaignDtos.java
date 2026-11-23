@@ -121,7 +121,8 @@ public final class CampaignDtos {
             String findingDisplayId,
             String title,
             String reason,
-            Instant decisionDueAt
+            Instant decisionDueAt,
+            Instant expiresAt
     ) {
     }
 
@@ -209,6 +210,7 @@ public final class CampaignDtos {
             String requestedBy,
             Instant requestedAt,
             Instant decisionDueAt,
+            Instant expiresAt,
             String decisionedBy,
             Instant decisionedAt
     ) {

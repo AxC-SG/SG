@@ -367,6 +367,7 @@ All source cron callbacks explicitly use UTC. Fixed-delay pollers have no wall-c
 | Every 5 min | ServiceNow directory sync (`ServiceNowDirectorySync`): queued or due runs of enabled identity sources; does nothing while `app.ownership.servicenow.directory-enabled` is off. Skipped on `api` and `schema-migrator` nodes |
 | Every 15 min | Reopen expired suppressions |
 | Every 15 min | Campaign membership reconciler (`CampaignMembershipReconciler`, Phase 0B §4.3): adds new and reopened in-scope findings to CVE campaigns and finishes MATERIALIZING ones; ≤20 campaigns per tenant, ≤1,000 members each. Skipped on `api` and `schema-migrator` nodes |
+| Every 15 min | Campaign exception expiry (`CampaignExceptionExpiryJob`, Phase 0C §3.5): sets APPROVED campaign exceptions past `expires_at` to EXPIRED and records an `EXCEPTION_EXPIRED` activity (counts only). Skipped on `api` and `schema-migrator` nodes; refuses to run without an explicit tenant context |
 | Every 2 sec | Drain `finding_delta_queue` (batches of 100) |
 | Every 1 min (default) | Recover stale `PROCESSING` finding-delta-queue entries (sibling of the 2s drain, recovers from a worker dying mid-batch) |
 | Every 30 min (default) | Entitlement shadow-mode sweep — recomputes corrected-vs-legacy entitlement decisions per tenant/key |

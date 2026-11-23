@@ -292,7 +292,7 @@ class CampaignLedgerPostgresIntegrationTest {
                 INSERT INTO finding_events (id, tenant_id, actor, created_at, event_type, summary, finding_id, details_json)
                 VALUES (gen_random_uuid(), ?, 'test', now() + interval '1 second', 'STATUS_CHANGED', 'reopened', ?, '{"from":"RESOLVED","to":"OPEN"}')""",
                 tenant.getId(), reopened);
-        UUID exception = campaigns.addException(tenant, campaign, new CampaignExceptionRequest(excepted, null, "Freeze", "Window", null), "analyst").id();
+        UUID exception = campaigns.addException(tenant, campaign, new CampaignExceptionRequest(excepted, null, "Freeze", "Window", null, null), "analyst").id();
         campaigns.updateExceptionStatus(tenant, campaign, exception, new CampaignExceptionStatusUpdateRequest(CampaignExceptionStatus.APPROVED), "admin");
 
         var summary = campaigns.getDetail(tenant, campaign).summary();
@@ -326,10 +326,10 @@ class CampaignLedgerPostgresIntegrationTest {
         UUID campaign = create(cveRequest("Exceptions", false, List.of()));
         UUID outsider = finding(ownedHost(identity), "OPEN", null);
 
-        assertThatThrownBy(() -> campaigns.addException(tenant, campaign, new CampaignExceptionRequest(outsider, null, "t", "r", null), "a"))
+        assertThatThrownBy(() -> campaigns.addException(tenant, campaign, new CampaignExceptionRequest(outsider, null, "t", "r", null, null), "a"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
         String displayId = jdbc.queryForObject("SELECT display_id FROM findings WHERE id = ?", String.class, member);
-        var exception = campaigns.addException(tenant, campaign, new CampaignExceptionRequest(null, displayId, "Freeze", "Window", null), "a");
+        var exception = campaigns.addException(tenant, campaign, new CampaignExceptionRequest(null, displayId, "Freeze", "Window", null, null), "a");
         assertThat(exception.findingId()).isEqualTo(member);
         assertThat(exception.ownerTeamIdAtRequest()).isEqualTo(payments);
         campaigns.updateExceptionStatus(tenant, campaign, exception.id(), new CampaignExceptionStatusUpdateRequest(CampaignExceptionStatus.APPROVED), "a");
