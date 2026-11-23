@@ -167,8 +167,8 @@ describe('FindingDetailPage', () => {
 
     renderWithFinding({ ...FINDING, status: 'RESOLVED' });
 
-    // Resolved findings only show "Create Incident", not Defer/Resolve/FP/Under Investigation
-    expect(screen.getByRole('button', { name: /Create Incident/ })).toBeInTheDocument();
+    // Resolved findings show neither "Create Incident" nor Defer/Resolve/FP/Under Investigation
+    expect(screen.queryByRole('button', { name: /Create Incident/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Defer' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Under Investigation/ })).not.toBeInTheDocument();
     expect(screen.getAllByText('Resolved').length).toBeGreaterThan(0);
@@ -425,6 +425,17 @@ describe('FindingDetailPage', () => {
       renderWithFinding(FINDING, { ...ANALYST, roles: ['ROLE_READ_ONLY_AUDITOR'] });
       await screen.findAllByText('F-001');
       expect(screen.queryByRole('button', { name: 'Create ticket' })).not.toBeInTheDocument();
+    });
+
+    it('hides "+ Create Incident" for a resolved finding and for one that already has a ticket', async () => {
+      mockBase();
+      const { unmount } = renderWithFinding({ ...FINDING, status: 'RESOLVED' });
+      await screen.findAllByText('F-001');
+      expect(screen.queryByRole('button', { name: /\+ Create Incident/ })).not.toBeInTheDocument();
+      unmount();
+      renderWithFinding({ ...FINDING, incidentId: 'INC-1' });
+      await screen.findAllByText('F-001');
+      expect(screen.queryByRole('button', { name: /\+ Create Incident/ })).not.toBeInTheDocument();
     });
 
     it('findingDetailCreateIncidentOpensRoutingDialog', async () => {

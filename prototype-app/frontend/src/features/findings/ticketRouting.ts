@@ -1,8 +1,15 @@
 import type { TicketRoutingSource } from '../connect/types';
 import type { FindingTicketAttempt } from '../cbom/types';
 import type { OwnershipSummary } from '../../types/ownership';
+import type { ActorContext } from '../auth/types';
+import { canCreateTickets } from '../auth/roles';
 
 export const MAX_OVERRIDE_REASON = 500;
+
+/** A finding can get a ticket here only while it is open, has none yet and the actor may create tickets. */
+export function canCreateFindingTicket(actor: ActorContext | null, status: string, incidentId?: string | null): boolean {
+  return status === 'OPEN' && !incidentId && canCreateTickets(actor);
+}
 
 export function routingSourceLabel(source: TicketRoutingSource | FindingTicketAttempt['routingSource'] | null | undefined): string {
   switch (source) {

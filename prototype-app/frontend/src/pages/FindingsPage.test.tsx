@@ -746,14 +746,14 @@ describe('FindingsPage', () => {
     listFindings.mockResolvedValue(pageOf([
       buildFinding({ id: 'finding-1', displayId: 'F-001', componentId: 'cmp-1', vulnerabilityId: 'CVE-2026-1234' }),
       buildFinding({ id: 'finding-2', displayId: 'F-002', componentId: 'cmp-2', vulnerabilityId: 'CVE-2026-1234' }),
-      buildFinding({ id: 'finding-3', displayId: 'F-003', componentId: 'cmp-3', vulnerabilityId: 'CVE-2026-5678' }),
+      buildFinding({ id: 'finding-3', displayId: 'F-003', componentId: 'cmp-3', vulnerabilityId: 'CVE-2026-5678', dueAt: '2026-05-10T00:00:00Z' }),
       buildFinding({ id: 'finding-4', displayId: 'F-004', componentId: 'cmp-4', vulnerabilityId: 'CVE-2026-5678' }),
     ]));
     vi.spyOn(api, 'getFindingProjectionStatus').mockResolvedValue(FINDING_PROJECTION_STATUS);
     const previewSpy = vi.spyOn(api, 'previewTickets').mockResolvedValue({
       canonical: false, batches: [], unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: null, expiresAt: null,
     });
-    const createSpy = vi.spyOn(cveWorkbenchApi, 'createCveTickets').mockResolvedValue([]);
+    const createSpy = vi.spyOn(cveWorkbenchApi, 'createCveTickets').mockResolvedValue([{ provider: 'servicenow', providerName: 'ServiceNow', ticketKey: 'INC1', status: 'New' }]);
 
     renderWithProviders(
       <ActorContextState.Provider value={ACTOR}>
@@ -786,6 +786,8 @@ describe('FindingsPage', () => {
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(2));
     expect(createSpy.mock.calls[0]![1].componentIds).toEqual(['cmp-1']);
     expect(createSpy.mock.calls[1]![1].componentIds).toEqual(['cmp-3', 'cmp-4']);
+    expect(createSpy.mock.calls[0]![1]).toMatchObject({ priority: '3', dueDate: '2026-05-15', severity: 'CRITICAL' });
+    expect(createSpy.mock.calls[1]![1]).toMatchObject({ priority: '3', dueDate: '2026-05-10' });
     expect(await screen.findByText(/Created tickets for 2 of 2 CVEs/i)).toBeInTheDocument();
   });
 
