@@ -15,9 +15,41 @@ import org.springframework.web.server.ResponseStatusException;
 public class InvestigationOwnershipRules {
 
     private final JdbcTemplate jdbc;
+    private final RequestActorService actors;
 
-    public InvestigationOwnershipRules(JdbcTemplate jdbc) {
+    public InvestigationOwnershipRules(JdbcTemplate jdbc, RequestActorService actors) {
         this.jdbc = jdbc;
+        this.actors = actors;
+    }
+
+    /**
+     * MVP section 5: a TENANT_ADMIN may set any lead or coordinator; a SECURITY_ANALYST only within workflow scope, that is
+     * when they are the current lead, or when there is no lead yet and the CVE has an open finding assigned to them.
+     * Everything is derived server-side from the authenticated caller.
+     */
+    public void requireMaySetLeadOrTeam(UUID currentLead, String cveExternalId) {
+        RequestActor actor = actors.currentActor();
+        if (actor.hasRole("TENANT_ADMIN") || actor.actingAsPlatformOwner()) return;
+        UUID caller;
+        try {
+            caller = UUID.fromString(actor.userId());
+        } catch (IllegalArgumentException | NullPointerException ex) {
+            throw forbidden();
+        }
+        if (caller.equals(currentLead)) return;
+        if (currentLead == null) {
+            Boolean assigned = jdbc.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM findings f JOIN vulnerabilities v ON v.id = f.vulnerability_id
+                                    WHERE v.external_id = ? AND f.status = 'OPEN' AND f.assignee_principal_id = ?)
+                    """, Boolean.class, cveExternalId, caller);
+            if (Boolean.TRUE.equals(assigned)) return;
+        }
+        throw forbidden();
+    }
+
+    private static ResponseStatusException forbidden() {
+        return new ResponseStatusException(HttpStatus.FORBIDDEN,
+                "Analysts can set the lead or coordinating team only when they lead the investigation or have a finding for this CVE assigned to them");
     }
 
     public void requireActiveLead(UUID tenantId, UUID principalId) {

@@ -82,6 +82,7 @@ public class InvestigationRunbookService {
             runbook.setLogEntriesJson(toJson(request.logEntries()));
         }
         if (request.leadPrincipalId() != null && !request.leadPrincipalId().equals(runbook.getLeadPrincipalId())) {
+            ownershipRules.requireMaySetLeadOrTeam(runbook.getLeadPrincipalId(), cveExternalId);
             ownershipRules.requireActiveLead(tenantId, request.leadPrincipalId());
             runbook.setLeadPrincipalId(request.leadPrincipalId());
         }

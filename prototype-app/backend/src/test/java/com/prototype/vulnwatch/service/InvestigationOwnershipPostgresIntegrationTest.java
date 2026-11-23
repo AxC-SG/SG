@@ -25,6 +25,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.server.ResponseStatusException;
 
 /** Real-PostgreSQL proof for the investigation lead principal and coordinating team (Release 3 C1). */
@@ -58,10 +61,12 @@ class InvestigationOwnershipPostgresIntegrationTest {
         enter(tenant);
         team = teams.createTeam("Payments", null, null, "admin").id();
         vulnerability = vulnerability();
+        as("TENANT_ADMIN", "admin");
     }
 
     @AfterEach
     void clear() {
+        SecurityContextHolder.clearContext();
         TenantContext.clear();
         TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
@@ -171,6 +176,87 @@ class InvestigationOwnershipPostgresIntegrationTest {
                 .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
     }
 
+    @Test
+    void analystCannotSelfAppointLeadWithoutScope() {
+        UUID analyst = member(tenant, "ACTIVE");
+        finding(host());
+        as("SECURITY_ANALYST", analyst.toString());
+
+        assertThatThrownBy(() -> investigations.submitInvestigation(tenant.getId(), vulnerability.getExternalId(), submit(analyst, null), analyst.toString()))
+                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(403));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM investigations", Integer.class)).isZero();
+        assertThatThrownBy(() -> assignments.assign(host(), "HOST", team, "triage", null, null, analyst.toString(), analyst))
+                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(403));
+    }
+
+    @Test
+    void analystWithAssignedFindingMayBecomeLead() {
+        UUID analyst = member(tenant, "ACTIVE");
+        UUID host = host();
+        finding(host, analyst);
+        as("SECURITY_ANALYST", analyst.toString());
+
+        Investigation saved = investigations.submitInvestigation(tenant.getId(), vulnerability.getExternalId(), submit(analyst, null), analyst.toString());
+
+        assertThat(saved.getLeadPrincipalId()).isEqualTo(analyst);
+        assertThat(activities(saved.getId())).anySatisfy(d -> assertThat(d).contains(analyst.toString()));
+    }
+
+    @Test
+    void analystLeadMayHandOverLead() {
+        UUID first = member(tenant, "ACTIVE");
+        UUID second = member(tenant, "ACTIVE");
+        Investigation saved = investigations.submitInvestigation(tenant.getId(), vulnerability.getExternalId(), submit(first, null), "admin");
+        as("SECURITY_ANALYST", first.toString());
+        InvestigationUpdateRequest handOver = new InvestigationUpdateRequest();
+        handOver.setLeadPrincipalId(second);
+        handOver.setCoordinatingTeamId(team);
+
+        Investigation updated = investigations.updateInvestigation(tenant.getId(), saved.getId(), handOver, first.toString());
+
+        assertThat(updated.getLeadPrincipalId()).isEqualTo(second);
+        assertThat(updated.getCoordinatingTeamId()).isEqualTo(team);
+        assertThat(activities(saved.getId())).anySatisfy(d -> assertThat(d).contains(second.toString())).anySatisfy(d -> assertThat(d).contains(team.toString()));
+        InvestigationUpdateRequest back = new InvestigationUpdateRequest();
+        back.setLeadPrincipalId(first);
+        assertThatThrownBy(() -> investigations.updateInvestigation(tenant.getId(), saved.getId(), back, first.toString()))
+                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(403));
+    }
+
+    @Test
+    void tenantAdminMaySetAnyActiveLead() {
+        UUID lead = member(tenant, "ACTIVE");
+        UUID other = member(tenant, "ACTIVE");
+        Investigation saved = investigations.submitInvestigation(tenant.getId(), vulnerability.getExternalId(), submit(lead, null), "admin");
+        InvestigationUpdateRequest change = new InvestigationUpdateRequest();
+        change.setLeadPrincipalId(other);
+
+        assertThat(investigations.updateInvestigation(tenant.getId(), saved.getId(), change, "admin").getLeadPrincipalId()).isEqualTo(other);
+    }
+
+    @Test
+    void analystLeadOfClosedInvestigationDenied() {
+        UUID lead = member(tenant, "ACTIVE");
+        UUID host = host();
+        finding(host);
+        Investigation saved = investigations.submitInvestigation(tenant.getId(), vulnerability.getExternalId(), submit(lead, null), "admin");
+        InvestigationUpdateRequest close = new InvestigationUpdateRequest();
+        close.setStatus(Investigation.InvestigationStatus.CLOSED);
+        investigations.updateInvestigation(tenant.getId(), saved.getId(), close, "admin");
+
+        assertThatThrownBy(() -> assignments.assign(host, "HOST", team, "triage", null, null, lead.toString(), lead))
+                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(403));
+    }
+
+    private java.util.List<String> activities(Long investigationId) {
+        return jdbc.queryForList("SELECT description FROM investigation_activities WHERE investigation_id = ?", String.class, investigationId);
+    }
+
+    private void as(String role, String principal) {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(principal, "n/a",
+                java.util.List.of(new SimpleGrantedAuthority("ROLE_" + role))));
+    }
+
     private SubmitInvestigationRequest submit(UUID lead, UUID coordinatingTeam) {
         SubmitInvestigationRequest request = new SubmitInvestigationRequest();
         request.setLeadPrincipalId(lead);
@@ -211,12 +297,16 @@ class InvestigationOwnershipPostgresIntegrationTest {
     private final java.util.Map<UUID, UUID> assets = new java.util.HashMap<>();
 
     private void finding(UUID subject) {
+        finding(subject, null);
+    }
+
+    private void finding(UUID subject, UUID assignee) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO findings (id, tenant_id, created_at, updated_at, creation_source, display_id, matched_by, risk_score, confidence_score, status,
-                    finding_kind, asset_id, ownership_subject_id, vulnerability_id)
-                VALUES (?, ?, now(), now(), 'AUTOMATIC', ?, 'TEST', 5.0, 1.0, 'OPEN', 'VULNERABILITY', ?, ?, ?)""",
-                id, tenant.getId(), "I-" + id.toString().substring(0, 8), assets.get(subject), subject, vulnerability.getId());
+                    finding_kind, asset_id, ownership_subject_id, vulnerability_id, assignee_principal_id)
+                VALUES (?, ?, now(), now(), 'AUTOMATIC', ?, 'TEST', 5.0, 1.0, 'OPEN', 'VULNERABILITY', ?, ?, ?, ?)""",
+                id, tenant.getId(), "I-" + id.toString().substring(0, 8), assets.get(subject), subject, vulnerability.getId(), assignee);
     }
 
     private Vulnerability vulnerability() {
