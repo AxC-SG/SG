@@ -56,4 +56,27 @@ public class InventorySubjectAdapter {
                 """, limit);
     }
 
+    /**
+     * As {@link #linkAssets(int)}, for the given assets only (link on demand); unknown or linked IDs are ignored. Rows
+     * another transaction holds (the maintenance job) are skipped rather than waited on, so this never deadlocks with it.
+     */
+    @Transactional
+    public int linkAssets(List<UUID> assetIds) {
+        if (assetIds.isEmpty()) return 0;
+        List<UUID> locked = jdbc.queryForList("SELECT a.id FROM assets a JOIN unnest(?::uuid[]) AS ids(id) ON ids.id = a.id"
+                + " WHERE a.ownership_subject_id IS NULL ORDER BY a.id FOR UPDATE OF a SKIP LOCKED", UUID.class, uuidArray(assetIds));
+        if (locked.isEmpty()) return 0;
+        subjects.registerUnlinkedAssets(locked);
+        return jdbc.update("""
+                UPDATE assets a SET ownership_subject_id = s.id FROM unnest(?::uuid[]) AS ids(id), ownership_subject s
+                 WHERE a.id = ids.id AND a.ownership_subject_id IS NULL
+                   AND a.type IN ('APPLICATION','HOST','CONTAINER_IMAGE','CLOUD_RESOURCE')
+                   AND s.subject_type = a.type AND s.source_object_id = a.id::text AND s.context_key = '' AND s.lifecycle_status = 'ACTIVE'
+                """, uuidArray(locked));
+    }
+
+    private static String uuidArray(List<UUID> ids) {
+        return "{" + ids.stream().distinct().map(UUID::toString).collect(java.util.stream.Collectors.joining(",")) + "}";
+    }
+
 }

@@ -2,6 +2,7 @@ package com.prototype.vulnwatch.ticketing;
 
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.security.tenantkey.TenantDataCipher;
+import com.prototype.vulnwatch.service.ownership.FindingSubjectAdapterRegistry;
 import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domain;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Consumer;
@@ -97,12 +98,15 @@ public class TicketRoutingService {
     private final OwnershipReadAdapter reads;
     private final TicketingProviderRegistry registry;
     private final TenantDataCipher cipher;
+    private final FindingSubjectAdapterRegistry findingSubjects;
 
-    public TicketRoutingService(JdbcTemplate jdbc, OwnershipReadAdapter reads, TicketingProviderRegistry registry, TenantDataCipher cipher) {
+    public TicketRoutingService(JdbcTemplate jdbc, OwnershipReadAdapter reads, TicketingProviderRegistry registry, TenantDataCipher cipher,
+                                FindingSubjectAdapterRegistry findingSubjects) {
         this.jdbc = jdbc;
         this.reads = reads;
         this.registry = registry;
         this.cipher = cipher;
+        this.findingSubjects = findingSubjects;
     }
 
     /** True when every given finding kind routes canonically for the current tenant. */
@@ -111,10 +115,47 @@ public class TicketRoutingService {
         return findingKinds.stream().distinct().allMatch(kind -> reads.canonical(Consumer.TICKETS, OwnershipReadAdapter.domainForFindingKind(kind)));
     }
 
-    /** The routing plan for these findings; writes nothing. */
+    /**
+     * The routing plan for these findings. On the canonical path it first links eligible findings that have no subject
+     * yet (link on demand), so a finding the maintenance job has not reached is routed to its owner rather than the
+     * tenant default; preview and create both run this, so their hashes agree. Otherwise it writes nothing.
+     */
     public Plan plan(Tenant tenant, List<UUID> findingIds, Choice choice) {
         validate(choice);
-        List<Map<String, Object>> rows = findingIds.isEmpty() ? List.of() : jdbc.queryForList("""
+        List<Map<String, Object>> rows = rows(findingIds);
+        if (rows.size() != findingIds.stream().distinct().count()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Finding not found");
+        }
+        boolean canonical = canonical(rows.stream().map(r -> (String) r.get("finding_kind")).toList());
+        if (canonical) {
+            List<UUID> unlinked = rows.stream().filter(r -> r.get("ownership_subject_id") == null && exclusion(r) == null)
+                    .map(r -> (UUID) r.get("id")).toList();
+            if (findingSubjects.linkFindings(unlinked) > 0) rows = rows(findingIds);
+        }
+        List<Excluded> excluded = new ArrayList<>();
+        List<Map<String, Object>> eligible = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            String reason = exclusion(row);
+            if (reason != null) {
+                excluded.add(new Excluded((UUID) row.get("id"), (String) row.get("display_id"), reason));
+            } else {
+                eligible.add(row);
+            }
+        }
+        return plan(tenant, choice, canonical, eligible, excluded);
+    }
+
+    /** Why a finding gets no ticket ({@code CLOSED} or {@code ALREADY_TICKETED}), or null when it is eligible. */
+    private static String exclusion(Map<String, Object> row) {
+        String status = (String) row.get("status");
+        String incident = (String) row.get("incident_id");
+        if ("RESOLVED".equals(status) || "AUTO_CLOSED".equals(status)) return "CLOSED";
+        if (incident != null && !incident.isBlank()) return "ALREADY_TICKETED";
+        return null;
+    }
+
+    private List<Map<String, Object>> rows(List<UUID> findingIds) {
+        return findingIds.isEmpty() ? List.of() : jdbc.queryForList("""
                 SELECT f.id, f.display_id, f.finding_kind, f.status, f.incident_id, f.component_id, f.ownership_subject_id,
                        e.ownership_status, e.owner_team_id, e.ownership_assignment_id, t.name AS team_name, t.ticket_assignment_group
                   FROM findings f
@@ -123,23 +164,9 @@ public class TicketRoutingService {
                  WHERE f.id = ANY (?::uuid[])
                  ORDER BY f.id
                 """, array(findingIds));
-        if (rows.size() != findingIds.stream().distinct().count()) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Finding not found");
-        }
-        boolean canonical = canonical(rows.stream().map(r -> (String) r.get("finding_kind")).toList());
-        List<Excluded> excluded = new ArrayList<>();
-        List<Map<String, Object>> eligible = new ArrayList<>();
-        for (Map<String, Object> row : rows) {
-            String status = (String) row.get("status");
-            String incident = (String) row.get("incident_id");
-            if ("RESOLVED".equals(status) || "AUTO_CLOSED".equals(status)) {
-                excluded.add(new Excluded((UUID) row.get("id"), (String) row.get("display_id"), "CLOSED"));
-            } else if (incident != null && !incident.isBlank()) {
-                excluded.add(new Excluded((UUID) row.get("id"), (String) row.get("display_id"), "ALREADY_TICKETED"));
-            } else {
-                eligible.add(row);
-            }
-        }
+    }
+
+    private Plan plan(Tenant tenant, Choice choice, boolean canonical, List<Map<String, Object>> eligible, List<Excluded> excluded) {
         String tenantDefault = canonical ? tenantDefaultGroup(tenant) : null;
         if (!canonical) {
             return new Plan(new Preview(false, List.of(), List.of(), excluded, null, null, null), Map.of());

@@ -172,6 +172,29 @@ class TicketRoutingPostgresIntegrationTest {
     }
 
     @Test
+    void anUnlinkedFindingIsLinkedOnDemandAndRoutedToItsOwnerNotTheTenantDefault() {
+        jdbc.update("INSERT INTO jira_ticketing_configs (id, enabled, include_priority, created_at, updated_at, default_assignment_group)"
+                + " VALUES (gen_random_uuid(), true, true, now(), now(), 'grp-default')");
+        UUID single = unlinked(finding(host(payments)));
+        UUID cveFinding = unlinked(finding(host(identity)));
+
+        Preview preview = ticketing.previewForFindings(tenant, List.of(single), Choice.none());
+        assertThat(preview.batches()).singleElement().satisfies(b -> {
+            assertThat(b.routingSource()).isEqualTo(RoutingSource.TEAM_MAPPING);
+            assertThat(b.teamId()).isEqualTo(payments);
+        });
+        ticketing.createTicketForFinding(tenant, single, TicketRequest.empty(), context(preview.routingHash(), Choice.none()));
+        assertThat(jdbc.queryForObject("SELECT routing_source || '|' || owner_team_id FROM finding_ticket_attempts WHERE finding_id = ?",
+                String.class, single)).isEqualTo("TEAM_MAPPING|" + payments);
+
+        // The CVE path: create recomputes the plan after the preview linked the finding, so the hash still matches.
+        Preview cvePreview = ticketing.previewForCve(tenant, cve, components(cveFinding), Choice.none());
+        assertThat(cvePreview.batches()).extracting(Batch::teamId).containsExactly(identity);
+        ticketing.createTicketsForCve(tenant, cve, cveRequest(cveFinding), context(cvePreview.routingHash(), Choice.none()));
+        assertThat(incident(cveFinding)).isNotNull();
+    }
+
+    @Test
     void createNeedsACurrentUntamperedHashAndAMappingChangeReturnsAFreshPreview() {
         UUID f = finding(host(payments));
         assertThatThrownBy(() -> ticketing.createTicketForFinding(tenant, f, TicketRequest.empty(), context(null, Choice.none())))
@@ -288,6 +311,12 @@ class TicketRoutingPostgresIntegrationTest {
         findingSubjects.subjectForFinding(id);
         componentOf.put(id, component);
         return id;
+    }
+
+    /** Clears the link, as for a finding the maintenance job has not reached yet. */
+    private UUID unlinked(UUID finding) {
+        jdbc.update("UPDATE findings SET ownership_subject_id = NULL WHERE id = ?", finding);
+        return finding;
     }
 
     private List<String> components(UUID... findings) {

@@ -95,15 +95,15 @@ public class TicketingService {
 
     // ------------------------------------------------------------------ previews
 
-    /** §4.9 preview for findings; writes nothing. */
-    @Transactional(readOnly = true)
+    /** §4.9 preview for findings; writes nothing but the on-demand finding links ({@link TicketRoutingService#plan}). */
+    @Transactional
     public Preview previewForFindings(Tenant tenant, List<UUID> findingIds, Choice choice) {
         if (findingIds == null || findingIds.isEmpty()) throw new ResponseStatusException(BAD_REQUEST, "findingIds or a CVE is required");
         return routing.plan(tenant, findingIds.stream().distinct().toList(), choice).preview();
     }
 
-    /** §4.9 preview for a CVE's findings on the given components; writes nothing. */
-    @Transactional(readOnly = true)
+    /** §4.9 preview for a CVE's findings on the given components; writes nothing but the on-demand finding links. */
+    @Transactional
     public Preview previewForCve(Tenant tenant, String cveId, List<String> componentIds, Choice choice) {
         return routing.plan(tenant, findingIdsForCve(cveId, componentIds), choice).preview();
     }

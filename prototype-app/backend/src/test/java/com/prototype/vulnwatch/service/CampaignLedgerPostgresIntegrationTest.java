@@ -198,6 +198,37 @@ class CampaignLedgerPostgresIntegrationTest {
     }
 
     @Test
+    void everyInsertPathLinksAnUnlinkedFindingBeforeTakingTheOwnerSnapshot() {
+        UUID host = ownedHost(payments);
+        UUID atCreate = unlinkedFinding(host);
+        UUID campaign = create(cveRequest("On demand", false, List.of()));
+        assertThat(snapshot(campaign, atCreate)).as("not UNOWNED for a finding the maintenance job has not reached")
+                .isEqualTo("OWNED|" + payments + "|CREATE");
+        assertThat(subjectOf(atCreate)).isEqualTo(assetSubject(host));
+
+        UUID later = unlinkedFinding(host);
+        jdbc.update("UPDATE findings SET updated_at = now() - interval '2 minutes' WHERE id = ?", later);
+        assertThat(reconciler.reconcile(tenant, campaign)).isEqualTo(1);
+        enter();
+        assertThat(snapshot(campaign, later)).isEqualTo("OWNED|" + payments + "|RECONCILER");
+
+        UUID byId = unlinkedFinding(host);
+        UUID findingsCampaign = create(findingsRequest("By ID", List.of(byId)));
+        assertThat(snapshot(findingsCampaign, byId)).isEqualTo("OWNED|" + payments + "|CREATE");
+    }
+
+    @Test
+    void noFindingIsLinkedOnDemandWhileNoDomainIsCanonical() {
+        authority("CORE", "DARK");
+        enter();
+        UUID host = ownedHost(payments);
+        UUID unlinked = unlinkedFinding(host);
+        UUID campaign = create(cveRequest("Legacy", false, List.of()));
+        assertThat(snapshot(campaign, unlinked)).isEqualTo("LEGACY_PENDING_MIGRATION|null|CREATE");
+        assertThat(subjectOf(unlinked)).as("left to the maintenance job").isNull();
+    }
+
+    @Test
     void theReconcilerAddsNewAndReopenedFindingsOnlyOnceNeverRemovesAndSkipsClosedCampaigns() {
         UUID host = ownedHost(payments);
         UUID member = finding(host, "OPEN", null);
@@ -405,13 +436,27 @@ class CampaignLedgerPostgresIntegrationTest {
     }
 
     private UUID finding(UUID asset, String status, FindingCloseReason reason) {
+        UUID id = insertFinding(asset, status, reason);
+        findingSubjects.subjectForFinding(id);
+        return id;
+    }
+
+    /** An open finding the maintenance job has not linked yet. */
+    private UUID unlinkedFinding(UUID asset) {
+        return insertFinding(asset, "OPEN", null);
+    }
+
+    private UUID subjectOf(UUID finding) {
+        return jdbc.queryForObject("SELECT ownership_subject_id FROM findings WHERE id = ?", UUID.class, finding);
+    }
+
+    private UUID insertFinding(UUID asset, String status, FindingCloseReason reason) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO findings (id, tenant_id, created_at, updated_at, creation_source, display_id, matched_by, risk_score, status, closed_reason,
                     finding_kind, vulnerability_id, asset_id)
                 VALUES (?, ?, now(), now(), 'AUTOMATIC', ?, 'CPE', 7.0, ?, ?, 'VULNERABILITY', ?, ?)""",
                 id, tenant.getId(), "F-" + id.toString().substring(0, 8), status, reason == null ? null : reason.name(), vulnerability, asset);
-        findingSubjects.subjectForFinding(id);
         return id;
     }
 

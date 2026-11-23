@@ -13,7 +13,11 @@ import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
 import com.prototype.vulnwatch.support.PostgresITSupport;
 import com.prototype.vulnwatch.support.PostgresIntegrationTest;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,6 +25,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** Real-PostgreSQL proof for the finding-adapter registry and occurrence retirement (Phase 0B §3.2, §3.5, §3.6). */
 @PostgresIntegrationTest
@@ -41,6 +47,7 @@ class FindingSubjectAdapterPostgresIntegrationTest {
     @Autowired private TenantService tenantService;
     @Autowired private TenantSchemaMigrationService migrations;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private PlatformTransactionManager transactions;
 
     private Tenant tenant;
     private UUID payments;
@@ -96,6 +103,92 @@ class FindingSubjectAdapterPostgresIntegrationTest {
         assertThat(registry.switchBatch(100)).as("idempotent").isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_event WHERE event_type = 'FINDING_SUBJECTS_SWITCHED'", Integer.class))
                 .isEqualTo(1);
+    }
+
+    @Test
+    void linkFindingsLinksUnlinkedFindingsAndRegistersTheirAssetsIdempotently() {
+        UUID host = host();
+        UUID linkedAsset = vulnerabilityFinding(host, null);
+        UUID bare = bareHost();
+        UUID unregisteredAsset = vulnerabilityFinding(bare, null);
+        UUID crypto = cryptoFinding(host, cbomComponent(host));
+
+        assertThat(registry.linkFindings(List.of(linkedAsset, unregisteredAsset, crypto))).isEqualTo(2);
+        assertThat(subjectOf(linkedAsset)).isEqualTo(inventory.subjectForAsset(host).orElseThrow());
+        UUID bareSubject = jdbc.queryForObject("SELECT ownership_subject_id FROM assets WHERE id = ?", UUID.class, bare);
+        assertThat(bareSubject).as("the unlinked asset was registered on demand").isNotNull();
+        assertThat(subjectOf(unregisteredAsset)).isEqualTo(bareSubject);
+        assertThat(subjectOf(crypto)).as("CRYPTO links only once CLOUD_BOM is CANONICAL").isNull();
+        assertThat(registry.linkFindings(List.of(linkedAsset, unregisteredAsset, crypto))).as("idempotent").isZero();
+    }
+
+    @Test
+    void linkFindingsWritesNothingWhileCoreIsLegacy() {
+        authority("CORE", "LEGACY");
+        enter();
+        UUID bare = bareHost();
+        UUID finding = vulnerabilityFinding(bare, null);
+
+        assertThat(registry.linkFindings(List.of(finding))).isZero();
+        assertThat(subjectOf(finding)).isNull();
+        assertThat(jdbc.queryForObject("SELECT ownership_subject_id FROM assets WHERE id = ?", UUID.class, bare)).isNull();
+    }
+
+    @Test
+    void linkFindingsUsesV2AndCryptoTargetsOnceCloudBomIsCanonical() {
+        UUID host = host();
+        UUID component = component(host);
+        UUID vulnerabilityOnOccurrence = vulnerabilityFinding(host, component);
+        UUID cbomComponent = cbomComponent(host);
+        UUID crypto = cryptoFinding(host, cbomComponent);
+        subjects.registerOccurrences(100);
+        UUID cbomOccurrence = subjects.register("COMPONENT_OCCURRENCE", "crypto:fp-1", "asset:" + host).id();
+        jdbc.update("UPDATE cbom_components SET ownership_subject_id = ? WHERE id = ?", cbomOccurrence, cbomComponent);
+        authority("CLOUD_BOM", "CANONICAL");
+        enter();
+
+        assertThat(registry.linkFindings(List.of(vulnerabilityOnOccurrence, crypto))).isEqualTo(2);
+        assertThat(subjectOf(vulnerabilityOnOccurrence)).isEqualTo(occurrenceOf(component));
+        assertThat(subjectOf(crypto)).isEqualTo(cbomOccurrence);
+    }
+
+    @Test
+    void linkFindingsSkipsARowAnotherTransactionHoldsInsteadOfWaiting() throws Exception {
+        UUID host = host();
+        UUID finding = vulnerabilityFinding(host, null);
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CompletableFuture<Void> holder = CompletableFuture.runAsync(() -> {
+            enter();
+            try {
+                new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                    jdbc.queryForList("SELECT id FROM findings WHERE id = ? FOR UPDATE", finding);
+                    locked.countDown();
+                    try {
+                        release.await(30, TimeUnit.SECONDS);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                });
+            } finally {
+                TenantContext.clear();
+            }
+        });
+        try {
+            assertThat(locked.await(30, TimeUnit.SECONDS)).isTrue();
+            assertThat(CompletableFuture.supplyAsync(() -> {
+                enter();
+                try {
+                    return registry.linkFindings(List.of(finding));
+                } finally {
+                    TenantContext.clear();
+                }
+            }).get(10, TimeUnit.SECONDS)).as("the held row is skipped, not waited on").isZero();
+        } finally {
+            release.countDown();
+            holder.get(30, TimeUnit.SECONDS);
+        }
+        assertThat(registry.linkFindings(List.of(finding))).isEqualTo(1);
     }
 
     @Test
@@ -183,6 +276,14 @@ class FindingSubjectAdapterPostgresIntegrationTest {
         jdbc.update("INSERT INTO assets (id, business_criticality, created_at, identifier, name, state, type) VALUES (?, 'HIGH', now(), ?, ?, 'ACTIVE', 'HOST')",
                 id, "host-" + id, "host-" + id);
         inventory.subjectForAsset(id);
+        return id;
+    }
+
+    /** A host the maintenance job has not reached: no subject yet. */
+    private UUID bareHost() {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO assets (id, business_criticality, created_at, identifier, name, state, type) VALUES (?, 'HIGH', now(), ?, ?, 'ACTIVE', 'HOST')",
+                id, "host-" + id, "host-" + id);
         return id;
     }
 

@@ -3,6 +3,7 @@ package com.prototype.vulnwatch.service;
 import com.prototype.vulnwatch.dto.CampaignDtos.CampaignOwnerBucket;
 import com.prototype.vulnwatch.dto.CampaignDtos.OwnerAtAdd;
 import com.prototype.vulnwatch.service.CampaignOutcomeClassifier.Outcome;
+import com.prototype.vulnwatch.service.ownership.FindingSubjectAdapterRegistry;
 import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService;
 import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domain;
 import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.State;
@@ -51,11 +52,14 @@ public class CampaignLedger {
     private final JdbcTemplate jdbc;
     private final OwnershipAuthorityService authority;
     private final OwnershipReadAdapter reads;
+    private final FindingSubjectAdapterRegistry findingSubjects;
 
-    public CampaignLedger(JdbcTemplate jdbc, OwnershipAuthorityService authority, OwnershipReadAdapter reads) {
+    public CampaignLedger(JdbcTemplate jdbc, OwnershipAuthorityService authority, OwnershipReadAdapter reads,
+                          FindingSubjectAdapterRegistry findingSubjects) {
         this.jdbc = jdbc;
         this.authority = authority;
         this.reads = reads;
+        this.findingSubjects = findingSubjects;
     }
 
     // ------------------------------------------------------------------ writes
@@ -74,9 +78,11 @@ public class CampaignLedger {
      */
     public int materializeScope(UUID campaignId, boolean includeExcepted, String actor, int limit, AddSource source) {
         Snapshot snapshot = snapshot();
-        String sql = "WITH c AS (SELECT f.id FROM findings f WHERE " + scope("f") + " AND " + eligible("f", includeExcepted)
+        String candidates = "SELECT f.id FROM findings f WHERE " + scope("f") + " AND " + eligible("f", includeExcepted)
                 + " AND NOT EXISTS (SELECT 1 FROM campaign_findings m WHERE m.campaign_id = ? AND m.finding_id = f.id)"
-                + " ORDER BY f.updated_at, f.id LIMIT ?) " + insertFrom("c", snapshot);
+                + " ORDER BY f.updated_at, f.id LIMIT ?";
+        linkFirst(snapshot, candidates, campaignId, campaignId, campaignId, limit);
+        String sql = "WITH c AS (" + candidates + ") " + insertFrom("c", snapshot);
         return jdbc.update(sql, campaignId, campaignId, campaignId, limit, campaignId, actor, source.name());
     }
 
@@ -90,7 +96,9 @@ public class CampaignLedger {
     /** Adds the given findings (any status) as members; returns how many were new. Unknown IDs are ignored. */
     public int addFindings(UUID campaignId, List<UUID> findingIds, String actor, AddSource source) {
         if (findingIds.isEmpty()) return 0;
-        String sql = "WITH c AS (SELECT f.id FROM findings f WHERE f.id = ANY (?::uuid[])) " + insertFrom("c", snapshot());
+        Snapshot snapshot = snapshot();
+        if (snapshot.canonical()) findingSubjects.linkFindings(findingIds);
+        String sql = "WITH c AS (SELECT f.id FROM findings f WHERE f.id = ANY (?::uuid[])) " + insertFrom("c", snapshot);
         return jdbc.update(sql, array(findingIds), campaignId, actor, source.name());
     }
 
@@ -109,12 +117,15 @@ public class CampaignLedger {
      */
     public ReconcileResult reconcileBatch(UUID campaignId, boolean includeExcepted, int limit) {
         Snapshot snapshot = snapshot();
-        String sql = "WITH w AS (SELECT COALESCE((reconcile_watermark ->> 'updatedAt')::timestamptz, '-infinity'::timestamptz) AS ts,"
+        String batch = "WITH w AS (SELECT COALESCE((reconcile_watermark ->> 'updatedAt')::timestamptz, '-infinity'::timestamptz) AS ts,"
                 + " COALESCE((reconcile_watermark ->> 'id')::uuid, '" + NIL_UUID + "'::uuid) AS id FROM campaigns WHERE id = ?),"
                 + " b AS (SELECT f.id, f.updated_at FROM findings f, w WHERE " + scope("f")
                 + " AND (f.updated_at, f.id) > (w.ts, w.id) AND f.updated_at < now() - " + RECONCILE_LAG
                 + " ORDER BY f.updated_at, f.id LIMIT ?),"
-                + " c AS (SELECT b.id FROM b JOIN findings f ON f.id = b.id WHERE " + eligible("f", includeExcepted) + "),"
+                + " c AS (SELECT b.id FROM b JOIN findings f ON f.id = b.id WHERE " + eligible("f", includeExcepted) + ")";
+        // now() is the transaction start, so this selects the same batch as the insert below.
+        linkFirst(snapshot, batch + " SELECT c.id FROM c", campaignId, campaignId, campaignId, limit);
+        String sql = batch + ","
                 + " ins AS (" + insertFrom("c", snapshot) + " RETURNING 1),"
                 + " last AS (SELECT updated_at, id FROM b ORDER BY updated_at DESC, id DESC LIMIT 1)"
                 + " SELECT (SELECT count(*) FROM ins), (SELECT count(*) FROM b), (SELECT updated_at::text FROM last), (SELECT id FROM last)";
@@ -156,9 +167,11 @@ public class CampaignLedger {
      */
     public Extension materializeExtension(UUID campaignId, boolean includeExcepted, String actor, int limit, AddSource source) {
         Snapshot snapshot = snapshot();
-        String sql = "WITH c AS (SELECT f.id, f.updated_at FROM findings f WHERE " + scope("f") + " AND " + eligible("f", includeExcepted)
+        String candidates = "SELECT f.id, f.updated_at FROM findings f WHERE " + scope("f") + " AND " + eligible("f", includeExcepted)
                 + " AND NOT EXISTS (SELECT 1 FROM campaign_findings m WHERE m.campaign_id = ? AND m.finding_id = f.id)"
-                + " ORDER BY f.updated_at, f.id LIMIT ?),"
+                + " ORDER BY f.updated_at, f.id LIMIT ?";
+        linkFirst(snapshot, candidates, campaignId, campaignId, campaignId, limit);
+        String sql = "WITH c AS (" + candidates + "),"
                 + " ins AS (" + insertFrom("c", snapshot) + " RETURNING 1),"
                 + " last AS (SELECT updated_at, id FROM c ORDER BY updated_at DESC, id DESC LIMIT 1)"
                 + " SELECT (SELECT count(*) FROM ins), (SELECT count(*) FROM c), (SELECT updated_at FROM last), (SELECT id FROM last)";
@@ -404,7 +417,22 @@ public class CampaignLedger {
     // ------------------------------------------------------------------ SQL building
 
     /** Owner-at-add expressions over findings {@code f}, gated by each finding kind's domain authority (§4.4). */
-    private record Snapshot(String team, String assignment, String status, String join) { }
+    private record Snapshot(String team, String assignment, String status, String join) {
+        /** False when no domain is CANONICAL: every member records LEGACY_PENDING_MIGRATION and no subject is read. */
+        boolean canonical() { return !join.isEmpty(); }
+    }
+
+    /**
+     * Link on demand: links the unlinked findings among {@code candidates} (a query returning {@code id}) before the
+     * snapshot reads them, so a finding the maintenance job has not reached yet is not recorded as UNOWNED forever.
+     * Runs in the caller's transaction; skipped when the snapshot is LEGACY anyway.
+     */
+    private void linkFirst(Snapshot snapshot, String candidates, Object... args) {
+        if (!snapshot.canonical()) return;
+        List<UUID> unlinked = jdbc.queryForList("SELECT c.id FROM (" + candidates + ") c JOIN findings f ON f.id = c.id"
+                + " WHERE f.ownership_subject_id IS NULL", UUID.class, args);
+        findingSubjects.linkFindings(unlinked);
+    }
 
     private Snapshot snapshot() {
         Map<Domain, Boolean> canonical = new EnumMap<>(Domain.class);
