@@ -10,10 +10,14 @@ fixes and verification. The no-customer assumption below is not evidence that de
 V26 deletes their plaintext email column, and replacement email writes need a deployed tenant-key wrapper that is not
 implemented. Read-wave switches do not restore old campaign writes or disable the reconciler.
 
-Current schema and customer context (November 22, 2026): PR #136 is merged. Main has since gained PRs #142, #145, #146
-and #147, and the packaged heads are now **platform V31 and tenant V80** (compatibility bounds 80/80). A first customer
-is being prepared, and its plan requires explicit clearance of this release block before customer enablement. See
+Current schema context (November 22, 2026): PR #136 is merged. Main has since gained PRs #142, #145, #146
+and #147, and the packaged heads are now **platform V31 and tenant V80** (compatibility bounds 80/80). See
 [Review against main after the Release 2 merge](#review-against-main-after-the-release-2-merge).
+
+Customer context (corrected November 23, 2026): **there is no real customer yet.** The application is still in
+development, and all tenant data, including the tenant earlier called the "first customer", is disposable test data.
+No release has to preserve or migrate legacy ownership data. Test data that no longer fits is deleted and reseeded.
+Migrations stay append-only. The release block above still applies to any real enablement.
 
 ## Implementation status
 
@@ -74,8 +78,8 @@ compatibility adapter and the transition flags; run the full writer and reader s
 Measured scope at main `eb344716`: about 11 legacy writer paths (including `OwnershipRuleService`, the finding workflow
 `ownerGroup` field, AI Grid finding and owner services, CI resolution, CMDB ingestion, software-identity
 `support_group` and the projection refresh), about 20 backend reader files and about 25 frontend reader files (largest:
-ConfigurationsPage, FindingsPage and the API client; also AI Grid reporting and the CBOM portfolio). Because a customer
-will be live before cleanup, cleanup needs a data plan for that customer's legacy values, saved filters and rules.
+ConfigurationsPage, FindingsPage and the API client; also AI Grid reporting and the CBOM portfolio). There is no live
+customer, so cleanup needs no customer data plan; that changes only if a real customer goes live before cleanup.
 
 **Gaps inside Release 2**
 
@@ -87,8 +91,8 @@ will be live before cleanup, cleanup needs a data plan for that customer's legac
   dark comparison does not break unmapped values down by key.
 - A campaign's assignee is stored on the campaign only; nothing writes `findings.assignee_principal_id`.
 - Jira component, label or team-field mapping (needs a customer Jira); the routed group is text only.
-- The backfill of existing campaigns is not built. It is not needed for a customer onboarded fresh at V80, but it is
-  required before canonical campaigns are enabled for any tenant that already has campaigns.
+- The backfill of existing campaigns is not built. All existing campaigns are test data, so they can be deleted and
+  recreated instead. It becomes required only if a real tenant has campaigns before canonical campaigns are enabled.
 - Enabling the `tickets` read wave stops CVE ticket creation on every screen that does not send a routing preview hash:
   the CVE workbench, Findings bulk action, Finding detail, Vuln Repo CVE assets and Configurations (Release 3 work, or
   keep the wave off for tenants that use them).
@@ -107,12 +111,12 @@ verification. The full list is in the qualification document, §5.
 
 Added by the post-merge review (details in the next section):
 
-- Decide the first customer's pilot ownership scope: all domains LEGACY with read waves off, or CORE canonical. This
-  decides whether the tenant-key wrapper is on the customer's critical path and which ownership model the customer sees.
-- Decide the V26 campaign recipient-data disposition for existing lab tenants (a customer onboarded fresh at V80 has no
-  recipient data to lose).
+- Decide the pilot ownership scope: all domains LEGACY with read waves off, or CORE canonical. This decides whether the
+  tenant-key wrapper is on the critical path of the first real enablement and which ownership model users see.
+- ~~Decide the V26 campaign recipient-data disposition for existing lab tenants~~ Settled: lab recipient data is test
+  data and may be lost (November 23, 2026).
 - ~~A populated-tenant upgrade test from V23 to V80~~ (done on branch `fix/ownership-post-merge-hardening`, V23 to V81); ownership and campaign
-  assertions in the first-customer qualification are still open.
+  assertions in a pre-enablement qualification are still open.
 - A finding-link backlog gate before enabling the campaigns and tickets read waves. The backlog is now reported, and
   campaign adds and ticket routing now link findings on demand (see the post-merge review). The gate itself is
   proposed, not built; it now only has to cover occurrences that are not registered yet.
@@ -136,8 +140,8 @@ merged around it.
   binary rejects anything below V80, so neither can run against the other's schema. Recovery is the snapshot procedure
   or a qualified forward fix.
 - `OwnershipReleaseTwoSchemaUpgradePostgresIntegrationTest` migrates only to V27. No test takes a populated ownership
-  tenant through V28–V80, and no first-customer test involves ownership or campaigns. **Update:** the test now also
-  takes a populated V23 tenant to the packaged head (V81); see below. The first-customer gap remains.
+  tenant through V28–V80, and no qualification test involves ownership or campaigns. **Update:** the test now also
+  takes a populated V23 tenant to the packaged head (V81); see below. The qualification gap remains.
 - Tenant V28–V30 (central vulnerability catalog) were reportedly renumbered from V24–V26 during the PR #142 merge. Any
   dev or lab database that applied the earlier branch may record catalog DDL at the version numbers ownership uses.
   Check migration history read-only before any upgrade rehearsal.
@@ -148,7 +152,7 @@ merged around it.
 
 | Priority | Risk | Proposed handling |
 |---|---|---|
-| P2 | Ownership links findings in a background job (about 10,000 per minute per tenant). First-customer volumes reach 500,000 software deltas. A finding added to a campaign before it is linked is recorded as UNOWNED permanently (the ledger is insert-only), and ticket routing sends unlinked findings to the tenant default. | Gate the campaigns and tickets read waves on a zero link backlog, or link on demand when a finding is added. **Mostly addressed:** the backlog is visible in the qualification report, and campaign adds and ticket routing link findings on demand (item 5 below). The gate for unregistered occurrences is proposed, not built. |
+| P2 | Ownership links findings in a background job (about 10,000 per minute per tenant). Expected pilot-scale volumes reach 500,000 software deltas. A finding added to a campaign before it is linked is recorded as UNOWNED permanently (the ledger is insert-only), and ticket routing sends unlinked findings to the tenant default. | Gate the campaigns and tickets read waves on a zero link backlog, or link on demand when a finding is added. **Mostly addressed:** the backlog is visible in the qualification report, and campaign adds and ticket routing link findings on demand (item 5 below). The gate for unregistered occurrences is proposed, not built. |
 | ~~P2~~ | With incremental correlation off (the V77 default), any `inventory_components` update bumps the tenant intelligence revision, including ownership setting or clearing `ownership_subject_id`. Each occurrence batch (up to 5,000 rows) can trigger a full-tenant re-evaluation and contends on one platform row. | **Fixed** by tenant V81: ownership-only updates no longer bump the revision. |
 | P3 | Legacy `owner_group` is still the live value for non-canonical domains, and the new incremental correlation path writes it more often (`FindingCorrelationMutationService`). Manual finding creation and the AI Grid confirm-owner endpoint (`PUT /ai-artifacts/{id}/owner`) also write it. | No change to the design. Account for these writers in cleanup and in pilot expectations. |
 
@@ -223,20 +227,20 @@ touched.
 
 Also updated: the stale V16/V27 head lines in `CLAUDE.md` and `backend/CLAUDE.md`.
 
-### First customer
+### Customer status
 
-The first-customer plan requires explicit Ownership Release 2 clearance before enablement. The no-customer assumption
-in section 1 no longer holds for future work. A customer onboarded fresh at V80 loses no recipient data to V26. However,
-the campaign backfill and the irreversible cleanup will now run against a live customer and need a data plan. If the
-pilot keeps every domain LEGACY with read waves off, the customer runs on the legacy model (`ownership_rules` and
-free-text `owner_group`); the canonical model becomes visible only when a domain is switched and its waves are enabled.
-Release 3 AI Grid work matters for the pilot only if Static AI Grid is in scope.
+Corrected November 23, 2026: there is no real customer yet, and the tenant earlier described as the first customer holds
+disposable test data. The no-customer assumption in section 1 therefore still holds. The campaign backfill and the
+cleanup need no customer data plan. Any real enablement still needs explicit Ownership Release 2 clearance. If a pilot
+keeps every domain LEGACY with read waves off, its users run on the legacy model (`ownership_rules` and free-text
+`owner_group`); the canonical model becomes visible only when a domain is switched and its waves are enabled. Release 3
+AI Grid work matters for a pilot only if Static AI Grid is in scope.
 
 ## 1. Executive decision
 
 Scoutgrid will deliver an identity-aware ownership MVP that imports people and groups, resolves asset ownership from enterprise and cloud sources, and projects the resolved owner onto findings, campaigns and tickets.
 
-The MVP is a clean replacement of the current free-text ownership implementation. When this plan was written there were no customers whose ownership rules, `owner_group` values, saved owner filters or AI Grid owner history had to be preserved. A first customer is now being prepared (see the post-merge review): it is onboarded fresh, so Release 1 and Release 2 need no data migration for it, but work that runs after it is live (the campaign backfill, Release 3 consumer waves and cleanup) must preserve or explicitly migrate its data. Expand/contract deployment steps and temporary compatibility readers are retained for release safety.
+The MVP is a clean replacement of the current free-text ownership implementation. When this plan was written there were no customers whose ownership rules, `owner_group` values, saved owner filters or AI Grid owner history had to be preserved. That still holds: as of November 23, 2026 there is no real customer, and all tenant data is disposable test data (see Customer status in the post-merge review), so no release migrates legacy ownership data. If a real customer goes live before cleanup, its data must be preserved or explicitly migrated. Expand/contract deployment steps and temporary compatibility readers are retained for release safety.
 
 The MVP includes:
 
