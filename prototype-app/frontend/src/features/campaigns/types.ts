@@ -70,6 +70,8 @@ export type CampaignException = {
   requestedBy: string;
   requestedAt: string;
   decisionDueAt: string | null;
+  /** Set only for an exception with an expiry; the server expires an APPROVED one once it passes. */
+  expiresAt?: string | null;
   decisionedBy: string | null;
   decisionedAt: string | null;
 };
@@ -246,6 +248,8 @@ export type CampaignExceptionRequest = {
   title: string;
   reason: string;
   decisionDueAt?: string | null;
+  /** Must be in the future. */
+  expiresAt?: string | null;
 };
 
 export type CampaignCreateRequest = {
@@ -317,5 +321,7 @@ export type CampaignMemberQuery = {
   bucket?: string;
   teamId?: string;
   cursor?: string;
+  /** Server-side search over display ID, title, asset and package. */
+  q?: string;
   limit?: number;
 };

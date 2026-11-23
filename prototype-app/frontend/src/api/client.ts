@@ -2838,6 +2838,7 @@ export const api = {
   listCampaignMembers: (campaignId: string, params?: CampaignMemberQuery) => {
     const search = new URLSearchParams();
     if (params?.cursor) search.set('cursor', params.cursor);
+    if (params?.q) search.set('q', params.q);
     if (params?.limit) search.set('limit', String(params.limit));
     if (params?.includeHidden) search.set('includeHidden', 'true');
     if (params?.outcome) search.set('outcome', params.outcome);

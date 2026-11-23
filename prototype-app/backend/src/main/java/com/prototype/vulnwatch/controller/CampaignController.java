@@ -110,9 +110,10 @@ public class CampaignController {
                                       @RequestParam(required = false) String groupBy,
                                       @RequestParam(required = false) String bucket,
                                       @RequestParam(required = false) UUID teamId,
+                                      @RequestParam(required = false) String q,
                                       @RequestParam(required = false) String cursor,
                                       @RequestParam(defaultValue = "50") int limit) {
-        return campaignService.members(workspaceService.getWorkspace(), campaignId, outcome, includeHidden, groupBy, bucket, teamId, cursor, limit);
+        return campaignService.members(workspaceService.getWorkspace(), campaignId, outcome, includeHidden, groupBy, bucket, teamId, q, cursor, limit);
     }
 
     /** §4.12 add-findings action. */

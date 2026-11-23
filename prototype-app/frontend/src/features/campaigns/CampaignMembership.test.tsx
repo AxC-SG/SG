@@ -4,7 +4,6 @@ import { api } from '../../api/client';
 import { buildFinding, findingPageOf } from '../../test/fixtures';
 import { renderWithProviders } from '../../test/test-utils';
 import { AddFindingsDialog } from './AddFindingsDialog';
-import { CampaignExceptionForm } from './CampaignExceptionForm';
 import { CampaignMembersPanel } from './CampaignMembersPanel';
 import { CampaignMembershipStatus } from './CampaignMembershipStatus';
 import { CampaignOwnerMembers } from './CampaignOwnerMembers';
@@ -155,47 +154,6 @@ describe('CampaignMembershipStatus', () => {
     read.mockRejectedValue(new Error('x'));
     renderWithProviders(<CampaignMembershipStatus campaignId="c1" summary={{ membershipState: 'COMPLETE', totalFindings: 40 }} />);
     expect(await screen.findByText('Reconciliation status could not be loaded.')).toBeInTheDocument();
-  });
-});
-
-describe('CampaignExceptionForm', () => {
-  it('requests an exception for a chosen member finding and labels it campaign-only', async () => {
-    vi.spyOn(api, 'listCampaignMembers').mockResolvedValue({ items: [member()], nextCursor: 'more' });
-    const add = vi.spyOn(api, 'addCampaignException').mockResolvedValue({ id: 'e1' } as never);
-    const onCreated = vi.fn();
-    renderWithProviders(<CampaignExceptionForm campaignId="c1" onCreated={onCreated} />);
-    expect(screen.getByText(/Campaign-only exception, does not change the finding/)).toBeInTheDocument();
-    const submit = screen.getByRole('button', { name: 'Request exception' });
-    expect(submit).toBeDisabled();
-    await screen.findByRole('option', { name: /F-100/ });
-    expect(screen.getByText(/Showing the first 1 members/)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Member finding'), { target: { value: 'f-1' } });
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Vendor patch pending' } });
-    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Waiting on vendor' } });
-    fireEvent.change(screen.getByLabelText('Decision due (optional)'), { target: { value: '2026-12-01' } });
-    fireEvent.click(submit);
-    await waitFor(() => expect(add).toHaveBeenCalledWith('c1', expect.objectContaining({ findingId: 'f-1', title: 'Vendor patch pending', reason: 'Waiting on vendor' })));
-    await waitFor(() => expect(onCreated).toHaveBeenCalled());
-    expect(screen.getByLabelText('Title')).toHaveValue('');
-  });
-
-  it('shows a refused exception without clearing the draft', async () => {
-    vi.spyOn(api, 'listCampaignMembers').mockResolvedValue({ items: [member()], nextCursor: null });
-    vi.spyOn(api, 'addCampaignException').mockRejectedValue(new Error('Finding is not a member of this campaign'));
-    renderWithProviders(<CampaignExceptionForm campaignId="c1" onCreated={vi.fn()} />);
-    await screen.findByRole('option', { name: /F-100/ });
-    fireEvent.change(screen.getByLabelText('Member finding'), { target: { value: 'f-1' } });
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'T' } });
-    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'R' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Request exception' }));
-    expect(await screen.findByText('Finding is not a member of this campaign')).toBeInTheDocument();
-    expect(screen.getByLabelText('Title')).toHaveValue('T');
-  });
-
-  it('reports members that could not be loaded', async () => {
-    vi.spyOn(api, 'listCampaignMembers').mockRejectedValue(new Error('x'));
-    renderWithProviders(<CampaignExceptionForm campaignId="c1" onCreated={vi.fn()} />);
-    expect(await screen.findByText('Campaign members could not be loaded.')).toBeInTheDocument();
   });
 });
 

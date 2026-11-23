@@ -384,6 +384,12 @@ public class CampaignService {
 
     public CampaignMemberPage members(Tenant tenant, UUID campaignId, List<String> outcomes, boolean includeHidden, String groupBy,
                                       String bucket, UUID teamId, String cursor, int limit) {
+        return members(tenant, campaignId, outcomes, includeHidden, groupBy, bucket, teamId, null, cursor, limit);
+    }
+
+    /** As above, with {@code q}: a case-insensitive match on display ID, title, asset or package (server-side search). */
+    public CampaignMemberPage members(Tenant tenant, UUID campaignId, List<String> outcomes, boolean includeHidden, String groupBy,
+                                      String bucket, UUID teamId, String q, String cursor, int limit) {
         List<Outcome> wanted = new ArrayList<>();
         for (String value : nullSafe(outcomes)) {
             for (String part : value.split(",")) {
@@ -399,7 +405,7 @@ public class CampaignService {
         }
         int page = Math.max(1, Math.min(limit <= 0 ? 50 : limit, MAX_MEMBER_PAGE));
         Cursor after = Cursor.decode(cursor);
-        MemberFilter filter = new MemberFilter(wanted, includeHidden, grouping, bucketName, teamId);
+        MemberFilter filter = new MemberFilter(wanted, includeHidden, grouping, bucketName, teamId, q);
         return tenantSchemaExecutionService.run(tenant, () -> executeRead(() -> {
             loadCampaign(tenant, campaignId);
             List<MemberRow> rows = ledger.page(campaignId, filter, after == null ? null : after.addedAt(),
@@ -700,6 +706,7 @@ public class CampaignService {
     public CampaignExceptionResponse addException(Tenant tenant, UUID campaignId, CampaignExceptionRequest request, String actor) {
         if (request == null || isBlank(request.title()) || isBlank(request.reason())) throw badRequest("title and reason are required");
         if (request.findingId() == null && isBlank(request.findingDisplayId())) throw badRequest("findingId is required");
+        if (request.expiresAt() != null && !request.expiresAt().isAfter(Instant.now())) throw badRequest("expiresAt must be in the future");
         return tenantSchemaExecutionService.run(tenant, () -> executeWrite(() -> {
             Campaign campaign = loadCampaign(tenant, campaignId);
             Map<String, Object> finding = findingForException(request);
@@ -720,6 +727,7 @@ public class CampaignService {
             exception.setReason(request.reason().trim());
             exception.setRequestedBy(actor);
             exception.setDecisionDueAt(request.decisionDueAt());
+            exception.setExpiresAt(request.expiresAt());
             exception.touch();
             CampaignException saved = campaignExceptionRepository.save(exception);
             recordActivity(campaign, actor, "EXCEPTION_ADDED", "Exception added: " + saved.getTitle() + ".");
@@ -1012,7 +1020,7 @@ public class CampaignService {
     private static CampaignExceptionResponse toException(CampaignException item) {
         return new CampaignExceptionResponse(item.getId(), item.getFindingId(), item.getFindingId() != null, item.getFindingDisplayId(),
                 item.getAssetName(), item.getPackageName(), item.getOwnerTeamIdAtRequest(), item.getTitle(), item.getReason(), item.getStatus(),
-                item.getRequestedBy(), item.getRequestedAt(), item.getDecisionDueAt(), item.getDecisionedBy(), item.getDecisionedAt());
+                item.getRequestedBy(), item.getRequestedAt(), item.getDecisionDueAt(), item.getExpiresAt(), item.getDecisionedBy(), item.getDecisionedAt());
     }
 
     private CampaignSummaryResponse toSummary(Campaign campaign) {
