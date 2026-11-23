@@ -209,6 +209,90 @@ public class OwnershipReadAdapter {
         return ids;
     }
 
+    /**
+     * One aggregate row of a CVE's affected-owner coverage. {@code outcome} is null on the bucket's totals row and a
+     * {@link com.prototype.vulnwatch.service.CampaignOutcomeClassifier} outcome name on its per-outcome rows (where
+     * {@code findings} is the outcome's count). {@code label} is the legacy owner label on PENDING_MIGRATION rows only.
+     */
+    public record CveCoverageRow(String bucket, UUID teamId, String label, String outcome, int assets, int occurrences,
+                                 int openFindings, int findings, int stale) { }
+
+    private static final String COVERAGE_OUTCOME = com.prototype.vulnwatch.service.CampaignOutcomeClassifier
+            .sql("status", "closed_reason", "exception_type", "false", "false");
+
+    private static final String COVERAGE_FINDINGS = """
+            WITH fx AS (
+                SELECT f.status, f.closed_reason, f.exception_type, f.owner_group, f.asset_id, f.component_id, f.ownership_subject_id AS sid
+                  FROM findings f
+                  JOIN vulnerabilities v ON v.id = f.vulnerability_id
+                 WHERE v.external_id = ? AND f.finding_kind = 'VULNERABILITY'
+            )""";
+
+    private static final String COVERAGE_EFFECTIVE_LIVE = """
+            , eff AS (
+                SELECT s.sid, e.ownership_status, e.owner_team_id, COALESCE(e.ownership_stale, false) AS stale
+                  FROM (SELECT DISTINCT sid FROM fx WHERE sid IS NOT NULL) s
+                 CROSS JOIN LATERAL ownership_effective_for(s.sid) e
+            )""";
+
+    /** Cached results carry no staleness (the cache holds stable IDs only), so stale is reported as 0 from the cache. */
+    private static final String COVERAGE_EFFECTIVE_CACHED = """
+            , eff AS (
+                SELECT c.subject_id AS sid, c.ownership_status, c.owner_team_id, false AS stale
+                  FROM ownership_effective_cache c
+                  JOIN (SELECT DISTINCT sid FROM fx WHERE sid IS NOT NULL) s ON s.sid = c.subject_id
+                 WHERE c.role = 'TECHNICAL_OWNER'
+            )""";
+
+    private static final String COVERAGE_CANONICAL_TAIL = """
+            , classified AS (
+                SELECT CASE WHEN eff.ownership_status = 'OWNED' AND eff.owner_team_id IS NOT NULL THEN 'TEAM'
+                            WHEN eff.ownership_status = 'CONFLICT' THEN 'CONFLICT'
+                            ELSE 'UNOWNED' END AS bucket,
+                       CASE WHEN eff.ownership_status = 'OWNED' THEN eff.owner_team_id END AS team_id,
+                       NULL::text AS label, COALESCE(eff.stale, false) AS stale,
+                       fx.status, fx.asset_id, fx.component_id, %s AS outcome
+                  FROM fx LEFT JOIN eff ON eff.sid = fx.sid
+            )""".formatted(COVERAGE_OUTCOME);
+
+    private static final String COVERAGE_LEGACY_TAIL = """
+            , classified AS (
+                SELECT 'PENDING_MIGRATION'::text AS bucket, NULL::uuid AS team_id, fx.owner_group AS label, false AS stale,
+                       fx.status, fx.asset_id, fx.component_id, %s AS outcome
+                  FROM fx
+            )""".formatted(COVERAGE_OUTCOME);
+
+    private static final String COVERAGE_AGGREGATE = """
+
+            SELECT bucket, team_id, label, outcome, GROUPING(outcome) AS outcome_grouped, count(DISTINCT asset_id) AS assets,
+                   count(DISTINCT component_id) AS occurrences, count(*) FILTER (WHERE status = 'OPEN') AS open_findings,
+                   count(*) AS findings, count(*) FILTER (WHERE stale) AS stale
+              FROM classified
+             GROUP BY GROUPING SETS ((bucket, team_id, label), (bucket, team_id, label, outcome))
+            """;
+
+    /** The coverage statement for the given mode (exposed so the SLO test can record its plan). */
+    public static String coverageSql(boolean canonical, boolean cached) {
+        if (!canonical) return COVERAGE_FINDINGS + COVERAGE_LEGACY_TAIL + COVERAGE_AGGREGATE;
+        return COVERAGE_FINDINGS + (cached ? COVERAGE_EFFECTIVE_CACHED : COVERAGE_EFFECTIVE_LIVE) + COVERAGE_CANONICAL_TAIL + COVERAGE_AGGREGATE;
+    }
+
+    /**
+     * Affected-owner coverage rows for a CVE's VULNERABILITY findings, in one statement. {@code canonical} is the
+     * caller's gate (the consumer's read wave and CORE authority, see {@link #canonical}); when false every row is
+     * PENDING_MIGRATION under its legacy label and no ownership query runs. When canonical it reads the effective
+     * owner once per distinct subject: from {@code ownership_effective_cache} when the cache is enabled (a linked row
+     * with no cache entry yet counts as UNOWNED until it refreshes, and staleness is not cached), else from the live
+     * walk. Read-only; a finding with no subject is UNOWNED and is never linked here.
+     */
+    @Transactional(readOnly = true)
+    public List<CveCoverageRow> cveCoverage(boolean canonical, String cveId) {
+        return jdbc.query(coverageSql(canonical, cache.enabled()), (rs, n) -> new CveCoverageRow(rs.getString("bucket"),
+                rs.getObject("team_id", UUID.class), rs.getString("label"),
+                rs.getInt("outcome_grouped") == 0 ? rs.getString("outcome") : null, rs.getInt("assets"), rs.getInt("occurrences"),
+                rs.getInt("open_findings"), rs.getInt("findings"), rs.getInt("stale")), cveId);
+    }
+
     /** Owner-team coverage of a software identity's occurrences, by stable team ID (§3.7); never stored. */
     public record IdentityCoverage(long occurrences, long ownedOccurrences, long unownedOccurrences, long conflictOccurrences, List<UUID> teamIds) { }
 
