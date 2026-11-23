@@ -729,6 +729,7 @@ public class CveDetailQueryFacade {
         }
         dto.eolSupportEndDate = state.getComponent().getEolSupportEndDate();
         dto.supportPhase = state.getComponent().getSupportPhase();
+        // Evidence only; ownership is read from the canonical owner (ownership-coverage), never from this value.
         dto.supportGroup = state.getComponent().getAsset() == null ? null : state.getComponent().getAsset().getSupportGroup();
         dto.softwareIdentityId = state.getComponent().getSoftwareIdentity() == null ? null : state.getComponent().getSoftwareIdentity().getId();
         return dto;

@@ -70,6 +70,7 @@ public class CveDetailController {
     private final com.prototype.vulnwatch.service.InvestigationAgentService investigationAgentService;
     private final TenantEntitlementService tenantEntitlementService;
     private final com.prototype.vulnwatch.service.vulningestion.AdvisoryDeduplicationService deduplicationService;
+    private final com.prototype.vulnwatch.service.CveOwnershipCoverageService ownershipCoverageService;
 
     /**
      * GET /api/cve-detail/{cveId}
@@ -79,6 +80,17 @@ public class CveDetailController {
     public ResponseEntity<CveDetailResponse> getCveDetail(
             @PathVariable String cveId) {
         return queryFacade.getCveDetail(cveId);
+    }
+
+    /**
+     * GET /api/cve-detail/{cveId}/ownership-coverage
+     * Affected-owner coverage by team for this CVE (read-only; never links findings).
+     */
+    @GetMapping("/{cveId}/ownership-coverage")
+    @PreAuthorize("hasAnyRole('TENANT_ADMIN','SECURITY_ANALYST','READ_ONLY_AUDITOR')")
+    public ResponseEntity<com.prototype.vulnwatch.service.CveOwnershipCoverageService.CveOwnershipCoverage> getOwnershipCoverage(
+            @PathVariable String cveId) {
+        return ResponseEntity.ok(ownershipCoverageService.coverage(workspaceService.getWorkspace(), cveId));
     }
 
     @GetMapping("/{cveId}/vex-evidence")
@@ -550,6 +562,7 @@ public class CveDetailController {
         public Integer eolDaysRemaining;
         public java.time.LocalDate eolSupportEndDate;
         public String supportPhase;
+        /** Evidence only (the asset's free-text support group); nothing authoritative reads it. Ownership comes from ownership-coverage. */
         public String supportGroup;
         public UUID softwareIdentityId;
     }
