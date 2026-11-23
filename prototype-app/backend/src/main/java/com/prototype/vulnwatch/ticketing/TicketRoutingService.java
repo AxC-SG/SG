@@ -37,7 +37,8 @@ import org.springframework.web.server.ResponseStatusException;
  * </ul>
  *
  * Findings are batched one ticket per owner team, plus one each for Unowned (Conflict is never batched). An override
- * with a reason sends every eligible finding as one ticket to one group ({@code OVERRIDE}). There is no implicit
+ * with a reason sends every eligible finding as one ticket to one group ({@code OVERRIDE}); a per-batch override does the
+ * same for one batch ({@code TEAM:<uuid>}, {@code UNOWNED} or {@code CONFLICT}) and leaves the others on their routing. There is no implicit
  * default group, the team name is never sent as a group and caller-supplied CMDB groups are ignored. The preview's
  * {@code routingHash} binds the batches, the assignment IDs and the choice, is HMAC-signed under the tenant key and is
  * valid for {@link #HASH_TTL}; create recomputes the plan and refuses a stale or mismatched hash with 409.
@@ -53,10 +54,33 @@ public class TicketRoutingService {
 
     public enum Bucket { TEAM, UNOWNED, CONFLICT }
 
-    /** What the caller chose; every field is optional. */
-    public record Choice(String selectedAssignmentGroup, String assignmentGroupOverride, String overrideReason) {
-        public static Choice none() { return new Choice(null, null, null); }
+    /** A per-batch override: the group and the reason for one batch, keyed by {@link Choice#batchKey}. */
+    public record BatchOverride(String assignmentGroup, String reason) { }
+
+    /**
+     * What the caller chose; every field is optional. {@code batchOverrides} (keyed {@code TEAM:<uuid>}, {@code UNOWNED}
+     * or {@code CONFLICT}) and the request-wide {@code assignmentGroupOverride} are mutually exclusive.
+     */
+    public record Choice(String selectedAssignmentGroup, String assignmentGroupOverride, String overrideReason,
+                         Map<String, BatchOverride> batchOverrides) {
+        public Choice {
+            batchOverrides = batchOverrides == null ? Map.of() : Map.copyOf(batchOverrides);
+        }
+
+        public static Choice none() { return new Choice(null, null, null, Map.of()); }
+
+        /** {@code TEAM:<uuid>} for a team batch, otherwise {@code UNOWNED} or {@code CONFLICT}. */
+        public static String batchKey(String bucket, UUID teamId) {
+            return Bucket.TEAM.name().equals(bucket) ? "TEAM:" + teamId : bucket;
+        }
+
         boolean overriding() { return assignmentGroupOverride != null && !assignmentGroupOverride.isBlank(); }
+
+        /** The reason recorded for a batch: its own override's, else the request-wide one. */
+        String reasonFor(Batch batch) {
+            BatchOverride override = batchOverrides.get(batchKey(batch.bucket(), batch.teamId()));
+            return override != null ? override.reason() : overrideReason;
+        }
     }
 
     /** One eligible finding with its live owner. */
@@ -190,16 +214,23 @@ public class TicketRoutingService {
                         List.copyOf(targets.keySet())));
             }
         } else {
+            Map<String, BatchOverride> overrides = choice.batchOverrides();
             String fallback = tenantDefault != null ? tenantDefault : blankToNull(choice.selectedAssignmentGroup());
             RoutingSource fallbackSource = tenantDefault != null ? RoutingSource.TENANT_DEFAULT : RoutingSource.USER_SELECTED;
             Map<String, List<Target>> byKey = new LinkedHashMap<>();
             for (Target target : targets.values()) {
                 if ("CONFLICT".equals(target.ownershipStatus())) {
+                    if (overrides.containsKey(Bucket.CONFLICT.name())) {
+                        byKey.computeIfAbsent(Bucket.CONFLICT.name(), k -> new ArrayList<>()).add(target);
+                        continue;
+                    }
                     unroutable.add(new Unroutable(target.findingId(), target.displayId(), Bucket.CONFLICT.name(), null,
                             "Ownership is in conflict; resolve it or override the group with a reason"));
                     continue;
                 }
-                String group = target.teamAssignmentGroup() != null ? target.teamAssignmentGroup() : fallback;
+                String key = target.teamId() == null ? Bucket.UNOWNED.name() : Choice.batchKey(Bucket.TEAM.name(), target.teamId());
+                String group = overrides.containsKey(key) ? overrides.get(key).assignmentGroup().trim()
+                        : target.teamAssignmentGroup() != null ? target.teamAssignmentGroup() : fallback;
                 if (group == null) {
                     unroutable.add(new Unroutable(target.findingId(), target.displayId(), target.teamId() == null ? Bucket.UNOWNED.name() : Bucket.TEAM.name(),
                             target.teamId(), target.teamId() == null
@@ -207,16 +238,26 @@ public class TicketRoutingService {
                                     : "The owner team has no ticket assignment group and there is no tenant default; select a group"));
                     continue;
                 }
-                byKey.computeIfAbsent(target.teamId() == null ? "UNOWNED" : target.teamId().toString(), k -> new ArrayList<>()).add(target);
+                byKey.computeIfAbsent(key, k -> new ArrayList<>()).add(target);
             }
             byKey.forEach((key, members) -> {
                 Target first = members.get(0);
+                BatchOverride override = overrides.get(key);
+                if (override != null) {
+                    // An overridden batch keeps its own bucket and team; the conflict batch has no single owner team.
+                    boolean conflict = Bucket.CONFLICT.name().equals(key);
+                    batches.add(new Batch(conflict ? Bucket.CONFLICT.name() : first.teamId() == null ? Bucket.UNOWNED.name() : Bucket.TEAM.name(),
+                            conflict ? null : first.teamId(), conflict ? null : first.teamName(), override.assignmentGroup().trim(),
+                            RoutingSource.OVERRIDE, members.stream().map(Target::findingId).toList()));
+                    return;
+                }
                 boolean mapped = first.teamAssignmentGroup() != null;
                 batches.add(new Batch(first.teamId() == null ? Bucket.UNOWNED.name() : Bucket.TEAM.name(), first.teamId(), first.teamName(),
                         mapped ? first.teamAssignmentGroup() : fallback, mapped ? RoutingSource.TEAM_MAPPING : fallbackSource,
                         members.stream().map(Target::findingId).toList()));
             });
-            batches.sort(Comparator.comparing((Batch b) -> b.teamName() == null ? "￿" : b.teamName()).thenComparing(b -> String.valueOf(b.teamId())));
+            batches.sort(Comparator.comparing((Batch b) -> b.teamName() == null ? "￿" : b.teamName()).thenComparing(b -> String.valueOf(b.teamId()))
+                    .thenComparing(Batch::bucket));
         }
         Instant expires = Instant.now().plus(HASH_TTL);
         String digest = digest(batches, unroutable, excluded, targets, choice);
@@ -249,6 +290,28 @@ public class TicketRoutingService {
     }
 
     private static void validate(Choice choice) {
+        if (!choice.batchOverrides().isEmpty()) {
+            if (choice.overriding()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "assignmentGroupOverride and batchOverrides cannot be combined");
+            }
+            choice.batchOverrides().forEach((key, override) -> {
+                if (!validBatchKey(key)) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "batchOverrides key must be TEAM:<uuid>, UNOWNED or CONFLICT");
+                }
+                if (override == null || override.assignmentGroup() == null || override.assignmentGroup().isBlank()) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "batchOverrides needs an assignmentGroup for " + key);
+                }
+                if (override.assignmentGroup().length() > 255) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "assignmentGroup is limited to 255 characters");
+                }
+                if (override.reason() == null || override.reason().isBlank()) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "batchOverrides needs a reason for " + key);
+                }
+                if (override.reason().length() > MAX_OVERRIDE_REASON) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "override reason is limited to " + MAX_OVERRIDE_REASON + " characters");
+                }
+            });
+        }
         if (choice.overriding()) {
             if (choice.overrideReason() == null || choice.overrideReason().isBlank()) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "overrideReason is required with assignmentGroupOverride");
@@ -261,6 +324,18 @@ public class TicketRoutingService {
             }
         } else if (choice.overrideReason() != null && !choice.overrideReason().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "overrideReason needs assignmentGroupOverride");
+        }
+    }
+
+    private static boolean validBatchKey(String key) {
+        if (key == null) return false;
+        if (Bucket.UNOWNED.name().equals(key) || Bucket.CONFLICT.name().equals(key)) return true;
+        if (!key.startsWith("TEAM:")) return false;
+        try {
+            UUID.fromString(key.substring(5));
+            return true;
+        } catch (IllegalArgumentException malformed) {
+            return false;
         }
     }
 
@@ -277,6 +352,8 @@ public class TicketRoutingService {
         targets.values().stream().map(t -> "A|" + t.findingId() + "|" + t.assignmentId() + "|" + t.ownershipStatus()).sorted()
                 .forEach(line -> canonical.append(line).append('\n'));
         canonical.append("C|").append(blankToNull(choice.selectedAssignmentGroup())).append('|').append(blankToNull(choice.assignmentGroupOverride()));
+        choice.batchOverrides().entrySet().stream().sorted(Map.Entry.comparingByKey())
+                .forEach(e -> canonical.append("\nO|").append(e.getKey()).append('|').append(blankToNull(e.getValue().assignmentGroup())));
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical.toString().getBytes(StandardCharsets.UTF_8)));
         } catch (java.security.NoSuchAlgorithmException impossible) {

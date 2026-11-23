@@ -127,7 +127,7 @@ public class TicketingService {
     @Transactional
     public TicketRef createTicketForFinding(Tenant tenant, UUID findingId, TicketRequest request, TicketContext context) {
         Attempt attempt = new Attempt(UUID.randomUUID(), findingId, null, null, request == null ? null : blankToNull(request.assignmentGroup()),
-                RoutingSource.LEGACY);
+                RoutingSource.LEGACY, null);
         Optional<TicketingProvider> configured = registry.activeProvider(tenant);
         if (configured.isEmpty()) {
             ResponseStatusException unavailable = noTicketingSystem();
@@ -150,7 +150,7 @@ public class TicketingService {
                             ? "The finding is not eligible for a ticket" : plan.preview().unroutable().get(0).reason(), plan.preview());
                 }
                 Batch batch = plan.preview().batches().get(0);
-                attempt = attemptFor(plan.targets().get(findingId), batch, attempt.batchId());
+                attempt = attemptFor(plan.targets().get(findingId), batch, attempt.batchId(), context.safeChoice());
                 // §4.9: the routed group replaces anything the caller supplied.
                 effective = withGroup(effective, batch.assignmentGroup());
             }
@@ -210,7 +210,7 @@ public class TicketingService {
         List<TicketRef> refs = new ArrayList<>();
         for (Batch batch : plan.preview().batches()) {
             UUID batchId = UUID.randomUUID();
-            List<Attempt> attempts = batch.findingIds().stream().map(id -> attemptFor(plan.targets().get(id), batch, batchId)).toList();
+            List<Attempt> attempts = batch.findingIds().stream().map(id -> attemptFor(plan.targets().get(id), batch, batchId, context.safeChoice())).toList();
             Set<String> components = new HashSet<>();
             for (UUID id : batch.findingIds()) {
                 Target target = plan.targets().get(id);
@@ -248,7 +248,7 @@ public class TicketingService {
             List<Finding> findings = findingsForCve(cveId, group.assets());
             UUID batchId = UUID.randomUUID();
             List<Attempt> attempts = findings.stream()
-                    .map(f -> new Attempt(batchId, f.getId(), null, null, group.assignmentGroup(), RoutingSource.LEGACY)).toList();
+                    .map(f -> new Attempt(batchId, f.getId(), null, null, group.assignmentGroup(), RoutingSource.LEGACY, null)).toList();
             try {
                 TicketRef ref = provider.createForCve(tenant, groupRequest);
                 findings.forEach(finding -> link(finding, ref));
@@ -323,10 +323,12 @@ public class TicketingService {
     // ------------------------------------------------------------------ audit
 
     /** One audit row's routing facts. */
-    private record Attempt(UUID batchId, UUID findingId, UUID ownerTeamId, UUID assignmentId, String assignmentGroup, RoutingSource source) { }
+    private record Attempt(UUID batchId, UUID findingId, UUID ownerTeamId, UUID assignmentId, String assignmentGroup, RoutingSource source,
+                           String overrideReason) { }
 
-    private static Attempt attemptFor(Target target, Batch batch, UUID batchId) {
-        return new Attempt(batchId, target.findingId(), target.teamId(), target.assignmentId(), batch.assignmentGroup(), batch.routingSource());
+    private static Attempt attemptFor(Target target, Batch batch, UUID batchId, Choice choice) {
+        return new Attempt(batchId, target.findingId(), target.teamId(), target.assignmentId(), batch.assignmentGroup(), batch.routingSource(),
+                batch.routingSource() == RoutingSource.OVERRIDE ? choice.reasonFor(batch) : null);
     }
 
     private void recordAttempt(Attempt attempt, String provider, TicketContext context, String outcome, String key, String error) {
@@ -337,7 +339,7 @@ public class TicketingService {
                   FROM findings f WHERE f.id = ?
                 """, UUID.randomUUID(), provider, context.safeTemplate(), outcome, key, truncate(error, 500), context.safeActor(),
                 attempt.ownerTeamId(), attempt.assignmentId(), truncate(attempt.assignmentGroup(), 255), attempt.source().name(),
-                attempt.source() == RoutingSource.OVERRIDE ? truncate(context.safeChoice().overrideReason(), 500) : null, attempt.batchId(),
+                truncate(attempt.overrideReason(), 500), attempt.batchId(),
                 attempt.findingId());
     }
 
@@ -356,7 +358,7 @@ public class TicketingService {
         if (attempt.source() != RoutingSource.OVERRIDE) return;
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("assignmentGroup", attempt.assignmentGroup());
-        details.put("reason", context.safeChoice().overrideReason());
+        details.put("reason", attempt.overrideReason());
         details.put("provider", ref.system().key());
         details.put("ticketKey", ref.externalKey());
         details.put("batchId", attempt.batchId().toString());

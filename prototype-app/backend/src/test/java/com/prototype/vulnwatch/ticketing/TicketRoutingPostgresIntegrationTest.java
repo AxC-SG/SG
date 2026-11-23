@@ -20,6 +20,7 @@ import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
 import com.prototype.vulnwatch.support.PostgresITSupport;
 import com.prototype.vulnwatch.support.PostgresIntegrationTest;
 import com.prototype.vulnwatch.ticketing.TicketRoutingService.Batch;
+import com.prototype.vulnwatch.ticketing.TicketRoutingService.BatchOverride;
 import com.prototype.vulnwatch.ticketing.TicketRoutingService.Choice;
 import com.prototype.vulnwatch.ticketing.TicketRoutingService.Preview;
 import com.prototype.vulnwatch.ticketing.TicketRoutingService.RoutingChangedException;
@@ -124,7 +125,7 @@ class TicketRoutingPostgresIntegrationTest {
         assertThat(none.unroutable()).extracting(u -> u.findingId() + "|" + u.bucket())
                 .containsExactlyInAnyOrder(noMapping + "|TEAM", unowned + "|UNOWNED", conflict + "|CONFLICT");
 
-        Preview selected = ticketing.previewForFindings(tenant, all, new Choice("grp-picked", null, null));
+        Preview selected = ticketing.previewForFindings(tenant, all, new Choice("grp-picked", null, null, Map.of()));
         assertThat(selected.batches()).extracting(b -> b.bucket() + "|" + b.teamId() + "|" + b.assignmentGroup() + "|" + b.routingSource())
                 .containsExactlyInAnyOrder("TEAM|" + payments + "|grp-shared|TEAM_MAPPING", "TEAM|" + unmapped + "|grp-picked|USER_SELECTED",
                         "UNOWNED|null|grp-picked|USER_SELECTED");
@@ -132,17 +133,17 @@ class TicketRoutingPostgresIntegrationTest {
 
         jdbc.update("INSERT INTO jira_ticketing_configs (id, enabled, include_priority, created_at, updated_at, default_assignment_group)"
                 + " VALUES (gen_random_uuid(), true, true, now(), now(), 'grp-default')");
-        Preview defaulted = ticketing.previewForFindings(tenant, all, new Choice("grp-picked", null, null));
+        Preview defaulted = ticketing.previewForFindings(tenant, all, new Choice("grp-picked", null, null, Map.of()));
         assertThat(defaulted.tenantDefaultGroup()).isEqualTo("grp-default");
         assertThat(defaulted.batches()).filteredOn(b -> b.routingSource() != RoutingSource.TEAM_MAPPING)
                 .allSatisfy(b -> assertThat(b.assignmentGroup() + "|" + b.routingSource()).isEqualTo("grp-default|TENANT_DEFAULT"));
 
-        Preview override = ticketing.previewForFindings(tenant, all, new Choice(null, "grp-coordinator", "Coordinated fix"));
+        Preview override = ticketing.previewForFindings(tenant, all, new Choice(null, "grp-coordinator", "Coordinated fix", Map.of()));
         assertThat(override.batches()).singleElement().satisfies(b -> {
             assertThat(b.routingSource()).isEqualTo(RoutingSource.OVERRIDE);
             assertThat(b.findingIds()).containsExactlyInAnyOrderElementsOf(all);
         });
-        assertThatThrownBy(() -> ticketing.previewForFindings(tenant, all, new Choice(null, "grp", " ")))
+        assertThatThrownBy(() -> ticketing.previewForFindings(tenant, all, new Choice(null, "grp", " ", Map.of())))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
         assertThat(provider.calls).as("previews write and send nothing").isEmpty();
     }
@@ -227,7 +228,7 @@ class TicketRoutingPostgresIntegrationTest {
     @Test
     void anOverrideIsAuditedOnTheAttemptAndAsAFindingEventWithTheOwnerSnapshot() {
         UUID f = finding(conflictHost());
-        Choice override = new Choice(null, "grp-coordinator", "Owners disagree; security coordinates");
+        Choice override = new Choice(null, "grp-coordinator", "Owners disagree; security coordinates", Map.of());
         Preview preview = ticketing.previewForFindings(tenant, List.of(f), override);
         ticketing.createTicketForFinding(tenant, f, TicketRequest.empty(), context(preview.routingHash(), override));
         assertThat(jdbc.queryForObject("SELECT routing_source || '|' || assignment_group || '|' || override_reason FROM finding_ticket_attempts",
@@ -236,6 +237,119 @@ class TicketRoutingPostgresIntegrationTest {
                 SELECT count(*) FROM finding_events WHERE finding_id = ? AND event_type = 'TICKET_ROUTING_OVERRIDE'
                    AND ownership_assignment_id IS NOT NULL AND details_json ->> 'reason' = 'Owners disagree; security coordinates'""",
                 Integer.class, f)).isEqualTo(1);
+    }
+
+
+    @Test
+    void perBatchOverrideRoutesOnlyThatTeamAndAuditsItsOwnReason() {
+        UUID a = finding(host(payments));
+        UUID b = finding(host(identity));
+        Choice choice = batchChoice(Map.of(Choice.batchKey("TEAM", payments), new BatchOverride("grp-payments-special", "Payments is on call")));
+        Preview preview = ticketing.previewForCve(tenant, cve, components(a, b), choice);
+        assertThat(preview.batches()).hasSize(2);
+        Batch overridden = preview.batches().stream().filter(x -> payments.equals(x.teamId())).findFirst().orElseThrow();
+        Batch mapped = preview.batches().stream().filter(x -> identity.equals(x.teamId())).findFirst().orElseThrow();
+        assertThat(overridden.assignmentGroup()).isEqualTo("grp-payments-special");
+        assertThat(overridden.routingSource()).isEqualTo(RoutingSource.OVERRIDE);
+        assertThat(overridden.bucket()).isEqualTo("TEAM");
+        assertThat(mapped.assignmentGroup()).isEqualTo("grp-shared");
+        assertThat(mapped.routingSource()).isEqualTo(RoutingSource.TEAM_MAPPING);
+
+        ticketing.createTicketsForCve(tenant, cve, cveRequest(a, b), context(preview.routingHash(), choice));
+        assertThat(jdbc.queryForObject("SELECT routing_source || '|' || assignment_group || '|' || override_reason FROM finding_ticket_attempts WHERE finding_id = ?",
+                String.class, a)).isEqualTo("OVERRIDE|grp-payments-special|Payments is on call");
+        assertThat(jdbc.queryForObject("SELECT routing_source || '|' || coalesce(override_reason, 'none') FROM finding_ticket_attempts WHERE finding_id = ?",
+                String.class, b)).isEqualTo("TEAM_MAPPING|none");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM finding_events WHERE finding_id = ? AND event_type = 'TICKET_ROUTING_OVERRIDE'"
+                + " AND details_json ->> 'reason' = 'Payments is on call'", Integer.class, a)).isEqualTo(1);
+    }
+
+    @Test
+    void conflictBatchOverrideRoutesConflictFindings() {
+        UUID conflict = finding(conflictHost());
+        Preview preview = ticketing.previewForFindings(tenant, List.of(conflict),
+                batchChoice(Map.of("CONFLICT", new BatchOverride("grp-coordinator", "Security coordinates"))));
+        assertThat(preview.unroutable()).isEmpty();
+        assertThat(preview.batches()).singleElement().satisfies(b -> {
+            assertThat(b.bucket()).isEqualTo("CONFLICT");
+            assertThat(b.routingSource()).isEqualTo(RoutingSource.OVERRIDE);
+            assertThat(b.assignmentGroup()).isEqualTo("grp-coordinator");
+            assertThat(b.findingIds()).containsExactly(conflict);
+        });
+    }
+
+    @Test
+    void batchOverrideWithoutReasonIs400() {
+        UUID a = finding(host(payments));
+        String key = Choice.batchKey("TEAM", payments);
+        for (BatchOverride bad : List.of(new BatchOverride("grp-x", null), new BatchOverride("grp-x", " "), new BatchOverride("grp-x", "r".repeat(501)),
+                new BatchOverride(" ", "reason"))) {
+            assertThatThrownBy(() -> ticketing.previewForFindings(tenant, List.of(a), batchChoice(Map.of(key, bad))))
+                    .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+        assertThatThrownBy(() -> ticketing.previewForFindings(tenant, List.of(a), batchChoice(Map.of("TEAM:not-a-uuid", new BatchOverride("g", "r")))))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
+    @Test
+    void requestAndBatchOverrideTogetherIs400() {
+        UUID a = finding(host(payments));
+        Choice both = new Choice(null, "grp-all", "Everything", Map.of(Choice.batchKey("TEAM", payments), new BatchOverride("grp-x", "r")));
+        assertThatThrownBy(() -> ticketing.previewForFindings(tenant, List.of(a), both))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
+    @Test
+    void hashBindsBatchOverrides() {
+        UUID a = finding(host(payments));
+        String key = Choice.batchKey("TEAM", payments);
+        Choice x = batchChoice(Map.of(key, new BatchOverride("grp-x", "reason")));
+        Choice y = batchChoice(Map.of(key, new BatchOverride("grp-y", "reason")));
+        Preview preview = ticketing.previewForCve(tenant, cve, components(a), x);
+        assertThatThrownBy(() -> ticketing.createTicketsForCve(tenant, cve, cveRequest(a), context(preview.routingHash(), y)))
+                .isInstanceOf(RoutingChangedException.class);
+        assertThat(provider.calls).isEmpty();
+        ticketing.createTicketsForCve(tenant, cve, cveRequest(a), context(preview.routingHash(), x));
+        assertThat(provider.cveRequests).singleElement().satisfies(r -> assertThat(r.assignmentGroup()).isEqualTo("grp-x"));
+    }
+
+    @Test
+    void createWithDifferentComponentIdsThanPreviewReturns409() {
+        UUID a = finding(host(payments));
+        UUID b = finding(host(identity));
+        Preview preview = ticketing.previewForCve(tenant, cve, components(a, b), Choice.none());
+        RoutingChangedException changed = (RoutingChangedException) org.junit.jupiter.api.Assertions.assertThrows(RoutingChangedException.class,
+                () -> ticketing.createTicketsForCve(tenant, cve, cveRequest(a), context(preview.routingHash(), Choice.none())));
+        assertThat(changed.preview()).isNotNull();
+        assertThat(changed.preview().batches()).hasSize(1);
+        assertThat(provider.calls).isEmpty();
+        assertThat(incident(a)).isNull();
+        assertThat(incident(b)).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM finding_ticket_attempts", Integer.class)).isZero();
+    }
+
+    @Test
+    void mixedDomainSelectionUsesLegacyPath() {
+        UUID core = finding(host(payments));
+        UUID ai = aiFinding(host(null));
+        Preview preview = ticketing.previewForFindings(tenant, List.of(core, ai), Choice.none());
+        assertThat(preview.canonical()).isFalse();
+        assertThat(preview.routingHash()).isNull();
+        assertThat(preview.batches()).isEmpty();
+    }
+
+    private static Choice batchChoice(Map<String, BatchOverride> overrides) {
+        return new Choice(null, null, null, overrides);
+    }
+
+    private UUID aiFinding(UUID asset) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO findings (id, tenant_id, created_at, updated_at, creation_source, display_id, matched_by, risk_score, confidence_score,
+                    status, finding_kind, asset_id)
+                VALUES (?, ?, now(), now(), 'AUTOMATIC', ?, 'CPE', 5.0, 0.9, 'OPEN', 'AI_POSTURE', ?)""",
+                id, tenant.getId(), "F-" + id.toString().substring(0, 8), asset);
+        return id;
     }
 
     @Test
