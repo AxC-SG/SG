@@ -1,6 +1,7 @@
 import { CryptoTicketAttempts } from '../features/findings/CryptoTicketAttempts';
 import { FindingCreateTicketAction } from '../features/findings/FindingCreateTicketAction';
 import { FindingTicketDialog } from '../features/findings/FindingTicketDialog';
+import { canCreateFindingTicket } from '../features/findings/ticketRouting';
 import { OwnerChangedSinceTicketNote } from '../features/findings/OwnerChangedSinceTicketNote';
 import { CryptoVerificationDialog, type CryptoVerificationMode } from '../features/findings/CryptoVerificationDialog';
 import React from 'react';
@@ -650,7 +651,9 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
           <span className="fd3-readonly-note" role="note">Read-only access: workflow actions are not available.</span>
         ) : (
         <div className="fd3-actions" role="group" aria-label="Finding actions">
-          <button type="button" className="fd3-action-btn fd3-action-btn--incident" onClick={() => setTicketDialogOpen(true)}>+ Create Incident</button>
+          {canCreateFindingTicket(actor, currentFinding.status, currentFinding.incidentId) && (
+            <button type="button" className="fd3-action-btn fd3-action-btn--incident" onClick={() => setTicketDialogOpen(true)}>+ Create Incident</button>
+          )}
           {currentFinding.status === 'OPEN' && (
             <>
               <button type="button" className="fd3-action-btn" onClick={() => openModal('under-investigation')}>Under Investigation</button>

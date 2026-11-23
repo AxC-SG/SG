@@ -253,7 +253,7 @@ export function FindingsPage() {
   const [duplicateOf, setDuplicateOf] = React.useState('');
   // CVE ticket dialogs open one after another, one per selected CVE; the run's counts feed the closing notice.
   const [ticketQueue, setTicketQueue] = React.useState<CveTicketTarget[]>([]);
-  const ticketRun = React.useRef({ cves: 0, tickets: 0, total: 0 });
+  const ticketRun = React.useRef({ cves: 0, tickets: 0, failed: 0, total: 0 });
   const [assignGroupTarget, setAssignGroupTarget] = React.useState('');
   const [queueDialogMode, setQueueDialogMode] = React.useState<'create' | 'edit' | null>(null);
   const [queueDialogTarget, setQueueDialogTarget] = React.useState<FindingQueueDefinition | null>(null);
@@ -727,19 +727,21 @@ export function FindingsPage() {
         base: {
           findingTitle: `${cveId} — Vulnerability Remediation`,
           severity: top.severity, inKev: findings.some(f=>f.inKev), priority: '3',
+          // The earliest SLA due date among the selected findings; assignee and notes are not collected here.
+          dueDate: findings.map(f=>f.dueAt?.slice(0,10)).filter((d): d is string => !!d).sort()[0],
           affectedAssets: findings.map(f=>({ componentId:f.componentId, assetName:f.assetName, assetIdentifier:f.assetIdentifier, assetType:f.assetType, packageName:f.packageName, packageVersion:f.packageVersion })),
         },
       };
     });
-    ticketRun.current = { cves: 0, tickets: 0, total: targets.length };
+    ticketRun.current = { cves: 0, tickets: 0, failed: 0, total: targets.length };
     setTicketQueue(targets);
   }
   function finishTicketRun() {
-    const { cves, tickets, total } = ticketRun.current;
-    if (cves === 0) { publishActionNotice('No tickets were created.', 'info'); return; }
+    const { cves, tickets, failed, total } = ticketRun.current;
+    if (cves === 0) { publishActionNotice(failed > 0 ? `No tickets were created; ${failed.toLocaleString()} failed.` : 'No tickets were created.', failed > 0 ? 'error' : 'info'); return; }
     void findingsQuery.refetch();
     setSelectedIds(new Set());
-    publishActionNotice(`Created tickets for ${cves.toLocaleString()} of ${total.toLocaleString()} CVE${total === 1 ? '' : 's'} (${tickets.toLocaleString()} ticket${tickets === 1 ? '' : 's'}).`);
+    publishActionNotice(`Created tickets for ${cves.toLocaleString()} of ${total.toLocaleString()} CVE${total === 1 ? '' : 's'} (${tickets.toLocaleString()} ticket${tickets === 1 ? '' : 's'}${failed > 0 ? `, ${failed.toLocaleString()} failed` : ''}).`, failed > 0 ? 'error' : 'success');
   }
   function advanceTicketQueue() {
     const rest = ticketQueue.slice(1);
@@ -1345,7 +1347,11 @@ export function FindingsPage() {
       {renderModal()}
       {ticketQueue[0] && (
         <CveTicketRoutingDialog key={ticketQueue[0].cveId} target={ticketQueue[0]} open onClose={advanceTicketQueue}
-          onCreated={(tickets)=>{ ticketRun.current.cves += 1; ticketRun.current.tickets += tickets.length; }}/>
+          onCreated={(tickets)=>{
+            const made = tickets.filter(t=>!!t.ticketKey && !/^(error|fail)/i.test(t.status ?? '')).length;
+            ticketRun.current.tickets += made; ticketRun.current.failed += tickets.length - made;
+            if (made > 0) ticketRun.current.cves += 1;
+          }}/>
       )}
       {renderQueueDialog()}
     </div>
