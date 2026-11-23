@@ -3,6 +3,7 @@ package com.prototype.vulnwatch.service;
 import com.prototype.vulnwatch.domain.Finding;
 import com.prototype.vulnwatch.domain.FindingDecisionState;
 import com.prototype.vulnwatch.domain.FindingEvent;
+import com.prototype.vulnwatch.domain.FindingExceptionType;
 import com.prototype.vulnwatch.domain.FindingStatus;
 import com.prototype.vulnwatch.repo.FindingEventRepository;
 import com.prototype.vulnwatch.repo.FindingSuppressionRequestRepository;
@@ -36,19 +37,35 @@ public class CanonicalSuppressionMutationService {
             SuppressionMutationSource source,
             String actor
     ) {
+        return suppress(finding, FindingExceptionType.DEFERRED, reason, suppressedUntil, ruleId, ruleName, source, actor);
+    }
+
+    public FindingEvent suppress(
+            Finding finding,
+            FindingExceptionType type,
+            String reason,
+            Instant suppressedUntil,
+            UUID ruleId,
+            String ruleName,
+            SuppressionMutationSource source,
+            String actor
+    ) {
         policyGuard.check(finding, suppressedUntil, source);
         FindingStatus previous = finding.getStatus();
+        FindingExceptionType effectiveType = type == null ? FindingExceptionType.DEFERRED : type;
         finding.setStatus(FindingStatus.SUPPRESSED);
+        finding.setExceptionType(effectiveType);
         finding.setSuppressionReason(trimToNull(reason));
         finding.setSuppressedUntil(suppressedUntil);
         finding.setSuppressedByRuleId(ruleId);
         finding.setSuppressedByRuleName(trimToNull(ruleName));
         finding.touch();
         return event(finding, "SUPPRESSED", actor, "Finding suppression applied",
-                previous, FindingStatus.SUPPRESSED, source.name());
+                previous, FindingStatus.SUPPRESSED, source.name(), effectiveType);
     }
 
     public FindingEvent clearMetadata(Finding finding, String actor, String eventType, String summary) {
+        finding.setExceptionType(null);
         finding.setSuppressionReason(null);
         finding.setSuppressedUntil(null);
         finding.setSuppressedByRuleId(null);
@@ -74,6 +91,7 @@ public class CanonicalSuppressionMutationService {
         FindingStatus previous = finding.getStatus();
         finding.setStatus(FindingStatus.OPEN);
         finding.setDecisionState(FindingDecisionState.AFFECTED);
+        finding.setExceptionType(null);
         finding.setSuppressionReason(null);
         finding.setSuppressedUntil(null);
         finding.setSuppressedByRuleId(null);
@@ -86,14 +104,20 @@ public class CanonicalSuppressionMutationService {
         if (source.getStatus() != FindingStatus.SUPPRESSED) {
             return null;
         }
-        return suppress(target, source.getSuppressionReason(), source.getSuppressedUntil(),
+        return suppress(target, source.getExceptionType(), source.getSuppressionReason(), source.getSuppressedUntil(),
                 source.getSuppressedByRuleId(), source.getSuppressedByRuleName(),
                 SuppressionMutationSource.SYSTEM_COPY, actor);
     }
 
     private FindingEvent event(Finding finding, String type, String actor, String summary,
                                FindingStatus from, FindingStatus to, String source) {
+        return event(finding, type, actor, summary, from, to, source, null);
+    }
+
+    private FindingEvent event(Finding finding, String type, String actor, String summary,
+                               FindingStatus from, FindingStatus to, String source, FindingExceptionType exceptionType) {
         FindingEvent event = new FindingEvent();
+        event.setExceptionType(exceptionType);
         event.setFinding(finding);
         event.setEventType(type);
         event.setActor(actor == null || actor.isBlank() ? "system" : actor);

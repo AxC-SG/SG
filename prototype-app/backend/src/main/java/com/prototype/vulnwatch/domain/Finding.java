@@ -149,6 +149,11 @@ public class Finding {
     @Column
     private Instant suppressedUntil;
 
+    /** Why the finding is SUPPRESSED; null reads as DEFERRED. Only {@code CanonicalSuppressionMutationService} sets it. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "exception_type", length = 24)
+    private FindingExceptionType exceptionType;
+
     @Basic(fetch = FetchType.LAZY)
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
@@ -358,6 +363,19 @@ public class Finding {
 
     public void setStatus(FindingStatus status) {
         this.status = status;
+        // findings_exception_type_status_check: a type only exists on SUPPRESSED rows, so any other status drops it.
+        if (status != FindingStatus.SUPPRESSED) {
+            this.exceptionType = null;
+        }
+    }
+
+    public FindingExceptionType getExceptionType() {
+        return exceptionType;
+    }
+
+    /** Writer boundary: callers other than the canonical suppression service are rejected by CanonicalSuppressionBoundaryTest. */
+    public void setExceptionType(FindingExceptionType exceptionType) {
+        this.exceptionType = exceptionType;
     }
 
     public FindingDecisionState getDecisionState() {

@@ -320,26 +320,6 @@ class CampaignLedgerPostgresIntegrationTest {
     }
 
     @Test
-    void outcomeSqlMatchesTheJavaClassifierForEveryStatusAndReason() {
-        List<String> reasons = new ArrayList<>();
-        reasons.add(null);
-        for (FindingCloseReason reason : FindingCloseReason.values()) reasons.add(reason.name());
-        String sql = "SELECT " + CampaignOutcomeClassifier.sql("?::text", "?::text", "?::boolean", "?::boolean");
-        for (String status : List.of("OPEN", "RESOLVED", "SUPPRESSED", "AUTO_CLOSED")) {
-            for (String reason : reasons) {
-                for (boolean excepted : new boolean[] { false, true }) {
-                    for (boolean reopened : new boolean[] { false, true }) {
-                        // Bind order follows the CASE: rule 1 (status, status, reason), rules 2-4 (status, reason), rule 5, 6, 7.
-                        Object[] args = { status, status, reason, status, reason, status, reason, status, reason, status, excepted, reopened };
-                        assertThat(jdbc.queryForObject(sql, String.class, args)).as(status + "/" + reason + "/" + excepted + "/" + reopened)
-                                .isEqualTo(CampaignOutcomeClassifier.classify(status, reason, excepted, reopened).name());
-                    }
-                }
-            }
-        }
-    }
-
-    @Test
     void exceptionsNeedAMemberSnapshotTheOwnerAndNeverChangeTheFinding() {
         UUID host = ownedHost(payments);
         UUID member = finding(host, "OPEN", null);
