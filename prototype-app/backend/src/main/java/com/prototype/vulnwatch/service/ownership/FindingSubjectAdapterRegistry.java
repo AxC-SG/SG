@@ -238,6 +238,18 @@ public class FindingSubjectAdapterRegistry {
         return linkAi("TRUE", limit);
     }
 
+    /**
+     * The unlinked AI findings among {@code findingIds} that are held back as CONFLICT (two or more targets with
+     * different owners), so readers show them as CONFLICT rather than UNOWNED (§6.11 rule 4). Empty while AI_GRID is LEGACY.
+     */
+    @Transactional(readOnly = true)
+    public java.util.Set<UUID> aiConflicts(List<UUID> findingIds) {
+        if (findingIds.isEmpty() || authority.stateFor(Domain.AI_GRID) == State.LEGACY) return java.util.Set.of();
+        return java.util.Set.copyOf(jdbc.queryForList(aiTargets("f.ownership_subject_id IS NULL AND f.finding_kind IN " + AI_KINDS
+                + " AND f.id IN (SELECT ids.id FROM unnest(?::uuid[]) AS ids(id))") + "SELECT finding_id FROM per WHERE " + AI_CONFLICT,
+                UUID.class, uuidArray(findingIds)));
+    }
+
     /** Evidence for the AI link backlog: unlinked open or suppressed AI findings, and those held back as CONFLICT. */
     @Transactional(readOnly = true)
     public AiLinkBacklog aiLinkBacklog() {
