@@ -85,6 +85,7 @@ export function OverviewPanel({ canManageEncryption, canManageAuthority }: { can
       {canManageEncryption && <EncryptionCard />}
       {canManageAuthority && <CutoverPanel domain="CORE" />}
       {canManageAuthority && <CutoverPanel domain="CLOUD_BOM" />}
+      {canManageAuthority && <CutoverPanel domain="AI_GRID" />}
     </div>
   );
 }

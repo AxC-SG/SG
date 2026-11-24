@@ -45,6 +45,10 @@ class OwnershipCutoverPostgresIntegrationTest {
     @Autowired private OwnershipReadAdapter reads;
     @Autowired private OwnershipMaintenanceJob maintenance;
     @Autowired private OwnershipClaimService claims;
+    @Autowired private AiSubjectAdapter aiSubjects;
+    @Autowired private FindingSubjectAdapterRegistry findingAdapters;
+    @Autowired private OwnershipResolutionService resolution;
+    @Autowired private OwnershipReviewService reviews;
     @Autowired private InventorySubjectAdapter inventory;
     @Autowired private TeamNamespaceService teams;
     @Autowired private TenantService tenantService;
@@ -160,8 +164,133 @@ class OwnershipCutoverPostgresIntegrationTest {
 
         assertThatThrownBy(() -> cutover.transition(Domain.CORE, State.LEGACY, null, "admin"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getReason()).contains("rollback window is closed"));
-        // CLOUD_BOM switches in Release 2 (CloudBomCutoverPostgresIntegrationTest); the AI Grid domain still does not.
-        assertThatThrownBy(() -> cutover.transition(Domain.AI_GRID, State.DARK, null, "admin")).isInstanceOf(ResponseStatusException.class);
+        // CLOUD_BOM switches in Release 2 (CloudBomCutoverPostgresIntegrationTest), AI_GRID in Release 3 (the AI tests below).
+    }
+
+    @Test
+    void aiGridQualifyReportsBacklogAndMismatches() {
+        cutover.transition(Domain.AI_GRID, State.DARK, null, "admin");
+        enter();
+        UUID drifted = artifact("Identity Team");
+        UUID agreeing = artifact("Payments");
+        UUID system = system("sys-1");
+        UUID finding = aiFinding(drifted);
+
+        Qualification before = cutover.qualify(Domain.AI_GRID);
+        assertThat(before.passed()).isFalse();
+        assertThat(before.blockers()).anyMatch(b -> b.startsWith("unregisteredAiSubjects")).anyMatch(b -> b.startsWith("aiLinkBacklog"));
+        assertThat(before.checks()).containsEntry("evidence.aiUnregisteredSubjects", 3L).containsEntry("evidence.aiLinkBacklogFindings", 1L)
+                .containsEntry("evidence.aiCompareMismatches", 0L);
+
+        aiSubjects.registerArtifacts(100);
+        aiSubjects.registerSystems(100);
+        for (UUID artifact : List.of(drifted, agreeing)) {
+            claims.recordClaim(new ClaimRequest(subjectOf("ai_security_artifacts", artifact), payments, null, "SERVICENOW", "SERVICENOW",
+                    null, "sn:" + artifact, "1", "sn", Instant.now(), null, null, null, "sn"));
+            resolution.resolveSubject(subjectOf("ai_security_artifacts", artifact), "test");
+        }
+        findingAdapters.linkAiBatch(100);
+
+        Qualification ready = cutover.qualify(Domain.AI_GRID);
+        assertThat(ready.passed()).as(String.valueOf(ready.blockers())).isTrue();
+        assertThat(ready.checks()).containsEntry("evidence.aiUnregisteredSubjects", 0L).containsEntry("evidence.aiLinkBacklogFindings", 0L)
+                .containsEntry("evidence.aiCompareMismatches", 1L).containsEntry("evidence.linkConflictFindings", 0L);
+        assertThat(ready.comparison().match()).isEqualTo(1);
+        assertThat(ready.comparison().mismatch()).isEqualTo(1);
+        assertThat(finding).isNotNull();
+        assertThat(system).isNotNull();
+
+        // An anomaly hold in the last 24 hours blocks, even after an admin closed the review item.
+        UUID item = reviews.raise("PRODUCER_ANOMALY", "PRODUCER_ANOMALY|AI_GRID|AI_GRID", null, "AI_GRID", java.util.Map.of("wouldChangeOrEnd", 100));
+        assertThat(cutover.qualify(Domain.AI_GRID).blockers()).anyMatch(b -> b.startsWith("openProducerAnomalies"));
+        reviews.close(item, "RESOLVED", null, "admin");
+        assertThat(cutover.qualify(Domain.AI_GRID).blockers()).singleElement().asString().startsWith("recentAiProducerAnomalyHolds");
+        jdbc.update("UPDATE ownership_review_item SET last_seen_at = now() - interval '25 hours' WHERE id = ?", item);
+        assertThat(cutover.qualify(Domain.AI_GRID).passed()).isTrue();
+    }
+
+    @Test
+    void aiGridSwitchRequiresPassingHash() {
+        assertThatThrownBy(() -> cutover.transition(Domain.AI_GRID, State.CANONICAL, null, "admin")).isInstanceOf(ResponseStatusException.class);
+        cutover.transition(Domain.AI_GRID, State.DARK, null, "admin");
+        enter();
+        UUID artifact = artifact("Payments");
+        assertThatThrownBy(() -> cutover.transition(Domain.AI_GRID, State.CANONICAL, cutover.qualify(Domain.AI_GRID).reportHash(), "admin"))
+                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getReason()).contains("blockers"));
+
+        aiSubjects.registerArtifacts(100);
+        UUID subject = subjectOf("ai_security_artifacts", artifact);
+        claims.recordClaim(new ClaimRequest(subject, payments, null, "AI_GRID", "AI_GRID", null, "ai-grid:artifact:" + artifact + ":tag", "1",
+                "ai-grid-ownership-1", Instant.now(), null, null, null, "ai-grid-producer"));
+        Qualification ready = cutover.qualify(Domain.AI_GRID);
+        assertThat(ready.passed()).as(String.valueOf(ready.blockers())).isTrue();
+        assertThatThrownBy(() -> cutover.transition(Domain.AI_GRID, State.CANONICAL, "not-the-hash", "admin"))
+                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(409));
+        jdbc.update("DELETE FROM ownership_resolution_queue");
+
+        cutover.transition(Domain.AI_GRID, State.CANONICAL, ready.reportHash(), "approver");
+        enter();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_resolution_queue WHERE subject_id = ?", Integer.class, subject))
+                .as("AI claims stop being paused, so their subjects are resolved again").isEqualTo(1);
+        String acceptedBy = TenantContext.runAsPlatform(() -> jdbc.queryForObject(
+                "SELECT accepted_by FROM platform.ownership_domain_authority WHERE tenant_id = ? AND domain = 'AI_GRID'", String.class, tenant.getId()));
+        enter();
+        assertThat(acceptedBy).isEqualTo("approver");
+        assertThatThrownBy(() -> cutover.transition(Domain.AI_GRID, State.LEGACY, null, "admin"))
+                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getReason()).contains("rollback window is closed"));
+    }
+
+    @Test
+    void aiGridNoGoReturnsToLegacyBeforeAcceptance() {
+        cutover.transition(Domain.AI_GRID, State.DARK, null, "admin");
+        enter();
+        cutover.transition(Domain.AI_GRID, State.LEGACY, null, "admin");
+        enter();
+        assertThat(cutover.qualify(Domain.AI_GRID).state()).isEqualTo("LEGACY");
+        String acceptedBy = TenantContext.runAsPlatform(() -> jdbc.queryForObject(
+                "SELECT accepted_by FROM platform.ownership_domain_authority WHERE tenant_id = ? AND domain = 'AI_GRID'", String.class, tenant.getId()));
+        enter();
+        assertThat(acceptedBy).isNull();
+        assertThatThrownBy(() -> cutover.transition(Domain.AI_GRID, State.CANONICAL, null, "admin")).isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
+    void coreAndCloudBomQualificationUnchanged() {
+        artifact("Payments");
+        for (Domain domain : List.of(Domain.CORE, Domain.CLOUD_BOM)) {
+            Qualification q = cutover.qualify(domain);
+            assertThat(q.checks().keySet()).noneMatch(k -> k.startsWith("evidence.ai"));
+            assertThat(q.checks().keySet()).doesNotContain("unregisteredAiSubjects", "aiLinkBacklog", "recentAiProducerAnomalyHolds");
+            assertThat(q.comparison().match() + q.comparison().mismatch() + q.comparison().legacyOnly() + q.comparison().canonicalOnly()
+                    + q.comparison().bothEmpty()).as("the comparison still reads assets only").isZero();
+        }
+    }
+
+    private UUID artifact(String ownerName) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO ai_security_artifacts (id, provider, provider_resource_id, artifact_type, native_kind, name, account_id, region,
+                    first_observed_at, last_observed_at, owner_name)
+                VALUES (?, 'AWS', ?, 'AGENT', 'bedrock-agent', ?, '111111111111', 'us-east-1', now(), now(), ?)""",
+                id, "arn:" + id, "agent-" + id.toString().substring(0, 6), ownerName);
+        return id;
+    }
+
+    private UUID system(String key) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO ai_grid_systems (id, stable_key, name) VALUES (?, ?, ?)", id, key, key);
+        return id;
+    }
+
+    private UUID aiFinding(UUID artifact) {
+        UUID id = finding(null, "AI_POSTURE");
+        jdbc.update("INSERT INTO finding_subjects (id, finding_id, subject_type, subject_id, subject_role) VALUES (?, ?, 'ARTIFACT', ?, 'PRIMARY')",
+                UUID.randomUUID(), id, artifact);
+        return id;
+    }
+
+    private UUID subjectOf(String table, UUID id) {
+        return jdbc.queryForObject("SELECT ownership_subject_id FROM " + table + " WHERE id = ?", UUID.class, id);
     }
 
     private UUID asset(String identifier, String ownerTeam) {

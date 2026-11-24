@@ -90,7 +90,6 @@ class CloudBomCutoverPostgresIntegrationTest {
         cutover.transition(Domain.CLOUD_BOM, State.DARK, null, "admin");
         enter();
         assertThat(cutover.qualify(Domain.CLOUD_BOM).blockers()).anyMatch(b -> b.startsWith("coreNotCanonical"));
-        assertThatThrownBy(() -> cutover.qualify(Domain.AI_GRID)).isInstanceOf(ResponseStatusException.class);
 
         authority("CORE", "CANONICAL");
         enter();
