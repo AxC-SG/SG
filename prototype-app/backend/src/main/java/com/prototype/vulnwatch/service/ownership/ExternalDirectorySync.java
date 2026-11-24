@@ -64,6 +64,7 @@ public class ExternalDirectorySync {
 
     /** Runs each of the tenant's enabled Entra and Okta sources that has a queued or due run. */
     public List<DirectoryProviderSync.RunResult> runForTenant(Tenant tenant) {
+        DirectoryProviderSync.requireExplicitTenant(tenant);
         List<DirectoryProviderSync.RunResult> results = new java.util.ArrayList<>();
         for (DirectoryProviderClient provider : providers) {
             if (enabled(provider.kind())) results.addAll(engine.runForTenant(tenant, provider, true, maxRunDuration));
@@ -73,6 +74,7 @@ public class ExternalDirectorySync {
 
     /** Claims and executes at most one run of {@code sourceId}, whose kind must be Entra or Okta; empty when nothing is due. */
     public Optional<DirectoryProviderSync.RunResult> runSource(Tenant tenant, UUID sourceId, String kind) {
+        DirectoryProviderSync.requireExplicitTenant(tenant);
         return providers.stream().filter(provider -> provider.kind().equals(kind)).findFirst()
                 .flatMap(provider -> engine.runSource(tenant, sourceId, provider, enabled(kind), maxRunDuration));
     }

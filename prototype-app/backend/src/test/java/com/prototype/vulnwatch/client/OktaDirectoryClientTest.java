@@ -201,18 +201,17 @@ class OktaDirectoryClientTest {
         String pem = "-----BEGIN PRIVATE KEY----- " + body + " -----END PRIVATE KEY-----";
         Credentials credentials = new Credentials(ORG, "0oa1", pem, null);
         OktaDirectoryClient client = client(3, 60_000);
+        var captured = new String[1];
         server.expect(once(), requestTo(ORG + "/oauth2/v1/token")).andExpect(method(HttpMethod.POST))
                 .andExpect(content().string(org.hamcrest.Matchers.allOf(
                         org.hamcrest.Matchers.containsString("grant_type=client_credentials"),
-                        org.hamcrest.Matchers.containsString("scope=okta.users.read%20okta.groups.read"),
+                        org.hamcrest.Matchers.containsString("scope=okta.users.read+okta.groups.read"),
                         org.hamcrest.Matchers.containsString("client_assertion_type=urn%3Aietf%3Aparams%3Aoauth%3Aclient-assertion-type%3Ajwt-bearer"))))
+                .andExpect(request -> captured[0] = request.getBody().toString())
                 .andRespond(withSuccess("{\"access_token\":\"at-1\",\"token_type\":\"Bearer\"}", MediaType.APPLICATION_JSON));
-        var captured = new String[1];
-        server.reset();
-        server.expect(once(), requestTo(ORG + "/oauth2/v1/token")).andExpect(request -> captured[0] = request.getBody().toString())
-                .andRespond(withSuccess("{\"access_token\":\"at-1\"}", MediaType.APPLICATION_JSON));
 
         assertEquals("Bearer at-1", client.authorization(credentials));
+        server.verify();
 
         String assertion = URLDecoder.decode(captured[0].split("client_assertion=")[1].split("&")[0], StandardCharsets.UTF_8);
         SignedJWT jwt = SignedJWT.parse(assertion);
