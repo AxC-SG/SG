@@ -199,6 +199,34 @@ class DirectoryProviderSyncTest {
     }
 
     @Test
+    void resetRequiredRunsCompleteScanBeforeDeactivation() {
+        // An incremental run whose delta state is gone: the provider asks for a rescan on the first page.
+        claim(false);
+        provider.tables = List.of("users");
+        provider.resetOnIncremental.add("users");
+        provider.pages.put("users", List.of(new Page(List.of(user("u1")), new ProviderCursor("users", "t1"), true, false)));
+
+        DirectoryProviderSync.RunResult result = run();
+
+        assertThat(result.state()).isEqualTo("APPLIED");
+        assertThat(result.complete()).as("the run became a complete scan").isTrue();
+        assertThat(provider.fetched).containsExactly("users:false:", "users:true:", "users:true:");
+        var order = inOrder(directory);
+        order.verify(directory).advanceSyncCursor(sourceId, "{}");
+        order.verify(directory).observeIdentity(org.mockito.ArgumentMatchers.argThat(i -> "u1".equals(i.externalId())), eq(runId), anyString());
+        order.verify(directory).deactivateAbsentIdentities(sourceId, runId);
+
+        // The rescan itself failing on a page defers deactivation: nothing is removed.
+        org.mockito.Mockito.clearInvocations(directory);
+        claim(false);
+        provider.fetched.clear();
+        provider.resetOnIncremental.add("users");
+        provider.failOnComplete = "users";
+        assertThat(run().state()).isEqualTo("FAILED");
+        verifyNoDeactivation();
+    }
+
+    @Test
     void aFailedProviderCallEndsTheRunWithItsCode() {
         claim(false);
         provider.tables = List.of("users");
@@ -213,6 +241,8 @@ class DirectoryProviderSyncTest {
         final Map<String, List<Page>> pages = new HashMap<>();
         final List<String> fetched = new ArrayList<>();
         String failOn;
+        String failOnComplete;
+        final Set<String> resetOnIncremental = new java.util.HashSet<>();
 
         @Override public String kind() { return "FAKE"; }
         @Override public String actor() { return "system:fake"; }
@@ -231,7 +261,9 @@ class DirectoryProviderSyncTest {
         @Override
         public Page fetch(Connection c, String table, ProviderCursor from, boolean complete) {
             if (table.equals(failOn)) throw new ProviderFailure("UNAVAILABLE", "provider down");
-            fetched.add(table + ":" + (from == null ? "" : from.token()));
+            fetched.add(table + ":" + complete + ":" + (from == null ? "" : from.token()));
+            if (complete && table.equals(failOnComplete)) throw new ProviderFailure("UNAVAILABLE", "provider down");
+            if (!complete && resetOnIncremental.remove(table)) return new Page(List.<ObservedRow>of(), null, false, true);
             List<Page> list = pages.getOrDefault(table, List.of());
             int index = from == null ? 0 : Integer.parseInt(from.token().substring(1));
             return index < list.size() ? list.get(index) : new Page(List.<ObservedRow>of(), from, true, false);
