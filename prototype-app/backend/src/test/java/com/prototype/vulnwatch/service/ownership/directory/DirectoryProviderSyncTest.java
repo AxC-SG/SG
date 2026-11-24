@@ -63,6 +63,7 @@ class DirectoryProviderSyncTest {
     private DirectoryImportService runs;
     private OwnershipReviewService reviews;
     private DirectoryProviderSync engine;
+    private String storedCursor;
     private FakeProvider provider;
 
     @BeforeEach
@@ -80,7 +81,7 @@ class DirectoryProviderSyncTest {
             String sql = call.getArgument(0);
             if (sql.contains("SELECT state, schedule")) return List.of(Map.of("state", "ENABLED"));
             if (sql.contains("SELECT state FROM")) return List.of("ENABLED");
-            if (sql.contains("sync_cursor")) return Collections.singletonList(null);
+            if (sql.contains("sync_cursor")) return Collections.singletonList(storedCursor);
             return List.of();
         });
         directory = mock(DirectoryService.class);
@@ -101,8 +102,29 @@ class DirectoryProviderSyncTest {
     }
 
     private void claim(boolean complete) {
+        claim(complete, Set.of());
+    }
+
+    private void claim(boolean complete, Set<String> exempt) {
         when(runs.claimProviderRun(any(), any(), any(), any(), anyString()))
-                .thenReturn(java.util.Optional.of(new ProviderRunStart(runId, complete, false, Set.of(), "system:fake")));
+                .thenReturn(java.util.Optional.of(new ProviderRunStart(runId, complete, false, exempt, "system:fake")));
+    }
+
+    /** Runs {@code work} with the engine's logger muted and captured, so an expected WARN does not reach the test output. */
+    private List<String> capturingEngineLog(Runnable work) {
+        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(DirectoryProviderSync.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender = new ch.qos.logback.core.read.ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        boolean additive = logger.isAdditive();
+        logger.setAdditive(false);
+        try {
+            work.run();
+        } finally {
+            logger.setAdditive(additive);
+            logger.detachAppender(appender);
+        }
+        return appender.list.stream().map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage).toList();
     }
 
     private DirectoryProviderSync.RunResult run() {
@@ -145,9 +167,11 @@ class DirectoryProviderSyncTest {
         when(directory.observeIdentity(org.mockito.ArgumentMatchers.argThat(i -> i != null && "u2".equals(i.externalId())), any(), any()))
                 .thenThrow(new ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE));
 
-        DirectoryProviderSync.RunResult result = run();
+        DirectoryProviderSync.RunResult[] result = new DirectoryProviderSync.RunResult[1];
+        List<String> logged = capturingEngineLog(() -> result[0] = run());
 
-        assertThat(result.state()).isEqualTo("FAILED");
+        assertThat(result[0].state()).isEqualTo("FAILED");
+        assertThat(logged).singleElement().asString().contains("FAKE directory sync run").contains("ResponseStatusException");
         verify(directory).advanceSyncCursor(eq(sourceId), contains("t1"));
         verify(directory, never()).advanceSyncCursor(eq(sourceId), contains("t2"));
     }
@@ -200,26 +224,81 @@ class DirectoryProviderSyncTest {
 
     @Test
     void resetRequiredRunsCompleteScanBeforeDeactivation() {
-        // An incremental run whose delta state is gone: the provider asks for a rescan on the first page.
-        claim(false);
-        provider.tables = List.of("users");
+        // An incremental run with a stored cursor and an approved hold on every table; the provider's delta state is gone.
+        storedCursor = "{\"users\":{\"token\":\"t0\"}}";
+        claim(false, Set.of("users", "groups"));
+        provider.tables = List.of("users", "groups");
         provider.resetOnIncremental.add("users");
         provider.pages.put("users", List.of(new Page(List.of(user("u1")), new ProviderCursor("users", "t1"), true, false)));
+        provider.pages.put("groups", List.of(new Page(List.of(group("g1")), new ProviderCursor("groups", "t1"), true, false)));
 
         DirectoryProviderSync.RunResult result = run();
 
         assertThat(result.state()).isEqualTo("APPLIED");
         assertThat(result.complete()).as("the run became a complete scan").isTrue();
-        assertThat(provider.fetched).containsExactly("users:false:", "users:true:", "users:true:");
-        var order = inOrder(directory);
+        // Incremental from the stored cursor (approved: no counting pass), then pass 1 and pass 2 from the start on every table.
+        assertThat(provider.fetched).containsExactly("users:false:t0", "users:true:", "users:true:", "groups:true:", "groups:true:");
+        verify(directory).planIdentity(any(), any());
+        verify(directory).planGroup(any(), any());
+        var order = inOrder(directory, runs);
         order.verify(directory).advanceSyncCursor(sourceId, "{}");
+        order.verify(runs).markProviderRunComplete(runId);
         order.verify(directory).observeIdentity(org.mockito.ArgumentMatchers.argThat(i -> "u1".equals(i.externalId())), eq(runId), anyString());
         order.verify(directory).deactivateAbsentIdentities(sourceId, runId);
+        // The t0 delta state was discarded: only the rescan's own cursors were stored afterwards.
+        verify(directory, never()).advanceSyncCursor(eq(sourceId), contains("t0"));
+        // Counts are those of the rescan alone: 1 user and 1 group.
+        verify(runs).finishProviderRun(eq(runId), eq("APPLIED"), org.mockito.ArgumentMatchers.argThat(c -> c.total() == 2), any(), any());
+    }
 
-        // The rescan itself failing on a page defers deactivation: nothing is removed.
-        org.mockito.Mockito.clearInvocations(directory);
+    @Test
+    void promotionRegatesApprovedTablesBeforeAnyDeactivation() {
+        claim(false, Set.of("users"));
+        provider.tables = List.of("users");
+        provider.resetOnIncremental.add("users");
+        provider.pages.put("users", List.of(new Page(List.of(), null, true, false)));
+        when(directory.activeSourceRows(eq(sourceId), eq("sys_user"))).thenReturn(1000L);
+
+        DirectoryProviderSync.RunResult result = run();
+
+        assertThat(result.state()).isEqualTo("PARTIAL");
+        assertThat(result.anomalyTables()).containsExactly("users");
+        verifyNoDeactivation();
+    }
+
+    @Test
+    void promotionClosesTheReviewOfAHoldRaisedBeforeTheReset() {
         claim(false);
-        provider.fetched.clear();
+        provider.tables = List.of("users", "groups");
+        List<ObservedRow> many = new ArrayList<>();
+        for (int i = 0; i < 100; i++) many.add(user("u" + i));
+        provider.pages.put("users", List.of(new Page(many, new ProviderCursor("users", "t1"), true, false)));
+        provider.resetOnIncremental.add("groups");
+        when(directory.planIdentity(any(), any())).thenReturn(RowChange.CREATED);
+
+        DirectoryProviderSync.RunResult result = run();
+
+        assertThat(result.anomalyTables()).as("held once, not twice").containsExactly("users");
+        var order = inOrder(reviews);
+        order.verify(reviews).raise(eq("PRODUCER_ANOMALY"), contains("|users"), any(), eq("FAKE"), any());
+        order.verify(reviews).closeOpen(contains("|users"), eq("RESOLVED"), contains("Superseded"), anyString());
+        order.verify(reviews).raise(eq("PRODUCER_ANOMALY"), contains("|users"), any(), eq("FAKE"), any());
+    }
+
+    @Test
+    void aResetDuringACompleteScanFailsTheRun() {
+        claim(true);
+        provider.tables = List.of("users");
+        provider.resetAlways.add("users");
+        assertThat(run().state()).isEqualTo("FAILED");
+        verify(runs).finishProviderRun(eq(runId), eq("FAILED"), any(), any(), contains("RESET_REQUIRED"));
+        verifyNoDeactivation();
+    }
+
+    @Test
+    void resetThenPageErrorDefersDeactivation() {
+        claim(false);
+        provider.tables = List.of("users");
         provider.resetOnIncremental.add("users");
         provider.failOnComplete = "users";
         assertThat(run().state()).isEqualTo("FAILED");
@@ -232,6 +311,7 @@ class DirectoryProviderSyncTest {
         provider.tables = List.of("users");
         provider.failOn = "users";
         assertThat(run().state()).isEqualTo("FAILED");
+        verify(runs).finishProviderRun(eq(runId), eq("FAILED"), any(), any(), eq("UNAVAILABLE: provider down"));
         assertThatThrownBy(() -> provider.fetch(null, "users", null, false)).isInstanceOf(ProviderFailure.class);
     }
 
@@ -242,6 +322,7 @@ class DirectoryProviderSyncTest {
         final List<String> fetched = new ArrayList<>();
         String failOn;
         String failOnComplete;
+        final Set<String> resetAlways = new java.util.HashSet<>();
         final Set<String> resetOnIncremental = new java.util.HashSet<>();
 
         @Override public String kind() { return "FAKE"; }
@@ -263,6 +344,7 @@ class DirectoryProviderSyncTest {
             if (table.equals(failOn)) throw new ProviderFailure("UNAVAILABLE", "provider down");
             fetched.add(table + ":" + complete + ":" + (from == null ? "" : from.token()));
             if (complete && table.equals(failOnComplete)) throw new ProviderFailure("UNAVAILABLE", "provider down");
+            if (resetAlways.contains(table)) return new Page(List.<ObservedRow>of(), null, false, true);
             if (!complete && resetOnIncremental.remove(table)) return new Page(List.<ObservedRow>of(), null, false, true);
             List<Page> list = pages.getOrDefault(table, List.of());
             int index = from == null ? 0 : Integer.parseInt(from.token().substring(1));

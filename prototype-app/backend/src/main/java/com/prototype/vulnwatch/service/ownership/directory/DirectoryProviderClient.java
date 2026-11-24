@@ -20,6 +20,11 @@ public interface DirectoryProviderClient {
     /** The {@code identity_source.kind}: {@code SERVICENOW}, {@code ENTRA} or {@code OKTA}. */
     String kind();
 
+    /** The provider's name in log lines, for example {@code ServiceNow}. */
+    default String displayName() {
+        return kind();
+    }
+
     /** The system actor recorded for runs that were not queued by a person. */
     String actor();
 
