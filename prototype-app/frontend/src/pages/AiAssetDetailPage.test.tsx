@@ -284,7 +284,7 @@ describe('AiAssetDetailPage', () => {
   it('canonicalArtifactUsesAssignmentDialog', async () => {
     vi.spyOn(api, 'getAiSecurityArtifact').mockResolvedValue(buildArtifact({
       ownerName: 'Old Legacy Owner',
-      ownership: { displayName: 'Old Legacy Owner', authorityState: 'CANONICAL', authorityDomain: 'AI_GRID', ownershipStatus: 'OWNED', ownerTeam: 'Payments', ownerTeamId: 'team-1' },
+      ownership: { authorityState: 'CANONICAL', authorityDomain: 'AI_GRID', ownershipStatus: 'OWNED', ownerTeam: 'Payments', ownerTeamId: 'team-1' },
     }));
     vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([]);
     vi.spyOn(api, 'listAiSecurityFindings').mockResolvedValue({ items: [], page: 0, size: 200, total: 0 });
@@ -316,7 +316,7 @@ describe('AiAssetDetailPage', () => {
 
   it('keeps the legacy owner controls while the domain is not canonical', async () => {
     vi.spyOn(api, 'getAiSecurityArtifact').mockResolvedValue(buildArtifact({
-      ownership: { displayName: '', authorityState: 'LEGACY_PENDING_MIGRATION', authorityDomain: 'AI_GRID' },
+      ownership: { authorityState: 'LEGACY_PENDING_MIGRATION', authorityDomain: 'AI_GRID' },
     }));
     vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([]);
     vi.spyOn(api, 'listAiSecurityFindings').mockResolvedValue({ items: [], page: 0, size: 200, total: 0 });

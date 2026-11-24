@@ -483,6 +483,9 @@ export type AiGridPolicyExecutionResult = AiAssessmentProcessing & {
   evaluatedPolicies: number;
 };
 
+/** What the artifact detail sends: no legacy display name (the page supplies it from the legacy owner fields). */
+export type AiOwnershipEnvelope = Omit<OwnershipSummary, 'displayName'>;
+
 export type AiSecurityArtifact = {
   deployment?: AiAgentDeployment | null;
   id: string;
@@ -513,7 +516,7 @@ export type AiSecurityArtifact = {
   attachmentState: 'ROOT' | 'ATTACHED' | 'UNATTACHED_REQUIRED' | 'STANDALONE_OPTIONAL';
   systemIds: string[];
   /** Owner model of this artifact (Release 3 E5). `CANONICAL` once AI_GRID has switched; absent on list rows. */
-  ownership?: OwnershipSummary | null;
+  ownership?: AiOwnershipEnvelope | null;
 };
 
 export type AiArtifactSummary = {

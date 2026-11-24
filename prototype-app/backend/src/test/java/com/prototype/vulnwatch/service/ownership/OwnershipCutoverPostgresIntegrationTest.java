@@ -178,10 +178,11 @@ class OwnershipCutoverPostgresIntegrationTest {
 
         Qualification before = cutover.qualify(Domain.AI_GRID);
         assertThat(before.passed()).isFalse();
-        assertThat(before.blockers()).anyMatch(b -> b.startsWith("unregisteredAiSubjects")).anyMatch(b -> b.startsWith("aiLinkBacklog"));
+        assertThat(before.blockers()).anyMatch(b -> b.startsWith("coreNotCanonical")).anyMatch(b -> b.startsWith("unregisteredAiSubjects")).anyMatch(b -> b.startsWith("aiLinkBacklog"));
         assertThat(before.checks()).containsEntry("evidence.aiUnregisteredSubjects", 3L).containsEntry("evidence.aiLinkBacklogFindings", 1L)
                 .containsEntry("evidence.aiCompareMismatches", 0L);
 
+        coreCanonical();
         aiSubjects.registerArtifacts(100);
         aiSubjects.registerSystems(100);
         for (UUID artifact : List.of(drifted, agreeing)) {
@@ -218,6 +219,7 @@ class OwnershipCutoverPostgresIntegrationTest {
         assertThatThrownBy(() -> cutover.transition(Domain.AI_GRID, State.CANONICAL, cutover.qualify(Domain.AI_GRID).reportHash(), "admin"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getReason()).contains("blockers"));
 
+        coreCanonical();
         aiSubjects.registerArtifacts(100);
         UUID subject = subjectOf("ai_security_artifacts", artifact);
         claims.recordClaim(new ClaimRequest(subject, payments, null, "AI_GRID", "AI_GRID", null, "ai-grid:artifact:" + artifact + ":tag", "1",
@@ -264,6 +266,14 @@ class OwnershipCutoverPostgresIntegrationTest {
             assertThat(q.comparison().match() + q.comparison().mismatch() + q.comparison().legacyOnly() + q.comparison().canonicalOnly()
                     + q.comparison().bothEmpty()).as("the comparison still reads assets only").isZero();
         }
+    }
+
+    private void coreCanonical() {
+        TenantContext.runAsPlatform(() -> jdbc.update("""
+                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
+                VALUES (?, 'CORE', 'CANONICAL', 'test', now(), 'test')
+                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = 'CANONICAL'""", tenant.getId()));
+        enter();
     }
 
     private UUID artifact(String ownerName) {
