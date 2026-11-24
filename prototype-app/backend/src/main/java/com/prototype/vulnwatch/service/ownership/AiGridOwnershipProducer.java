@@ -33,7 +33,8 @@ import org.springframework.transaction.annotation.Transactional;
  * review items. A tag that disappears ends its claim only when the artifact was fully observed in the run.
  *
  * <p>Does nothing while AI_GRID is LEGACY or the source is paused. A run that proposes an anomalous number of changes
- * is held: nothing is written and a PRODUCER_ANOMALY review item is raised. Claims stay evidence until AI_GRID is
+ * is held: nothing is written, a PRODUCER_ANOMALY review item is raised and the source pauses until an admin resolves
+ * the item ({@link AiGridOwnershipSourceService}); the approval lets the next run apply once. Claims stay evidence until AI_GRID is
  * CANONICAL ({@link OwnershipResolutionService}). Idempotent per run and subject through the claim idempotency key.
  * Logs and metrics carry counts and the tenant ID only.
  */
@@ -66,13 +67,15 @@ public class AiGridOwnershipProducer {
     private final OwnershipClaimService claims;
     private final OwnershipReviewService reviews;
     private final OwnershipAuthorityService authority;
+    private final AiGridOwnershipSourceService sources;
     private final TenantDataCipher cipher;
     private final ObjectMapper json;
     private final ObjectProvider<MeterRegistry> meters;
     private final boolean enabled;
 
     public AiGridOwnershipProducer(JdbcTemplate jdbc, TeamNamespaceService teams, OwnershipClaimService claims,
-                                   OwnershipReviewService reviews, OwnershipAuthorityService authority, TenantDataCipher cipher,
+                                   OwnershipReviewService reviews, OwnershipAuthorityService authority,
+                                   AiGridOwnershipSourceService sources, TenantDataCipher cipher,
                                    ObjectMapper json, ObjectProvider<MeterRegistry> meters,
                                    @Value("${app.ownership.ai-grid.producer-enabled:false}") boolean enabled) {
         this.jdbc = jdbc;
@@ -80,6 +83,7 @@ public class AiGridOwnershipProducer {
         this.claims = claims;
         this.reviews = reviews;
         this.authority = authority;
+        this.sources = sources;
         this.cipher = cipher;
         this.json = json;
         this.meters = meters;
@@ -106,13 +110,16 @@ public class AiGridOwnershipProducer {
         long changes = plan.stream().filter(p -> p.action() == Action.CHANGE || p.action() == Action.END).count();
         long creates = plan.stream().filter(p -> p.action() == Action.CREATE).count();
         long active = jdbc.queryForObject("SELECT count(*) FROM ownership_claim WHERE source_kind = ? AND status = 'ACTIVE'", Long.class, SOURCE_KIND);
-        if (OwnershipSourcePolicy.anomalous(changes, creates, active, active == 0)) {
+        // An admin's approval lets exactly this run apply; it is consumed whether or not the run would have tripped.
+        boolean approved = sources.consumeAnomalyApproval();
+        if (!approved && OwnershipSourcePolicy.anomalous(changes, creates, active, active == 0)) {
             reviews.raise("PRODUCER_ANOMALY", "PRODUCER_ANOMALY|" + SOURCE_KIND + "|AI_GRID", null, SOURCE_KIND,
                     Map.of("activeClaims", active, "wouldChangeOrEnd", changes, "wouldCreate", creates,
                             "minChanges", OwnershipSourcePolicy.ANOMALY_MIN_CHANGES,
                             "fraction", OwnershipSourcePolicy.ANOMALY_FRACTION,
                             "absoluteChanges", OwnershipSourcePolicy.ANOMALY_ABSOLUTE_CHANGES));
             count(tenantId, "rejected", changes + creates);
+            sources.pauseForAnomaly();
             LOG.warn("AI Grid ownership run held for tenant {}: changes={} creates={} active={}", tenantId, changes, creates, active);
             return PublishResult.NONE;
         }

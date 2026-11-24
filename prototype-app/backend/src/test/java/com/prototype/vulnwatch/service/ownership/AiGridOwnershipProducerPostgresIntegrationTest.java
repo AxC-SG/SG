@@ -36,6 +36,7 @@ class AiGridOwnershipProducerPostgresIntegrationTest {
     }
 
     @Autowired private AiGridOwnershipProducer producer;
+    @Autowired private AiGridOwnershipSourceService sources;
     @Autowired private AiSubjectAdapter aiSubjects;
     @Autowired private TeamNamespaceService teams;
     @Autowired private OwnershipResolutionService resolution;
@@ -151,6 +152,67 @@ class AiGridOwnershipProducerPostgresIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_claim WHERE status = 'ACTIVE' AND team_id = ?", Integer.class, payments))
                 .isEqualTo(100);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_review_item WHERE item_type = 'PRODUCER_ANOMALY'", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void heldRunWithoutApprovalStaysHeld() {
+        UUID held = holdAnAnomalousRun();
+        UUID retry = UUID.randomUUID();
+        jdbc.update("UPDATE ai_security_artifact_sources SET run_id = ?", retry);
+        assertThat(producer.publish(retry)).as("the source is paused, so the retry writes nothing").isEqualTo(new PublishResult(0, 0, 0));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_claim WHERE status = 'ACTIVE' AND team_id = ?", Integer.class, payments))
+                .isEqualTo(100);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_review_item WHERE item_type = 'PRODUCER_ANOMALY' AND state = 'OPEN'",
+                Integer.class)).isEqualTo(1);
+        assertThat(held).isNotNull();
+    }
+
+    @Test
+    void approvedHeldRunAppliesExactlyOnce() {
+        holdAnAnomalousRun();
+        UUID item = jdbc.queryForObject("SELECT id FROM ownership_review_item WHERE item_type = 'PRODUCER_ANOMALY' AND state = 'OPEN'", UUID.class);
+        sources.closeReviewItem(item, "RESOLVED", "reviewed", "admin");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_review_item WHERE state = 'OPEN' AND item_type = 'PRODUCER_ANOMALY'",
+                Integer.class)).isZero();
+
+        UUID approvedRun = UUID.randomUUID();
+        jdbc.update("UPDATE ai_security_artifact_sources SET run_id = ?", approvedRun);
+        assertThat(producer.publish(approvedRun).claims()).as("the approved run applies the reviewed changes").isEqualTo(100);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_claim WHERE status = 'ACTIVE' AND team_id = ?", Integer.class, identity))
+                .isEqualTo(100);
+
+        // The approval was consumed: the next anomalous run is held again.
+        UUID next = UUID.randomUUID();
+        jdbc.update("UPDATE ai_security_artifact_sources SET run_id = ?", next);
+        jdbc.update("UPDATE ai_security_artifacts SET attributes_json = '{\"tags\":{\"owner\":\"Payments\"}}'");
+        assertThat(producer.publish(next)).isEqualTo(new PublishResult(0, 0, 0));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_claim WHERE status = 'ACTIVE' AND team_id = ?", Integer.class, identity))
+                .isEqualTo(100);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_review_item WHERE state = 'OPEN' AND item_type = 'PRODUCER_ANOMALY'",
+                Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void dismissedAnomalyResumesWithoutApproval() {
+        holdAnAnomalousRun();
+        UUID item = jdbc.queryForObject("SELECT id FROM ownership_review_item WHERE item_type = 'PRODUCER_ANOMALY' AND state = 'OPEN'", UUID.class);
+        sources.closeReviewItem(item, "DISMISSED", null, "admin");
+        UUID retry = UUID.randomUUID();
+        jdbc.update("UPDATE ai_security_artifact_sources SET run_id = ?", retry);
+        assertThat(producer.publish(retry)).as("resumed but not approved: judged again and held").isEqualTo(new PublishResult(0, 0, 0));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_claim WHERE status = 'ACTIVE' AND team_id = ?", Integer.class, payments))
+                .isEqualTo(100);
+    }
+
+    private UUID holdAnAnomalousRun() {
+        UUID run1 = UUID.randomUUID();
+        for (int i = 0; i < 100; i++) artifact("{\"tags\":{\"owner\":\"Payments\"}}", run1, Instant.now());
+        assertThat(producer.publish(run1).claims()).isEqualTo(100);
+        UUID run2 = UUID.randomUUID();
+        jdbc.update("UPDATE ai_security_artifact_sources SET run_id = ?", run2);
+        jdbc.update("UPDATE ai_security_artifacts SET attributes_json = '{\"tags\":{\"owner\":\"Identity\"}}'");
+        assertThat(producer.publish(run2)).isEqualTo(new PublishResult(0, 0, 0));
+        return run2;
     }
 
     @Test

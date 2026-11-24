@@ -4,6 +4,7 @@ import com.prototype.vulnwatch.security.tenantkey.TenantKeyRegistry;
 import com.prototype.vulnwatch.service.AuditEventService;
 import com.prototype.vulnwatch.service.RequestActorService;
 import com.prototype.vulnwatch.service.TenantContext;
+import com.prototype.vulnwatch.service.ownership.AiGridOwnershipSourceService;
 import com.prototype.vulnwatch.service.ownership.FindingSubjectAdapterRegistry;
 import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService;
 import com.prototype.vulnwatch.service.ownership.OwnershipCutoverService;
@@ -54,10 +55,11 @@ public class OwnershipAdminController {
     private final AuditEventService audit;
     private final OwnershipCutoverService cutover;
     private final FindingSubjectAdapterRegistry findingAdapters;
+    private final AiGridOwnershipSourceService aiGridSource;
 
     public OwnershipAdminController(TeamNamespaceService teams, OwnershipReviewService reviews, TenantKeyRegistry keys,
                                     RequestActorService actors, AuditEventService audit, OwnershipCutoverService cutover,
-                                    FindingSubjectAdapterRegistry findingAdapters) {
+                                    FindingSubjectAdapterRegistry findingAdapters, AiGridOwnershipSourceService aiGridSource) {
         this.teams = teams;
         this.reviews = reviews;
         this.keys = keys;
@@ -65,6 +67,7 @@ public class OwnershipAdminController {
         this.audit = audit;
         this.cutover = cutover;
         this.findingAdapters = findingAdapters;
+        this.aiGridSource = aiGridSource;
     }
 
     @GetMapping("/teams")
@@ -134,7 +137,7 @@ public class OwnershipAdminController {
     @PatchMapping("/review-items/{id}")
     @PreAuthorize("@ownershipAuthorization.can('RESOLVE_REVIEW')")
     public ResponseEntity<Void> closeReviewItem(@PathVariable UUID id, @RequestBody ReviewCloseRequest req) {
-        reviews.close(id, req.state() == null ? "" : req.state().toUpperCase(Locale.ROOT), req.note(), actor());
+        aiGridSource.closeReviewItem(id, req.state() == null ? "" : req.state().toUpperCase(Locale.ROOT), req.note(), actor());
         return ResponseEntity.noContent().build();
     }
 
