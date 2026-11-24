@@ -44,6 +44,7 @@ public class OwnershipReadAdapter {
     private final JdbcTemplate jdbc;
     private final OwnershipAuthorityService authority;
     private final OwnershipEffectiveCacheService cache;
+    private final FindingSubjectAdapterRegistry findingSubjects;
     private final Map<Consumer, Set<String>> readWaves;
 
     /**
@@ -53,6 +54,7 @@ public class OwnershipReadAdapter {
      * AI_GRID domain; it is off by default.
      */
     public OwnershipReadAdapter(JdbcTemplate jdbc, OwnershipAuthorityService authority, OwnershipEffectiveCacheService cache,
+                                FindingSubjectAdapterRegistry findingSubjects,
                                 @Value("${app.ownership.read-waves.inventory:}") String inventory,
                                 @Value("${app.ownership.read-waves.findings:}") String findings,
                                 @Value("${app.ownership.read-waves.campaigns:}") String campaigns,
@@ -61,6 +63,7 @@ public class OwnershipReadAdapter {
         this.jdbc = jdbc;
         this.authority = authority;
         this.cache = cache;
+        this.findingSubjects = findingSubjects;
         this.readWaves = Map.of(Consumer.INVENTORY, parse(inventory), Consumer.FINDINGS, parse(findings),
                 Consumer.CAMPAIGNS, parse(campaigns), Consumer.TICKETS, parse(tickets), Consumer.AI, parse(ai));
     }
@@ -533,7 +536,7 @@ public class OwnershipReadAdapter {
                     Domain domain = domainForFindingKind(rs.getString(2));
                     return summary(rs, canonicalByDomain.get(domain), domain.name());
                 }, array(ids));
-        return order(ids, rows);
+        return order(ids, withAiConflicts(rows));
     }
 
     /**
@@ -721,6 +724,20 @@ public class OwnershipReadAdapter {
         return new Summary(id, domain, "CANONICAL", subject, rs.getObject(4, UUID.class), rs.getString(5), status,
                 rs.getObject(7, UUID.class), rs.getObject(8, UUID.class), rs.getString(9), resolved == null ? null : resolved.toInstant(),
                 (Boolean) rs.getObject(11), rs.getObject(12) == null ? null : rs.getInt(12), null);
+    }
+
+    /**
+     * An unlinked AI finding whose targets have different owners is CONFLICT, not UNOWNED (§6.11 rule 4): the adapter
+     * leaves it unlinked, so the effective join alone would read it as unowned.
+     */
+    private List<Summary> withAiConflicts(List<Summary> rows) {
+        List<UUID> candidates = rows.stream().filter(r -> Domain.AI_GRID.name().equals(r.authorityDomain())
+                && "CANONICAL".equals(r.authorityState()) && r.subjectId() == null).map(Summary::objectId).toList();
+        if (candidates.isEmpty()) return rows;
+        Set<UUID> conflicts = findingSubjects.aiConflicts(candidates);
+        if (conflicts.isEmpty()) return rows;
+        return rows.stream().map(r -> !conflicts.contains(r.objectId()) ? r : new Summary(r.objectId(), r.authorityDomain(), r.authorityState(),
+                null, null, null, "CONFLICT", null, null, null, null, null, null, null)).toList();
     }
 
     private static Summary legacy(UUID id, String domain, String legacyLabel) {
