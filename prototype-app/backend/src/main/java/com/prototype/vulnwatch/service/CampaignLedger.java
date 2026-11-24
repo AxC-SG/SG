@@ -381,11 +381,16 @@ public class CampaignLedger {
 
     /**
      * §4.2 preview: what a create would add (by owner at add, as the snapshot would record it) and what it would
-     * exclude. Writes nothing. {@code cveIds} are vulnerability IDs; {@code findingIds} select a finding-scoped campaign.
+     * exclude. Writes no campaign rows, but links the unlinked findings it would add first (as create does), so it
+     * must run in a read-write transaction. {@code cveIds} are vulnerability IDs; {@code findingIds} select a
+     * finding-scoped campaign.
      */
     public PreviewCounts preview(List<UUID> vulnerabilityIds, List<UUID> findingIds, boolean includeExcepted) {
         Snapshot s = snapshot();
         boolean cve = findingIds == null;
+        // The create bound caps what create would link, so it caps the preview too.
+        linkFirst(s, "SELECT f.id FROM findings f WHERE " + (cve ? "f.vulnerability_id = ANY (?::uuid[]) AND " + eligible("f", includeExcepted)
+                : "f.id = ANY (?::uuid[])") + " ORDER BY f.updated_at, f.id LIMIT " + CREATE_BOUND, array(cve ? vulnerabilityIds : findingIds));
         String scope = cve ? "f.vulnerability_id = ANY (?::uuid[])" : "f.id = ANY (?::uuid[])";
         String outcome = CampaignOutcomeClassifier.sql("f.status", "f.closed_reason", "f.exception_type", "false", "false");
         String eligible = cve ? "(x.outcome = 'OPEN'" + (includeExcepted ? " OR x.outcome IN (" + EXCEPTED_ELIGIBLE + ")" : "") + ")" : "true";

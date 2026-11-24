@@ -213,10 +213,13 @@ public class CampaignService {
         return tenantSchemaExecutionService.run(tenant, () -> getDetailInCurrentTenantSchema(tenant, campaignId));
     }
 
-    /** §4.2 preview: the same body as create, writing nothing. */
+    /**
+     * §4.2 preview: the same body as create, writing no campaign rows. It links unlinked findings first, as create does,
+     * so it runs read-write.
+     */
     public CampaignPreviewResponse preview(Tenant tenant, CampaignCreateRequest request) {
         Spec spec = specFor(request);
-        return tenantSchemaExecutionService.run(tenant, () -> executeRead(() -> {
+        return tenantSchemaExecutionService.run(tenant, () -> executeWrite(() -> {
             List<UUID> vulnerabilityIds = spec.scope() == CampaignScopeKind.CVE
                     ? resolveVulnerabilities(spec.cveIds()).stream().map(Vulnerability::getId).toList() : null;
             CampaignLedger.PreviewCounts counts = ledger.preview(vulnerabilityIds,
