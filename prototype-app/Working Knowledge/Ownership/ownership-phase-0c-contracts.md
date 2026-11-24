@@ -483,16 +483,13 @@ public UUID record(String actionType, UUID investigationId, String cveId, UUID t
 ```
 
 Per MVP §10.2, evidence and audit rows hold team IDs, assignment IDs and counts only. They hold no channel address and
-no custom recipient address. The org-wide CVE suppress path writes an `EXCEPTION` evidence row (Task C7). **To be
-fixed by Task C3:** the evidence rows written by campaign launch and ticket batches (`CAMPAIGN_LAUNCH`, `TICKET_BATCH`);
-the plan names the action types but assigns writers only for `NOTIFY_EXPORT` and `EXCEPTION`.
-**Deferred (user decision, 2026-11-24, recorded in Task C7):** the workbench writes no `CAMPAIGN_LAUNCH` or
-`TICKET_BATCH` evidence; those writers stay deferred and unassigned.
-**As built (Task C7):** the org-wide suppress writes its `EXCEPTION` row only when the CVE has a non-CLOSED
-investigation (the same lookup the notification export uses), because `investigation_id` is NOT NULL; otherwise the
-suppress proceeds with only its audit event. The row has no team and no assignment IDs, `finding_count` is the CVE's
-SUPPRESSED findings, and the hash covers the CVE, reason code, duration and those finding IDs, never the
-justification.
+no custom recipient address. The org-wide CVE suppress path writes an `EXCEPTION` evidence row (Task C7).
+`CAMPAIGN_LAUNCH` and `TICKET_BATCH` are valid action types, but their writers are deferred (user decision,
+2026-11-24) and assigned to no task; neither C3 nor C7 writes them.
+**As built (Task C7):** the suppress writes its `EXCEPTION` row only when the CVE has a non-CLOSED investigation
+(`investigation_id` is NOT NULL); otherwise only the audit event is written. The row has no team, `finding_count` is the
+SUPPRESSED findings, and the hash covers CVE, reason code, duration and finding IDs, never the justification. It is
+written after the suppress commits, so it is not atomic with it, like the existing suppress steps.
 
 ### 4.4 Notification preview and export (Task C3)
 
