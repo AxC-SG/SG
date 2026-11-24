@@ -314,6 +314,28 @@ describe('AiAssetDetailPage', () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
+  it('linksTheInheritedOwnerToTheContainingSystem', async () => {
+    vi.spyOn(api, 'getAiSecurityArtifact').mockResolvedValue(buildArtifact({
+      systemIds: ['system-a', 'system-b'],
+      ownership: {
+        authorityState: 'CANONICAL', authorityDomain: 'AI_GRID', ownershipStatus: 'OWNED', ownerTeam: 'Payments', ownerTeamId: 'team-1',
+        inheritanceDepth: 1, originSubjectId: 'subject-sys', originSystemId: 'system-a', originSystemName: 'Claims Platform',
+        originSystemRootArtifactId: 'root-artifact-1',
+      },
+    }));
+    vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([]);
+    vi.spyOn(api, 'listAiSecurityFindings').mockResolvedValue({ items: [], page: 0, size: 200, total: 0 });
+    vi.spyOn(api, 'getAiSecurityGraph').mockResolvedValue({ nodes: [], edges: [], truncated: false });
+    renderWithProviders(<AiAssetDetailPage artifactId="artifact-1" />);
+    await screen.findByText('claims-triage-agent45800');
+
+    const note = await screen.findByTestId('ai-ownership-assignment');
+    expect(note).toHaveTextContent('Inherited (1 level up) from the containing system Claims Platform');
+    expect(within(note).getByRole('link', { name: 'Claims Platform' })).toHaveAttribute('href', '/inventory/ai/root-artifact-1');
+    // Only the one system the owner came from is named, not every system the artifact belongs to.
+    expect(note).not.toHaveTextContent('system-b');
+  });
+
   it('keeps the legacy owner controls while the domain is not canonical', async () => {
     vi.spyOn(api, 'getAiSecurityArtifact').mockResolvedValue(buildArtifact({
       ownership: { authorityState: 'LEGACY_PENDING_MIGRATION', authorityDomain: 'AI_GRID' },

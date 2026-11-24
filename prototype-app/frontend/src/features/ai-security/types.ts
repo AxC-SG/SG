@@ -491,6 +491,12 @@ export type AiOwnershipEnvelope = Omit<OwnershipSummary, 'displayName' | 'inheri
   inheritanceDepth?: number | null;
   /** Why an unowned record has no team, for example a declared AI-BOM resource that is not linked to an artifact. */
   reason?: string | null;
+  /** The ownership subject the winning assignment sits on. */
+  originSubjectId?: string | null;
+  /** The containing AI system the owner was inherited from (artifact detail only), and its root artifact for linking. */
+  originSystemId?: string | null;
+  originSystemName?: string | null;
+  originSystemRootArtifactId?: string | null;
 };
 
 export type AiSecurityArtifact = {
@@ -1031,6 +1037,8 @@ export type AiExposurePriority = {
   criticalityPoints: number; recencyPoints: number; activityPoints: number; confidence: number;
   rootCauseArtifactId: string; breakpoint: string; owner: string; provider: string;
   accountId: string; lastObservedAt: string;
+  /** The owner as an envelope; render it, not the legacy `owner` string. */
+  ownership?: AiOwnershipEnvelope | null;
 };
 
 export type AiOverviewActivity = {
@@ -1048,6 +1056,7 @@ export type AiActionQueueItem = {
   id: string; kind: 'VALIDATED_EXPOSURE' | 'POLICY_FINDING'; title: string; severity: string;
   priority: number; owner: string; provider: string; accountId: string; remediation: string;
   confidence: number | null; lastObservedAt: string;
+  ownership?: AiOwnershipEnvelope | null;
 };
 
 export type AiAssetPosture = {
