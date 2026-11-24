@@ -21,6 +21,9 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -48,6 +51,8 @@ public class TicketRoutingService {
 
     public static final Duration HASH_TTL = Duration.ofMinutes(10);
     public static final int MAX_OVERRIDE_REASON = 500;
+    /** MVP §5: who may override external ticket routing. PLATFORM_OWNER may create tickets but not override routing. */
+    static final java.util.Set<String> OVERRIDE_ROLES = java.util.Set.of("ROLE_TENANT_ADMIN", "ROLE_INVENTORY_ADMIN", "ROLE_SECURITY_ANALYST");
     static final String P_ROUTING_HASH = "ticket.routing.preview";
     private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
     private static final Base64.Decoder DECODER = Base64.getUrlDecoder();
@@ -290,6 +295,7 @@ public class TicketRoutingService {
     }
 
     private static void validate(Choice choice) {
+        if (!choice.batchOverrides().isEmpty() || choice.overriding()) requireOverrideRole();
         if (!choice.batchOverrides().isEmpty()) {
             if (choice.overriding()) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "assignmentGroupOverride and batchOverrides cannot be combined");
@@ -324,6 +330,16 @@ public class TicketRoutingService {
             }
         } else if (choice.overrideReason() != null && !choice.overrideReason().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "overrideReason needs assignmentGroupOverride");
+        }
+    }
+
+    private static void requireOverrideRole() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        boolean allowed = authentication != null && authentication.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority).anyMatch(OVERRIDE_ROLES::contains);
+        if (!allowed) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Overriding ticket routing needs TENANT_ADMIN, INVENTORY_ADMIN or SECURITY_ANALYST");
         }
     }
 

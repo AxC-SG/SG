@@ -1,6 +1,8 @@
 import React from 'react';
 import { ticketRoutingChangedPreview } from '../../api/client';
 import { Dialog } from '../../components/Dialog';
+import { useActor } from '../auth/context';
+import { canOverrideTicketRouting } from '../auth/roles';
 import type { BatchOverride, FindingTicketResponse, TicketPreview } from '../connect/types';
 import { MAX_OVERRIDE_REASON, routingSourceLabel } from './ticketRouting';
 import { useQueryClient } from '@tanstack/react-query';
@@ -22,6 +24,7 @@ export function CveTicketRoutingDialog({ target, open, onClose, onCreated }: {
   const [editing, setEditing] = React.useState<string | null>(null);
   const [draft, setDraft] = React.useState<Draft>({ group: '', reason: '' });
   const client = useQueryClient();
+  const mayOverride = canOverrideTicketRouting(useActor());
   const [routingChanged, setRoutingChanged] = React.useState(false);
   // The routing hash the user confirmed after a 409; a different preview needs a new confirmation.
   const [acknowledgedHash, setAcknowledgedHash] = React.useState<string | null>(null);
@@ -95,7 +98,7 @@ export function CveTicketRoutingDialog({ target, open, onClose, onCreated }: {
     </div>
   );
 
-  const overrideControl = (key: string, label: string) => editing === key ? overrideForm(key) : (
+  const overrideControl = (key: string, label: string) => !mayOverride ? null : editing === key ? overrideForm(key) : (
     <div className="button-row">
       <button type="button" className="btn btn-secondary btn-sm" aria-label={`Override ${label}`} onClick={() => startEdit(key)}>
         {choice.batchOverrides?.[key] ? 'Edit override' : 'Override'}
