@@ -8,6 +8,7 @@ import com.prototype.vulnwatch.client.ServiceNowDirectoryClient.ServiceNowDirect
 import com.prototype.vulnwatch.service.ownership.DirectoryService.ObservedGroup;
 import com.prototype.vulnwatch.service.ownership.DirectoryService.ObservedIdentity;
 import com.prototype.vulnwatch.service.ownership.IdentitySourceService;
+import com.prototype.vulnwatch.service.ownership.ServiceNowDirectorySync;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,8 +47,13 @@ public class ServiceNowDirectoryProvider implements DirectoryProviderClient {
     }
 
     @Override
+    public String displayName() {
+        return "ServiceNow";
+    }
+
+    @Override
     public String actor() {
-        return "system:servicenow-directory-sync";
+        return ServiceNowDirectorySync.SYSTEM_ACTOR;
     }
 
     @Override

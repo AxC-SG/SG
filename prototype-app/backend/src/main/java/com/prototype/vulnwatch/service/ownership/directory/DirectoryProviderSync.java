@@ -109,6 +109,10 @@ public class DirectoryProviderSync {
         Connection connection;
         /** True for a complete scan: queued or due as one, or promoted from an incremental run by a provider reset. */
         boolean complete;
+        /** Tables whose anomaly hold an admin approved by resuming; fixed for the run. */
+        final Set<String> approved;
+        /** Tables that skip the counting pass; emptied when the run is promoted to a complete scan. */
+        final Set<String> exempt;
         int total;
         int created;
         int updated;
@@ -122,6 +126,8 @@ public class DirectoryProviderSync {
             this.deadline = deadline;
             this.provider = provider;
             this.complete = start.complete();
+            this.approved = Set.copyOf(start.exemptTables());
+            this.exempt = new HashSet<>(start.exemptTables());
         }
 
         ProviderRunCounts counts() {
@@ -167,7 +173,7 @@ public class DirectoryProviderSync {
             try {
                 runSource(tenant, sourceId, provider, enabled, maxRunDuration).ifPresent(results::add);
             } catch (RuntimeException ex) {
-                LOG.warn("{} directory sync of source {} failed: {}", kind, sourceId, ex.getClass().getSimpleName());
+                LOG.warn("{} directory sync of source {} failed: {}", provider.displayName(), sourceId, ex.getClass().getSimpleName());
             }
         }
         return results;
@@ -210,7 +216,7 @@ public class DirectoryProviderSync {
         } catch (RuntimeException failure) {
             state = "FAILED";
             error = "SYNC_ERROR: " + failure.getClass().getSimpleName();
-            LOG.warn("{} directory sync run {} failed: {}", provider.kind(), start.runId(), failure.getClass().getName());
+            LOG.warn("{} directory sync run {} failed: {}", provider.displayName(), start.runId(), failure.getClass().getName());
         }
         finish(run, state, error);
         return new RunResult(start.runId(), state, run.complete, run.counts(), List.copyOf(run.anomalyTables));
@@ -225,15 +231,29 @@ public class DirectoryProviderSync {
     private void restartAsCompleteScan(Run run) {
         run.complete = true;
         run.cursors.clear();
+        // The approval covered an incremental run, not a complete scan's deactivations: every table is counted again.
+        run.exempt.clear();
+        List<String> held = List.copyOf(run.anomalyTables);
         run.anomalyTables.clear();
-        runner.runScoped(run.tenant, () -> directory.advanceSyncCursor(run.sourceId, cursorJson(run)));
+        run.total = 0;
+        run.created = 0;
+        run.updated = 0;
+        run.unchanged = 0;
+        run.rejected = 0;
+        runner.runScoped(run.tenant, () -> {
+            directory.advanceSyncCursor(run.sourceId, cursorJson(run));
+            runs.markProviderRunComplete(run.start.runId());
+            for (String table : held) {
+                reviews.closeOpen(anomalyKey(run.sourceId, table), "RESOLVED", "Superseded: the run restarted as a complete scan", run.start.actor());
+            }
+        });
     }
 
     // ----- tables -------------------------------------------------------------------------------------------
 
     private void syncTable(Run run, String table) {
         ProviderCursor from = run.complete ? null : run.cursors.get(table);
-        boolean exempt = run.start.exemptTables().contains(table);
+        boolean exempt = run.exempt.contains(table);
         if (!exempt) {
             Set<UUID> seenActive = new HashSet<>();
             long[] planned = new long[2];
@@ -262,7 +282,7 @@ public class DirectoryProviderSync {
             }
         });
         if (run.provider.emits(table).contains(RowKind.USER)) resolvePendingManagers(run, pendingManagers);
-        if (exempt) {
+        if (run.approved.contains(table)) {
             runner.runScoped(run.tenant, () -> reviews.closeOpen(anomalyKey(run.sourceId, table), "RESOLVED",
                     "Approved by resuming the source", run.start.actor()));
         }
