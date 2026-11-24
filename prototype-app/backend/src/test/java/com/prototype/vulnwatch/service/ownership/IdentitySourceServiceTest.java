@@ -121,6 +121,17 @@ class IdentitySourceServiceTest {
         assertThat(withToken.scope()).containsEntry("authMode", "API_TOKEN");
     }
 
+    @Test
+    void oktaAcceptsAPrivateKeyPastedOnASingleLineFromAPasswordField() {
+        String body = generatedPkcs8().replaceAll("\\s", "");
+        String singleLine = "-----BEGIN PRIVATE KEY----- " + body + " -----END PRIVATE KEY-----";
+        var saved = ProviderSourceValidation.okta(new OktaSourceRequest("Okta", "https://acme.okta.com", "cid", singleLine, null, null, null, 0L), true, hosts);
+        assertThat(saved.secrets()).containsOnlyKeys("privateKeyPem");
+        String glued = "-----BEGIN PRIVATE KEY-----" + body + "-----END PRIVATE KEY-----";
+        assertThat(ProviderSourceValidation.okta(new OktaSourceRequest("Okta", "https://acme.okta.com", "cid", glued, null, null, null, 0L), true, hosts)
+                .secrets()).containsOnlyKeys("privateKeyPem");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"not-a-guid", "contoso", "-bad.example.com", "a..com", "https://contoso.com"})
     void entraRejectsAMalformedDirectoryId(String tenantId) {

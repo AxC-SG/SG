@@ -234,7 +234,9 @@ describe('Ownership Sources and Mappings views', () => {
     fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Acme Okta' } });
     fireEvent.change(within(form).getByLabelText('Org URL'), { target: { value: 'https://acme.okta.com' } });
     fireEvent.change(within(form).getByLabelText('Client ID'), { target: { value: '0oa1' } });
-    fireEvent.change(within(form).getByLabelText('Private key (PEM)'), { target: { value: '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----' } });
+    const pem = within(form).getByLabelText('Private key (PEM)');
+    expect(pem).toHaveAttribute('type', 'password');
+    fireEvent.change(pem, { target: { value: '-----BEGIN PRIVATE KEY----- AAAA -----END PRIVATE KEY-----' } });
     fireEvent.change(within(form).getByLabelText('Authentication'), { target: { value: 'API_TOKEN' } });
     expect(within(form).queryByLabelText('Private key (PEM)')).not.toBeInTheDocument();
     const token = within(form).getByLabelText('API token');
