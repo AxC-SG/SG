@@ -274,7 +274,7 @@ removal, the security penetration test, PII purge) belong to cleanup (§16.7) or
 | Ticket | `TicketRoutingPostgresIntegrationTest` (per-batch override, preview and create see different findings gives 409, mixed domains use the legacy path, `onlyTheMvpOverrideRolesMayOverrideRouting`), `Release3JourneysPostgresIntegrationTest#journey21_…`, `TicketAuthorizationPostgresIntegrationTest` | Automated |
 | Isolation | `Release3TenantIsolationPostgresIntegrationTest` (MVP §11 tests 1–12 for every Release 3 table and controller, 59 tests); `schedulerWithoutTenantContextFailsClosed`; `CampaignExceptionExpiryJob` refuses to run without a tenant | Automated |
 | Cutover: AI_GRID switch and AI wave rollback | `Release3JourneysPostgresIntegrationTest#journey22_…` (one writer in LEGACY, DARK and CANONICAL; emptying the AI wave restores the legacy shape and keeps claims), `OwnershipCutoverPostgresIntegrationTest` | Automated; the canary rehearsal and its tolerance are OPEN |
-| Performance (§13) | see "Release 3 service levels" below | **Not passing:** CVE coverage passes (100,000) and AI single-subject and list reads pass; the AI owner filter and AI coverage miss at 250,000. A fix is on `fix/ownership-ai-cached-filter`, not yet tested (OPEN). CVE coverage at 300,000 not run (OPEN) |
+| Performance (§13) | see "Release 3 service levels" below | **Not passing:** CVE coverage passes (100,000) and AI single-subject and list reads pass; the AI owner filter and AI coverage miss at 250,000. The fix on `fix/ownership-ai-cached-filter` passes its four ITs (November 25) but its benchmark was not run, so the budgets stay unproven (OPEN). CVE coverage at 300,000 and inventory coverage at 5M rows not run (OPEN) |
 | Accessibility | the four browser journeys with axe and keyboard checks (see "Browser journeys and accessibility") | Automated (journeys, axe, keyboard); pinned-image visual comparison and screen-reader checks OPEN |
 | Operations | metrics, alerts and runbooks (directory section 2–4, runbooks below) | Defined; none deployed or exercised by an operator (OPEN) |
 | Security | STRIDE review below; deployed KMS authentication and the penetration test | STRIDE done; KMS and penetration test OPEN |
@@ -358,11 +358,12 @@ Seed times: AI 771 s (250,000) and 1,060 s (750,000); CVE 913 s (100,000).
 subquery, even with the cache on, and the cached coverage count is planned as a parallel hash join that scans the whole
 5-million-row cache to count about 250,000 artifacts. The single-subject and list-page reads are far under budget.
 
-**Fix written, not yet tested (OPEN).** Branch `fix/ownership-ai-cached-filter` holds a change to `OwnershipReadAdapter`
+**Fix written; ITs pass, benchmark not run (OPEN).** Branch `fix/ownership-ai-cached-filter` holds a change to `OwnershipReadAdapter`
 that reads the cache for the AI owner filter when it is enabled (a team drives from `ownership_effective_cache_team_idx`;
 a status alone probes the cache key per row) and counts AI coverage with one key lookup per artifact (`LEFT JOIN
-LATERAL`), plus `AiOwnershipCachedFilterPostgresIntegrationTest`. It compiles; the test and the benchmark have not been
-run. `ai_queries.sql` already carries the new shapes (A1c, A1nc, A2c, A2oc and A3c in LATERAL form, with the old plain
+LATERAL`), plus `AiOwnershipCachedFilterPostgresIntegrationTest`. On November 25 `AiOwnershipCachedFilterPostgresIntegrationTest` (1), `AiOwnershipReadWavePostgresIntegrationTest` (7),
+`OwnershipDashboardsPostgresIntegrationTest` (4) and `Release3JourneysPostgresIntegrationTest` (6) passed with no failures. The benchmark has
+not been run: a 250,000 run was started and stopped at the owner's direction before it measured anything. `ai_queries.sql` already carries the new shapes (A1c, A1nc, A2c, A2oc and A3c in LATERAL form, with the old plain
 join kept as A3c-old). To close this row: run that IT and the AI read-wave, dashboard and journey ITs, then
 `run_ai_benchmark.sh 250000 20` and `run_ai_benchmark.sh 750000 20`, and merge the branch if the budgets pass.
 
@@ -402,13 +403,15 @@ Findings and their disposition:
 2. **Low, fixed (`f2ad9f79`).** Any ticket creator, including PLATFORM_OWNER, could override routing. An override now
    needs TENANT_ADMIN, INVENTORY_ADMIN or SECURITY_ANALYST (403 otherwise), and the dialog hides it. INVENTORY_ADMIN
    cannot reach the ticket endpoints; that is an approved deviation (phase-0C §0.2a).
-3. **Low, open.** An AI Grid (and cloud) anomaly approval lets the next run apply whatever it then proposes; it is not
-   bound to the held run's counts. Follow-up: bind the approval to the held run's digest.
-4. **Low, open.** `OutboundHostPolicy` keeps one process-wide set of approved Okta hosts, so `validateAny` and the
-   connect-time resolver accept a host approved by any tenant. The host is still an Okta-domain public host, and each
-   provider request is checked against its own source. Follow-up: pass the approved host per request.
-5. **Low, open.** The Okta client retries a 429 even when the reset time is beyond the back-off cap; Entra fails instead.
-   Follow-up: fail as Entra does.
+3. **Low, fixed in code, not run (`75cb04ab`).** An AI Grid or cloud anomaly approval now carries a digest of the held run's changes
+   (in the kill-switch reason, no migration); the next run consumes it only if it proposes the same changes, otherwise the approval is
+   discarded and the gate judges the run again. Tests: `anApprovalIsBoundToTheHeldRunAndNotToWhateverComesNext` in the AI Grid and
+   cloud producer ITs. Written and compiled; not executed. An exact match means an approval can lapse if data shifts before the next run.
+4. **Low, fixed in code, not run (`4b772c37`).** `OutboundHostPolicy` keeps Okta host approvals per thread and the client clears them after every
+   exchange, so no other request sees them. Test: `OutboundHostPolicyTest#anOktaApprovalBelongsToTheRequestsThreadAndEndsWithIt`. Written and
+   compiled; not executed.
+5. **Low, fixed in code, not run (`ada76374`).** The Okta client now fails a 429 whose reset (or Retry-After) is beyond the back-off cap, as Entra does.
+   Test: `OktaDirectoryClientTest#rateLimitResetHonored` (updated). Written and compiled; not executed.
 6. **Low, accepted.** The routing hash does not cover the override reason (the contract allows this), and the override
    group is free text. The reason is still recorded on every attempt and finding event.
 
@@ -489,8 +492,9 @@ One list of everything above that stays OPEN. Each item is defined in its sectio
 | Deployed KMS tenant-key wrapper | Directory sources (D5), section 6 | OPEN |
 | Pinned-image screenshot comparison and full route sweep for the Release 3 screens | Browser journeys and accessibility | OPEN |
 | Screen-reader check of the new dialogs | Release 3 scorecard, Accessibility | OPEN |
-| STRIDE findings 3–5 (anomaly approval not bound to the held run, process-wide Okta host set, Okta retry past the cap) | STRIDE review | OPEN (Low) |
+| Run the tests for STRIDE findings 3–5 (fixed in code, never executed) | STRIDE review | OPEN (verification) |
 | Penetration test of the Release 3 surfaces | STRIDE review | OPEN |
-| AI owner filter and AI coverage miss the §13 budgets at 250,000 artifacts; fix on `fix/ownership-ai-cached-filter`, untested | Release 3 service levels | OPEN (blocks the Performance gate) |
+| AI owner filter and AI coverage miss the §13 budgets at 250,000 artifacts; fix on `fix/ownership-ai-cached-filter`, ITs pass, benchmark not run, not merged | Release 3 service levels | OPEN (blocks the Performance gate) |
+| Full gates not run on this tip: backend `mvn -Ppostgres-it verify` with JaCoCo and SpotBugs, frontend lint/typecheck/build/coverage, `e2e/run.mjs journeys` | Release 3 scorecard | OPEN |
 | CVE coverage at 300,000 occurrences (3x) not run | Release 3 service levels | OPEN |
 | Inventory coverage at production cache size (possible full-cache scan) | Release 3 service levels | OPEN (cleanup) |
