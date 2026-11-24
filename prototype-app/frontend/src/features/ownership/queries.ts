@@ -259,3 +259,23 @@ export function useSaveAwsOrganizationsRoleMutation() {
 export function useTestAwsOrganizationsRoleMutation() {
   return useMutation({ mutationFn: (accountId: string | undefined) => api.testAwsOrganizationsRole(accountId) });
 }
+
+/** Active workspace members matching `q` (server caps results at 25); the picker's data source. */
+export function useOwnershipPrincipalsQuery(q: string, enabled = true) {
+  return useQuery({
+    queryKey: ['ownership', 'principals', q] as const,
+    queryFn: () => api.listOwnershipPrincipals({ q: q || undefined, limit: 25 }),
+    placeholderData: keepPreviousData,
+    enabled
+  });
+}
+
+/** Resolves a stored principal ID to a name; an inactive or foreign ID is a 404, shown as unavailable. */
+export function useOwnershipPrincipalQuery(id: string | null) {
+  return useQuery({
+    queryKey: ['ownership', 'principal', id ?? ''] as const,
+    queryFn: () => api.getOwnershipPrincipal(id ?? ''),
+    enabled: Boolean(id),
+    retry: false
+  });
+}

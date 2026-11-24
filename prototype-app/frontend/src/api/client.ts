@@ -780,6 +780,7 @@ import type {
 } from '../features/campaigns/types';
 import type { OwnerBucket } from '../features/campaigns/ownership';
 import type { OccurrenceAssignmentPreview, OccurrenceAssignmentRequest, OccurrenceKind } from '../features/ownership/occurrenceTypes';
+import type { OwnershipPrincipal } from '../features/ownership/types';
 
 export type CampaignAdvisory = {
   title: string;
@@ -2892,6 +2893,29 @@ export const api = {
       body: JSON.stringify(payload),
       headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined
     }),
+  /** Release 3 C5: the same manual assignment for any ownership subject (`/subjects/{type}/{id}`). */
+  previewSubjectManualAssignment: (subjectType: string, subjectId: string, teamId: string) =>
+    request<OccurrenceAssignmentPreview>(`/ownership/subjects/${encodeURIComponent(subjectType)}/${encodeURIComponent(subjectId)}/manual-assignment/preview`, {
+      method: 'POST', body: JSON.stringify({ teamId })
+    }),
+  createSubjectManualAssignment: (subjectType: string, subjectId: string, payload: OccurrenceAssignmentRequest, idempotencyKey?: string) =>
+    request<OccurrenceAssignmentPreview>(`/ownership/subjects/${encodeURIComponent(subjectType)}/${encodeURIComponent(subjectId)}/manual-assignment`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined
+    }),
+  revokeSubjectManualAssignment: (subjectType: string, subjectId: string, reason?: string) =>
+    request<void>(`/ownership/subjects/${encodeURIComponent(subjectType)}/${encodeURIComponent(subjectId)}/manual-assignment/revoke`, {
+      method: 'POST', body: JSON.stringify({ reason: reason ?? null })
+    }),
+  /** Active workspace members for pickers: `{id, displayName}` only, never an email. */
+  listOwnershipPrincipals: (params: { q?: string; limit?: number } = {}) => {
+    const search = new URLSearchParams();
+    if (params.q) search.set('q', params.q);
+    if (params.limit) search.set('limit', String(params.limit));
+    return request<OwnershipPrincipal[]>(`/ownership/principals?${search.toString()}`);
+  },
+  getOwnershipPrincipal: (id: string) => request<OwnershipPrincipal>(`/ownership/principals/${encodeURIComponent(id)}`),
   previewTickets: (payload: TicketPreviewRequest) =>
     request<TicketPreview>('/tickets/preview', { method: 'POST', body: JSON.stringify(payload) }),
   getCbomPqcReadiness: () =>
