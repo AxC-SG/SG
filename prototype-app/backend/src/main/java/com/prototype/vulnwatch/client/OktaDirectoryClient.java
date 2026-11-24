@@ -218,6 +218,7 @@ public class OktaDirectoryClient {
     private void backOffWhenLow(HttpHeaders headers) {
         long delay = lowRemainingDelayMs(headers, nowMs.getAsLong(), policies.forProvider(PROVIDER_KEY, null, null, null).maxBackoffMs());
         if (delay <= 0L) return;
+        DirectoryThrottleTally.record(delay);
         try {
             sleeper.sleep(delay);
         } catch (InterruptedException interrupted) {
@@ -289,6 +290,7 @@ public class OktaDirectoryClient {
         if (status != null && status == 429) {
             Long reset = resetDelayMs(context.responseHeaders(), nowMs, max);
             Long delay = reset != null ? reset : (context.retryAfterDelayMs() == null ? null : Math.min(context.retryAfterDelayMs(), max));
+            DirectoryThrottleTally.record(delay);
             return OutboundFailureDecision.retry(delay, new DirectoryClientException(DirectoryClientException.RATE_LIMITED, 429,
                     operation + " hit the Okta rate limit (HTTP 429)" + suffix));
         }

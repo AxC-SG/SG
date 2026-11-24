@@ -3,6 +3,7 @@ package com.prototype.vulnwatch.service.ownership.directory;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.prototype.vulnwatch.client.DirectoryThrottleTally;
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.security.tenantkey.TenantDataCipher;
 import com.prototype.vulnwatch.service.AuditEventService;
@@ -42,6 +43,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -118,6 +120,9 @@ public class DirectoryProviderSync {
         int updated;
         int unchanged;
         int rejected;
+        int deactivated;
+        int membershipChanges;
+        final Instant startedAt = Instant.now();
 
         Run(Tenant tenant, UUID sourceId, ProviderRunStart start, Instant deadline, DirectoryProviderClient provider) {
             this.tenant = tenant;
@@ -145,10 +150,18 @@ public class DirectoryProviderSync {
     private final AuditEventService audit;
     private final ObjectMapper json;
     private final GroupTeamMappingService mappings;
+    private final DirectorySyncMetrics metrics;
 
     public DirectoryProviderSync(TenantWorkRunner runner, JdbcTemplate jdbc, DirectoryService directory, DirectoryImportService runs,
                                  OwnershipClaimService claims, OwnershipReviewService reviews, TenantDataCipher cipher,
                                  AuditEventService audit, ObjectMapper json, GroupTeamMappingService mappings) {
+        this(runner, jdbc, directory, runs, claims, reviews, cipher, audit, json, mappings, DirectorySyncMetrics.none());
+    }
+
+    @Autowired
+    public DirectoryProviderSync(TenantWorkRunner runner, JdbcTemplate jdbc, DirectoryService directory, DirectoryImportService runs,
+                                 OwnershipClaimService claims, OwnershipReviewService reviews, TenantDataCipher cipher,
+                                 AuditEventService audit, ObjectMapper json, GroupTeamMappingService mappings, DirectorySyncMetrics metrics) {
         this.runner = runner;
         this.jdbc = jdbc;
         this.directory = directory;
@@ -159,11 +172,40 @@ public class DirectoryProviderSync {
         this.audit = audit;
         this.json = json;
         this.mappings = mappings;
+        this.metrics = metrics;
     }
 
     /** Fails closed: a directory run never starts without an explicit tenant, so it cannot touch an unscoped schema. */
     public static void requireExplicitTenant(Tenant tenant) {
         if (tenant == null || tenant.getId() == null) throw new IllegalStateException("Directory sync requires an explicit tenant context");
+    }
+
+    /** The cursor age of one kind: seconds since the stalest enabled source last succeeded, and how far past its freshness SLO. */
+    public record CursorAge(long ageSeconds, long overSloSeconds) { }
+
+    /** The freshness SLO is the source's schedule plus this margin (MVP §13: 95% of changes within schedule + 15 minutes). */
+    public static final Duration FRESHNESS_MARGIN = Duration.ofMinutes(15);
+
+    /**
+     * Per kind, the stalest enabled source in the tenant: seconds since its last successful run (a source that never
+     * succeeded counts from its creation), and the seconds by which that exceeds its own schedule plus
+     * {@link #FRESHNESS_MARGIN}, zero while within it. Read-only; carries numbers only.
+     */
+    public Map<String, CursorAge> cursorAgesSeconds(Tenant tenant) {
+        requireExplicitTenant(tenant);
+        return runner.runScoped(tenant, () -> {
+            Map<String, CursorAge> ages = new LinkedHashMap<>();
+            jdbc.query("""
+                    SELECT kind, schedule, extract(epoch FROM now() - COALESCE(last_success_at, created_at))::bigint AS age
+                      FROM identity_source WHERE state = 'ENABLED' AND kind IN ('SERVICENOW','ENTRA','OKTA')
+                    """, rs -> {
+                long age = rs.getLong("age");
+                long over = Math.max(0, age - schedule(rs.getString("schedule")).plus(FRESHNESS_MARGIN).toSeconds());
+                ages.merge(rs.getString("kind"), new CursorAge(age, over),
+                        (x, y) -> new CursorAge(Math.max(x.ageSeconds(), y.ageSeconds()), Math.max(x.overSloSeconds(), y.overSloSeconds())));
+            });
+            return ages;
+        });
     }
 
     /** Runs each of the tenant's enabled sources of the provider's kind that has a queued or due run. */
@@ -203,6 +245,7 @@ public class DirectoryProviderSync {
         Run run = new Run(tenant, sourceId, start, Instant.now().plus(maxRunDuration), provider);
         String state;
         String error = null;
+        DirectoryThrottleTally.begin();
         try {
             run.connection = runner.runScoped(tenant, () -> provider.connect(sourceId));
             run.cursors.putAll(runner.runScoped(tenant, () -> storedCursors(run)));
@@ -225,7 +268,9 @@ public class DirectoryProviderSync {
             error = "SYNC_ERROR: " + failure.getClass().getSimpleName();
             LOG.warn("{} directory sync run {} failed: {}", provider.displayName(), start.runId(), failure.getClass().getName());
         }
+        DirectoryThrottleTally.Totals throttling = DirectoryThrottleTally.end();
         finish(run, state, error);
+        recordMetrics(run, state, throttling);
         return new RunResult(start.runId(), state, run.complete, run.counts(), List.copyOf(run.anomalyTables));
     }
 
@@ -247,6 +292,8 @@ public class DirectoryProviderSync {
         run.updated = 0;
         run.unchanged = 0;
         run.rejected = 0;
+        run.deactivated = 0;
+        run.membershipChanges = 0;
         runner.runScoped(run.tenant, () -> {
             directory.advanceSyncCursor(run.sourceId, cursorJson(run));
             runs.markProviderRunComplete(run.start.runId());
@@ -364,6 +411,7 @@ public class DirectoryProviderSync {
             if (invalid.getStatusCode().is5xxServerError()) throw invalid;
             change = null;
         }
+        if (change != null && change != RowChange.UNCHANGED && row instanceof ObservedMembershipRow) run.membershipChanges++;
         if (change == null) run.rejected++;
         else if (change == RowChange.CREATED) run.created++;
         else if (change == RowChange.UPDATED) run.updated++;
@@ -433,14 +481,31 @@ public class DirectoryProviderSync {
     private void reconcileAbsent(Run run) {
         UUID runId = run.start.runId();
         if (reconciles(run, RowKind.USER)) {
-            run.updated += runner.runScoped(run.tenant, () -> directory.deactivateAbsentIdentities(run.sourceId, runId));
-            run.updated += runner.runScoped(run.tenant, () -> directory.deactivateSourcePeople(run.sourceId, runId));
+            int identities = runner.runScoped(run.tenant, () -> directory.deactivateAbsentIdentities(run.sourceId, runId));
+            int people = runner.runScoped(run.tenant, () -> directory.deactivateSourcePeople(run.sourceId, runId));
+            run.updated += identities + people;
+            run.deactivated += identities + people;
         }
         if (reconciles(run, RowKind.GROUP)) {
-            run.updated += runner.runScoped(run.tenant, () -> directory.deactivateAbsentGroups(run.sourceId, runId));
+            int groups = runner.runScoped(run.tenant, () -> directory.deactivateAbsentGroups(run.sourceId, runId));
+            run.updated += groups;
+            run.deactivated += groups;
         }
         if (reconciles(run, RowKind.MEMBERSHIP)) {
-            run.updated += runner.runScoped(run.tenant, () -> directory.removeAbsentMemberships(run.sourceId, runId));
+            int removed = runner.runScoped(run.tenant, () -> directory.removeAbsentMemberships(run.sourceId, runId));
+            run.updated += removed;
+            run.membershipChanges += removed;
+        }
+    }
+
+    /** Per tenant and kind: numbers only. The run's own counts are the source, so a metric can never disagree with its run row. */
+    private void recordMetrics(Run run, String state, DirectoryThrottleTally.Totals throttling) {
+        try {
+            metrics.recordRun(run.tenant.getId(), run.provider.kind(), state, Duration.between(run.startedAt, Instant.now()),
+                    new DirectorySyncMetrics.RunFigures(run.total, run.created, run.updated, run.deactivated, run.rejected,
+                            run.membershipChanges, throttling.throttles(), throttling.retryAfterSeconds()));
+        } catch (RuntimeException ignored) {
+            // Metrics never fail a run.
         }
     }
 

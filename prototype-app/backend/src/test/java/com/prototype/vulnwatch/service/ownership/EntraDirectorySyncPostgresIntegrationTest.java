@@ -24,6 +24,7 @@ import com.prototype.vulnwatch.service.TenantService;
 import com.prototype.vulnwatch.service.ownership.DirectoryService.DirectoryUser;
 import com.prototype.vulnwatch.service.ownership.IdentitySourceService.ServiceNowSourceRequest;
 import com.prototype.vulnwatch.service.ownership.directory.DirectoryProviderSync.RunResult;
+import com.prototype.vulnwatch.service.ownership.directory.DirectorySyncScheduler;
 import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
 import com.prototype.vulnwatch.support.PostgresITSupport;
 import com.prototype.vulnwatch.support.PostgresIntegrationTest;
@@ -65,7 +66,7 @@ class EntraDirectorySyncPostgresIntegrationTest {
         registry.add("app.ownership.servicenow.directory-enabled", () -> "true");
     }
 
-    @Autowired private ExternalDirectorySync sync;
+    @Autowired private DirectorySyncScheduler sync;
     @Autowired private ServiceNowDirectorySync serviceNowSync;
     @Autowired private IdentitySourceService sources;
     @Autowired private DirectoryService directory;

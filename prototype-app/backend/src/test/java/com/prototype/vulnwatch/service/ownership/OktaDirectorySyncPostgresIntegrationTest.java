@@ -21,6 +21,7 @@ import com.prototype.vulnwatch.service.TenantContext;
 import com.prototype.vulnwatch.service.TenantSchemaMigrationService;
 import com.prototype.vulnwatch.service.TenantService;
 import com.prototype.vulnwatch.service.ownership.directory.DirectoryProviderSync.RunResult;
+import com.prototype.vulnwatch.service.ownership.directory.DirectorySyncScheduler;
 import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
 import com.prototype.vulnwatch.support.PostgresITSupport;
 import com.prototype.vulnwatch.support.PostgresIntegrationTest;
@@ -62,7 +63,7 @@ class OktaDirectorySyncPostgresIntegrationTest {
         registry.add("app.ownership.entra.directory-enabled", () -> "true");
     }
 
-    @Autowired private ExternalDirectorySync sync;
+    @Autowired private DirectorySyncScheduler sync;
     @Autowired private IdentitySourceService sources;
     @Autowired private DirectoryService directory;
     @Autowired private TenantKeyRegistry keys;
