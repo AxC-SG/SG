@@ -666,6 +666,11 @@ describe('FindingDetailPage', () => {
     const evidence = screen.getByText('Observed ownership evidence').closest('details') as HTMLElement;
     expect(evidence).not.toHaveAttribute('open');
     expect(within(evidence).getByText('CMDB Support')).toBeInTheDocument();
+    // The resolved owner team is visible outside the evidence section.
+    const teamRow = screen.getByText('Owner Team').closest('.fd3-kv-row') as HTMLElement;
+    expect(evidence.contains(teamRow)).toBe(false);
+    expect(within(teamRow).getByText('Payments')).toBeInTheDocument();
+    expect(within(evidence).queryByText('Owner Team')).not.toBeInTheDocument();
     expect(screen.queryByText('Legacy Group')).not.toBeInTheDocument();
 
     await screen.findByRole('option', { name: 'Ada Active' });

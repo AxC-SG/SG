@@ -354,11 +354,17 @@ public class FindingWorkflowService {
      * writes only {@code findings.assignee_principal_id}; the owner team, subject and claims are not touched. The event
      * carries stable IDs only.
      */
+    /** The single writer of {@code findings.assignee_principal_id}; the manual-finding path calls it too. */
+    void assignPrincipal(UUID findingId, UUID principalId) {
+        if (membershipJdbc != null) {
+            membershipJdbc.update("UPDATE findings SET assignee_principal_id = ? WHERE id = ?", principalId, findingId);
+        }
+    }
+
     private void applyAssigneePrincipal(Finding finding, UUID principalId, Instant dueAt, String actor, Instant now) {
         UUID previous = finding.getAssigneePrincipalId();
-        if (membershipJdbc != null) {
-            membershipJdbc.update("UPDATE findings SET assignee_principal_id = ? WHERE id = ?", principalId, finding.getId());
-        }
+        if (principalId.equals(previous)) return; // unchanged: no write and no ASSIGNED event
+        assignPrincipal(finding.getId(), principalId);
         finding.setAssigneePrincipalId(principalId);
         finding.setAssignedBy(actor);
         finding.setAssignedAt(now);

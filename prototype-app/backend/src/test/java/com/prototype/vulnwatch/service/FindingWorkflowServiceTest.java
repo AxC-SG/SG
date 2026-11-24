@@ -405,4 +405,19 @@ class FindingWorkflowServiceTest {
         // The assignee is validated once for the request, not once per row.
         verify(rules, org.mockito.Mockito.times(1)).requireActiveMember(tenant.getId(), principal, "assigneePrincipalId");
     }
+
+    @Test
+    void unchangedAssigneeWritesNothingAndRaisesNoEvent() {
+        Finding finding = tenantFinding(tenantWithId());
+        UUID principal = UUID.randomUUID();
+        finding.setAssigneePrincipalId(principal);
+        service.setOwnershipRules(mock(InvestigationOwnershipRules.class));
+        org.springframework.jdbc.core.JdbcTemplate jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        service.setMembershipJdbc(jdbc);
+
+        service.updateWorkflow(finding.getId(), assign(principal, null));
+
+        org.mockito.Mockito.verifyNoInteractions(jdbc);
+        verify(findingEventRepository, never()).save(any(FindingEvent.class));
+    }
 }
