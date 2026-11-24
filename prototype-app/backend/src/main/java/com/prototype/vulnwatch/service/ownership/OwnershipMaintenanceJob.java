@@ -30,6 +30,7 @@ public class OwnershipMaintenanceJob {
     private final OwnershipClaimService claims;
     private final OwnershipResolutionService resolution;
     private final InventorySubjectAdapter inventory;
+    private final AiSubjectAdapter ai;
     private final OwnershipSubjectService subjects;
     private final FindingSubjectAdapterRegistry findings;
     private final OwnershipAuthorityService authority;
@@ -39,7 +40,7 @@ public class OwnershipMaintenanceJob {
     private final int maxBatchesPerTenant;
 
     public OwnershipMaintenanceJob(TenantService tenants, TenantWorkRunner runner, OwnershipClaimService claims,
-                                   OwnershipResolutionService resolution, InventorySubjectAdapter inventory, OwnershipSubjectService subjects,
+                                   OwnershipResolutionService resolution, InventorySubjectAdapter inventory, AiSubjectAdapter ai, OwnershipSubjectService subjects,
                                    FindingSubjectAdapterRegistry findings,
                                    OwnershipAuthorityService authority, OwnershipEffectiveCacheService cache,
                                    BackgroundTaskExecutionPolicy backgroundTasks,
@@ -50,6 +51,7 @@ public class OwnershipMaintenanceJob {
         this.claims = claims;
         this.resolution = resolution;
         this.inventory = inventory;
+        this.ai = ai;
         this.subjects = subjects;
         this.findings = findings;
         this.authority = authority;
@@ -96,6 +98,14 @@ public class OwnershipMaintenanceJob {
             // §3.6: once CLOUD_BOM is CANONICAL the registry moves findings to v2 and keeps them current; a no-op before.
             drain(tenant, () -> findings.switchBatch(cacheBatchSize()), cacheBatchSize());
             drain(tenant, () -> subjects.retireOccurrences(batchSize));
+        }
+        // Ownership Release 3 E1: AI artifacts and systems register once AI_GRID has left LEGACY; a no-op before.
+        boolean aiGrid = runner.runScoped(tenant,
+                () -> authority.stateFor(OwnershipAuthorityService.Domain.AI_GRID) != OwnershipAuthorityService.State.LEGACY);
+        if (aiGrid) {
+            drain(tenant, () -> ai.registerArtifacts(batchSize));
+            drain(tenant, () -> ai.registerSystems(batchSize));
+            drain(tenant, () -> ai.syncEdges(batchSize));
         }
         if (cache.enabled()) {
             drain(tenant, () -> cache.expandBatch(cacheBatchSize()), cacheBatchSize());

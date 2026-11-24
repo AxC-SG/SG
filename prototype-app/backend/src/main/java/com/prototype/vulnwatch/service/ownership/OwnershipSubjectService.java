@@ -259,20 +259,34 @@ public class OwnershipSubjectService {
                 rs.getInt(5), rs.getString(6)), subjectType, sourceObjectId, contextKey == null ? "" : contextKey).stream().findFirst();
     }
 
+    /** Outcome of {@link #trySetParent}. */
+    public enum ParentResult { SET, UNCHANGED, CYCLE, DEPTH }
+
     /** Sets the single OWNERSHIP_PARENT of {@code childId}. Setting the current parent again is a no-op. */
     @Transactional
     public void setParent(UUID childId, UUID parentId, String actor) {
+        ParentResult result = trySetParent(childId, parentId, actor);
+        if (result == ParentResult.CYCLE) throw bad("This parent would create an ownership cycle");
+        if (result == ParentResult.DEPTH) throw bad("Ownership chains are limited to " + MAX_HOPS + " parent hops");
+    }
+
+    /**
+     * As {@link #setParent}, but a parent that would close a cycle or exceed the hop limit is reported instead of thrown,
+     * so a batch caller can skip it without marking its transaction rollback-only. Nothing is written in that case.
+     */
+    @Transactional
+    public ParentResult trySetParent(UUID childId, UUID parentId, String actor) {
         lock();
         requireActive(childId);
         requireActive(parentId);
         if (childId.equals(parentId)) throw bad("A subject cannot be its own ownership parent");
         Optional<UUID> current = currentParent(childId);
-        if (current.isPresent() && current.get().equals(parentId)) return;
+        if (current.isPresent() && current.get().equals(parentId)) return ParentResult.UNCHANGED;
         List<UUID> ancestors = ancestors(parentId);
-        if (ancestors.contains(childId)) throw bad("This parent would create an ownership cycle");
+        if (ancestors.contains(childId)) return ParentResult.CYCLE;
         int above = ancestors.size() - 1;          // hops from the new parent to its root
         int below = descendantDepth(childId);      // hops from the child to its deepest descendant
-        if (below + 1 + above > MAX_HOPS) throw bad("Ownership chains are limited to " + MAX_HOPS + " parent hops");
+        if (below + 1 + above > MAX_HOPS) return ParentResult.DEPTH;
         retireEdge(childId);
         UUID edgeId = UUID.randomUUID();
         jdbc.update("INSERT INTO ownership_subject_edge (tenant_id, id, child_subject_id, parent_subject_id, created_by) VALUES (NULLIF(current_setting('app.current_tenant_id', true), '')::uuid, ?, ?, ?, ?)",
@@ -280,6 +294,7 @@ public class OwnershipSubjectService {
         cache.enqueue(childId, "TOPOLOGY_CHANGED");
         events.record("TOPOLOGY_CHANGED", childId, null, null, actor, "edgeId", edgeId, "fromParentId", current.orElse(null),
                 "toParentId", parentId);
+        return ParentResult.SET;
     }
 
     @Transactional
