@@ -1,6 +1,7 @@
 package com.prototype.vulnwatch.service.ownership;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -204,6 +205,28 @@ class EntraDirectorySyncPostgresIntegrationTest {
     }
 
     @Test
+    void directorySyncWithoutTenantContextFailsClosed() {
+        graph.user("u1", "Ada Lovelace", "ada@contoso.test", true);
+        int runsBefore = jdbc.queryForObject("SELECT count(*) FROM identity_import_run", Integer.class);
+
+        assertThatThrownBy(() -> sync.runForTenant(null)).isInstanceOf(IllegalStateException.class).hasMessageContaining("explicit tenant context");
+        assertThatThrownBy(() -> sync.runSource(null, source, "ENTRA")).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("explicit tenant context");
+        // The single writer refuses too when no tenant is selected, whether the thread is unscoped or in platform mode.
+        var observed = new DirectoryService.ObservedIdentity(source, "u1", "Ada Lovelace", "ada@contoso.test", null, null, true);
+        TenantContext.clear();
+        assertThatThrownBy(() -> directory.observeIdentity(observed, null, "system")).isInstanceOf(IllegalStateException.class);
+        TenantContext.runAsPlatform(() -> assertThatThrownBy(() -> directory.observeIdentity(observed, null, "system"))
+                .isInstanceOf(IllegalStateException.class));
+
+        TenantContext.setCurrentTenantId(tenant.getId());
+        TenantContext.setCurrentSchemaName(tenant.getSchemaName());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM identity_import_run", Integer.class)).as("no run was recorded").isEqualTo(runsBefore);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM external_identity", Integer.class)).as("nothing was written").isZero();
+        assertThat(graph.requests).as("the provider was never called").isZero();
+    }
+
+    @Test
     void aFailedResyncDeactivatesNothingAtAll() {
         graph.pageSize = 1;
         graph.user("u1", "Ada Lovelace", "ada@contoso.test", true);
@@ -289,6 +312,7 @@ class EntraDirectorySyncPostgresIntegrationTest {
         boolean expireDeltaAfterFirstPage;
         boolean failGroupsDuringResync;
         int resetRequests;
+        int requests;
         Consumer<String> onRequest = url -> { };
 
         void user(String id, String name, String mail, boolean enabled) {
@@ -334,6 +358,7 @@ class EntraDirectorySyncPostgresIntegrationTest {
 
         GraphPage page(InvocationOnMock invocation) {
             String url = invocation.getArgument(1);
+            requests++;
             onRequest.accept(url);
             boolean usersTable = url.contains("/users/delta");
             // After the reset, the resync reads users and then fails on groups.

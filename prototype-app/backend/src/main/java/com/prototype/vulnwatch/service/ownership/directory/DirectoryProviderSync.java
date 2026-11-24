@@ -161,8 +161,14 @@ public class DirectoryProviderSync {
         this.mappings = mappings;
     }
 
+    /** Fails closed: a directory run never starts without an explicit tenant, so it cannot touch an unscoped schema. */
+    public static void requireExplicitTenant(Tenant tenant) {
+        if (tenant == null || tenant.getId() == null) throw new IllegalStateException("Directory sync requires an explicit tenant context");
+    }
+
     /** Runs each of the tenant's enabled sources of the provider's kind that has a queued or due run. */
     public List<RunResult> runForTenant(Tenant tenant, DirectoryProviderClient provider, boolean enabled, Duration maxRunDuration) {
+        requireExplicitTenant(tenant);
         String kind = provider.kind();
         List<UUID> enabledSources = runner.runScoped(tenant, () -> {
             if (!cipher.readiness(tenant.getId()).ready() || claims.sourcePaused(kind)) return List.<UUID>of();
@@ -181,6 +187,7 @@ public class DirectoryProviderSync {
 
     /** Claims and executes at most one run of {@code sourceId}; empty when nothing is queued or due, or another run holds it. */
     public Optional<RunResult> runSource(Tenant tenant, UUID sourceId, DirectoryProviderClient provider, boolean enabled, Duration maxRunDuration) {
+        requireExplicitTenant(tenant);
         String kind = provider.kind();
         Optional<ProviderRunStart> claimed = runner.runScoped(tenant, () -> {
             if (!enabled || !cipher.readiness(tenant.getId()).ready() || claims.sourcePaused(kind)) return Optional.<ProviderRunStart>empty();
