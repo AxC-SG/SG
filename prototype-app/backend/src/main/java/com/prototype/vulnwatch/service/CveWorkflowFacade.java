@@ -171,7 +171,8 @@ public class CveWorkflowFacade {
                         parseAnalystDispositions(request.componentAnalystDispositions),
                         request.severity,
                         dueDateOverride,
-                        forceNew)
+                        forceNew,
+                        request.assigneePrincipalId)
                 : findingWorkflowFacade.createManualFindingsForVulnerability(
                         tenant,
                         vulnerability,
@@ -181,7 +182,8 @@ public class CveWorkflowFacade {
                         parseApplicabilityDecisions(request.componentApplicabilityDecisions),
                         parseAnalystDispositions(request.componentAnalystDispositions),
                         request.severity,
-                        dueDateOverride);
+                        dueDateOverride,
+                        request.assigneePrincipalId);
 
         CveDetailController.ManualFindingResponse response = new CveDetailController.ManualFindingResponse();
         response.cveId = cveId;

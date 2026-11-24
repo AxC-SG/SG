@@ -53,14 +53,19 @@ public class InvestigationOwnershipRules {
     }
 
     public void requireActiveLead(UUID tenantId, UUID principalId) {
+        requireActiveMember(tenantId, principalId, "leadPrincipalId");
+    }
+
+    /** Same rule for any principal field: no membership here is 404, a known but inactive member is 400. */
+    public void requireActiveMember(UUID tenantId, UUID principalId, String field) {
         List<Boolean> active = jdbc.query("""
                 SELECT (m.status = 'ACTIVE' AND u.status = 'ACTIVE')
                   FROM platform.tenant_memberships m JOIN platform.app_users u ON u.id = m.user_id
                  WHERE m.tenant_id = ? AND m.user_id = ?
                 """, (rs, i) -> rs.getBoolean(1), tenantId, principalId);
-        if (active.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Lead principal not found");
+        if (active.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "leadPrincipalId".equals(field) ? "Lead principal not found" : "Principal not found");
         if (!active.contains(Boolean.TRUE)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "leadPrincipalId is not an active member of this workspace");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " is not an active member of this workspace");
         }
     }
 

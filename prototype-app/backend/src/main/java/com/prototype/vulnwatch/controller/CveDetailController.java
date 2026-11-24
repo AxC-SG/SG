@@ -651,6 +651,8 @@ public class CveDetailController {
         public String findingCreationMode;
         /** ADD_TO_EXISTING (default) or CREATE_NEW — only relevant for CVE_FIX mode */
         public String existingFindingBehavior;
+        /** Optional; must be an active member of this workspace. Records the assignee only, never the owner. */
+        public UUID assigneePrincipalId;
     }
 
     @Data
