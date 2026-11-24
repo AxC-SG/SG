@@ -51,6 +51,10 @@ public class AiGridFindingService {
         this.projections = projections;
     }
 
+    private AiGridOwnerAuthority ownerAuthority;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void configureOwnerAuthority(AiGridOwnerAuthority ownerAuthority) { this.ownerAuthority = ownerAuthority; }
+
     public boolean reconcile(Tenant tenant, AssessmentResult assessment) {
         if ("EXECUTION".equals(assessment.subjectType())
                 || AiRuntimeScope.runtimePolicy(assessment.policyId(), null)) return false;
@@ -231,6 +235,7 @@ public class AiGridFindingService {
     }
 
     private String authoritativeOwner(UUID artifactId) {
+        if (ownerAuthority != null && ownerAuthority.canonical()) return null; // E5: no legacy owner_group stamp once canonical
         List<String> owners = jdbc.query("""
                 select owner_name from ai_security_artifacts
                  where id = :id and owner_state in ('CONFIRMED','INFERRED') and owner_name is not null

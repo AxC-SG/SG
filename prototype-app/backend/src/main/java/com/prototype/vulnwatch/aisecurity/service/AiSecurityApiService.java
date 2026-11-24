@@ -135,6 +135,11 @@ public class AiSecurityApiService {
     @org.springframework.beans.factory.annotation.Autowired
     public void setDeploymentService(AiAgentDeploymentService service) { this.deploymentService = service; }
 
+    private AiGridOwnerAuthority ownerAuthority;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOwnerAuthority(AiGridOwnerAuthority authority) { this.ownerAuthority = authority; }
+
     public SummaryResponse summary(Tenant tenant) {
         return tenantExecution.run(tenant, () -> {
             Map<String, Long> counts = jdbc.query("""
@@ -574,11 +579,33 @@ public class AiSecurityApiService {
             if (rows.isEmpty()) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "AI Security artifact not found");
             }
-            ArtifactResponse row = rows.get(0);
+            ArtifactResponse row = rows.get(0).withOwnership(ownershipEnvelope(artifactId));
             return deploymentService == null ? row : row.withDeployment(deploymentService.resolve(
                     List.of(new AiAgentDeploymentService.Agent(row.id(), row.nativeKind())), Instant.now()).get(row.id()));
         });
     }
+
+    /**
+     * Which owner model this artifact reads from (Release 3 E5). Canonical: the effective team. Anything else: a
+     * legacy-pending-migration marker, so the page keeps the legacy owner fields and the confirm control.
+     */
+    private OwnershipEnvelope ownershipEnvelope(UUID artifactId) {
+        if (ownerAuthority == null) return null;
+        if (!ownerAuthority.canonical()) return new OwnershipEnvelope("LEGACY_PENDING_MIGRATION", "AI_GRID", null, null, null);
+        return jdbc.query("""
+                select coalesce(e.ownership_status, 'UNOWNED') as status, e.owner_team_id, t.name
+                  from ai_security_artifacts a
+                  left join ownership_effective_assignment e on e.subject_id = a.ownership_subject_id
+                  left join team t on t.id = e.owner_team_id
+                 where a.id = :id
+                """, Map.of("id", artifactId), (rs, n) -> new OwnershipEnvelope("CANONICAL", "AI_GRID", rs.getString(1),
+                rs.getObject(2, UUID.class), rs.getString(3))).stream().findFirst()
+                .orElse(new OwnershipEnvelope("CANONICAL", "AI_GRID", "UNOWNED", null, null));
+    }
+
+    /** Ownership envelope on the artifact detail; the list rows read ownership in the F1 read wave. */
+    public record OwnershipEnvelope(String authorityState, String authorityDomain, String ownershipStatus, UUID ownerTeamId,
+                                    String ownerTeam) { }
 
     public record AgentVersionResponse(UUID id, String name, String nativeKind, boolean definitionVersion,
                                        boolean servedVersion, Instant lastObservedAt) { }
@@ -1733,7 +1760,7 @@ public class AiSecurityApiService {
                 rs.getInt("pii_finding_count"),
                 instant(rs, "pii_last_scanned_at"),
                 attachmentState,
-                systemIds, null);
+                systemIds, null, null);
     }
 
     private List<UUID> uuidArray(java.sql.Array array) throws SQLException {
@@ -1878,14 +1905,23 @@ public class AiSecurityApiService {
             Instant firstObservedAt, Instant lastObservedAt,
             String piiScanStatus, String piiSource, List<String> piiInfoTypes,
             int piiFindingCount, Instant piiLastScannedAt,
-            String attachmentState, List<UUID> systemIds, AiAgentDeploymentService.Metadata deployment
+            String attachmentState, List<UUID> systemIds, AiAgentDeploymentService.Metadata deployment,
+            OwnershipEnvelope ownership
     ) {
         public ArtifactResponse withDeployment(AiAgentDeploymentService.Metadata value) {
             return new ArtifactResponse(id, provider, providerResourceId, artifactType, nativeKind, name,
                     accountId, region, active, attributes, ownerName, ownerState, ownerSource, ownerConfidence,
                     ownerConfidenceMethod, ownerConfidenceMethodVersion, businessCriticality, environment,
                     firstObservedAt, lastObservedAt, piiScanStatus, piiSource, piiInfoTypes, piiFindingCount,
-                    piiLastScannedAt, attachmentState, systemIds, value);
+                    piiLastScannedAt, attachmentState, systemIds, value, ownership);
+        }
+
+        public ArtifactResponse withOwnership(OwnershipEnvelope value) {
+            return new ArtifactResponse(id, provider, providerResourceId, artifactType, nativeKind, name,
+                    accountId, region, active, attributes, ownerName, ownerState, ownerSource, ownerConfidence,
+                    ownerConfidenceMethod, ownerConfidenceMethodVersion, businessCriticality, environment,
+                    firstObservedAt, lastObservedAt, piiScanStatus, piiSource, piiInfoTypes, piiFindingCount,
+                    piiLastScannedAt, attachmentState, systemIds, deployment, value);
         }
     }
 

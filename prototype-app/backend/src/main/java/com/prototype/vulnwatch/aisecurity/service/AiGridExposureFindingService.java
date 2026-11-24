@@ -40,6 +40,10 @@ public class AiGridExposureFindingService {
         this.workflow = workflow;
     }
 
+    private AiGridOwnerAuthority ownerAuthority;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void configureOwnerAuthority(AiGridOwnerAuthority ownerAuthority) { this.ownerAuthority = ownerAuthority; }
+
     private AiGridFindingService canonical;
     @org.springframework.beans.factory.annotation.Autowired
     void configureProjection(AiGridFindingService canonical) { this.canonical=canonical; }
@@ -187,6 +191,7 @@ public class AiGridExposureFindingService {
     }
 
     private String authoritativeOwner(UUID systemId) {
+        if (ownerAuthority != null && ownerAuthority.canonical()) return null; // E5: no legacy owner_group stamp once canonical
         List<String> owners = jdbc.query("""
                 select a.owner_name from ai_grid_systems s
                 join ai_grid_system_revisions r on r.system_id=s.id and r.revision=s.current_revision
