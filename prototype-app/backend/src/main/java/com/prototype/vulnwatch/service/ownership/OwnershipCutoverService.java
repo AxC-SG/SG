@@ -27,7 +27,7 @@ import org.springframework.web.server.ResponseStatusException;
  * bound to the evidence the approver saw; any change in the evidence invalidates it. CORE switched in Release 1;
  * {@code CLOUD_BOM} switches in Release 2 (Phase 0B §2.6, §3.6) once CORE is canonical, with the finding-adapter dark
  * report and occurrence registration as gates and the cloud producer comparison as evidence. {@code AI_GRID} switches
- * in a later release.
+ * in Release 3 (E4), once the AI subjects, links and producer pass their own gates.
  */
 @Service
 public class OwnershipCutoverService {
@@ -57,7 +57,6 @@ public class OwnershipCutoverService {
 
     /** Dark reconciliation and impact report (§15.3 step 2). Differences from legacy are reported, not treated as defects. */
     public Qualification qualify(Domain domain) {
-        requireSwitchable(domain);
         State state = authority.stateFor(domain);
         Map<String, Long> checks = new LinkedHashMap<>();
         checks.put("unlinkedAssets", count("""
@@ -82,6 +81,8 @@ public class OwnershipCutoverService {
             gates.add("effectiveCacheBacklog");
         }
         if (domain == Domain.CLOUD_BOM) addCloudBomChecks(checks, gates);
+        Comparison aiComparison = null;
+        if (domain == Domain.AI_GRID) aiComparison = addAiGridChecks(checks, gates);
         addLinkBacklog(checks);
 
         List<String> blockers = new ArrayList<>();
@@ -89,7 +90,7 @@ public class OwnershipCutoverService {
         for (String gate : gates) {
             if (checks.get(gate) > 0) blockers.add(gate + " must be 0 (is " + checks.get(gate) + ")");
         }
-        Comparison comparison = compare();
+        Comparison comparison = aiComparison != null ? aiComparison : compare();
         String hash = hash(domain, state, checks, comparison);
         return new Qualification(domain.name(), state.name(), blockers.isEmpty(), List.copyOf(blockers), Map.copyOf(checks), comparison, hash);
     }
@@ -138,6 +139,55 @@ public class OwnershipCutoverService {
     }
 
     /**
+     * Release 3 E4 gates and evidence for {@code AI_GRID}. Gates: every active artifact and system is registered, the
+     * AI finding link backlog is 0 (findings with two targets of different owners are conflicts, reported below and not
+     * a gate), and the producer has had no anomaly hold in the last 24 hours. Evidence ({@code evidence.} keys, same
+     * shape as CLOUD_BOM): the backlog and unregistered counts, and how many artifacts' legacy {@code owner_name}
+     * disagrees with the effective team name. The mismatch tolerance in phase-0C §2 is OPEN until the canary, so the
+     * comparison is reported and gates nothing. Returns the AI comparison that replaces the asset comparison.
+     */
+    private Comparison addAiGridChecks(Map<String, Long> checks, List<String> gates) {
+        long unregistered = count("""
+                SELECT (SELECT count(*) FROM ai_security_artifacts WHERE active AND ownership_subject_id IS NULL)
+                     + (SELECT count(*) FROM ai_grid_systems WHERE status = 'ACTIVE' AND ownership_subject_id IS NULL)""");
+        FindingSubjectAdapterRegistry.AiLinkBacklog backlog = findingAdapters.aiLinkBacklog();
+        checks.put("unregisteredAiSubjects", unregistered);
+        checks.put("aiLinkBacklog", backlog.unlinked());
+        checks.put("recentAiProducerAnomalyHolds", count("""
+                SELECT count(*) FROM ownership_review_item
+                 WHERE item_type = 'PRODUCER_ANOMALY' AND source_kind = 'AI_GRID' AND last_seen_at > now() - interval '24 hours'"""));
+        gates.addAll(List.of("unregisteredAiSubjects", "aiLinkBacklog", "recentAiProducerAnomalyHolds"));
+        Comparison comparison = compareAi();
+        checks.put("evidence.aiUnregisteredSubjects", unregistered);
+        checks.put("evidence.aiLinkBacklogFindings", backlog.unlinked());
+        checks.put("evidence.aiCompareMismatches", comparison.mismatch());
+        return comparison;
+    }
+
+    /** Legacy artifact {@code owner_name} versus the canonical effective team name, per active artifact. */
+    private Comparison compareAi() {
+        Map<String, Object> row = jdbc.queryForMap("""
+                WITH pairs AS (
+                    SELECT lower(btrim(COALESCE(a.owner_name, ''))) AS legacy, lower(t.name) AS canonical,
+                           (SELECT array_agg(ta.alias_key) FROM team_alias ta WHERE ta.team_id = t.id) AS aliases
+                      FROM ai_security_artifacts a
+                      LEFT JOIN ownership_effective_assignment e ON e.subject_id = a.ownership_subject_id AND e.ownership_status = 'OWNED'
+                      LEFT JOIN team t ON t.id = e.owner_team_id
+                     WHERE a.active
+                )
+                SELECT count(*) FILTER (WHERE legacy <> '' AND canonical IS NOT NULL AND (legacy = canonical OR legacy = ANY (aliases))) AS match,
+                       count(*) FILTER (WHERE legacy <> '' AND canonical IS NOT NULL AND legacy <> canonical
+                                        AND NOT (legacy = ANY (COALESCE(aliases, '{}')))) AS mismatch,
+                       count(*) FILTER (WHERE legacy <> '' AND canonical IS NULL) AS legacy_only,
+                       count(*) FILTER (WHERE legacy = '' AND canonical IS NOT NULL) AS canonical_only,
+                       count(*) FILTER (WHERE legacy = '' AND canonical IS NULL) AS both_empty
+                  FROM pairs
+                """);
+        return new Comparison(num(row.get("match")), num(row.get("mismatch")), num(row.get("legacy_only")),
+                num(row.get("canonical_only")), num(row.get("both_empty")));
+    }
+
+    /**
      * Link backlog for the campaigns and tickets read waves (evidence, not a gate for the go decision). The maintenance
      * job links findings and registers occurrences in batches, so right after a switch many rows are not linked yet. A
      * finding added to a campaign in that window is recorded UNOWNED for good (the ledger is insert-only), and ticket
@@ -170,7 +220,6 @@ public class OwnershipCutoverService {
      * The acceptance (who, when) is recorded on the authority row and in the audit log.
      */
     public Qualification transition(Domain domain, State target, String reportHash, String actor) {
-        requireSwitchable(domain);
         UUID tenant = TenantContext.getCurrentTenantId();
         State current = authority.stateFor(domain);
         boolean allowed = (current == State.LEGACY && target == State.DARK) || (current == State.DARK && target == State.LEGACY)
@@ -204,6 +253,10 @@ public class OwnershipCutoverService {
             resolution.enqueueSubjectsOfSource("AWS");
             resolution.enqueueSubjectsOfSource("GCP");
         }
+        if (canonical && domain == Domain.AI_GRID) {
+            // The AI Grid claims stop being treated as paused, so every subject holding one is resolved again.
+            resolution.enqueueSubjectsOfSource("AI_GRID");
+        }
         return qualify(domain);
     }
 
@@ -227,12 +280,6 @@ public class OwnershipCutoverService {
                 """);
         return new Comparison(num(row.get("match")), num(row.get("mismatch")), num(row.get("legacy_only")),
                 num(row.get("canonical_only")), num(row.get("both_empty")));
-    }
-
-    private static void requireSwitchable(Domain domain) {
-        if (domain == Domain.AI_GRID) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, domain + " switches in a later release; CORE and CLOUD_BOM are switchable");
-        }
     }
 
     private long count(String sql) {
