@@ -196,6 +196,26 @@ class AiGridOwnershipProducerPostgresIntegrationTest {
     }
 
     @Test
+    void anApprovalIsBoundToTheHeldRunAndNotToWhateverComesNext() {
+        // STRIDE finding 3: the admin approved "100 artifacts move Payments to Identity", not the next run's other changes.
+        holdAnAnomalousRun();
+        UUID item = jdbc.queryForObject("SELECT id FROM ownership_review_item WHERE item_type = 'PRODUCER_ANOMALY' AND state = 'OPEN'", UUID.class);
+        sources.closeReviewItem(item, "RESOLVED", "reviewed", "admin");
+
+        UUID different = UUID.randomUUID();
+        jdbc.update("UPDATE ai_security_artifact_sources SET run_id = ?", different);
+        for (int i = 0; i < 100; i++) artifact("{\"tags\":{\"owner\":\"Payments\"}}", different, Instant.now());
+        assertThat(producer.publish(different)).as("a run proposing other changes is judged by the gate, not waved through")
+                .isEqualTo(new PublishResult(0, 0, 0));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_claim WHERE status = 'ACTIVE' AND team_id = ?", Integer.class, payments))
+                .isEqualTo(100);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_claim WHERE status = 'ACTIVE' AND team_id = ?", Integer.class, identity))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_review_item WHERE state = 'OPEN' AND item_type = 'PRODUCER_ANOMALY'",
+                Integer.class)).isEqualTo(1);
+    }
+
+    @Test
     void dismissedAnomalyResumesWithoutApproval() {
         holdAnAnomalousRun();
         UUID item = jdbc.queryForObject("SELECT id FROM ownership_review_item WHERE item_type = 'PRODUCER_ANOMALY' AND state = 'OPEN'", UUID.class);

@@ -111,7 +111,11 @@ public class AiGridOwnershipProducer {
         long creates = plan.stream().filter(p -> p.action() == Action.CREATE).count();
         long active = jdbc.queryForObject("SELECT count(*) FROM ownership_claim WHERE source_kind = ? AND status = 'ACTIVE'", Long.class, SOURCE_KIND);
         // An admin's approval lets exactly this run apply; it is consumed whether or not the run would have tripped.
-        boolean approved = sources.consumeAnomalyApproval();
+        // The approval is bound to the held run: it applies only when this run proposes the same changes.
+        String runDigest = AnomalyApprovalBinding.digest(plan.stream()
+                .filter(p -> p.action() == Action.CREATE || p.action() == Action.CHANGE || p.action() == Action.END)
+                .map(p -> p.action() + "|" + p.artifact().subjectId() + "|" + p.teamId() + "|" + p.existingClaimId()).toList());
+        boolean approved = sources.consumeAnomalyApproval(runDigest);
         if (!approved && OwnershipSourcePolicy.anomalous(changes, creates, active, active == 0)) {
             reviews.raise("PRODUCER_ANOMALY", "PRODUCER_ANOMALY|" + SOURCE_KIND + "|AI_GRID", null, SOURCE_KIND,
                     Map.of("activeClaims", active, "wouldChangeOrEnd", changes, "wouldCreate", creates,
@@ -119,7 +123,7 @@ public class AiGridOwnershipProducer {
                             "fraction", OwnershipSourcePolicy.ANOMALY_FRACTION,
                             "absoluteChanges", OwnershipSourcePolicy.ANOMALY_ABSOLUTE_CHANGES));
             count(tenantId, "rejected", changes + creates);
-            sources.pauseForAnomaly();
+            sources.pauseForAnomaly(runDigest);
             LOG.warn("AI Grid ownership run held for tenant {}: changes={} creates={} active={}", tenantId, changes, creates, active);
             return PublishResult.NONE;
         }
