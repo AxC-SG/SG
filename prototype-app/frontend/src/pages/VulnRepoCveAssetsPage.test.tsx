@@ -86,7 +86,7 @@ describe('VulnRepoCveAssetsPage', () => {
 
     // The raw support group is evidence, not a filter; the owner team filter narrows by stable team ID.
     expect(screen.queryByPlaceholderText('Filter group...')).not.toBeInTheDocument();
-    expect(screen.getByText('SUPPORT GROUP (EVIDENCE)')).toBeInTheDocument();
+    expect(screen.getByText('SUPPORT GROUP (EVIDENCE · CMDB)')).toBeInTheDocument();
     await screen.findByRole('option', { name: 'Platform' });
     fireEvent.change(screen.getByLabelText('Filter owner team'), { target: { value: 'team-2' } });
     await waitFor(() => expect(screen.queryByText('web-prod-01')).not.toBeInTheDocument());

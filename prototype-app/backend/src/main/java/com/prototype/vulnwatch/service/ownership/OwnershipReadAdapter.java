@@ -434,7 +434,15 @@ public class OwnershipReadAdapter {
     }
 
     /** Owner-team coverage of a software identity's occurrences, by stable team ID (§3.7); never stored. */
-    public record IdentityCoverage(long occurrences, long ownedOccurrences, long unownedOccurrences, long conflictOccurrences, List<UUID> teamIds) { }
+    public record IdentityCoverage(long occurrences, long ownedOccurrences, long unownedOccurrences, long conflictOccurrences, List<UUID> teamIds,
+                                   List<TeamOccurrences> byTeam) {
+        public IdentityCoverage(long occurrences, long ownedOccurrences, long unownedOccurrences, long conflictOccurrences, List<UUID> teamIds) {
+            this(occurrences, ownedOccurrences, unownedOccurrences, conflictOccurrences, teamIds, List.of());
+        }
+    }
+
+    /** Distinct occurrence subjects owned by one team; the name is joined from {@code team} at read time. */
+    public record TeamOccurrences(UUID teamId, String teamName, long occurrences) { }
 
     @Transactional(readOnly = true)
     public Optional<IdentityCoverage> identityCoverage(UUID softwareIdentityId) {
@@ -454,8 +462,15 @@ public class OwnershipReadAdapter {
                  WHERE ic.software_identity_id = ? AND ic.component_status = 'ACTIVE' AND e.owner_team_id IS NOT NULL
                  ORDER BY 1
                 """, UUID.class, softwareIdentityId);
+        List<TeamOccurrences> byTeam = jdbc.query("""
+                SELECT e.owner_team_id, t.name, count(DISTINCT ic.ownership_subject_id) AS n FROM inventory_components ic
+                  JOIN ownership_effective_assignment e ON e.subject_id = ic.ownership_subject_id
+                  JOIN team t ON t.id = e.owner_team_id
+                 WHERE ic.software_identity_id = ? AND ic.component_status = 'ACTIVE' AND e.ownership_status = 'OWNED'
+                 GROUP BY e.owner_team_id, t.name ORDER BY n DESC, t.name
+                """, (rs, i) -> new TeamOccurrences(rs.getObject(1, UUID.class), rs.getString(2), rs.getLong(3)), softwareIdentityId);
         return Optional.of(new IdentityCoverage(num(counts.get("occurrences")), num(counts.get("owned")), num(counts.get("unowned")),
-                num(counts.get("conflict")), teams));
+                num(counts.get("conflict")), teams, byTeam));
     }
 
     /** Whether {@code consumer} reads each domain canonically for the current tenant (wave and authority). */

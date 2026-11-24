@@ -148,6 +148,19 @@ describe('SoftwareIdentityDetailPage', () => {
     expect(evidence).toHaveTextContent(/software metadata/i);
   });
 
+  it('groups occurrences by owner team', async () => {
+    vi.spyOn(api, 'getSoftwareIdentityDetail').mockResolvedValue(buildDetail({
+      ownershipCoverage: { occurrences: 6, ownedOccurrences: 5, unownedOccurrences: 1, conflictOccurrences: 0, teamIds: ['t-1', 't-2'],
+        byTeam: [{ teamId: 't-1', teamName: 'Payments', occurrences: 3 }, { teamId: 't-2', teamName: 'Platform', occurrences: 2 }] }
+    }));
+    mockSupportingQueries();
+    renderWithProviders(<SoftwareIdentityDetailPage softwareIdentityId="si-1" />);
+    const list = await screen.findByRole('list', { name: 'Occurrences by owner team' });
+    expect(list).toHaveTextContent('Payments: 3');
+    expect(list).toHaveTextContent('Platform: 2');
+    expect(list).toHaveTextContent('Unowned: 1');
+  });
+
   it('keeps the single owner and support group fields while ownership is not canonical', async () => {
     vi.spyOn(api, 'getSoftwareIdentityDetail').mockResolvedValue(buildDetail());
     mockSupportingQueries();
