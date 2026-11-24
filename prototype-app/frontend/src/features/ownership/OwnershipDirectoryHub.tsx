@@ -24,24 +24,19 @@ import {
   canWriteDirectory,
   canWriteTeams
 } from './permissions';
-import { useOwnershipCoverageQuery } from './queries';
 
-export type OwnershipHubView = 'overview' | 'teams' | 'people' | 'groups' | 'sources' | 'mappings' | 'imports' | 'review' | 'legacy';
+export type OwnershipHubView = 'overview' | 'teams' | 'people' | 'groups' | 'sources' | 'mappings' | 'imports' | 'review';
 
 const VIEW_PARAM = 'view';
 
 /**
  * Ownership & Directory hub (plan §9.1), the Configurations Ownership section. Release 1 covers teams and aliases,
  * manual and CSV people/groups, review and the core cutover. Release 2 adds the Sources view (ServiceNow identity
- * sources) and the Mappings view (group-to-team mappings, Phase 0B contract §1.8); Entra and Okta follow. The legacy rule editor stays available, labelled as pending
- * migration, until inventory ownership is canonical (user decision, November 9, 2026; removed in the §15.5 cleanup).
+ * sources) and the Mappings view (group-to-team mappings, Phase 0B contract §1.8); Entra and Okta follow. The legacy rule editor was removed in the §15.5 cleanup.
  */
-export function OwnershipDirectoryHub({ legacyRules }: { legacyRules: React.ReactNode }) {
+export function OwnershipDirectoryHub() {
   const actor = useActor();
   const [searchParams, setSearchParams] = useSearchParams();
-  const coverage = useOwnershipCoverageQuery('INVENTORY');
-  // Keep the legacy editor reachable unless the server says inventory ownership is canonical.
-  const legacyActive = coverage.data?.authorityState !== 'CANONICAL';
 
   const options: Array<{ value: OwnershipHubView; label: string }> = [
     { value: 'overview', label: 'Overview' },
@@ -50,8 +45,7 @@ export function OwnershipDirectoryHub({ legacyRules }: { legacyRules: React.Reac
     ...(canViewIdentitySources(actor) ? [{ value: 'sources' as const, label: 'Sources' }] : []),
     { value: 'mappings', label: 'Mappings' },
     ...(canImportDirectory(actor) ? [{ value: 'imports' as const, label: 'Imports' }] : []),
-    { value: 'review', label: 'Review' },
-    ...(legacyActive ? [{ value: 'legacy' as const, label: 'Legacy rules' }] : [])
+    { value: 'review', label: 'Review' }
   ];
   const requested = searchParams.get(VIEW_PARAM) as OwnershipHubView | null;
   const view: OwnershipHubView = options.some((option) => option.value === requested) ? (requested as OwnershipHubView) : 'overview';
@@ -86,15 +80,6 @@ export function OwnershipDirectoryHub({ legacyRules }: { legacyRules: React.Reac
         {view === 'mappings' && <MappingsPanel canMap={canMapGroups(actor)} />}
         {view === 'imports' && <ImportsPanel />}
         {view === 'review' && <ReviewPanel canResolve={canResolveReview(actor)} />}
-        {view === 'legacy' && (
-          <>
-            <div className="notice warning" role="status">
-              <strong>Legacy ownership rules — pending migration.</strong> These rules still set the owner group on findings
-              until core ownership switches to canonical. They are removed after cutover.
-            </div>
-            {legacyRules}
-          </>
-        )}
       </div>
     </div>
   );

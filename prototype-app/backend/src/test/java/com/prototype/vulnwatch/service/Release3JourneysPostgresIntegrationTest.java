@@ -7,7 +7,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.prototype.vulnwatch.aisecurity.service.AiGridApiService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridOwnerAssignmentService;
-import com.prototype.vulnwatch.aisecurity.service.AiGridOwnershipService;
 import com.prototype.vulnwatch.aisecurity.service.AiOwnershipReadService;
 import com.prototype.vulnwatch.aisecurity.service.AiSecurityApiService;
 import com.prototype.vulnwatch.config.TenantAuthenticationDetails;
@@ -108,7 +107,6 @@ class Release3JourneysPostgresIntegrationTest {
     @Autowired private AiSubjectAdapter aiSubjects;
     @Autowired private AiGridOwnershipProducer aiProducer;
     @Autowired private AiGridOwnerAssignmentService aiOwners;
-    @Autowired private AiGridOwnershipService aiLegacyOwnership;
     @Autowired private AiSecurityApiService aiArtifacts;
     @Autowired private AiOwnershipReadService aiReads;
     @Autowired private AiGridApiService aiGrid;
@@ -505,7 +503,6 @@ class Release3JourneysPostgresIntegrationTest {
         int historyAfterSwitch = count("ai_grid_owner_history");
 
         // CANONICAL: the legacy writers write nothing; the legacy-shaped request is refused.
-        aiLegacyOwnership.confirm(tenant, artifact, "Somebody Else", "admin", "legacy call");
         enter();
         assertThatThrownBy(() -> aiOwners.putOwner(tenant, artifact, "Somebody Else", null, "legacy body", null, "admin"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(400));
@@ -535,7 +532,6 @@ class Release3JourneysPostgresIntegrationTest {
                     .as("no canonical claim is discarded").isEqualTo(claimsBeforeRollback);
             assertThat(assignedTeam(subject)).isEqualTo(payments);
             // The domain switch stays in force: the legacy writer is still off while the readers are rolled back.
-            aiLegacyOwnership.confirm(tenant, artifact, "Somebody Else", "admin", "legacy call during rollback");
             enter();
             assertThat(legacyOwner(artifact)).isEqualTo("Payments Dark");
             assertThat(cutover.qualify(Domain.AI_GRID).state()).isEqualTo("CANONICAL");

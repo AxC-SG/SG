@@ -44,7 +44,7 @@ const impact = (overrides: Partial<GroupMappingImpact> = {}): GroupMappingImpact
 function renderHub(role: string, view: string) {
   return renderWithProviders(
     <ActorContextState.Provider value={actor(role)}>
-      <OwnershipDirectoryHub legacyRules={<p>legacy rule editor</p>} />
+      <OwnershipDirectoryHub />
     </ActorContextState.Provider>,
     { route: `/configurations/ownership?view=${view}` }
   );

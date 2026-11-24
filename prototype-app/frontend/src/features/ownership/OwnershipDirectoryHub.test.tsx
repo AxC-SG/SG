@@ -27,7 +27,7 @@ const qualification = (overrides: Partial<OwnershipQualification> = {}): Ownersh
 function renderHub(role: string, view?: string) {
   return renderWithProviders(
     <ActorContextState.Provider value={actor(role)}>
-      <OwnershipDirectoryHub legacyRules={<p>legacy rule editor</p>} />
+      <OwnershipDirectoryHub />
     </ActorContextState.Provider>,
     { route: view ? `/configurations/ownership?view=${view}` : '/configurations/ownership' }
   );
@@ -44,21 +44,20 @@ describe('OwnershipDirectoryHub', () => {
     localStorage.clear();
   });
 
-  it('shows directory views by role and keeps the legacy editor until inventory is canonical', async () => {
+  it('shows directory views by role and has no legacy rules view', async () => {
     renderHub('TENANT_ADMIN');
     const views = screen.getByRole('group', { name: 'Ownership & Directory views' });
     for (const label of ['Overview', 'Teams', 'People', 'Groups', 'Imports', 'Review']) {
       expect(within(views).getByRole('button', { name: label })).toBeInTheDocument();
     }
-    expect(await within(views).findByRole('button', { name: 'Legacy rules' })).toBeInTheDocument();
+    expect(within(views).queryByRole('button', { name: 'Legacy rules' })).not.toBeInTheDocument();
     expect(await screen.findAllByText('Canonical model (not yet authoritative)')).not.toHaveLength(0);
   });
 
-  it('hides directory and import views from a read-only auditor and the legacy view once canonical', async () => {
+  it('hides directory and import views from a read-only auditor', async () => {
     vi.mocked(api.getOwnershipCoverage).mockResolvedValue(coverage({ authorityState: 'CANONICAL' }));
     renderHub('READ_ONLY_AUDITOR');
     const views = screen.getByRole('group', { name: 'Ownership & Directory views' });
-    await waitFor(() => expect(within(views).queryByRole('button', { name: 'Legacy rules' })).not.toBeInTheDocument());
     expect(within(views).queryByRole('button', { name: 'People' })).not.toBeInTheDocument();
     expect(within(views).queryByRole('button', { name: 'Imports' })).not.toBeInTheDocument();
     // Auditors see coverage but not tenant-admin readiness or cutover controls.

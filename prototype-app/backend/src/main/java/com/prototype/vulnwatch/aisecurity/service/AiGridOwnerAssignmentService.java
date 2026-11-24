@@ -19,25 +19,20 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class AiGridOwnerAssignmentService {
 
-    private final AiGridOwnerAuthority authority;
-    private final AiGridApiService api;
     private final ManualAssignmentService assignments;
     private final OwnershipSubjectService subjects;
     private final OwnershipAuthorization authorization;
 
-    public AiGridOwnerAssignmentService(AiGridOwnerAuthority authority, AiGridApiService api, ManualAssignmentService assignments,
+    public AiGridOwnerAssignmentService(ManualAssignmentService assignments,
                                         OwnershipSubjectService subjects, OwnershipAuthorization authorization) {
-        this.authority = authority;
-        this.api = api;
         this.assignments = assignments;
         this.subjects = subjects;
         this.authorization = authorization;
     }
 
-    /** Legacy body {@code {ownerName, reason}}; canonical body {@code {teamId, reason}} plus the idempotency key. */
+    /** Body {@code {teamId, reason}} plus the idempotency key; a manual assignment on the artifact subject. */
     public Object putOwner(Tenant tenant, UUID artifactId, String ownerName, UUID teamId, String reason, String idempotencyKey,
                            String actor) {
-        if (!authority.canonical()) return api.confirmOwner(tenant, artifactId, ownerName, actor, reason);
         if (!authorization.can("MANUAL_ASSIGN")) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to assign owners");
         if (teamId == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "teamId is required");
         if (idempotencyKey == null || idempotencyKey.isBlank()) {

@@ -825,13 +825,6 @@ public class CustomerDemoDatasetService {
         // Risk scores are 0-10. Earlier datasets seeded 90/70, which the SLA page rejects; the guarded
         // update repairs only those out-of-range values and never overwrites an administrator's settings.
         jdbcTemplate.update("""
-                INSERT INTO ownership_rules
-                    (id, tenant_id, name, execution_order, user_group, condition_json, created_at, updated_at)
-                VALUES (?, ?, 'Critical production services', 10, 'Application Security',
-                        '{"environment":"Production","criticality":["CRITICAL","HIGH"]}', ?, ?)
-                ON CONFLICT (id) DO NOTHING
-                """, stableId(tenantId, "ownership-rule"), tenantId, ts(now.minus(60, ChronoUnit.DAYS)), ts(now));
-        jdbcTemplate.update("""
                 INSERT INTO suppression_rules
                     (id, tenant_id, name, condition_logic, conditions_json, reason, record_type,
                      state, valid_from, valid_to, created_at, updated_at)

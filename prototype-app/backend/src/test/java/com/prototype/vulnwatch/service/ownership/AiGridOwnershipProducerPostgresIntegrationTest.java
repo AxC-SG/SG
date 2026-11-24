@@ -101,10 +101,6 @@ class AiGridOwnershipProducerPostgresIntegrationTest {
     @Test
     void ownershipRulesNotRepublished() {
         UUID run = UUID.randomUUID();
-        jdbc.update("""
-                INSERT INTO ownership_rules (id, condition_json, created_at, execution_order, name, updated_at, user_group)
-                VALUES (gen_random_uuid(), '{"conditions":[{"table":"ASSET","column":"cloudProvider","operator":"is","value":"AWS"}]}',
-                        now(), 1, 'aws rule', now(), 'Payments')""");
         UUID inferred = artifact("{\"tags\":{}}", run, Instant.now());
         UUID confirmed = artifact("{\"tags\":{}}", run, Instant.now());
         jdbc.update("UPDATE ai_security_artifacts SET owner_name = 'Payments', owner_state = 'INFERRED' WHERE id = ?", inferred);
