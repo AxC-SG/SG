@@ -35,6 +35,7 @@ public final class OutboundHostPolicy {
             "gcp=cloudasset.googleapis.com,compute.googleapis.com,osconfig.googleapis.com,cloudresourcemanager.googleapis.com",
             "aws=organizations.us-east-1.amazonaws.com",
             "intune=graph.microsoft.com,login.microsoftonline.com",
+            "entra-directory=graph.microsoft.com,login.microsoftonline.com",
             "csaf-microsoft=msrc.microsoft.com",
             "csaf-redhat=security.access.redhat.com",
             "csaf-cisa=www.cisa.gov"
@@ -46,6 +47,8 @@ public final class OutboundHostPolicy {
 
     private final Map<String, Set<String>> allowedHosts;
     private final Set<String> additionalOktaHosts;
+    /** Okta org hosts that {@link #validateOkta} approved: the only non-allowlisted hosts the transport may connect to. */
+    private final Set<String> approvedOktaHosts = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final Function<String, InetAddress[]> resolver;
 
     public OutboundHostPolicy(String configuredAllowlist) {
@@ -82,6 +85,7 @@ public final class OutboundHostPolicy {
                         + "euvd=example.test;servicenow=example.test;jira=example.test;sbom-endpoint=example.test;gcp=cloudasset.googleapis.com,compute.googleapis.com,osconfig.googleapis.com,cloudresourcemanager.googleapis.com;"
                         + "aws=organizations.us-east-1.amazonaws.com;"
                         + "intune=graph.microsoft.com,login.microsoftonline.com;"
+                        + "entra-directory=graph.microsoft.com,login.microsoftonline.com;"
                         + "csaf-test=example.test;paced=example.test;euvd=example.test,euvdservices.enisa.europa.eu");
     }
 
@@ -133,13 +137,35 @@ public final class OutboundHostPolicy {
         resolveAndValidate(host);
     }
 
+    /**
+     * Per-request egress check for one Okta source: HTTPS on port 443, no user info, no IP literal, a host equal to the
+     * source's stored org host that is itself an Okta org host ({@link #isOktaOrgHost}), and a resolution to public
+     * addresses only. A paging link to any other host fails here. On success the host is approved for the transport,
+     * whose own checks (and its pinned DNS resolution) accept no other host outside the allowlists.
+     */
+    public void validateOkta(URI uri, String configuredOrgHost) {
+        String host = validateCommon(uri);
+        if (configuredOrgHost == null || !host.equals(configuredOrgHost.toLowerCase(Locale.ROOT))) {
+            throw new IllegalArgumentException("Outbound hostname is not the source's Okta org host");
+        }
+        if (!isOktaOrgHost(host)) {
+            throw new IllegalArgumentException("Outbound hostname is not an Okta org host");
+        }
+        resolveChecked(host);
+        approvedOktaHosts.add(host);
+    }
+
     /** Validates clients that do not have a provider-specific policy at the call site. */
     public void validateAny(URI uri) {
         String host = validateCommon(uri);
-        if (allowedHosts.values().stream().noneMatch(hosts -> hosts.contains(host))) {
+        if (!isKnownHost(host)) {
             throw new IllegalArgumentException("Outbound hostname is not allowlisted");
         }
         resolveAndValidate(host);
+    }
+
+    private boolean isKnownHost(String host) {
+        return allowedHosts.values().stream().anyMatch(hosts -> hosts.contains(host)) || approvedOktaHosts.contains(host);
     }
 
     private String validateCommon(URI uri) {
@@ -165,9 +191,13 @@ public final class OutboundHostPolicy {
 
     /** The transport must use these exact checked addresses, rather than resolve again. */
     public InetAddress[] resolveForConnection(String host) {
-        if (host == null || allowedHosts.values().stream().noneMatch(hosts -> hosts.contains(host.toLowerCase(Locale.ROOT)))) {
+        if (host == null || !isKnownHost(host.toLowerCase(Locale.ROOT))) {
             throw new IllegalArgumentException("Outbound hostname is not allowlisted");
         }
+        return resolveChecked(host);
+    }
+
+    private InetAddress[] resolveChecked(String host) {
         InetAddress[] addresses = resolver.apply(host);
         if (addresses == null || addresses.length == 0 || Arrays.stream(addresses).anyMatch(OutboundHostPolicy::isBlockedAddress)) {
             throw new IllegalArgumentException("Outbound hostname resolves to a blocked address");

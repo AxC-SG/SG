@@ -150,6 +150,31 @@ class OutboundHttpClientTest {
         server.verify();
     }
 
+    @Test
+    void aCallerSuppliedEgressCheckReplacesTheProviderAllowlistAndRunsBeforeEachAttempt() {
+        List<String> checked = new ArrayList<>();
+        server.expect(requestTo("https://acme.okta.test/a")).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+        server.expect(requestTo("https://acme.okta.test/a")).andRespond(withSuccess("ok", MediaType.TEXT_PLAIN));
+
+        ResponseEntity<String> response = client.exchange("https://acme.okta.test/a", HttpMethod.GET, HttpEntity.EMPTY, String.class, "op",
+                policy("not-in-the-allowlist", 0L, 2, 0L),
+                context -> new OutboundFailureDecision<RuntimeException>(context.isRetryableByDefault(), null, new RuntimeException("terminal")),
+                uri -> checked.add(uri.getHost()));
+
+        assertEquals("ok", response.getBody());
+        assertEquals(List.of("acme.okta.test", "acme.okta.test"), checked);
+    }
+
+    @Test
+    void anEgressCheckThatRefusesTheHostEndsTheCallWithoutSendingIt() {
+        RuntimeException refused = assertThrows(RuntimeException.class, () -> client.exchange("https://evil.test/a", HttpMethod.GET,
+                HttpEntity.EMPTY, String.class, "op", policy("p", 0L, 3, 0L),
+                context -> OutboundFailureDecision.fail(new RuntimeException("refused", context.error())),
+                uri -> { throw new IllegalArgumentException("no"); }));
+        assertTrue(refused.getCause() instanceof IllegalArgumentException);
+        server.verify();
+    }
+
     private ResponseEntity<String> exchange(OutboundPolicy policy, String endpoint) {
         try {
             return client.exchange(
