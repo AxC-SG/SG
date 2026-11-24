@@ -165,6 +165,11 @@ class CveNotificationPostgresIntegrationTest {
         });
         assertThat(rows.get(0).get("team_id")).isEqualTo(payments);
         assertThat(rows.get(0).get("finding_count")).isEqualTo(2);
+        List<UUID> paymentsAssignments = jdbc.queryForList("""
+                SELECT a.id FROM ownership_assignment a JOIN assets s ON s.ownership_subject_id = a.subject_id
+                 WHERE a.team_id = ? AND s.name IN ('pay-1', 'pay-2') ORDER BY a.id::text""", UUID.class, payments);
+        assertThat(jdbc.queryForList("SELECT unnest(assignment_ids) FROM investigation_action_evidence WHERE team_id = ?", UUID.class, payments))
+                .as("the origin assignments of the team's findings, sorted").hasSize(2).containsExactlyElementsOf(paymentsAssignments);
         assertThat(rows.get(1).get("team_id")).isEqualTo(platform);
         assertThat(rows).extracting(r -> r.get("id")).contains(export.evidenceId());
         assertThat(auditCount()).isEqualTo(1);
@@ -253,6 +258,78 @@ class CveNotificationPostgresIntegrationTest {
     }
 
     @Test
+    void componentOnlyFindingIsCountedAndNamed() {
+        UUID payments = teams.createTeam("Payments", null, null, "admin").id();
+        UUID subject = host("comp-host");
+        own(subject, payments);
+        UUID asset = jdbc.queryForObject("SELECT id FROM assets WHERE ownership_subject_id = ?", UUID.class, subject);
+        UUID component = component(asset);
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO findings (id, tenant_id, created_at, updated_at, creation_source, display_id, matched_by, risk_score, confidence_score, status,
+                    finding_kind, component_id, ownership_subject_id, vulnerability_id)
+                VALUES (?, ?, now(), now(), 'AUTOMATIC', ?, 'TEST', 5.0, 1.0, 'OPEN', 'VULNERABILITY', ?, ?, ?)""",
+                id, tenant.getId(), "N-" + id.toString().substring(0, 8), component, subject, vulnerability.getId());
+        investigation("OPEN");
+
+        NotificationPreview preview = notifications.preview(tenant, vulnerability.getExternalId());
+
+        assertThat(preview.recipients()).singleElement().satisfies(r -> {
+            assertThat(r.teamId()).isEqualTo(payments);
+            assertThat(r.openFindings()).as("a finding with only a component is not dropped").isEqualTo(1);
+            assertThat(r.assets()).isEqualTo(1);
+        });
+        assertThat(notifications.export(tenant, vulnerability.getExternalId(), preview.previewHash()).body()).contains("comp-host");
+    }
+
+    @Test
+    void exportWithSameCountsButDifferentFindingsIs409() {
+        UUID payments = teams.createTeam("Payments", null, null, "admin").id();
+        UUID subject = host("pay-1");
+        own(subject, payments);
+        finding(subject, "OPEN");
+        investigation("OPEN");
+        String hash = notifications.preview(tenant, vulnerability.getExternalId()).previewHash();
+        jdbc.update("UPDATE findings SET status = 'RESOLVED'");
+        finding(subject, "OPEN");
+
+        assertThatThrownBy(() -> notifications.export(tenant, vulnerability.getExternalId(), hash))
+                .as("same team, assets, count and assignment, but not the previewed finding")
+                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> {
+                    assertThat(ex.getStatusCode().value()).isEqualTo(409);
+                    assertThat(ex.getReason()).contains("NOTIFICATION_PREVIEW_CHANGED");
+                });
+    }
+
+    @Test
+    void lineBreaksInNamesCannotStartFormulaLinesOrForgeBlocks() {
+        UUID payments = teams.createTeam("Payments", null, null, "admin").id();
+        ownedFinding("web\n=HYPERLINK(evil)\r\n---\n\nGroup: Forged\tx\u0085=nel", payments);
+        investigation("OPEN");
+
+        String body = notifications.export(tenant, vulnerability.getExternalId(),
+                notifications.preview(tenant, vulnerability.getExternalId()).previewHash()).body();
+
+        assertThat(body.lines()).noneMatch(line -> line.startsWith("=") || line.startsWith("+") || line.startsWith("@"));
+        assertThat(body.lines().filter(line -> line.startsWith("Group: "))).containsExactly("Group: Payments");
+        assertThat(body).doesNotContain("\r", "\t", "\u0085").contains("web =HYPERLINK(evil)");
+    }
+
+    @Test
+    void assetsSharingANameAreListedPerAsset() {
+        UUID payments = teams.createTeam("Payments", null, null, "admin").id();
+        ownedFinding("same-name", payments);
+        ownedFinding("same-name", payments);
+        investigation("OPEN");
+
+        String body = notifications.export(tenant, vulnerability.getExternalId(),
+                notifications.preview(tenant, vulnerability.getExternalId()).previewHash()).body();
+
+        assertThat(body.lines().filter("same-name"::equals)).hasSize(2);
+        assertThat(body).doesNotContain("more)");
+    }
+
+    @Test
     void legacyDomainIs409() {
         authority(tenant, "CORE", "LEGACY");
 
@@ -303,6 +380,17 @@ class CveNotificationPostgresIntegrationTest {
         jdbc.update("INSERT INTO assets (id, business_criticality, created_at, identifier, name, state, type) VALUES (?, 'HIGH', now(), ?, ?, 'ACTIVE', 'HOST')",
                 id, id.toString(), name);
         return inventory.subjectForAsset(id).orElseThrow();
+    }
+
+    private UUID component(UUID asset) {
+        UUID upload = UUID.randomUUID();
+        jdbc.update("INSERT INTO sbom_uploads (id, asset_id, format, status, original_filename, uploaded_at) VALUES (?, ?, 'CYCLONEDX', 'SUCCESS', 'b.json', now())",
+                upload, asset);
+        UUID component = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO inventory_components (id, component_status, ecosystem, ingested_at, last_observed_at, package_name, purl, version, asset_id, sbom_upload_id)
+                VALUES (?, 'ACTIVE', 'npm', now(), now(), 'pkg', 'pkg:npm/pkg@1.0.0', '1.0.0', ?, ?)""", component, asset, upload);
+        return component;
     }
 
     private void finding(UUID subject, String status) {

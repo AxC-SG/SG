@@ -230,8 +230,7 @@ public class OwnershipReadAdapter {
 
     private static final String COVERAGE_EFFECTIVE_LIVE = """
             , eff AS (
-                SELECT s.sid, e.ownership_status, e.owner_team_id, e.ownership_assignment_id AS assignment_id,
-                       COALESCE(e.ownership_stale, false) AS stale, false AS refreshing
+                SELECT s.sid, e.ownership_status, e.owner_team_id, COALESCE(e.ownership_stale, false) AS stale, false AS refreshing
                   FROM (SELECT DISTINCT sid FROM fx WHERE sid IS NOT NULL) s
                  CROSS JOIN LATERAL ownership_effective_for(s.sid) e
             )""";
@@ -243,7 +242,7 @@ public class OwnershipReadAdapter {
      */
     private static final String COVERAGE_EFFECTIVE_CACHED = """
             , eff AS (
-                SELECT s.sid, c.ownership_status, c.owner_team_id, c.assignment_id, false AS stale,
+                SELECT s.sid, c.ownership_status, c.owner_team_id, false AS stale,
                        (c.subject_id IS NULL OR c.invalidated_at IS NOT NULL) AS refreshing
                   FROM (SELECT DISTINCT sid FROM fx WHERE sid IS NOT NULL) s
                   LEFT JOIN ownership_effective_cache c ON c.subject_id = s.sid AND c.role = 'TECHNICAL_OWNER'
@@ -306,45 +305,66 @@ public class OwnershipReadAdapter {
     }
 
     /**
-     * One owner bucket of a CVE's OPEN findings for notification (Release 3 C3). {@code teamId}, {@code assignmentIds}
-     * (the origin assignments the team's ownership came from) and {@code assetNames} (sorted, at most the requested cap)
-     * are set on TEAM rows only. Buckets are TEAM, UNOWNED, CONFLICT and, with the effective cache on, REFRESHING.
+     * One owner bucket of a CVE's OPEN findings for notification (Release 3 C3). {@code findingDigest} is an MD5 over the
+     * bucket's sorted finding IDs, so a different finding set gives a different preview hash even when counts match.
+     * {@code teamId}, {@code assignmentIds} (the origin assignments the team's ownership came from) and
+     * {@code assetNames} (one entry per asset, sorted by name then ID, at most the requested cap) are set on TEAM rows
+     * only. Buckets are TEAM, UNOWNED and CONFLICT.
      */
-    public record CveNotificationRow(String bucket, UUID teamId, int assets, int openFindings, List<UUID> assignmentIds, List<String> assetNames) { }
+    public record CveNotificationRow(String bucket, UUID teamId, int assets, int openFindings, String findingDigest,
+                                     List<UUID> assignmentIds, List<String> assetNames) { }
 
     /** The envelope of {@link #cveNotificationTargets}; {@code rows} is empty when not canonical. */
     public record CveNotificationTargets(boolean canonical, List<CveNotificationRow> rows) { }
 
-    private static final String NOTIFICATION_TAIL = """
-            , classified AS (
-                SELECT CASE WHEN eff.refreshing THEN 'REFRESHING'
-                            WHEN eff.ownership_status = 'OWNED' AND eff.owner_team_id IS NOT NULL THEN 'TEAM'
+    /**
+     * Notifications write permanent evidence, so they always read the live walk, never the effective cache (V22: the
+     * cache is never used for correctness-sensitive writes). A component-only finding takes its asset from the
+     * component; one with neither asset nor resolvable component is still counted.
+     */
+    private static final String NOTIFICATION_SQL = """
+            WITH fx AS (
+                SELECT f.id, COALESCE(f.asset_id, ic.asset_id) AS asset_id, f.ownership_subject_id AS sid
+                  FROM findings f
+                  JOIN vulnerabilities v ON v.id = f.vulnerability_id
+                  LEFT JOIN inventory_components ic ON ic.id = f.component_id
+                 WHERE v.external_id = ? AND f.finding_kind = 'VULNERABILITY' AND f.status = 'OPEN'
+            ), eff AS (
+                SELECT s.sid, e.ownership_status, e.owner_team_id, e.ownership_assignment_id AS assignment_id
+                  FROM (SELECT DISTINCT sid FROM fx WHERE sid IS NOT NULL) s
+                 CROSS JOIN LATERAL ownership_effective_for(s.sid) e
+            ), classified AS (
+                SELECT CASE WHEN eff.ownership_status = 'OWNED' AND eff.owner_team_id IS NOT NULL THEN 'TEAM'
                             WHEN eff.ownership_status = 'CONFLICT' THEN 'CONFLICT'
                             ELSE 'UNOWNED' END AS bucket,
-                       eff.owner_team_id, eff.assignment_id, eff.ownership_status, eff.refreshing, fx.asset_id, a.name AS asset_name
+                       eff.owner_team_id, eff.assignment_id, fx.id, fx.asset_id
                   FROM fx LEFT JOIN eff ON eff.sid = fx.sid
-                  JOIN assets a ON a.id = fx.asset_id
-                 WHERE fx.status = 'OPEN'
+            ), grouped AS (
+                SELECT bucket, CASE WHEN bucket = 'TEAM' THEN owner_team_id END AS team_id, id, asset_id, assignment_id FROM classified
+            ), named AS (
+                SELECT DISTINCT g.team_id, g.asset_id, a.name
+                  FROM grouped g JOIN assets a ON a.id = g.asset_id
+                 WHERE g.bucket = 'TEAM'
             )
-            SELECT bucket, CASE WHEN bucket = 'TEAM' THEN owner_team_id END AS team_id, count(DISTINCT asset_id) AS assets, count(*) AS open_findings,
-                   COALESCE(array_agg(DISTINCT assignment_id) FILTER (WHERE bucket = 'TEAM' AND assignment_id IS NOT NULL), '{}'::uuid[]) AS assignment_ids,
-                   COALESCE((array_agg(DISTINCT asset_name ORDER BY asset_name) FILTER (WHERE bucket = 'TEAM'))[1:?], '{}'::text[]) AS asset_names
-              FROM classified
-             GROUP BY bucket, CASE WHEN bucket = 'TEAM' THEN owner_team_id END
+            SELECT g.bucket, g.team_id, count(DISTINCT g.asset_id) AS assets, count(*) AS open_findings,
+                   md5(string_agg(g.id::text, ',' ORDER BY g.id::text)) AS finding_digest,
+                   COALESCE(array_agg(DISTINCT g.assignment_id) FILTER (WHERE g.bucket = 'TEAM' AND g.assignment_id IS NOT NULL), '{}'::uuid[]) AS assignment_ids,
+                   COALESCE((SELECT (array_agg(n.name ORDER BY n.name, n.asset_id::text))[1:?] FROM named n WHERE n.team_id = g.team_id), '{}'::text[]) AS asset_names
+              FROM grouped g
+             GROUP BY g.bucket, g.team_id
             """;
 
     /**
-     * OPEN-finding owner buckets of a CVE for the notification preview and export, read the same way as
-     * {@link #cveCoverage} (CORE gate here, effective cache when enabled, else the live walk; one walk per distinct
-     * subject; read-only, never links). Not canonical: no ownership query runs and the rows are empty.
+     * OPEN-finding owner buckets of a CVE for the notification preview and export: CORE gate here, live walk once per
+     * distinct subject, read-only, never links. Not canonical: no ownership query runs and the rows are empty.
      */
     @Transactional(readOnly = true)
     public CveNotificationTargets cveNotificationTargets(Consumer consumer, String cveId, int assetNameCap) {
         if (!canonical(consumer, Domain.CORE)) return new CveNotificationTargets(false, List.of());
-        String sql = COVERAGE_FINDINGS + (cache.enabled() ? COVERAGE_EFFECTIVE_CACHED : COVERAGE_EFFECTIVE_LIVE) + NOTIFICATION_TAIL;
-        List<CveNotificationRow> rows = jdbc.query(sql, (rs, n) -> new CveNotificationRow(rs.getString("bucket"), rs.getObject("team_id", UUID.class),
-                rs.getInt("assets"), rs.getInt("open_findings"), List.of((UUID[]) rs.getArray("assignment_ids").getArray()),
-                List.of((String[]) rs.getArray("asset_names").getArray())), cveId, assetNameCap);
+        List<CveNotificationRow> rows = jdbc.query(NOTIFICATION_SQL, (rs, n) -> new CveNotificationRow(rs.getString("bucket"),
+                rs.getObject("team_id", UUID.class), rs.getInt("assets"), rs.getInt("open_findings"), rs.getString("finding_digest"),
+                List.of((UUID[]) rs.getArray("assignment_ids").getArray()), List.of((String[]) rs.getArray("asset_names").getArray())),
+                cveId, assetNameCap);
         return new CveNotificationTargets(true, rows);
     }
 
