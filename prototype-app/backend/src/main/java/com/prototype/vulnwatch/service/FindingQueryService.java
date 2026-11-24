@@ -90,7 +90,7 @@ public class FindingQueryService {
         int safeSize = Math.max(1, Math.min(200, size));
         Pageable pageable = PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "updatedAt"));
 
-        Specification<Finding> specification = FindingFilterSpecifications.byFilter(tenant, filter);
+        Specification<Finding> specification = FindingFilterSpecifications.byFilter(tenant, filter, legacyOwnerLabels(tenant));
         Page<Finding> findings = tenantSchemaExecutionService.run(tenant, () -> findingRepository.findAll(specification, pageable));
         // Affected-resource summaries are loaded once for this already-paginated page, not
         // per finding and never via a join into the specification above.
@@ -147,7 +147,7 @@ public class FindingQueryService {
     }
 
     public List<Finding> listEntitiesByTenantFilter(Tenant tenant, FindingsFilter filter) {
-        Specification<Finding> specification = FindingFilterSpecifications.byFilter(tenant, filter);
+        Specification<Finding> specification = FindingFilterSpecifications.byFilter(tenant, filter, legacyOwnerLabels(tenant));
         return tenantSchemaExecutionService.run(
                 tenant,
                 () -> findingRepository.findAll(specification, Sort.by(Sort.Direction.DESC, "updatedAt"))
@@ -271,6 +271,11 @@ public class FindingQueryService {
         return toResponse(finding, affectedAiResources, null);
     }
 
+    /** The free-text owner and support-group filters apply only while the findings wave is off (F2). */
+    private boolean legacyOwnerLabels(Tenant tenant) {
+        return ownershipReads == null || !tenantSchemaExecutionService.run(tenant, ownershipReads::findingsCanonical);
+    }
+
     /**
      * Ownership compatibility adapter (ownership plan §15.3 step 4, §15.4): batch-reads the domain-aware ownership
      * envelope for already-paginated finding IDs. Empty when the adapter is absent; chunks at the adapter's bound.
@@ -370,7 +375,8 @@ public class FindingQueryService {
                 finding.getVerificationRequestedAt(),
                 finding.getVerificationCompletedAt(),
                 finding.getVerificationActor(),
-                finding.getExceptionType() == null ? null : finding.getExceptionType().name());
+                finding.getExceptionType() == null ? null : finding.getExceptionType().name(),
+                finding.getAssigneePrincipalId());
     }
 
     /**
@@ -398,7 +404,10 @@ public class FindingQueryService {
         putIfPresent(map, "updatedAt", summary.resolvedAt());
         putIfPresent(map, "stale", summary.stale());
         putIfPresent(map, "inheritanceDepth", summary.inheritanceDepth());
-        if (asset != null && hasText(asset.getSupportGroup())) map.put("supportGroup", asset.getSupportGroup());
+        if (asset != null && hasText(asset.getSupportGroup())) {
+            map.put("supportGroup", asset.getSupportGroup());
+            map.put("supportGroupRole", "EVIDENCE");
+        }
         return map;
     }
 

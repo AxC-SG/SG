@@ -26,6 +26,8 @@ import type { HostAssetSummary } from '../features/inventory/api-types';
 import { useRiskPolicyQuery } from '../features/cve-workbench/queries';
 import { computeFindingPriorityScore, riskScoreLabel } from '../lib/riskScoring';
 import { useActor } from '../features/auth/context';
+import { findingOwnershipStatus } from '../features/ownership/resolvedOwnership';
+import { ApplicationPrincipalPicker } from '../features/ownership/ApplicationPrincipalPicker';
 import { FixContextPanel } from '../features/fix-intelligence/FixContextPanel';
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
@@ -224,6 +226,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
   const [assignedTo, setAssignedTo] = React.useState(finding?.assignedTo ?? '');
   const [editingAssignee, setEditingAssignee] = React.useState(false);
   const [assigneeSaving, setAssigneeSaving] = React.useState(false);
+  const [principalError, setPrincipalError] = React.useState('');
 
   const [assignmentGroup, setAssignmentGroup] = React.useState(finding?.ownerGroup ?? '');
   const [editingGroup, setEditingGroup] = React.useState(false);
@@ -398,6 +401,18 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
       setEditingAssignee(false);
     } catch { /**/ }
     finally { setAssigneeSaving(false); }
+  }
+
+  /** Release 3 F8: a canonical finding is assigned to an application principal, never to free text. */
+  async function saveAssigneePrincipal(principalId: string | null) {
+    if (!principalId) return;
+    setPrincipalError('');
+    try {
+      await updateWorkflow(currentFinding!.id, { assigneePrincipalId: principalId, actor: actor?.principal });
+      setCurrentFinding(f => f ? { ...f, assigneePrincipalId: principalId } : f);
+    } catch (error) {
+      setPrincipalError(error instanceof Error ? error.message : 'The assignee could not be saved.');
+    }
   }
 
   async function saveAssignmentGroup() {
@@ -668,6 +683,8 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
   const cve = currentFinding.vulnerabilityId;
   const ownership = currentFinding.ownership;
   const ownershipSource = ownership?.sourceSystem || ownership?.sourceType || '—';
+  // Release 3 F8: decided per finding from the envelope's authority state.
+  const canonicalOwnership = ownership?.authorityState === 'CANONICAL';
 
   // Parse grouped-finding evidence
   const evidencePayload = (() => {
@@ -906,44 +923,55 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                 {currentFinding.suppressedByRuleName && currentFinding.suppressionReason && (
                   <KVRow label="Suppression Reason">{currentFinding.suppressionReason}</KVRow>
                 )}
-                <KVRow label="Assigned To">
-                  {editingAssignee ? (
-                    <span className="fd3-assign-wrap">
-                      <input autoFocus className="fd3-assign-input"
-                        value={assignedTo} onChange={e => setAssignedTo(e.target.value)}
-                        onKeyDown={e => { if (e.key === 'Enter') void saveAssignee(); if (e.key === 'Escape') setEditingAssignee(false); }}
-                        placeholder="username or email" />
-                      <button className="fd3-assign-save" onClick={() => void saveAssignee()} disabled={assigneeSaving}>
-                        {assigneeSaving ? '…' : '✓'}
-                      </button>
-                      <button className="fd3-assign-cancel" onClick={() => { setAssignedTo(currentFinding.assignedTo ?? ''); setEditingAssignee(false); }}>✕</button>
-                    </span>
-                  ) : (
-                    <span className="fd3-assign-display" onClick={() => setEditingAssignee(true)}>
-                      {currentFinding.assignedTo || <span className="fd3-muted">Unassigned</span>}
-                      <span className="fd3-assign-edit-icon">✏</span>
-                    </span>
-                  )}
-                </KVRow>
-                <KVRow label="Assignment Group">
-                  {editingGroup ? (
-                    <span className="fd3-assign-wrap">
-                      <input autoFocus className="fd3-assign-input"
-                        value={assignmentGroup} onChange={e => setAssignmentGroup(e.target.value)}
-                        onKeyDown={e => { if (e.key === 'Enter') void saveAssignmentGroup(); if (e.key === 'Escape') setEditingGroup(false); }}
-                        placeholder="e.g. Security Operations" />
-                      <button className="fd3-assign-save" onClick={() => void saveAssignmentGroup()} disabled={groupSaving}>
-                        {groupSaving ? '…' : '✓'}
-                      </button>
-                      <button className="fd3-assign-cancel" onClick={() => setEditingGroup(false)}>✕</button>
-                    </span>
-                  ) : (
-                    <span className="fd3-assign-display" onClick={() => setEditingGroup(true)}>
-                      {assignmentGroup || <span className="fd3-muted">—</span>}
-                      <span className="fd3-assign-edit-icon">✏</span>
-                    </span>
-                  )}
-                </KVRow>
+                {canonicalOwnership ? (
+                  <KVRow label="Assignee">
+                    <ApplicationPrincipalPicker label="Assignee" value={currentFinding.assigneePrincipalId ?? null}
+                      onChange={(id) => void saveAssigneePrincipal(id)} clearable={false}
+                      unclearableHint="An assignee can be changed to another member but not removed." />
+                    {principalError && <div className="notice error" role="alert">{principalError}</div>}
+                  </KVRow>
+                ) : (
+                  <>
+                    <KVRow label="Assigned To">
+                      {editingAssignee ? (
+                        <span className="fd3-assign-wrap">
+                          <input autoFocus className="fd3-assign-input"
+                            value={assignedTo} onChange={e => setAssignedTo(e.target.value)}
+                            onKeyDown={e => { if (e.key === 'Enter') void saveAssignee(); if (e.key === 'Escape') setEditingAssignee(false); }}
+                            placeholder="username or email" />
+                          <button className="fd3-assign-save" onClick={() => void saveAssignee()} disabled={assigneeSaving}>
+                            {assigneeSaving ? '…' : '✓'}
+                          </button>
+                          <button className="fd3-assign-cancel" onClick={() => { setAssignedTo(currentFinding.assignedTo ?? ''); setEditingAssignee(false); }}>✕</button>
+                        </span>
+                      ) : (
+                        <span className="fd3-assign-display" onClick={() => setEditingAssignee(true)}>
+                          {currentFinding.assignedTo || <span className="fd3-muted">Unassigned</span>}
+                          <span className="fd3-assign-edit-icon">✏</span>
+                        </span>
+                      )}
+                    </KVRow>
+                    <KVRow label="Assignment Group">
+                      {editingGroup ? (
+                        <span className="fd3-assign-wrap">
+                          <input autoFocus className="fd3-assign-input"
+                            value={assignmentGroup} onChange={e => setAssignmentGroup(e.target.value)}
+                            onKeyDown={e => { if (e.key === 'Enter') void saveAssignmentGroup(); if (e.key === 'Escape') setEditingGroup(false); }}
+                            placeholder="e.g. Security Operations" />
+                          <button className="fd3-assign-save" onClick={() => void saveAssignmentGroup()} disabled={groupSaving}>
+                            {groupSaving ? '…' : '✓'}
+                          </button>
+                          <button className="fd3-assign-cancel" onClick={() => setEditingGroup(false)}>✕</button>
+                        </span>
+                      ) : (
+                        <span className="fd3-assign-display" onClick={() => setEditingGroup(true)}>
+                          {assignmentGroup || <span className="fd3-muted">—</span>}
+                          <span className="fd3-assign-edit-icon">✏</span>
+                        </span>
+                      )}
+                    </KVRow>
+                  </>
+                )}
                 {currentFinding.incidentId && (
                   <KVRow label="Incident ID">
                     <span className="mono fd3-incident-link">{currentFinding.incidentId}</span>
@@ -1100,22 +1128,42 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
             })()}
 
             {/* 3. Asset Ownership */}
-            {ownership && (
+            {ownership && (canonicalOwnership ? (
               <Panel title="Asset Ownership">
                 <div className="fd3-kv-table">
-                  <KVRow label="Owner">{ownership.displayName || 'Unassigned'}</KVRow>
-                  <KVRow label="Owner Team">{ownership.ownerTeam || '—'}</KVRow>
-                  <KVRow label="Owner Email">{ownership.ownerEmail || '—'}</KVRow>
-                  <KVRow label="Managed By">{ownership.managedBy || '—'}</KVRow>
-                  <KVRow label="Department">{ownership.department || '—'}</KVRow>
-                  <KVRow label="Support Group">{ownership.supportGroup || '—'}</KVRow>
-                  <KVRow label="Asset Assigned To">{ownership.assignedTo || '—'}</KVRow>
-                  <KVRow label="Source">{ownershipSource}</KVRow>
-                  <KVRow label="Authority">{ownership.authority || '—'}</KVRow>
-                  <KVRow label="Last Ownership Sync">{fmtDt(currentFinding.ownershipSyncedAt)}</KVRow>
+                  <KVRow label="Owner Team">{ownership.ownerTeam || findingOwnershipStatus(ownership).label}</KVRow>
+                  <KVRow label="Status">{findingOwnershipStatus(ownership).label}</KVRow>
                 </div>
+                <details className="fd3-details">
+                  <summary>Observed ownership evidence</summary>
+                  <p className="fd3-muted">Raw values from {ownershipSource}. They do not decide the owner.</p>
+                  <div className="fd3-kv-table">
+                    <KVRow label="Owner Email">{ownership.ownerEmail || '—'}</KVRow>
+                    <KVRow label="Managed By">{ownership.managedBy || '—'}</KVRow>
+                    <KVRow label="Department">{ownership.department || '—'}</KVRow>
+                    <KVRow label="Support Group">{ownership.supportGroup || '—'}</KVRow>
+                    <KVRow label="Asset Assigned To">{ownership.assignedTo || '—'}</KVRow>
+                    <KVRow label="Source">{ownershipSource}</KVRow>
+                    <KVRow label="Last Ownership Sync">{fmtDt(currentFinding.ownershipSyncedAt)}</KVRow>
+                  </div>
+                </details>
               </Panel>
-            )}
+            ) : (
+              <Panel title="Asset Ownership">
+                <div className="fd3-kv-table">
+                    <KVRow label="Owner">{ownership.displayName || 'Unassigned'}</KVRow>
+                    <KVRow label="Owner Team">{ownership.ownerTeam || '—'}</KVRow>
+                    <KVRow label="Owner Email">{ownership.ownerEmail || '—'}</KVRow>
+                    <KVRow label="Managed By">{ownership.managedBy || '—'}</KVRow>
+                    <KVRow label="Department">{ownership.department || '—'}</KVRow>
+                    <KVRow label="Support Group">{ownership.supportGroup || '—'}</KVRow>
+                    <KVRow label="Asset Assigned To">{ownership.assignedTo || '—'}</KVRow>
+                    <KVRow label="Source">{ownershipSource}</KVRow>
+                    <KVRow label="Authority">{ownership.authority || '—'}</KVRow>
+                    <KVRow label="Last Ownership Sync">{fmtDt(currentFinding.ownershipSyncedAt)}</KVRow>
+                  </div>
+              </Panel>
+            ))}
 
           </div>
 

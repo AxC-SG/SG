@@ -131,6 +131,45 @@ describe('SoftwareIdentityDetailPage', () => {
     expect(await screen.findByText('3 teams · 1 unowned occurrence')).toBeInTheDocument();
   });
 
+  it('softwareIdentityShowsTeamCoverageNotSingleOwner', async () => {
+    vi.spyOn(api, 'getSoftwareIdentityDetail').mockResolvedValue(buildDetail({
+      ownershipCoverage: { occurrences: 5, ownedOccurrences: 4, unownedOccurrences: 1, conflictOccurrences: 0, teamIds: ['t-1', 't-2', 't-3'] }
+    }));
+    mockSupportingQueries();
+    renderWithProviders(<SoftwareIdentityDetailPage softwareIdentityId="si-1" />);
+    expect(await screen.findByText('3 teams · 1 unowned occurrence')).toBeInTheDocument();
+    // There is no single global owner: the recorded owner and support group sit in collapsed evidence, with their source.
+    expect(screen.queryByText('Owner')).not.toBeInTheDocument();
+    expect(screen.queryByText('Support Group')).not.toBeInTheDocument();
+    const evidence = screen.getByText('Observed ownership evidence').closest('details') as HTMLElement;
+    expect(evidence).not.toHaveAttribute('open');
+    expect(evidence).toHaveTextContent('Recorded owner');
+    expect(evidence).toHaveTextContent('Recorded support group');
+    expect(evidence).toHaveTextContent(/software metadata/i);
+  });
+
+  it('groups occurrences by owner team', async () => {
+    vi.spyOn(api, 'getSoftwareIdentityDetail').mockResolvedValue(buildDetail({
+      ownershipCoverage: { occurrences: 6, ownedOccurrences: 5, unownedOccurrences: 1, conflictOccurrences: 0, teamIds: ['t-1', 't-2'],
+        byTeam: [{ teamId: 't-1', teamName: 'Payments', occurrences: 3 }, { teamId: 't-2', teamName: 'Platform', occurrences: 2 }] }
+    }));
+    mockSupportingQueries();
+    renderWithProviders(<SoftwareIdentityDetailPage softwareIdentityId="si-1" />);
+    const list = await screen.findByRole('list', { name: 'Occurrences by owner team' });
+    expect(list).toHaveTextContent('Payments: 3');
+    expect(list).toHaveTextContent('Platform: 2');
+    expect(list).toHaveTextContent('Unowned: 1');
+  });
+
+  it('keeps the single owner and support group fields while ownership is not canonical', async () => {
+    vi.spyOn(api, 'getSoftwareIdentityDetail').mockResolvedValue(buildDetail());
+    mockSupportingQueries();
+    renderWithProviders(<SoftwareIdentityDetailPage softwareIdentityId="si-1" />);
+    expect(await screen.findByText('Owner')).toBeInTheDocument();
+    expect(screen.getByText('Support Group')).toBeInTheDocument();
+    expect(screen.queryByText('Observed ownership evidence')).not.toBeInTheDocument();
+  });
+
   it('shows no owner-team row before CLOUD_BOM ownership is canonical', async () => {
     vi.spyOn(api, 'getSoftwareIdentityDetail').mockResolvedValue(buildDetail());
     mockSupportingQueries();

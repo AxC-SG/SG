@@ -131,6 +131,35 @@ describe('HostAssetDetailPage', () => {
     expect(screen.queryByText('Ownership')).not.toBeInTheDocument();
   });
 
+  it('hostDetailShowsSupportGroupOnlyAsEvidence', async () => {
+    vi.spyOn(api, 'getHostAssetDetail').mockResolvedValue({
+      ...buildHostDetail({ ownerEmail: 'legacy-owner@example.test', supportGroup: 'SN-NET-OPS' }),
+      findings: [{
+        id: 'finding-1', displayId: 'F-1', vulnerabilityId: 'CVE-2022-1', packageName: 'chrome', packageVersion: '1', severity: 'HIGH',
+        status: 'OPEN', decisionState: 'AFFECTED', riskScore: 5, confidenceScore: 0.9, assignedTo: 'ada', ownerGroup: 'SN-NET-OPS',
+        creationSource: 'AUTOMATIC', lastObservedAt: '2024-01-01T00:00:00Z',
+      }],
+      ownership: { objectId: 'asset-1', authorityDomain: 'CORE', authorityState: 'CANONICAL', ownerTeamId: 'team-1', ownerTeamName: 'Payments',
+        ownershipStatus: 'OWNED', sourceKind: 'SERVICENOW' },
+    });
+    renderWithProviders(<HostAssetDetailPage assetId="asset-1" />);
+    await screen.findByText('Resolved ownership');
+
+    // The raw support group appears once, inside the evidence panel, which names its source.
+    const evidence = screen.getByText('Observed ownership evidence').closest('.fd3-panel') as HTMLElement;
+    expect(within(evidence).getByText('SN-NET-OPS')).toBeInTheDocument();
+    expect(within(evidence).getByText(/CMDB/)).toBeInTheDocument();
+    expect(screen.getAllByText('SN-NET-OPS')).toHaveLength(1);
+    const resolved = screen.getByText('Resolved ownership').closest('.fd3-panel') as HTMLElement;
+    expect(within(resolved).queryByText(/Support Group/i)).not.toBeInTheDocument();
+
+    // A created finding's owner column is the host's resolved team, never the raw group.
+    fireEvent.click(screen.getByRole('button', { name: /Created findings/ }));
+    await screen.findByText('F-1');
+    expect(screen.getAllByText('Payments').length).toBeGreaterThan(1);
+    expect(screen.getAllByText('SN-NET-OPS')).toHaveLength(1);
+  });
+
   it('does not show loading when no assetId is provided', () => {
     renderWithProviders(<HostAssetDetailPage />);
     expect(screen.queryByText('Loading host detail...')).not.toBeInTheDocument();

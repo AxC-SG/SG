@@ -65,8 +65,8 @@ confirmation (D7)". Nobody takes a number before the user confirms it.
 | `M-EXC` | tenant | B1 (also carries B2's table and B5's columns) | `findings.exception_type`, `finding_events.exception_type`, `finding_suppression_requests.exception_type`, `finding_exception_policy`, `campaign_exceptions` status check and `expires_at` | number PENDING — assigned at merge after user confirmation (D7) |
 | `M-INV` | tenant | C1 (plus the cache table from C2 only if the SLO is missed) | `investigations` and `investigation_runbook` columns, `investigation_action_evidence` | number PENDING — assigned at merge after user confirmation (D7) |
 | `M-AI` | tenant | E1 | `ownership_subject_id` on `ai_security_artifacts` and `ai_grid_systems` | number PENDING — assigned at merge after user confirmation (D7) |
-| `M-PROJ` | tenant | F2, only if needed | finding projection ownership columns | number PENDING — assigned at merge after user confirmation (D7); may be skipped (§0.4) |
-| `P-QUEUE` | platform | F3 (the spec allows at most one) | saved-queue storage change, if the task needs one | number PENDING — assigned at merge after user confirmation (D7); F3 as written needs none, so this symbol is reserved |
+| `M-PROJ` | tenant | F2, only if needed | finding projection ownership columns | SKIPPED by Task F2 — not needed, see §0.4 |
+| `P-QUEUE` | platform | F3 (the spec allows at most one) | saved-queue storage change, if the task needs one | NOT USED by Task F3 — `ownerTeamId` and `ownershipStatus` are already persisted in the queue filter JSON, so there is no storage change; the symbol stays unused |
 
 **Merge order** (from the plan's Execution order): `M-EXC` (B1), then `M-INV` (C1), then `M-AI` (E1), then `M-PROJ`
 (F2, if needed). Each one bumps the four head files (`TenantSchemaCompatibility`, `application.yml`,
@@ -83,7 +83,7 @@ that is allowed only because it is unmerged.
 | Item | Owner | Blocks |
 |---|---|---|
 | Migration numbers for `M-EXC`, `M-INV`, `M-AI`, `M-PROJ`, `P-QUEUE` | the user, at merge | Merge of B1, C1, E1, F2 |
-| Whether F2 needs `M-PROJ`: Task F2 checks `FindingProjectionRefreshService` first and records the answer here if the migration is skipped | Task F2 | F2 |
+| ~~Whether F2 needs `M-PROJ`~~ RESOLVED: no. `finding_list_projection` is rebuilt per tenant by DELETE+INSERT (`FindingProjectionRefreshService`) on workflow events, and ownership propagation (claims, assignments, cache refresh) does not trigger it, so owner columns copied into it would go stale. F2 instead joins `ownership_effective_cache` (owner team and status) at query time in `FindingProjectionQueryService`, behind the findings wave. `FindingProjectionOwnershipPostgresIntegrationTest.queryPlanUsesIndex` seeds 100,000 findings and asserts the team filter drives from `ownership_effective_cache_team_idx` and `findings_ownership_subject_idx` with no sequential scan (first page about 34 ms, a nested loop on those two existing indexes). The controller offered tenant V90 for one additive index if the plan needed it; it did not, so no migration was taken. Reopen `M-PROJ` (tenant V90 or later) only if that budget is missed, and then ownership propagation must also trigger a projection refresh. `P-QUEUE` (F3) is likewise unused: F3 rejects a legacy owner key with 400 on save, while F8 answers a workflow owner-group write with 409 (input validation versus state conflict) | Task F2, F3 | none |
 | AI_GRID dark-comparison tolerance (§2.6) | Canary tenant rehearsal | AI_GRID switch |
 | Whether CVE coverage needs `cve_ownership_coverage_cache` (§4.5) | Task C2 measurement | `M-INV` content |
 
@@ -736,3 +736,58 @@ export function CveTicketRoutingDialog(props: { target: CveTicketTarget; open: b
 ### 5.4 Schema impact and open items
 
 No schema change: the per-finding audit row already records the override reason. No open items.
+
+## 6. Dashboards and governed exports (Task F5)
+
+### 6.1 Anchors and rulings
+
+- The CVE report export is `CveDetailController` `POST /{cveId}/export`. **There is no findings CSV endpoint**, so no
+  findings export is governed in Release 3. Any export added later must use `GovernedExportService`.
+- "PII columns" means a person name, email or employee ID. An export that carries an owner carries both
+  `currentOwnerTeam` and `ownerTeamAtDecision` as separate fields. The CVE report and the C3 notification export carry
+  no person column and no decision owner, so they carry neither.
+
+### 6.2 Governed export
+
+`GovernedExportService` (`begin(spec)` then `record(spec)`, or `export(spec, body)` for text):
+
+- **Role:** the caller must hold one of `spec.allowedRoles`, else 403. The controller's `@PreAuthorize` stays.
+- **Reason:** required (422 `REASON_REQUIRED`) when the export has PII columns; at most 300 characters.
+- **Quota:** `TenantQuotaService.assertCanExportRows(tenant, rows)` before any evidence or audit write.
+- **Audit:** exactly one `audit_events` row per export, written after the export is built. The payload is references
+  and counts only plus `rowCount`, `piiColumns` and `reasonProvided`; never the reason, recipients or values (§10.2).
+- **Watermark:** `Exported by <actor> at <ts> for tenant <slug>; reason: <reason>` (`none` when no reason), one line
+  whatever the values hold. Text bodies start with it; the JSON report carries it as a `watermark` field.
+- **Escaping:** `GovernedExportService.escapeCell` flattens control characters and quotes values starting with `=`,
+  `+`, `-` or `@`.
+
+Applied to the CVE report (`cve_detail.report.exported`; TENANT_ADMIN, SECURITY_ANALYST, READ_ONLY_AUDITOR; one row;
+optional `reason` in the request) and to the C3 notification export (`cve_detail.notifications.exported`; the service
+replaces C3's own audit write, so there is still exactly one audit row; the watermark is prepended outside the hashed
+per-team block).
+
+### 6.3 Endpoints
+
+- `GET /api/ownership/coverage?consumer=&subjectType=&findingKind=` accepts INVENTORY, FINDINGS, CAMPAIGNS, TICKETS and
+  AI. `subjectType` narrows to rows whose subject has that type (an asset's own type for INVENTORY); `findingKind`
+  (default VULNERABILITY) picks the domain whose authority decides the state. 400 for an unknown value.
+- `GET /api/ownership/exceptions-by-team` (`VIEW_OWNERSHIP`): suppressed VULNERABILITY findings counted by current owner
+  team and exception type (a missing type reads as DEFERRED; no owner team is `teamId: null`). Empty rows with
+  `authorityState: LEGACY_PENDING_MIGRATION` while CORE is not canonical for the findings wave.
+
+No schema change.
+
+## 7. Finding assignee as an application principal (Task F8)
+
+- `FindingWorkflowUpdateRequest` and `FindingBulkWorkflowRequest` gain `assigneePrincipalId` (an ACTIVE member of the
+  workspace: 404 when there is no membership here, 400 when inactive). The bulk request also accepts `ownerGroup`. A
+  bulk request validates the assignee once, not per row. `FindingResponse` gains `assigneePrincipalId`.
+- The assignee is stored in `findings.assignee_principal_id` (written by `FindingWorkflowService`, mapped read-only on
+  the entity so a flush cannot overwrite it) and never touches the owner team, subject, claims or assignments.
+- A free-text `ownerGroup` on a finding whose domain is canonical for the findings consumer is **409**
+  (`OWNER_GROUP_CANONICAL`); the domain comes from the finding kind (`domainForFindingKind`) and the findings wave.
+  On the bulk path the canonical rows are refused one by one in `rejected: [{findingId, status: 409, reason}]` and
+  **nothing** from the request is applied to them (no half-routing); legacy rows in the same request are applied in full.
+- Bulk still applies each row through `applyWorkflowUpdate`, so suppression goes through
+  `CanonicalSuppressionMutationService` and the exception policy: there is no second writer.
+- Canonical per row is the envelope's `authorityState` on the finding; there is no extra wave endpoint.

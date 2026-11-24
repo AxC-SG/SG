@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
+import * as apiClient from '../api/client';
 import { ApiError, api } from '../api/client';
 import { cveWorkbenchApi } from '../features/cve-workbench/api';
 import type { Finding } from '../features/findings/types';
@@ -639,5 +640,49 @@ describe('FindingDetailPage', () => {
       await waitFor(() => expect(create).toHaveBeenLastCalledWith(FINDING.id, { routingHash: 'h2' }));
       await waitFor(() => expect(screen.queryByRole('button', { name: 'Create ticket' })).not.toBeInTheDocument());
     });
+  });
+
+  it('detailShowsPrincipalPickerWhenCanonical', async () => {
+    vi.spyOn(api, 'listOwnershipPrincipals').mockResolvedValue([{ id: 'p-1', displayName: 'Ada Active' }]);
+    vi.spyOn(api, 'getOwnershipPrincipal').mockResolvedValue({ id: 'p-0', displayName: 'Cy Current' });
+    const update = vi.spyOn(apiClient, 'apiRequest').mockImplementation(async (path: string) => {
+      if (String(path).endsWith('/workflow')) return {} as never;
+      throw new ApiError('not found', 404);
+    });
+    const canonical: Finding = {
+      ...FINDING,
+      assigneePrincipalId: 'p-0',
+      ownerGroup: 'Legacy Group',
+      ownership: { displayName: 'Payments', authorityState: 'CANONICAL', ownershipStatus: 'OWNED', ownerTeam: 'Payments',
+        supportGroup: 'CMDB Support', ownerEmail: 'owner@example.com' },
+    };
+    renderWithFinding(canonical, TENANT_ADMIN);
+
+    expect(await screen.findByLabelText('Assignee')).toBeInTheDocument();
+    // No free-text assignee box and no editable Assignment Group while the finding's domain is canonical.
+    expect(screen.queryByText('Assignment Group')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('username or email')).not.toBeInTheDocument();
+    // Raw CMDB values sit inside the collapsed evidence section, not beside the resolved owner.
+    const evidence = screen.getByText('Observed ownership evidence').closest('details') as HTMLElement;
+    expect(evidence).not.toHaveAttribute('open');
+    expect(within(evidence).getByText('CMDB Support')).toBeInTheDocument();
+    // The resolved owner team is visible outside the evidence section.
+    const teamRow = screen.getByText('Owner Team').closest('.fd3-kv-row') as HTMLElement;
+    expect(evidence.contains(teamRow)).toBe(false);
+    expect(within(teamRow).getByText('Payments')).toBeInTheDocument();
+    expect(within(evidence).queryByText('Owner Team')).not.toBeInTheDocument();
+    expect(screen.queryByText('Legacy Group')).not.toBeInTheDocument();
+
+    await screen.findByRole('option', { name: 'Ada Active' });
+    fireEvent.change(screen.getByLabelText('Assignee'), { target: { value: 'p-1' } });
+    await waitFor(() => expect(update).toHaveBeenCalledWith(`/findings/${FINDING.id}/workflow`, expect.objectContaining({
+      method: 'PUT', body: expect.stringContaining('"assigneePrincipalId":"p-1"') })));
+  });
+
+  it('keeps the free-text assignee and assignment group for a legacy finding', async () => {
+    renderWithFinding({ ...FINDING, ownerGroup: 'Legacy Group' }, TENANT_ADMIN);
+    expect(await screen.findByText('Assignment Group')).toBeInTheDocument();
+    expect(screen.getByText('Legacy Group')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Assignee')).not.toBeInTheDocument();
   });
 });

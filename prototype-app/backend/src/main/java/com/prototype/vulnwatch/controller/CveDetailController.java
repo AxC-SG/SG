@@ -710,6 +710,7 @@ public class CveDetailController {
     @Data
     public static class ExportRequest {
         public String format; // pdf, csv, json, excel
+        public String reason; // optional; required by the governed export when person columns are included
     }
 
     @Data

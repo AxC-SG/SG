@@ -101,6 +101,9 @@ class OccurrenceOwnershipReadPostgresIntegrationTest {
         assertThat(coverage.occurrences()).isEqualTo(2);
         assertThat(coverage.ownedOccurrences()).isEqualTo(2);
         assertThat(coverage.teamIds()).containsExactlyInAnyOrder(payments, identity);
+        // Release 3 F9: occurrences are grouped by owner team, named at read time.
+        assertThat(coverage.byTeam()).extracting(t -> t.teamId(), t -> t.teamName(), t -> t.occurrences())
+                .containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple(payments, "Payments", 1L), org.assertj.core.groups.Tuple.tuple(identity, "Identity", 1L));
     }
 
     private UUID host(UUID team, String ci) {

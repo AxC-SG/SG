@@ -91,16 +91,17 @@ public class FindingController {
             FindingsFilterRequest filterRequest
     ) {
         Tenant tenant = workspaceService.getWorkspace();
-        var filter = findingQueueService.resolveEffectiveFilter(filterRequest.getQueueKey(), filterRequest.toFilter());
+        var resolution = findingQueueService.resolve(filterRequest.getQueueKey(), filterRequest.toFilter());
+        var filter = resolution.filter();
         if (cursor != null || limit != null) {
             return findingQueryService.listByTenantCursor(
                     tenant,
                     cursor,
                     limit != null ? limit : size,
                     filter
-            );
+            ).withWarnings(resolution.warnings());
         }
-        return findingQueryService.listByTenantPage(tenant, page, size, filter);
+        return findingQueryService.listByTenantPage(tenant, page, size, filter).withWarnings(resolution.warnings());
     }
 
     @GetMapping("/groups")
@@ -300,18 +301,20 @@ public class FindingController {
         FindingWorkflowUpdateRequest workflowUpdate = new FindingWorkflowUpdateRequest(
                 request.workflowStatus(),
                 request.assignedTo(),
-                null,
+                request.ownerGroup(),
                 request.dueAt(),
                 request.suppressionReason(),
                 request.suppressedUntil(),
                 request.actor(),
                 request.exceptionType(),
                 request.targetDecisionState(),
-                request.compensatingControl()
+                request.compensatingControl(),
+                request.assigneePrincipalId()
         );
-        int updated = findingWorkflowService.updateWorkflowBulkByIds(request.findingIds(), workflowUpdate);
-        int failed = targeted - updated;
-        return new FindingBulkWorkflowResponse(targeted, updated, failed, "Bulk workflow update completed");
+        // Release 3 F8: one assignee validation per request; canonical rows refuse a free-text owner group individually.
+        FindingWorkflowService.BulkOutcome outcome = findingWorkflowService.updateWorkflowBulkOutcomeByIds(request.findingIds(), workflowUpdate);
+        int failed = targeted - outcome.updated();
+        return new FindingBulkWorkflowResponse(targeted, outcome.updated(), failed, "Bulk workflow update completed", outcome.rejected());
     }
 
     public record BulkDeleteRequest(List<UUID> findingIds) {}

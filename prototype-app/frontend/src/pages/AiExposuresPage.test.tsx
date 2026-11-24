@@ -55,6 +55,33 @@ describe('AiExposuresPage', () => {
       .toHaveAttribute('href', '/findings/ai/exposures/exposure-1');
   });
 
+  it('rendersTheExposureOwnerFromTheEnvelope', async () => {
+    const exposure = (id: string) => ({
+      id, correlationId: 'R2', correlationVersion: '2.0.0', title: `Exposure ${id}`, severity: 'HIGH', state: 'VALIDATED_EXPOSURE' as const,
+      status: 'OPEN' as const, confidence: 0.9, rootCauseArtifactId: 'artifact-1', firstObservedAt: '2026-08-01T00:00:00Z',
+      lastObservedAt: '2026-08-02T00:00:00Z', findingId: null, affectedSystems: 1, impact: 'i', rootCause: 'r', breakpoint: 'b',
+      confidenceMethod: 'HOST',
+    });
+    const priority = (id: string, ownership: unknown) => ({
+      id, title: id, severity: 'HIGH', priority: 70, severityPoints: 27, confidencePoints: 20, publicExposurePoints: 0,
+      criticalityPoints: 0, recencyPoints: 10, activityPoints: 0, confidence: 0.9, rootCauseArtifactId: 'artifact-1', breakpoint: 'b',
+      owner: 'UNOWNED', provider: 'AWS', accountId: '111', lastObservedAt: '2026-08-02T00:00:00Z', ownership,
+    });
+    vi.spyOn(api, 'listAiGridExposures').mockResolvedValue({ nextCursor: null, items: [exposure('e1'), exposure('e2'), exposure('e3')] });
+    vi.spyOn(api, 'listAiExposurePriorities').mockResolvedValue([
+      priority('e1', { authorityState: 'CANONICAL', authorityDomain: 'AI_GRID', ownershipStatus: 'OWNED', ownerTeam: 'Payments' }),
+      priority('e2', { authorityState: 'CANONICAL', authorityDomain: 'AI_GRID', ownershipStatus: 'CONFLICT' }),
+      priority('e3', { authorityState: 'LEGACY_PENDING_MIGRATION', authorityDomain: 'AI_GRID' }),
+    ] as never);
+    renderWithProviders(<AiExposuresPage />);
+
+    const table = (await screen.findByText('Exposure e1')).closest('table') as HTMLElement;
+    await waitFor(() => expect(table).toHaveTextContent('Payments'));
+    expect(table).toHaveTextContent('Ownership conflict');
+    expect(table).toHaveTextContent('Pending migration');
+    expect(table).not.toHaveTextContent('Unowned');
+  });
+
   it('reports a failed exposure list with retry instead of an empty table', async () => {
     const list = vi.spyOn(api, 'listAiGridExposures')
       .mockRejectedValueOnce(new Error('boom'))

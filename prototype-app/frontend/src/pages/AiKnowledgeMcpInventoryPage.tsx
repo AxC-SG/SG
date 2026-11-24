@@ -1,13 +1,17 @@
 import { useQuery } from '@tanstack/react-query';
 import React from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import { pathForInventoryAiAsset } from '../app/routes';
 import { AsyncSection } from '../components/AsyncSection';
 import { PageFreshnessStatus } from '../components/PageFreshnessStatus';
 import { Pager, ResultScope } from '../components/QueueControls';
 import type { AiProvider, AiSecurityArtifact } from '../features/ai-security/types';
 import { InventoryShell } from '../features/inventory/InventoryShell';
+import { AiOwnershipCells, AiOwnershipHeaders } from '../features/ai-security/AiOwnershipCells';
+import { isCanonicalEnvelope } from '../features/ai-security/ownershipEnvelope';
+import { OwnerFilters } from '../features/ownership/OwnerFilters';
+import { EMPTY_OWNER_FILTER, type OwnerFilterValue } from '../features/ownership/ownerFilterValue';
 
 type InventoryKind = 'knowledge-data' | 'mcp';
 
@@ -33,21 +37,27 @@ export function AiKnowledgeMcpInventoryPage({ kind }: { kind: InventoryKind }) {
   const [postureFilter, setPostureFilter] = React.useState('');
   const [secondaryFilter, setSecondaryFilter] = React.useState('');
   const [tertiaryFilter, setTertiaryFilter] = React.useState('');
+  const [ownerFilter, setOwnerFilter] = React.useState<OwnerFilterValue>(EMPTY_OWNER_FILTER);
   const [page, setPage] = React.useState(0);
   const pageSize = 50;
+  // Owner filters are appended only when set, so an unfiltered call keeps its legacy shape.
+  const ownerArgs: [string | undefined, string | undefined] | [] = ownerFilter.ownerTeamId || ownerFilter.ownershipStatus
+    ? [ownerFilter.ownerTeamId || undefined, ownerFilter.ownershipStatus || undefined] : [];
   const query = useQuery({
-    queryKey: ['ai-inventory', kind, provider, active, artifactRole, postureFilter, secondaryFilter, tertiaryFilter, page],
+    queryKey: ['ai-inventory', kind, provider, active, artifactRole, postureFilter, secondaryFilter, tertiaryFilter, page, ownerFilter],
     queryFn: () => kind === 'knowledge-data'
       ? api.listAiKnowledgeDataInventory(page, pageSize, provider || undefined, artifactRole || undefined, secondaryFilter || undefined, postureFilter || undefined, tertiaryFilter || undefined,
-        active === 'ALL' ? undefined : active === 'true')
+        active === 'ALL' ? undefined : active === 'true', ...ownerArgs)
       : api.listAiMcpInventory(page, pageSize, provider || undefined, artifactRole || undefined, postureFilter || undefined, secondaryFilter || undefined, tertiaryFilter || undefined,
-        active === 'ALL' ? undefined : active === 'true'),
+        active === 'ALL' ? undefined : active === 'true', ...ownerArgs),
   });
   const summaryQuery = useQuery({ queryKey: ['ai-security-summary'], queryFn: api.getAiSecuritySummary });
   const items = query.data?.items ?? [];
   const total = query.data?.total ?? 0;
   const isKnowledge = kind === 'knowledge-data';
-  const hasUserFilters = Boolean(provider || artifactRole || postureFilter || secondaryFilter || tertiaryFilter || active !== 'ALL');
+  const ownerOffered = items.some((item) => isCanonicalEnvelope(item.ownership));
+  const ownerNotCanonical = query.error instanceof ApiError && query.error.status === 409;
+  const hasUserFilters = Boolean(ownerFilter.ownerTeamId || ownerFilter.ownershipStatus || provider || artifactRole || postureFilter || secondaryFilter || tertiaryFilter || active !== 'ALL');
   const clearFilters = () => {
     setProvider('');
     setActive('ALL');
@@ -55,10 +65,11 @@ export function AiKnowledgeMcpInventoryPage({ kind }: { kind: InventoryKind }) {
     setPostureFilter('');
     setSecondaryFilter('');
     setTertiaryFilter('');
+    setOwnerFilter(EMPTY_OWNER_FILTER);
     setPage(0);
   };
   const listState = query.isPending ? 'pending'
-    : query.isError && !query.data ? 'error'
+    : query.isError && !query.data && !ownerNotCanonical ? 'error'
       : items.length === 0 && hasUserFilters ? 'filtered-empty'
         : 'ready';
 
@@ -117,6 +128,12 @@ export function AiKnowledgeMcpInventoryPage({ kind }: { kind: InventoryKind }) {
           </select>
         </label>
       </div>
+      <OwnerFilters
+        value={ownerFilter}
+        onChange={(next) => { setOwnerFilter(next); setPage(0); }}
+        offered={ownerOffered}
+        notCanonical={ownerNotCanonical}
+      />
       {listState !== 'ready' ? (
         <section className="panel">
           <AsyncSection
@@ -147,7 +164,7 @@ export function AiKnowledgeMcpInventoryPage({ kind }: { kind: InventoryKind }) {
           <div className="table-scroll">
             <table className="data-table">
               <thead><tr>
-                <th>Name</th><th>Type</th><th>Provider</th><th>{isKnowledge ? 'Posture' : 'Endpoint / authentication'}</th><th>Observed</th>
+                <th>Name</th><th>Type</th><th>Provider</th><th>{isKnowledge ? 'Posture' : 'Endpoint / authentication'}</th><th>Observed</th>{ownerOffered && <AiOwnershipHeaders />}
               </tr></thead>
               <tbody>{items.map((item) => <tr key={item.id}>
                 <td><Link to={pathForInventoryAiAsset(item.id, `${location.pathname}${location.search}`)}><strong>{item.name}</strong></Link></td>
@@ -155,6 +172,7 @@ export function AiKnowledgeMcpInventoryPage({ kind }: { kind: InventoryKind }) {
                 <td>{isKnowledge ? `${attribute(item, 'sourceType')} · ${sensitivityLabel(item.piiScanStatus)}`
                   : `${attribute(item, 'endpointHost')} · ${attribute(item, 'configuredAuthType') !== 'Unknown' ? attribute(item, 'configuredAuthType') : attribute(item, 'inboundAuthType')}`}</td>
                 <td>{new Date(item.lastObservedAt).toLocaleString()}</td>
+                {ownerOffered && <AiOwnershipCells ownership={item.ownership} />}
               </tr>)}</tbody>
             </table>
           </div>

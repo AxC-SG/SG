@@ -29,13 +29,21 @@ public class AiGridOwnershipService {
 
     private final NamedParameterJdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
+    private final AiGridOwnerAuthority authority;
 
-    public AiGridOwnershipService(NamedParameterJdbcTemplate jdbc, ObjectMapper objectMapper) {
+    public AiGridOwnershipService(NamedParameterJdbcTemplate jdbc, ObjectMapper objectMapper, AiGridOwnerAuthority authority) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
+        this.authority = authority;
     }
 
     public void resolveRun(Tenant tenant, UUID runId) {
+        if (authority.canonical()) {
+            // Ownership lives in the canonical model: no owner column is read or written. Only the coverage gap follows
+            // the artifact's effective status.
+            reconcileGaps(tenant, runId);
+            return;
+        }
         List<ArtifactOwner> artifacts = jdbc.query("""
                 select distinct a.id, a.attributes_json::text, a.owner_name, a.owner_state,
                        a.provider, a.region, a.artifact_type, a.environment,
@@ -74,6 +82,13 @@ public class AiGridOwnershipService {
     }
 
     public OwnerView confirm(Tenant tenant, UUID artifactId, String ownerName, String actor, String reason) {
+        if (authority.canonical()) {
+            // The canonical path is a manual assignment; this legacy confirm writes nothing and reports what is stored.
+            return jdbc.query("select owner_name, owner_state, owner_source from ai_security_artifacts where id = :id and tenant_id = :tenantId",
+                    Map.of("id", artifactId, "tenantId", tenant.getId()),
+                    (rs, n) -> new OwnerView(artifactId, rs.getString(1), rs.getString(2), rs.getString(3), null, null, null))
+                    .stream().findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "AI artifact not found"));
+        }
         if (ownerName == null || ownerName.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ownerName is required");
         }
@@ -97,6 +112,7 @@ public class AiGridOwnershipService {
 
     private void update(Tenant tenant, ArtifactOwner previous, String ownerName, String state, String source,
                         String method, String methodVersion, Double confidence, String actor, String reason) {
+        if (authority.canonical()) return;
         if (java.util.Objects.equals(previous.ownerName(), ownerName) && state.equals(previous.state())) return;
         MapSqlParameterSource params = new MapSqlParameterSource().addValue("artifactId", previous.id())
                 .addValue("tenantId", tenant.getId()).addValue("ownerName", ownerName).addValue("state", state)
@@ -117,6 +133,25 @@ public class AiGridOwnershipService {
                 values (:historyId, :tenantId, :artifactId, :previousOwner, :previousState, :ownerName,
                     :state, :source, :confidence, :method, :methodVersion, :actor, :reason)
                 """, params);
+    }
+
+    /** Canonical: an artifact has a gap while its effective status is anything but OWNED. */
+    private void reconcileGaps(Tenant tenant, UUID runId) {
+        List<Map.Entry<UUID, String>> observed = jdbc.query("""
+                select a.id, coalesce(e.ownership_status, 'UNOWNED') as status
+                  from ai_security_artifacts a
+                  join ai_security_artifact_sources s on s.artifact_id = a.id and s.run_id = :runId
+                  left join ownership_effective_assignment e on e.subject_id = a.ownership_subject_id
+                 where a.active = true
+                 group by a.id, e.ownership_status
+                """, Map.of("runId", runId), (rs, n) -> Map.entry(rs.getObject(1, UUID.class), rs.getString(2)));
+        for (Map.Entry<UUID, String> artifact : observed) {
+            if ("OWNED".equals(artifact.getValue())) {
+                resolveGap(tenant, artifact.getKey());
+            } else {
+                upsertGap(tenant, runId, artifact.getKey(), artifact.getValue(), "The effective ownership status is " + artifact.getValue());
+            }
+        }
     }
 
     private RuleOwner ruleOwner(ArtifactOwner artifact) {

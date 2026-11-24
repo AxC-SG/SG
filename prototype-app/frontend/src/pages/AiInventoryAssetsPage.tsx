@@ -2,7 +2,7 @@ import { shouldPollAiRuns } from '../features/ai-security/assessment';
 import { useQuery } from '@tanstack/react-query';
 import React from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import { AsyncSection } from '../components/AsyncSection';
 import { PageFreshnessStatus } from '../components/PageFreshnessStatus';
 import { Pager, ResultScope } from '../components/QueueControls';
@@ -13,6 +13,10 @@ import { InventoryShell } from '../features/inventory/InventoryShell';
 import { pathForInventoryAiAsset } from '../app/routes';
 import { RUN_QUEUE_REFRESH_INTERVAL_MS } from '../lib/polling';
 import type { AiProvider } from '../features/ai-security/types';
+import { AiOwnershipCells, AiOwnershipHeaders } from '../features/ai-security/AiOwnershipCells';
+import { isCanonicalEnvelope } from '../features/ai-security/ownershipEnvelope';
+import { OwnerFilters } from '../features/ownership/OwnerFilters';
+import { EMPTY_OWNER_FILTER, type OwnerFilterValue } from '../features/ownership/ownerFilterValue';
 
 const ALL_KIND = 'ALL';
 const CATEGORIZED_NATIVE_KINDS = new Set(AI_ARTIFACT_CATEGORIES.flatMap((category) => category.nativeKinds));
@@ -33,6 +37,7 @@ export function AiInventoryAssetsPage() {
       : '',
   );
   const [page, setPage] = React.useState(0);
+  const [ownerFilter, setOwnerFilter] = React.useState<OwnerFilterValue>(EMPTY_OWNER_FILTER);
   const pageSize = 50;
   const isAgentsView = location.pathname === '/inventory/ai/agents';
   const [search, setSearch] = React.useState('');
@@ -49,6 +54,10 @@ export function AiInventoryAssetsPage() {
     setPage(0);
   }, [searchParams]);
 
+  // Owner filters are appended only when set, so an unfiltered call keeps its legacy shape.
+  const ownerArgs: [string | undefined, string | undefined] | [] = ownerFilter.ownerTeamId || ownerFilter.ownershipStatus
+    ? [ownerFilter.ownerTeamId || undefined, ownerFilter.ownershipStatus || undefined] : [];
+
   const runsQuery = useQuery({
     queryKey: ['ai-security-runs'],
     queryFn: () => api.listAiSecurityRuns(),
@@ -58,10 +67,10 @@ export function AiInventoryAssetsPage() {
   });
   const shouldPoll = shouldPollAiRuns(runsQuery.data);
   const artifactsQuery = useQuery({
-    queryKey: ['ai-artifact-summaries', isAgentsView, isOthersView, nativeKind, provider, subscription, severity, search, page],
+    queryKey: ['ai-artifact-summaries', isAgentsView, isOthersView, nativeKind, provider, subscription, severity, search, page, ownerFilter],
     queryFn: () => isAgentsView
       ? api.listAiArtifactSummaries(undefined, page, pageSize, provider || undefined, subscription, undefined,
-        undefined, undefined, undefined, 'AGENTS', search || undefined)
+        undefined, undefined, undefined, 'AGENTS', search || undefined, ...ownerArgs)
       : isOthersView
       ? api.listAiArtifactSummaries(
         undefined,
@@ -74,6 +83,7 @@ export function AiInventoryAssetsPage() {
         DEDICATED_NATIVE_KINDS,
         DEDICATED_ARTIFACT_TYPES,
         'OTHERS',
+        ...(ownerArgs.length ? [undefined, ...ownerArgs] : []),
       )
       : api.listAiArtifactSummaries(
         undefined,
@@ -83,6 +93,7 @@ export function AiInventoryAssetsPage() {
         undefined,
         nativeKind === ALL_KIND ? undefined : nativeKind,
         severity,
+        ...(ownerArgs.length ? [undefined, undefined, undefined, undefined, ...ownerArgs] : []),
       ),
     refetchInterval: shouldPoll ? RUN_QUEUE_REFRESH_INTERVAL_MS : false,
   });
@@ -107,17 +118,20 @@ export function AiInventoryAssetsPage() {
     .sort(([, a], [, b]) => b - a)
     .map(([kind, count]) => ({ key: kind, label: stripProviderPrefix(kind), count }));
 
+  const ownerOffered = items.some((artifact) => isCanonicalEnvelope(artifact.ownership));
+  const ownerNotCanonical = artifactsQuery.error instanceof ApiError && artifactsQuery.error.status === 409;
   // An empty page under a user-chosen filter is a filter result, not an empty AI estate.
-  const hasUserFilters = Boolean(provider || severity || search || subscription || (nativeKind !== ALL_KIND && !isAgentsView && !isOthersView));
+  const hasUserFilters = Boolean(provider || severity || search || subscription || ownerFilter.ownerTeamId || ownerFilter.ownershipStatus || (nativeKind !== ALL_KIND && !isAgentsView && !isOthersView));
   const clearFilters = () => {
     setProvider('');
     setSeverity(undefined);
     setSearch('');
     setNativeKind(ALL_KIND);
+    setOwnerFilter(EMPTY_OWNER_FILTER);
     setPage(0);
   };
   const listState = artifactsQuery.isPending ? 'pending'
-    : artifactsQuery.isError && !artifactsQuery.data ? 'error'
+    : artifactsQuery.isError && !artifactsQuery.data && !ownerNotCanonical ? 'error'
       : items.length === 0 && hasUserFilters ? 'filtered-empty'
         : 'ready';
 
@@ -179,6 +193,13 @@ export function AiInventoryAssetsPage() {
         </button>
       </div>
 
+      <OwnerFilters
+        value={ownerFilter}
+        onChange={(next) => { setOwnerFilter(next); setPage(0); }}
+        offered={ownerOffered}
+        notCanonical={ownerNotCanonical}
+      />
+
       {listState !== 'ready' ? (
         <section className="panel">
           <AsyncSection
@@ -215,7 +236,7 @@ export function AiInventoryAssetsPage() {
           <div className="table-scroll">
             <table className="data-table">
               <thead>
-                <tr><th>Name</th>{isAgentsView && <th>Deployment</th>}<th>Native type</th><th>Provider</th><th>Account / Region</th><th>Findings</th><th>Policies (Failed/Total)</th></tr>
+                <tr><th>Name</th>{isAgentsView && <th>Deployment</th>}<th>Native type</th><th>Provider</th><th>Account / Region</th><th>Findings</th><th>Policies (Failed/Total)</th>{ownerOffered && <AiOwnershipHeaders />}</tr>
               </thead>
               <tbody>
                 {items.map((artifact) => {
@@ -235,6 +256,7 @@ export function AiInventoryAssetsPage() {
                         <FindingSeverityChips critical={artifact.criticalFindings} high={artifact.highFindings} other={otherFindings} />
                       </td>
                       <td><strong>{artifact.policiesFailed.toLocaleString()}/{artifact.policiesTotal.toLocaleString()}</strong></td>
+                      {ownerOffered && <AiOwnershipCells ownership={artifact.ownership} />}
                     </tr>
                   );
                 })}

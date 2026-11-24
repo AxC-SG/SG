@@ -157,10 +157,7 @@ public class AiGridR2CertificationService {
                 : new Gate("EXPLAINABILITY", "FAIL", incomplete + " exposures have incomplete explanations");
     }
 
-    private Gate ownerRoutingGate() {
-        long accepted = 0, routed = 0;
-        for (Tenant tenant : measurableTenants()) {
-            long[] counts = tenantExecution.run(tenant, () -> jdbc.queryForObject("""
+    private static final String LEGACY_ROUTING = """
                     with accepted as (
                         select distinct on (d.exposure_path_id) d.exposure_path_id,d.disposition
                           from ai_grid_exposure_dispositions d order by d.exposure_path_id,d.created_at desc
@@ -177,7 +174,42 @@ public class AiGridR2CertificationService {
                                       and owned.owner_state='CONFIRMED' and owned.owner_name=f.owner_group))
                       from accepted a join ai_grid_exposure_paths p on p.id=a.exposure_path_id
                       left join findings f on f.id=p.finding_id
-                    """, Map.of(), (rs, n) -> new long[]{rs.getLong(1), rs.getLong(2)}));
+                    """;
+
+    /** F1: once AI_GRID reads are canonical a routed exposure has a due date and an affected artifact whose effective owner is OWNED. */
+    private static final String CANONICAL_ROUTING = """
+                    with accepted as (
+                        select distinct on (d.exposure_path_id) d.exposure_path_id,d.disposition
+                          from ai_grid_exposure_dispositions d order by d.exposure_path_id,d.created_at desc
+                    )
+                    select count(*) filter (where a.disposition='ACCEPTED' and p.severity in ('HIGH','CRITICAL')),
+                           count(*) filter (where a.disposition='ACCEPTED' and p.severity in ('HIGH','CRITICAL')
+                               and f.due_at is not null and exists (
+                                   select 1 from ai_grid_exposure_associations ea
+                                   join ai_grid_systems s on s.id=ea.system_id
+                                   join ai_grid_system_revisions sr on sr.system_id=s.id and sr.revision=s.current_revision
+                                   join ai_grid_system_memberships sm on sm.system_revision_id=sr.id
+                                   join ai_security_artifacts owned on owned.id=sm.artifact_id
+                                    where ea.exposure_path_id=p.id and ea.association_role='AFFECTED_SYSTEM'
+                                      and coalesce((select e.ownership_status from ownership_effective_assignment e
+                                          where e.subject_id=owned.ownership_subject_id),'UNOWNED')='OWNED'))
+                      from accepted a join ai_grid_exposure_paths p on p.id=a.exposure_path_id
+                      left join findings f on f.id=p.finding_id
+                    """;
+
+    private AiOwnershipReadService owners;
+
+    /** F1: AI Grid owner checks read the canonical status when the AI read wave is on; absent means legacy. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOwners(AiOwnershipReadService value) { this.owners = value; }
+
+    private boolean canonicalOwners() { return owners != null && owners.canonical(); }
+
+    private Gate ownerRoutingGate() {
+        long accepted = 0, routed = 0;
+        for (Tenant tenant : measurableTenants()) {
+            long[] counts = tenantExecution.run(tenant, () -> jdbc.queryForObject(canonicalOwners() ? CANONICAL_ROUTING : LEGACY_ROUTING,
+                    Map.of(), (rs, n) -> new long[]{rs.getLong(1), rs.getLong(2)}));
             accepted += counts[0]; routed += counts[1];
         }
         if (accepted == 0) return new Gate("OWNER_AND_SLA_ROUTING", "BLOCKED", "No accepted high-priority exposures are available");

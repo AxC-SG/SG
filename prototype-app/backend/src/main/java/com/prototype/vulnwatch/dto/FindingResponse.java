@@ -81,6 +81,8 @@ public record FindingResponse(
         Instant verificationCompletedAt,
         String verificationActor,
         /** DEFERRED, FALSE_POSITIVE or ACCEPTED_RISK on a SUPPRESSED finding; null otherwise. */
-        String exceptionType
+        String exceptionType,
+        /** The assigned application principal (an active workspace member), or null. Release 3 F8. */
+        UUID assigneePrincipalId
 ) {
 }

@@ -373,6 +373,9 @@ public class JiraTicketingProvider implements TicketingProvider {
         StringBuilder text = new StringBuilder();
         text.append("Scout correlated ").append(request.cveId()).append(" to this group's inventory.").append('\n');
         text.append("Severity: ").append(severity).append('\n');
+        if (request.routedOwnerTeamName() != null && !request.routedOwnerTeamName().isBlank()) {
+            text.append("Owner team: ").append(request.routedOwnerTeamName().trim()).append('\n');
+        }
         if (request.assignmentGroup() != null && !request.assignmentGroup().isBlank()) {
             text.append("Assignment group: ").append(request.assignmentGroup().trim()).append('\n');
         }
@@ -491,9 +494,16 @@ public class JiraTicketingProvider implements TicketingProvider {
         if (finding.getReasonCode() != null) {
             text.append("Reason: ").append(finding.getReasonCode()).append('\n');
         }
-        if (request.routedAssignmentGroup() != null && !request.routedAssignmentGroup().isBlank()) {
+        boolean routedTeam = request.routedOwnerTeamName() != null && !request.routedOwnerTeamName().isBlank();
+        boolean routedGroup = request.routedAssignmentGroup() != null && !request.routedAssignmentGroup().isBlank();
+        // Owner team and assignment group are two facts: the team owns the finding, the group receives the ticket.
+        if (routedTeam) {
+            text.append("Owner team: ").append(request.routedOwnerTeamName().trim()).append('\n');
+        }
+        if (routedGroup) {
             text.append("Assignment group: ").append(request.routedAssignmentGroup().trim()).append('\n');
-        } else if (finding.getOwnerGroup() != null) {
+        } else if (!routedTeam && finding.getOwnerGroup() != null) {
+            // Legacy path only: a routed ticket never falls back to the free-text owner group.
             text.append("Owner group: ").append(finding.getOwnerGroup()).append('\n');
         }
         if (dueDate != null) {

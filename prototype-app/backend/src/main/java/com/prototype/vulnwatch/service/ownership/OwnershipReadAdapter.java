@@ -49,18 +49,20 @@ public class OwnershipReadAdapter {
     /**
      * Read waves per consumer: a comma-separated tenant ID list or {@code *}, empty (off) by default. Campaigns and
      * tickets (Phase 0B §4.10 step 4) are enabled per tenant only after CORE is CANONICAL; emptying a wave is the
-     * rollback.
+     * rollback. The AI wave ({@code app.ownership.read-waves.ai}, Release 3 F1) gates every AI Grid reader on the
+     * AI_GRID domain; it is off by default.
      */
     public OwnershipReadAdapter(JdbcTemplate jdbc, OwnershipAuthorityService authority, OwnershipEffectiveCacheService cache,
                                 @Value("${app.ownership.read-waves.inventory:}") String inventory,
                                 @Value("${app.ownership.read-waves.findings:}") String findings,
                                 @Value("${app.ownership.read-waves.campaigns:}") String campaigns,
-                                @Value("${app.ownership.read-waves.tickets:}") String tickets) {
+                                @Value("${app.ownership.read-waves.tickets:}") String tickets,
+                                @Value("${app.ownership.read-waves.ai:}") String ai) {
         this.jdbc = jdbc;
         this.authority = authority;
         this.cache = cache;
         this.readWaves = Map.of(Consumer.INVENTORY, parse(inventory), Consumer.FINDINGS, parse(findings),
-                Consumer.CAMPAIGNS, parse(campaigns), Consumer.TICKETS, parse(tickets));
+                Consumer.CAMPAIGNS, parse(campaigns), Consumer.TICKETS, parse(tickets), Consumer.AI, parse(ai));
     }
 
     /** True when {@code consumer} reads canonical ownership for the current tenant. */
@@ -69,6 +71,11 @@ public class OwnershipReadAdapter {
         UUID tenant = TenantContext.getCurrentTenantId();
         boolean enabled = wave.contains("*") || (tenant != null && wave.contains(tenant.toString()));
         return enabled && authority.stateFor(domain) == State.CANONICAL;
+    }
+
+    /** True when the AI consumers read canonical ownership for the current tenant: the AI wave and AI_GRID authority. */
+    public boolean aiCanonical() {
+        return canonical(Consumer.AI, Domain.AI_GRID);
     }
 
     /** True when any domain is canonical for {@code consumer}; false without a DB call while the wave is off. */
@@ -129,6 +136,64 @@ public class OwnershipReadAdapter {
             byId.put(summary.objectId(), summary);
         });
         return byId;
+    }
+
+    /** An AI artifact's envelope plus its legacy owner label, which the wave telemetry compares against the canonical team. */
+    public record AiArtifactOwnership(Summary summary, String legacyOwnerLabel) { }
+
+    /**
+     * Owner envelopes of AI artifacts (Release 3 F1). Canonical only when the AI wave and AI_GRID authority are both
+     * on; otherwise every row is LEGACY_PENDING_MIGRATION with the legacy {@code owner_name} and no ownership query
+     * runs. Owner names are joined from {@code team} at read time.
+     */
+    @Transactional(readOnly = true)
+    public Map<UUID, AiArtifactOwnership> forAiArtifacts(List<UUID> artifactIds) {
+        List<UUID> ids = bounded(artifactIds);
+        if (ids.isEmpty()) return Map.of();
+        boolean canonical = aiCanonical();
+        Map<UUID, AiArtifactOwnership> byId = new LinkedHashMap<>();
+        if (!canonical) {
+            jdbc.query("SELECT id, owner_name FROM ai_security_artifacts WHERE id = ANY (?::uuid[])", rs -> {
+                UUID id = rs.getObject(1, UUID.class);
+                String label = rs.getString(2);
+                byId.put(id, new AiArtifactOwnership(legacy(id, Domain.AI_GRID.name(), label), label));
+            }, array(ids));
+            return byId;
+        }
+        jdbc.query("""
+                SELECT a.id, NULL, a.ownership_subject_id, e.owner_team_id, t.name, e.ownership_status, e.ownership_origin_subject_id,
+                       e.ownership_assignment_id, e.ownership_source_kind, e.ownership_resolved_at, e.ownership_stale, e.inheritance_depth,
+                       a.owner_name
+                  FROM ai_security_artifacts a
+                  LEFT JOIN ownership_effective_assignment e ON e.subject_id = a.ownership_subject_id
+                  LEFT JOIN team t ON t.id = e.owner_team_id
+                 WHERE a.id = ANY (?::uuid[])
+                """, rs -> {
+            Summary summary = summary(rs, true, Domain.AI_GRID.name());
+            byId.put(summary.objectId(), new AiArtifactOwnership(summary, rs.getString(13)));
+        }, array(ids));
+        return byId;
+    }
+
+    /**
+     * Predicate over {@code ai_security_artifacts} aliased {@code alias} for the AI inventory owner filters. Binds
+     * {@code :ownershipTeamId} and {@code :ownershipStatus} (named parameters, either may be null); an unlinked artifact
+     * is UNOWNED. Null when neither is set. 409 while the AI read wave is not canonical (legacy labels cannot be
+     * filtered by canonical team), 400 for an unknown status.
+     */
+    public String aiFilterPredicate(String alias, UUID teamId, String status) {
+        if (teamId == null && (status == null || status.isBlank())) return null;
+        if (!aiCanonical()) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "Owner team and ownership status filters are available once AI ownership is canonical");
+        }
+        if (status != null && !status.isBlank() && !Set.of("OWNED", "UNOWNED", "CONFLICT").contains(status)) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "Unknown ownership status");
+        }
+        return "(CAST(:ownershipTeamId AS uuid) IS NULL OR (SELECT e.owner_team_id FROM ownership_effective_assignment e WHERE e.subject_id = "
+                + alias + ".ownership_subject_id) = :ownershipTeamId)"
+                + " AND (CAST(:ownershipStatus AS text) IS NULL OR COALESCE((SELECT e.ownership_status FROM ownership_effective_assignment e"
+                + " WHERE e.subject_id = " + alias + ".ownership_subject_id), 'UNOWNED') = :ownershipStatus)";
     }
 
     /** Which component rows an occurrence read covers (Phase 0B §3.7). */
@@ -369,7 +434,15 @@ public class OwnershipReadAdapter {
     }
 
     /** Owner-team coverage of a software identity's occurrences, by stable team ID (§3.7); never stored. */
-    public record IdentityCoverage(long occurrences, long ownedOccurrences, long unownedOccurrences, long conflictOccurrences, List<UUID> teamIds) { }
+    public record IdentityCoverage(long occurrences, long ownedOccurrences, long unownedOccurrences, long conflictOccurrences, List<UUID> teamIds,
+                                   List<TeamOccurrences> byTeam) {
+        public IdentityCoverage(long occurrences, long ownedOccurrences, long unownedOccurrences, long conflictOccurrences, List<UUID> teamIds) {
+            this(occurrences, ownedOccurrences, unownedOccurrences, conflictOccurrences, teamIds, List.of());
+        }
+    }
+
+    /** Distinct occurrence subjects owned by one team; the name is joined from {@code team} at read time. */
+    public record TeamOccurrences(UUID teamId, String teamName, long occurrences) { }
 
     @Transactional(readOnly = true)
     public Optional<IdentityCoverage> identityCoverage(UUID softwareIdentityId) {
@@ -389,8 +462,15 @@ public class OwnershipReadAdapter {
                  WHERE ic.software_identity_id = ? AND ic.component_status = 'ACTIVE' AND e.owner_team_id IS NOT NULL
                  ORDER BY 1
                 """, UUID.class, softwareIdentityId);
+        List<TeamOccurrences> byTeam = jdbc.query("""
+                SELECT e.owner_team_id, t.name, count(DISTINCT ic.ownership_subject_id) AS n FROM inventory_components ic
+                  JOIN ownership_effective_assignment e ON e.subject_id = ic.ownership_subject_id
+                  JOIN team t ON t.id = e.owner_team_id
+                 WHERE ic.software_identity_id = ? AND ic.component_status = 'ACTIVE' AND e.ownership_status = 'OWNED'
+                 GROUP BY e.owner_team_id, t.name ORDER BY n DESC, t.name
+                """, (rs, i) -> new TeamOccurrences(rs.getObject(1, UUID.class), rs.getString(2), rs.getLong(3)), softwareIdentityId);
         return Optional.of(new IdentityCoverage(num(counts.get("occurrences")), num(counts.get("owned")), num(counts.get("unowned")),
-                num(counts.get("conflict")), teams));
+                num(counts.get("conflict")), teams, byTeam));
     }
 
     /** Whether {@code consumer} reads each domain canonically for the current tenant (wave and authority). */
@@ -485,13 +565,26 @@ public class OwnershipReadAdapter {
         return jdbc.queryForList(sql, UUID.class, teamId, teamId, status, status, after, after, page);
     }
 
+    /** True when the findings list reads canonical ownership for the current tenant (the findings wave and CORE authority). */
+    public boolean findingsCanonical() {
+        return canonical(Consumer.FINDINGS, Domain.CORE);
+    }
+
+    /** Whether the effective cache backs list reads (so a list query may join it instead of walking live). */
+    public boolean cacheEnabled() {
+        return cache.enabled();
+    }
+
     /**
      * Subquery selecting the IDs of CORE (VULNERABILITY) findings whose effective owner team and/or status match, for
      * the findings list's projection filter (plan §9.7). It binds {@code :ownershipTeamId} and {@code :ownershipStatus}
-     * (either may be null). Uses the effective cache when it is enabled, like {@link #filter}. Rejected with 409 while
-     * findings ownership is not canonical: legacy owner labels cannot be filtered by canonical team.
+     * (either may be null). With the effective cache on the statement is shaped by the filters actually set, so a team
+     * filter drives from the cache's {@code (owner_team_id, ownership_status)} index and never scans the findings
+     * table (Release 3 F2); an OR-null predicate would hide the filter from the planner. Without the cache it walks the
+     * live view. Rejected with 409 while findings ownership is not canonical: legacy owner labels cannot be filtered
+     * by canonical team.
      */
-    public String findingFilterSubquery(String status) {
+    public String findingFilterSubquery(UUID teamId, String status) {
         if (!canonical(Consumer.FINDINGS, Domain.CORE)) {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
                     "Owner team and ownership status filters are available once findings ownership is canonical");
@@ -500,25 +593,76 @@ public class OwnershipReadAdapter {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
                     "Unknown ownership status");
         }
-        return cache.enabled()
-                ? "SELECT f.id FROM findings f LEFT JOIN ownership_effective_cache c ON c.subject_id = f.ownership_subject_id"
-                        + " AND c.role = 'TECHNICAL_OWNER' WHERE f.finding_kind = 'VULNERABILITY'"
-                        + " AND (CAST(:ownershipTeamId AS uuid) IS NULL OR c.owner_team_id = :ownershipTeamId)"
-                        + " AND (CAST(:ownershipStatus AS text) IS NULL OR CASE WHEN f.ownership_subject_id IS NULL THEN 'UNOWNED'"
-                        + " ELSE c.ownership_status END = :ownershipStatus)"
-                : "SELECT f.id FROM findings f LEFT JOIN ownership_effective_assignment e ON e.subject_id = f.ownership_subject_id"
-                        + " WHERE f.finding_kind = 'VULNERABILITY'"
-                        + " AND (CAST(:ownershipTeamId AS uuid) IS NULL OR e.owner_team_id = :ownershipTeamId)"
-                        + " AND (CAST(:ownershipStatus AS text) IS NULL OR COALESCE(e.ownership_status, 'UNOWNED') = :ownershipStatus)";
+        if (!cache.enabled()) {
+            return "SELECT f.id FROM findings f LEFT JOIN ownership_effective_assignment e ON e.subject_id = f.ownership_subject_id"
+                    + " WHERE f.finding_kind = 'VULNERABILITY'"
+                    + " AND (CAST(:ownershipTeamId AS uuid) IS NULL OR e.owner_team_id = :ownershipTeamId)"
+                    + " AND (CAST(:ownershipStatus AS text) IS NULL OR COALESCE(e.ownership_status, 'UNOWNED') = :ownershipStatus)";
+        }
+        if (teamId != null) {
+            // A team is only ever OWNED, so the team index answers it; a status refines within the team.
+            return "SELECT f.id FROM ownership_effective_cache c JOIN findings f ON f.ownership_subject_id = c.subject_id"
+                    + " AND f.finding_kind = 'VULNERABILITY' WHERE c.role = 'TECHNICAL_OWNER' AND c.owner_team_id = :ownershipTeamId"
+                    + (status == null ? "" : " AND c.ownership_status = :ownershipStatus");
+        }
+        if ("UNOWNED".equals(status)) {
+            // An unlinked finding is UNOWNED; a linked one is UNOWNED on its cached result (a missing row matches nothing).
+            return "SELECT f.id FROM findings f LEFT JOIN ownership_effective_cache c ON c.subject_id = f.ownership_subject_id"
+                    + " AND c.role = 'TECHNICAL_OWNER' WHERE f.finding_kind = 'VULNERABILITY'"
+                    + " AND (f.ownership_subject_id IS NULL OR c.ownership_status = :ownershipStatus)";
+        }
+        return "SELECT f.id FROM ownership_effective_cache c JOIN findings f ON f.ownership_subject_id = c.subject_id"
+                + " AND f.finding_kind = 'VULNERABILITY' WHERE c.role = 'TECHNICAL_OWNER' AND c.ownership_status = :ownershipStatus";
     }
 
     @Transactional(readOnly = true)
     public Coverage coverage(Consumer consumer) {
-        boolean canonical = canonical(consumer, Domain.CORE);
-        String table = consumer == Consumer.INVENTORY ? "assets" : "findings";
-        // Release 1 counts CORE rows only: VULNERABILITY findings, APPLICATION/HOST assets.
-        String openOnly = consumer == Consumer.FINDINGS ? " WHERE x.status = 'OPEN' AND x.finding_kind = 'VULNERABILITY'"
-                : " WHERE x.type IN ('APPLICATION','HOST')";
+        return coverage(consumer, null, null);
+    }
+
+    /**
+     * Coverage for any consumer (Release 3 F5), optionally segmented. INVENTORY counts assets, AI counts AI artifacts and
+     * FINDINGS, CAMPAIGNS and TICKETS count open findings. {@code subjectType} narrows to rows whose ownership subject has
+     * that type (an asset's own type for INVENTORY); {@code findingKind} picks the finding kind (default VULNERABILITY)
+     * and so the domain whose authority decides the state. Without a segment the Release 1 CORE scope applies.
+     */
+    @Transactional(readOnly = true)
+    public Coverage coverage(Consumer consumer, String subjectType, String findingKind) {
+        String table;
+        String scope;
+        Domain domain;
+        List<Object> args = new java.util.ArrayList<>();
+        switch (consumer) {
+            case INVENTORY -> {
+                table = "assets";
+                if (subjectType == null) {
+                    // Release 1 counts CORE rows only: APPLICATION/HOST assets.
+                    scope = " WHERE x.type IN ('APPLICATION','HOST')";
+                    domain = Domain.CORE;
+                } else {
+                    scope = " WHERE x.type = ?";
+                    args.add(subjectType);
+                    domain = OwnershipAuthorityService.domainFor(subjectType);
+                }
+            }
+            case AI -> {
+                table = "ai_security_artifacts";
+                scope = " WHERE true";
+                domain = Domain.AI_GRID;
+            }
+            default -> {
+                String kind = findingKind == null ? "VULNERABILITY" : findingKind;
+                table = "findings";
+                scope = " WHERE x.status = 'OPEN' AND x.finding_kind = ?";
+                args.add(kind);
+                domain = domainForFindingKind(kind);
+            }
+        }
+        if (subjectType != null && consumer != Consumer.INVENTORY) {
+            scope += " AND EXISTS (SELECT 1 FROM ownership_subject s WHERE s.id = x.ownership_subject_id AND s.subject_type = ?)";
+            args.add(subjectType);
+        }
+        boolean canonical = canonical(consumer, domain);
         String sql;
         if (cache.enabled()) {
             sql = "SELECT count(*) FILTER (WHERE c.ownership_status = 'OWNED') AS owned,"
@@ -527,18 +671,44 @@ public class OwnershipReadAdapter {
                     + " count(*) FILTER (WHERE x.ownership_subject_id IS NULL) AS unlinked,"
                     + " count(*) FILTER (WHERE x.ownership_subject_id IS NOT NULL AND (c.subject_id IS NULL OR c.invalidated_at IS NOT NULL)) AS refreshing"
                     + " FROM " + table + " x LEFT JOIN ownership_effective_cache c"
-                    + " ON c.subject_id = x.ownership_subject_id AND c.role = 'TECHNICAL_OWNER'" + openOnly;
+                    + " ON c.subject_id = x.ownership_subject_id AND c.role = 'TECHNICAL_OWNER'" + scope;
         } else {
             sql = "SELECT count(*) FILTER (WHERE e.ownership_status = 'OWNED') AS owned,"
                     + " count(*) FILTER (WHERE x.ownership_subject_id IS NOT NULL AND (e.ownership_status = 'UNOWNED' OR e.ownership_status IS NULL)) AS unowned,"
                     + " count(*) FILTER (WHERE e.ownership_status = 'CONFLICT') AS conflict,"
                     + " count(*) FILTER (WHERE x.ownership_subject_id IS NULL) AS unlinked,"
                     + " 0 AS refreshing"
-                    + " FROM " + table + " x LEFT JOIN ownership_effective_assignment e ON e.subject_id = x.ownership_subject_id" + openOnly;
+                    + " FROM " + table + " x LEFT JOIN ownership_effective_assignment e ON e.subject_id = x.ownership_subject_id" + scope;
         }
-        Map<String, Object> row = jdbc.queryForMap(sql);
+        Map<String, Object> row = jdbc.queryForMap(sql, args.toArray());
         return new Coverage(canonical ? "CANONICAL" : "LEGACY_PENDING_MIGRATION", num(row.get("owned")), num(row.get("unowned")),
                 num(row.get("conflict")), num(row.get("unlinked")), num(row.get("refreshing")));
+    }
+
+    /** One bucket of the exceptions dashboard; {@code teamId} is null for exceptions with no current owner team. */
+    public record ExceptionTeamRow(UUID teamId, String teamName, String exceptionType, long count) { }
+
+    /** Exceptions by current owner team and type; no rows while the findings read is not canonical. */
+    public record ExceptionsByTeam(String authorityState, List<ExceptionTeamRow> rows) { }
+
+    /**
+     * Suppressed VULNERABILITY findings counted by their <em>current</em> owner team and exception type (Release 3 F5);
+     * a suppressed finding with no exception type reads as DEFERRED. Owner names are joined at read time. Legacy labels
+     * cannot be bucketed by canonical team, so while CORE is not canonical for the findings consumer the rows are empty.
+     */
+    @Transactional(readOnly = true)
+    public ExceptionsByTeam exceptionsByTeam() {
+        if (!canonical(Consumer.FINDINGS, Domain.CORE)) return new ExceptionsByTeam("LEGACY_PENDING_MIGRATION", List.of());
+        String teamId = cache.enabled() ? "c.owner_team_id" : "e.owner_team_id";
+        String join = cache.enabled()
+                ? " LEFT JOIN ownership_effective_cache c ON c.subject_id = f.ownership_subject_id AND c.role = 'TECHNICAL_OWNER'"
+                : " LEFT JOIN ownership_effective_assignment e ON e.subject_id = f.ownership_subject_id";
+        List<ExceptionTeamRow> rows = jdbc.query("SELECT " + teamId + " AS team_id, t.name, COALESCE(f.exception_type, 'DEFERRED') AS exception_type,"
+                + " count(*) AS n FROM findings f" + join + " LEFT JOIN team t ON t.id = " + teamId
+                + " WHERE f.status = 'SUPPRESSED' AND f.finding_kind = 'VULNERABILITY'"
+                + " GROUP BY 1, 2, 3 ORDER BY t.name NULLS LAST, 3",
+                (rs, n) -> new ExceptionTeamRow(rs.getObject("team_id", UUID.class), rs.getString("name"), rs.getString("exception_type"), rs.getLong("n")));
+        return new ExceptionsByTeam("CANONICAL", rows);
     }
 
     private static Summary summary(java.sql.ResultSet rs, boolean canonical, String domain) throws java.sql.SQLException {

@@ -6,6 +6,8 @@ import { pathForAiBomDeclaredResources, pathForFindingDetail, pathForInventoryAi
 import { useActor } from '../features/auth/context';
 import { hasAnyRole } from '../features/auth/roles';
 import { InventoryShell } from '../features/inventory/InventoryShell';
+import { AiOwnerTeamCell, AiOwnershipStatusCell } from '../features/ai-security/AiOwnershipCells';
+import { isCanonicalEnvelope } from '../features/ai-security/ownershipEnvelope';
 
 type AiBomDeclaredResourceDetailPageProps = {
   resourceId: string;
@@ -152,6 +154,14 @@ export function AiBomDeclaredResourceDetailPage({ resourceId }: AiBomDeclaredRes
           <KVRow label="First declared">{fmtDt(resource.firstDeclaredAt)}</KVRow>
           <KVRow label="Last declared">{fmtDt(resource.lastDeclaredAt)}</KVRow>
         </Panel>
+
+        {isCanonicalEnvelope(resource.ownership) && (
+          <Panel title="Ownership">
+            <KVRow label="Owner team"><AiOwnerTeamCell ownership={resource.ownership} /></KVRow>
+            <KVRow label="Ownership status"><AiOwnershipStatusCell ownership={resource.ownership} /></KVRow>
+            <p className="panel-caption">Read from the linked AI artifact; ownership is never stored on the BOM row.</p>
+          </Panel>
+        )}
 
         <Panel title="BOM Source">
           <KVRow label="BOM type">{detail.sourceBomType}</KVRow>
