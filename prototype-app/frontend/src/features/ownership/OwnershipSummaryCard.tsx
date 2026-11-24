@@ -12,7 +12,7 @@ export function OwnershipSummaryCard({ summary, showPendingMigration = true }: {
   return (
     <section className="ownership-summary-card" aria-label="Ownership">
       <div className="panel-header">
-        <h3>Ownership</h3>
+        <h2>Ownership</h2>
         {(!pending || showPendingMigration) && <span className={status.className}>{status.label}</span>}
       </div>
       <dl>

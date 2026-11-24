@@ -420,6 +420,7 @@ html[data-ui='2'] .ownership-summary-card .panel-header {
   gap: var(--dp-space-2);
 }
 
+html[data-ui='2'] .ownership-summary-card h2,
 html[data-ui='2'] .ownership-summary-card h3 {
   margin: 0;
   font-size: var(--dp-text-md, 1rem);
