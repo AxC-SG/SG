@@ -1,9 +1,6 @@
 package com.prototype.vulnwatch.service.ownership;
 
 import com.prototype.vulnwatch.domain.Tenant;
-import com.prototype.vulnwatch.service.BackgroundTaskExecutionPolicy;
-import com.prototype.vulnwatch.service.TenantContext;
-import com.prototype.vulnwatch.service.TenantService;
 import com.prototype.vulnwatch.service.ownership.DirectoryImportService.ProviderRunCounts;
 import com.prototype.vulnwatch.service.ownership.directory.DirectoryProviderSync;
 import com.prototype.vulnwatch.service.ownership.directory.ServiceNowDirectoryProvider;
@@ -11,17 +8,15 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * The scheduled ServiceNow entry point of the directory sync (Phase 0B contract §1.3, §1.5, §1.7). It keeps the feature
- * switch, the schedule and the platform-level tenant loop, and delegates each run to the shared
- * {@link DirectoryProviderSync} engine through {@link ServiceNowDirectoryProvider}. The run rules (queued and due runs,
- * the anomaly gate, per-page cursors, complete-scan-only deactivation) are documented on the engine.
+ * The ServiceNow entry point of the directory sync (Phase 0B contract §1.3, §1.5, §1.7). It keeps the feature switch and
+ * delegates each run to the shared {@link DirectoryProviderSync} engine through {@link ServiceNowDirectoryProvider}. It
+ * is not scheduled: {@code DirectorySyncScheduler} is the single scheduled entry point for every kind and runs the same
+ * engine. The run rules (queued and due runs, the anomaly gate, per-page cursors, complete-scan-only deactivation) are
+ * documented on the engine.
  */
 @Component
 public class ServiceNowDirectorySync {
@@ -30,39 +25,19 @@ public class ServiceNowDirectorySync {
 
     public static final String SYSTEM_ACTOR = "system:servicenow-directory-sync";
     static final Duration COMPLETE_EVERY = DirectoryProviderSync.COMPLETE_EVERY;
-    private static final Logger LOG = LoggerFactory.getLogger(ServiceNowDirectorySync.class);
 
-    private final TenantService tenants;
     private final DirectoryProviderSync engine;
     private final ServiceNowDirectoryProvider provider;
-    private final BackgroundTaskExecutionPolicy backgroundTasks;
     private final boolean enabled;
     private final Duration maxRunDuration;
 
-    public ServiceNowDirectorySync(TenantService tenants, DirectoryProviderSync engine, ServiceNowDirectoryProvider provider,
-                                   BackgroundTaskExecutionPolicy backgroundTasks,
+    public ServiceNowDirectorySync(DirectoryProviderSync engine, ServiceNowDirectoryProvider provider,
                                    @Value("${app.ownership.servicenow.directory-enabled:false}") boolean enabled,
                                    @Value("${app.ownership.servicenow.directory-sync.max-run-duration:PT4H}") Duration maxRunDuration) {
-        this.tenants = tenants;
         this.engine = engine;
         this.provider = provider;
-        this.backgroundTasks = backgroundTasks;
         this.enabled = enabled;
         this.maxRunDuration = maxRunDuration;
-    }
-
-    /** The worker tick, on the same five-minute UTC schedule as the other connector syncs. Does nothing while the switch is off. */
-    @Scheduled(zone = "UTC", cron = "${app.ownership.servicenow.directory-sync.cron:0 */5 * * * *}")
-    public void runScheduled() {
-        if (!enabled) return;
-        if (!backgroundTasks.allowsBackgroundTask("ownership.servicenow-directory-sync")) return;
-        for (Tenant tenant : TenantContext.runAsPlatform(tenants::listActiveTenants)) {
-            try {
-                runForTenant(tenant);
-            } catch (RuntimeException ex) {
-                LOG.warn("ServiceNow directory sync failed for tenant {}: {}", tenant.getId(), ex.getClass().getSimpleName());
-            }
-        }
     }
 
     /** Runs each of the tenant's enabled ServiceNow sources that has a queued or due run. */

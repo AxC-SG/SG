@@ -1,0 +1,121 @@
+# directory search benchmark  users=100000 runs=50  2026-11-24T09:37:58Z
+PostgreSQL 16.14 (Homebrew) on aarch64-apple-darwin25.6.0, compiled by Apple clang version 21.0.0 (clang-2100.1.1.101), 64-bit
+en_US.UTF-8
+seed:               set_config              
+seed: --------------------------------------
+seed:  00000000-0000-0000-0000-0000000000be
+seed: (1 row)
+seed: 
+seed:      what      |  count  
+seed: ---------------+---------
+seed:  groups        |   10000
+seed:  users         |  100000
+seed:  memberships   |  200000
+seed:  search tokens | 1250770
+seed: (4 rows)
+seed: 
+seed: real 22.70
+seed: user 0.00
+seed: sys 0.00
+SET
+              set_config              
+--------------------------------------
+ 00000000-0000-0000-0000-0000000000be
+(1 row)
+
+== D1 user search, one-word prefix ("lov")
+                                                            QUERY PLAN                                                             
+-----------------------------------------------------------------------------------------------------------------------------------
+ Limit (actual time=0.111..0.375 rows=100 loops=1)
+   Buffers: shared read=80
+   ->  Index Scan using directory_search_token_lookup_idx on directory_search_token t0 (actual time=0.111..0.370 rows=100 loops=1)
+         Index Cond: (((entity_kind)::text = 'USER'::text) AND (token = '\x8c8734d6f4eeb6c9cfddb5f9ee06494c'::bytea))
+         Buffers: shared read=80
+ Planning:
+   Buffers: shared hit=142 read=5
+ Planning Time: 0.914 ms
+ Execution Time: 0.386 ms
+(9 rows)
+
+== D2 user search, two-word prefix ("ada" + "lov")
+                                                                   QUERY PLAN                                                                   
+------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit (actual time=9.062..10.054 rows=62 loops=1)
+   Buffers: shared hit=138 read=2191 written=725
+   ->  Hash Join (actual time=9.062..10.050 rows=62 loops=1)
+         Hash Cond: (t0.entity_id = t1.entity_id)
+         Buffers: shared hit=138 read=2191 written=725
+         ->  Index Scan using directory_search_token_lookup_idx on directory_search_token t0 (actual time=0.133..0.958 rows=2500 loops=1)
+               Index Cond: (((entity_kind)::text = 'USER'::text) AND (token = '\xe590b4e64a3f710a5b967b57e38c1837'::bytea))
+               Buffers: shared hit=49 read=244
+         ->  Hash (actual time=8.916..8.916 rows=2519 loops=1)
+               Buckets: 4096 (originally 1024)  Batches: 1 (originally 1)  Memory Usage: 151kB
+               Buffers: shared hit=89 read=1947 written=725
+               ->  Index Scan using directory_search_token_lookup_idx on directory_search_token t1 (actual time=0.004..8.700 rows=2519 loops=1)
+                     Index Cond: (((entity_kind)::text = 'USER'::text) AND (token = '\x8c8734d6f4eeb6c9cfddb5f9ee06494c'::bytea))
+                     Buffers: shared hit=89 read=1947 written=725
+ Planning:
+   Buffers: shared hit=114 read=1
+ Planning Time: 0.204 ms
+ Execution Time: 10.068 ms
+(18 rows)
+
+== D3 people for the found ids
+                                                                  QUERY PLAN                                                                   
+-----------------------------------------------------------------------------------------------------------------------------------------------
+ Nested Loop (actual time=0.183..7.053 rows=100 loops=1)
+   Buffers: shared hit=389 read=91
+   ->  HashAggregate (actual time=0.053..0.070 rows=100 loops=1)
+         Group Key: t0.entity_id
+         Batches: 1  Memory Usage: 24kB
+         Buffers: shared hit=80
+         ->  Limit (actual time=0.006..0.043 rows=100 loops=1)
+               Buffers: shared hit=80
+               ->  Index Scan using directory_search_token_lookup_idx on directory_search_token t0 (actual time=0.006..0.039 rows=100 loops=1)
+                     Index Cond: (((entity_kind)::text = 'USER'::text) AND (token = '\x8c8734d6f4eeb6c9cfddb5f9ee06494c'::bytea))
+                     Buffers: shared hit=80
+   ->  Index Scan using directory_user_pkey on directory_user (actual time=0.069..0.069 rows=1 loops=100)
+         Index Cond: (id = t0.entity_id)
+         Buffers: shared hit=309 read=91
+ Planning:
+   Buffers: shared hit=90 read=8
+ Planning Time: 0.778 ms
+ Execution Time: 7.075 ms
+(18 rows)
+
+== D4 group search by name prefix
+                                                   QUERY PLAN                                                   
+----------------------------------------------------------------------------------------------------------------
+ Limit (actual time=1.297..1.320 rows=100 loops=1)
+   Buffers: shared hit=2041 read=49
+   ->  Index Scan using directory_group_name_idx on directory_group (actual time=1.296..1.316 rows=100 loops=1)
+         Filter: (((name_key)::text ~~ 'platform%'::text) AND ((status)::text <> 'DELETED'::text))
+         Rows Removed by Filter: 6250
+         Buffers: shared hit=2041 read=49
+ Planning:
+   Buffers: shared hit=62 read=7
+ Planning Time: 0.460 ms
+ Execution Time: 1.328 ms
+(10 rows)
+
+== D5 memberships of one person
+                                                      QUERY PLAN                                                      
+----------------------------------------------------------------------------------------------------------------------
+ Bitmap Heap Scan on directory_group_member (actual time=0.016..0.019 rows=2 loops=1)
+   Recheck Cond: ((user_id = 'b5b73fae-0d87-d8b4-e257-3105f8fbe7bc'::uuid) AND ((status)::text = 'ACTIVE'::text))
+   Heap Blocks: exact=2
+   Buffers: shared hit=5
+   ->  Bitmap Index Scan on directory_group_member_user_idx (actual time=0.011..0.011 rows=2 loops=1)
+         Index Cond: ((user_id = 'b5b73fae-0d87-d8b4-e257-3105f8fbe7bc'::uuid) AND ((status)::text = 'ACTIVE'::text))
+         Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=69 read=4
+ Planning Time: 0.336 ms
+ Execution Time: 0.025 ms
+(11 rows)
+
+psql:/Users/gowrikarthik.gadela/Desktop/AI Projects/SG/prototype-app/backend/scripts/perf/ownership/directory_queries.sql:60: NOTICE:  D1 user search, one word : p50 0.05 ms, p95 0.21 ms, max 0.44 ms (budget 500 ms) PASS
+psql:/Users/gowrikarthik.gadela/Desktop/AI Projects/SG/prototype-app/backend/scripts/perf/ownership/directory_queries.sql:60: NOTICE:  D2 user search, two words : p50 1.95 ms, p95 4.78 ms, max 6.81 ms (budget 500 ms) PASS
+psql:/Users/gowrikarthik.gadela/Desktop/AI Projects/SG/prototype-app/backend/scripts/perf/ownership/directory_queries.sql:60: NOTICE:  D3 user search with people : p50 0.19 ms, p95 2.94 ms, max 5.96 ms (budget 500 ms) PASS
+psql:/Users/gowrikarthik.gadela/Desktop/AI Projects/SG/prototype-app/backend/scripts/perf/ownership/directory_queries.sql:60: NOTICE:  D4 group search : p50 0.56 ms, p95 1.05 ms, max 1.13 ms (budget 500 ms) PASS
+DO

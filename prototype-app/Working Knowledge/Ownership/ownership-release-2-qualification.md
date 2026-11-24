@@ -1,5 +1,7 @@
 # Ownership Release 2: qualification, enablement and runbooks
 
+Release 3 evidence (Entra and Okta directory sources, scheduling, metrics, alerts and runbooks) is in [ownership-release-3-qualification.md](ownership-release-3-qualification.md).
+
 **Current integration status — November 17, 2026:** prepared with main `8c76d3db` and ownership `1282d2a9` on
 `codex/ownership-release-2-integration`. The user accepted **lab-only integration; release remains blocked**. The
 [integration review](ownership-release-2-integration-review.md) is the current combined-branch verification record.

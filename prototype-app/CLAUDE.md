@@ -364,7 +364,7 @@ All source cron callbacks explicitly use UTC. Fixed-delay pollers have no wall-c
 | `04:00` Sunday | EOL denormalization (stage 4) |
 | Every 5 min | Run enabled GitHub SBOM sources |
 | Every 5 min | Run enabled ServiceNow / SCCM / AWS / GCP Discovery scheduled syncs; generic Azure remains disabled for the pilot |
-| Every 5 min | ServiceNow directory sync (`ServiceNowDirectorySync`): queued or due runs of enabled identity sources; does nothing while `app.ownership.servicenow.directory-enabled` is off. Skipped on `api` and `schema-migrator` nodes |
+| Every 5 min | Directory sync (`DirectorySyncScheduler`, the single entry for ServiceNow, Entra ID and Okta): queued or due runs of enabled identity sources, per kind behind `app.ownership.servicenow.directory-enabled`, `app.ownership.entra.directory-enabled` and `app.ownership.okta.directory-enabled` (all off by default). Skipped on `api` and `schema-migrator` nodes |
 | Every 15 min | Reopen expired suppressions |
 | Every 15 min | Campaign membership reconciler (`CampaignMembershipReconciler`, Phase 0B §4.3): adds new and reopened in-scope findings to CVE campaigns and finishes MATERIALIZING ones; ≤20 campaigns per tenant, ≤1,000 members each. Skipped on `api` and `schema-migrator` nodes |
 | Every 15 min | Campaign exception expiry (`CampaignExceptionExpiryJob`, Phase 0C §3.5): sets APPROVED campaign exceptions past `expires_at` to EXPIRED and records an `EXCEPTION_EXPIRED` activity (counts only). Skipped on `api` and `schema-migrator` nodes; refuses to run without an explicit tenant context |

@@ -188,6 +188,7 @@ public class EntraDirectoryClient {
             DirectoryClientException limited = new DirectoryClientException(
                     status == 429 ? DirectoryClientException.RATE_LIMITED : DirectoryClientException.UNAVAILABLE, status,
                     operation + " is throttled (HTTP " + status + ")" + suffix);
+            DirectoryThrottleTally.record(retryAfter);
             boolean tooLong = context.retryAfterDelayMs() != null && context.retryAfterDelayMs() > context.policy().maxBackoffMs();
             return tooLong ? OutboundFailureDecision.fail(limited) : OutboundFailureDecision.retry(retryAfter, limited);
         }

@@ -1,5 +1,7 @@
-package com.prototype.vulnwatch.service.ownership;
+package com.prototype.vulnwatch.service.ownership.directory;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
@@ -12,16 +14,15 @@ import static org.mockito.Mockito.when;
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.service.BackgroundTaskExecutionPolicy;
 import com.prototype.vulnwatch.service.TenantService;
-import com.prototype.vulnwatch.service.ownership.directory.DirectoryProviderClient;
-import com.prototype.vulnwatch.service.ownership.directory.DirectoryProviderSync;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-/** The Entra/Okta worker: off by default, one switch per kind, and a run always selects its tenant explicitly. */
-class ExternalDirectorySyncTest {
+/** The single directory worker: every kind behind its own default-off switch, one tenant selected explicitly per run. */
+class DirectorySyncSchedulerTest {
 
     private final TenantService tenants = mock(TenantService.class);
     private final DirectoryProviderSync engine = mock(DirectoryProviderSync.class);
@@ -29,6 +30,7 @@ class ExternalDirectorySyncTest {
     private final DirectoryProviderClient entra = mock(DirectoryProviderClient.class);
     private final DirectoryProviderClient okta = mock(DirectoryProviderClient.class);
     private final DirectoryProviderClient serviceNow = mock(DirectoryProviderClient.class);
+    private final DirectorySyncMetrics metrics = mock(DirectorySyncMetrics.class);
     private final Tenant tenant = mock(Tenant.class);
 
     @BeforeEach
@@ -39,31 +41,40 @@ class ExternalDirectorySyncTest {
         when(tenant.getId()).thenReturn(UUID.randomUUID());
         when(tenants.listActiveTenants()).thenReturn(List.of(tenant));
         when(policy.allowsBackgroundTask(any())).thenReturn(true);
+        when(engine.cursorAgesSeconds(any())).thenReturn(Map.of("ENTRA", new DirectoryProviderSync.CursorAge(90, 0), "OKTA", new DirectoryProviderSync.CursorAge(5, 0)));
     }
 
-    private ExternalDirectorySync sync(boolean entraOn, boolean oktaOn) {
-        return new ExternalDirectorySync(tenants, engine, List.of(serviceNow, entra, okta), policy, entraOn, oktaOn, Duration.ofHours(4));
+    private DirectorySyncScheduler scheduler(boolean serviceNowOn, boolean entraOn, boolean oktaOn) {
+        return new DirectorySyncScheduler(tenants, engine, List.of(okta, entra, serviceNow), policy, metrics, serviceNowOn, entraOn, oktaOn,
+                Duration.ofHours(3), Duration.ofHours(4));
     }
 
     @Test
-    void doesNothingWhileBothSwitchesAreOff() {
-        sync(false, false).runScheduled();
+    void doesNothingWhileEveryKindIsOff() {
+        scheduler(false, false, false).runScheduled();
         verifyNoInteractions(engine);
         verify(tenants, never()).listActiveTenants();
     }
 
     @Test
-    void runsOnlyTheKindsThatAreSwitchedOnAndNeverServiceNow() {
-        sync(true, false).runScheduled();
-        verify(engine).runForTenant(eq(tenant), eq(entra), eq(true), any());
+    void runsOnlyTheKindsThatAreSwitchedOnEachOncePerTenant() {
+        scheduler(true, true, false).runScheduled();
+        verify(engine).runForTenant(tenant, serviceNow, true, Duration.ofHours(3));
+        verify(engine).runForTenant(tenant, entra, true, Duration.ofHours(4));
         verify(engine, never()).runForTenant(any(), eq(okta), anyBoolean(), any());
-        verify(engine, never()).runForTenant(any(), eq(serviceNow), anyBoolean(), any());
+    }
+
+    @Test
+    void recordsTheCursorAgeOnlyOfKindsThatAreOn() {
+        scheduler(false, true, false).runScheduled();
+        verify(metrics).recordCursorAge(tenant.getId(), "ENTRA", 90L, 0L);
+        verify(metrics, never()).recordCursorAge(any(), eq("OKTA"), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong());
     }
 
     @Test
     void doesNothingWhenBackgroundTasksAreNotAllowed() {
         when(policy.allowsBackgroundTask(any())).thenReturn(false);
-        sync(true, true).runScheduled();
+        scheduler(true, true, true).runScheduled();
         verifyNoInteractions(engine);
     }
 
@@ -73,16 +84,22 @@ class ExternalDirectorySyncTest {
         when(other.getId()).thenReturn(UUID.randomUUID());
         when(tenants.listActiveTenants()).thenReturn(List.of(tenant, other));
         when(engine.runForTenant(eq(tenant), any(), anyBoolean(), any())).thenThrow(new IllegalStateException("boom"));
-        sync(true, false).runScheduled();
+        scheduler(false, true, false).runScheduled();
         verify(engine).runForTenant(eq(other), eq(entra), eq(true), any());
     }
 
     @Test
     void aManualRunOfASwitchedOffKindIsHandedToTheEngineAsDisabled() {
         UUID source = UUID.randomUUID();
-        sync(false, true).runSource(tenant, source, "ENTRA");
+        scheduler(false, false, true).runSource(tenant, source, "ENTRA");
         verify(engine).runSource(eq(tenant), eq(source), eq(entra), eq(false), any());
-        sync(false, true).runSource(tenant, source, "SERVICENOW");
-        verify(engine, never()).runSource(any(), any(), eq(serviceNow), anyBoolean(), any());
+        assertThat(scheduler(true, true, true).runSource(tenant, source, "NOPE")).isEmpty();
+    }
+
+    @Test
+    void aRunWithoutATenantFailsClosedBeforeAnythingIsRead() {
+        assertThatThrownBy(() -> scheduler(true, true, true).runForTenant(null)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> scheduler(true, true, true).runSource(null, UUID.randomUUID(), "ENTRA")).isInstanceOf(IllegalStateException.class);
+        verifyNoInteractions(engine);
     }
 }
