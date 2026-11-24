@@ -10,6 +10,7 @@ import type {
   IdentitySourceRequest,
   IdentitySourceSyncRequest,
   OwnershipAuthorityState,
+  OwnershipCoverageConsumer,
   OwnershipSwitchDomain,
   OwnershipTeamRequest
 } from './types';
@@ -17,7 +18,9 @@ import type {
 // One key root so a write can refresh everything it may affect (teams feed review items and coverage).
 export const ownershipKeys = {
   all: ['ownership'] as const,
-  coverage: (consumer: 'INVENTORY' | 'FINDINGS') => ['ownership', 'coverage', consumer] as const,
+  coverage: (consumer: OwnershipCoverageConsumer, subjectType = '', findingKind = '') =>
+    ['ownership', 'coverage', consumer, subjectType, findingKind] as const,
+  exceptionsByTeam: ['ownership', 'exceptions-by-team'] as const,
   teams: (q: string, status: string) => ['ownership', 'teams', q, status] as const,
   aliases: (teamId: string) => ['ownership', 'aliases', teamId] as const,
   people: (q: string) => ['ownership', 'people', q] as const,
@@ -35,8 +38,15 @@ export const ownershipKeys = {
 /** Shortest people/group search the server accepts (DirectoryService MIN_PREFIX). */
 export const DIRECTORY_MIN_QUERY = 2;
 
-export function useOwnershipCoverageQuery(consumer: 'INVENTORY' | 'FINDINGS') {
-  return useQuery({ queryKey: ownershipKeys.coverage(consumer), queryFn: () => api.getOwnershipCoverage(consumer) });
+export function useOwnershipCoverageQuery(consumer: OwnershipCoverageConsumer, segment: { subjectType?: string; findingKind?: string } = {}) {
+  return useQuery({
+    queryKey: ownershipKeys.coverage(consumer, segment.subjectType, segment.findingKind),
+    queryFn: () => api.getOwnershipCoverage(consumer, segment)
+  });
+}
+
+export function useOwnershipExceptionsByTeamQuery() {
+  return useQuery({ queryKey: ownershipKeys.exceptionsByTeam, queryFn: () => api.getOwnershipExceptionsByTeam() });
 }
 
 export function useOwnershipTeamsQuery(q: string, status: 'ACTIVE' | 'ARCHIVED' | '', enabled = true) {

@@ -58,6 +58,8 @@ import type {
   IdentitySourceSyncRequest,
   OwnershipAuthorityState,
   OwnershipCoverage,
+  OwnershipCoverageConsumer,
+  OwnershipExceptionsByTeam,
   OwnershipEncryptionStatus,
   OwnershipQualification,
   OwnershipSwitchDomain,
@@ -1788,8 +1790,13 @@ export const api = {
   }),
   listOwnershipRules: () => request<OwnershipRuleResponse[]>('/ownership-rules'),
   // ── Ownership & Directory (ownership MVP plan §8) ─────────────────────────
-  getOwnershipCoverage: (consumer: 'INVENTORY' | 'FINDINGS') =>
-    request<OwnershipCoverage>(`/ownership/coverage?consumer=${consumer}`),
+  getOwnershipCoverage: (consumer: OwnershipCoverageConsumer, segment: { subjectType?: string; findingKind?: string } = {}) => {
+    const search = new URLSearchParams({ consumer });
+    if (segment.subjectType) search.set('subjectType', segment.subjectType);
+    if (segment.findingKind) search.set('findingKind', segment.findingKind);
+    return request<OwnershipCoverage>(`/ownership/coverage?${search.toString()}`);
+  },
+  getOwnershipExceptionsByTeam: () => request<OwnershipExceptionsByTeam>('/ownership/exceptions-by-team'),
   listOwnershipTeams: (params: { q?: string; status?: 'ACTIVE' | 'ARCHIVED'; limit?: number; offset?: number } = {}) => {
     const search = new URLSearchParams();
     if (params.q) search.set('q', params.q);

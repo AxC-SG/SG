@@ -1,7 +1,5 @@
 package com.prototype.vulnwatch.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Consumer;
@@ -16,6 +14,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -66,20 +65,20 @@ public class CveNotificationService {
 
             Regards,
             Security Operations""";
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Set<String> EXPORT_ROLES = Set.of("TENANT_ADMIN", "SECURITY_ANALYST");
 
     private final JdbcTemplate jdbc;
     private final OwnershipReadAdapter readAdapter;
     private final InvestigationEvidenceService evidence;
-    private final AuditEventService audit;
+    private final GovernedExportService governedExports;
     private final RequestActorService actors;
 
     public CveNotificationService(JdbcTemplate jdbc, OwnershipReadAdapter readAdapter, InvestigationEvidenceService evidence,
-                                  AuditEventService audit, RequestActorService actors) {
+                                  GovernedExportService governedExports, RequestActorService actors) {
         this.jdbc = jdbc;
         this.readAdapter = readAdapter;
         this.evidence = evidence;
-        this.audit = audit;
+        this.governedExports = governedExports;
         this.actors = actors;
     }
 
@@ -106,6 +105,11 @@ public class CveNotificationService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "INVESTIGATION_REQUIRED: open an investigation for this CVE before exporting notifications");
         }
 
+        // Release 3 F5: the governed export checks role and quota before any evidence is written and owns the one audit row.
+        GovernedExportService.Spec spec = new GovernedExportService.Spec(tenant, "cve_detail.notifications.exported", "cve", cveId,
+                EXPORT_ROLES, preview.recipients().size(), false, null, null);
+        String watermark = governedExports.begin(spec);
+
         String severity = jdbc.query("""
                 SELECT severity FROM vulnerabilities WHERE external_id = ? AND severity IS NOT NULL
                  ORDER BY CASE upper(severity) WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END, severity
@@ -125,23 +129,21 @@ public class CveNotificationService {
             findingCount += recipient.openFindings();
         }
 
-        ObjectNode details = JSON.createObjectNode()
-                .put("cveId", cveId)
-                .put("investigationId", investigationId)
-                .put("previewHash", preview.previewHash())
-                .put("recipientCount", teamIds.size())
-                .put("findingCount", findingCount)
-                .put("excludedUnowned", preview.excludedUnowned())
-                .put("excludedConflict", preview.excludedConflict());
-        var teamArray = details.putArray("teamIds");
-        teamIds.forEach(id -> teamArray.add(id.toString()));
-        var evidenceArray = details.putArray("evidenceIds");
-        evidenceIds.forEach(id -> evidenceArray.add(id.toString()));
-        var withoutChannelArray = details.putArray("teamsWithoutChannel");
-        preview.teamsWithoutChannel().forEach(id -> withoutChannelArray.add(id.toString()));
-        audit.record("cve_detail.notifications.exported", "cve", cveId, details.toString());
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("cveId", cveId);
+        details.put("investigationId", investigationId);
+        details.put("previewHash", preview.previewHash());
+        details.put("recipientCount", teamIds.size());
+        details.put("findingCount", findingCount);
+        details.put("excludedUnowned", preview.excludedUnowned());
+        details.put("excludedConflict", preview.excludedConflict());
+        details.put("teamIds", teamIds.stream().map(UUID::toString).toList());
+        details.put("evidenceIds", evidenceIds.stream().map(UUID::toString).toList());
+        details.put("teamsWithoutChannel", preview.teamsWithoutChannel().stream().map(UUID::toString).toList());
+        governedExports.record(new GovernedExportService.Spec(tenant, spec.action(), spec.targetType(), spec.targetId(), spec.allowedRoles(),
+                spec.rows(), spec.piiColumns(), spec.reason(), details));
 
-        return new NotificationExport(cveId + "-notification-drafts.txt", "text/plain", String.join("\n\n---\n\n", blocks), evidenceIds.get(0));
+        return new NotificationExport(cveId + "-notification-drafts.txt", "text/plain", watermark + "\n" + String.join("\n\n---\n\n", blocks), evidenceIds.get(0));
     }
 
     private record Read(NotificationPreview preview, Map<UUID, CveNotificationRow> teams) { }
