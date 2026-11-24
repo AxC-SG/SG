@@ -106,6 +106,7 @@ public class OwnershipMaintenanceJob {
             drain(tenant, () -> ai.registerArtifacts(batchSize));
             drain(tenant, () -> ai.registerSystems(batchSize));
             drain(tenant, () -> ai.syncEdges(batchSize));
+            drain(tenant, () -> findings.linkAiBatch(batchSize));
         }
         if (cache.enabled()) {
             drain(tenant, () -> cache.expandBatch(cacheBatchSize()), cacheBatchSize());

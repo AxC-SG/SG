@@ -149,7 +149,9 @@ public class OwnershipCutoverService {
     private void addLinkBacklog(Map<String, Long> checks) {
         boolean coreLinking = authority.stateFor(Domain.CORE) != State.LEGACY;
         boolean cryptoCanonical = authority.stateFor(Domain.CLOUD_BOM) == State.CANONICAL;
-        checks.put("evidence.linkBacklogOpenFindings", count("""
+        FindingSubjectAdapterRegistry.AiLinkBacklog aiBacklog = findingAdapters.aiLinkBacklog();
+        checks.put("evidence.linkConflictFindings", aiBacklog.conflicts());
+        checks.put("evidence.linkBacklogOpenFindings", aiBacklog.unlinked() + count("""
                 SELECT count(*) FROM findings f
                  WHERE f.ownership_subject_id IS NULL AND f.status IN ('OPEN', 'SUPPRESSED')
                    AND ((f.finding_kind = 'VULNERABILITY' AND f.asset_id IS NOT NULL AND %s)

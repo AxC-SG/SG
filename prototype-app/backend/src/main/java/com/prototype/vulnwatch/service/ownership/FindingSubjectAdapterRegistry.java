@@ -21,7 +21,12 @@ import org.springframework.transaction.annotation.Transactional;
  *       {@code findings.component_id} when that component sits on the finding's asset; otherwise v1.</li>
  *   <li>{@code CRYPTO} v1 ({@code CLOUD_BOM}): the active occurrence subject of the CBOM component named in the
  *       finding's evidence; {@code UNOWNED}/{@code SUBJECT_PENDING} without one, never a package or identity.</li>
- *   <li>AI kinds have no adapter in Release 2 and keep legacy ownership.</li>
+ *   <li>{@code AI_POSTURE} / {@code AI_EXPOSURE} {@code ai-v1} ({@code AI_GRID}, Ownership Release 3 E2): posture links
+ *       the PRIMARY {@code ARTIFACT} or {@code SYSTEM} row, exposure the AFFECTED {@code AI_SYSTEM} row, each mapped to
+ *       the AI row's {@code ownership_subject_id}. The exposure path and its ENTRY_POINT / ROOT_CAUSE artifacts explain
+ *       a finding and are never its subject. With several targets whose effective owners differ the finding is a
+ *       CONFLICT and stays unlinked; with one owner the first target in stable order wins. Nothing links while
+ *       {@code AI_GRID} is LEGACY. AI-BOM VULNERABILITY findings stay with the CORE adapters.</li>
  * </ul>
  *
  * Nothing here writes an occurrence subject while {@code CLOUD_BOM} is not CANONICAL; in DARK v2 only feeds the
@@ -30,9 +35,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class FindingSubjectAdapterRegistry {
 
-    public enum Outcome { CANONICAL_SUBJECT, UNOWNED }
+    public enum Outcome { CANONICAL_SUBJECT, UNOWNED, CONFLICT }
 
     public record Selection(String findingKind, String adapter, Outcome outcome, UUID subjectId, String reason) { }
+
+    /** AI findings the job could still link ({@code unlinked}) and those held back as CONFLICT ({@code conflicts}). */
+    public record AiLinkBacklog(long unlinked, long conflicts) { }
 
     /** The §3.6 dark comparison: v2 must change no effective owner before the CLOUD_BOM switch. */
     public record DarkReport(String cloudBomState, long vulnerabilityFindings, long wouldMoveToOccurrence, Map<String, Long> stayOnAsset,
@@ -52,6 +60,40 @@ public class FindingSubjectAdapterRegistry {
     private static final String CRYPTO_TARGET = """
             (SELECT s.id FROM cbom_components cc JOIN ownership_subject s ON s.id = cc.ownership_subject_id
               WHERE cc.id = NULLIF(f.evidence ->> 'cbomComponentId', '')::uuid AND s.lifecycle_status = 'ACTIVE')""";
+
+    private static final String AI_KINDS = "('AI_POSTURE','AI_EXPOSURE')";
+
+    /** More than one target subject, and their effective owners differ. */
+    private static final String AI_CONFLICT = "(targets > 1 AND owners > 1)";
+
+    /**
+     * Targets per AI finding that matches {@code where}: posture reads PRIMARY ARTIFACT / SYSTEM rows, exposure the
+     * AFFECTED AI_SYSTEM row (never its EXPOSURE_PATH, ENTRY_POINT or ROOT_CAUSE rows). {@code first_sid} is the first
+     * target with an active subject in stable order. Findings with no target row do not appear.
+     */
+    private static String aiTargets(String where) {
+        return """
+                WITH tg AS (
+                    SELECT f.id AS finding_id, os.id AS sid, fs.created_at AS at, fs.id AS fs_id,
+                           COALESCE(ea.ownership_status, 'UNOWNED') || ':' || COALESCE(ea.owner_team_id::text, '') AS owner_key
+                      FROM findings f
+                      JOIN finding_subjects fs ON fs.finding_id = f.id
+                       AND ((f.finding_kind = 'AI_POSTURE' AND fs.subject_role = 'PRIMARY' AND fs.subject_type IN ('ARTIFACT', 'SYSTEM'))
+                         OR (f.finding_kind = 'AI_EXPOSURE' AND fs.subject_role = 'AFFECTED' AND fs.subject_type = 'AI_SYSTEM'))
+                      LEFT JOIN ai_security_artifacts a ON fs.subject_type = 'ARTIFACT' AND a.id = fs.subject_id
+                      LEFT JOIN ai_grid_systems s ON fs.subject_type IN ('SYSTEM', 'AI_SYSTEM') AND s.id = fs.subject_id
+                      LEFT JOIN ownership_subject os ON os.id = COALESCE(a.ownership_subject_id, s.ownership_subject_id)
+                                                    AND os.lifecycle_status = 'ACTIVE'
+                      LEFT JOIN ownership_effective_assignment ea ON ea.subject_id = os.id
+                     WHERE """ + " " + where + """
+                ), per AS (
+                    SELECT finding_id, count(DISTINCT sid) AS targets,
+                           count(DISTINCT owner_key) FILTER (WHERE sid IS NOT NULL) AS owners,
+                           (array_agg(sid ORDER BY at, fs_id) FILTER (WHERE sid IS NOT NULL))[1] AS first_sid
+                      FROM tg GROUP BY finding_id
+                )
+                """;
+    }
 
     private final JdbcTemplate jdbc;
     private final InventorySubjectAdapter assets;
@@ -91,8 +133,23 @@ public class FindingSubjectAdapterRegistry {
                 yield target == null ? new Selection(kind, "crypto-v1", Outcome.UNOWNED, null, "SUBJECT_PENDING")
                         : new Selection(kind, "crypto-v1", Outcome.CANONICAL_SUBJECT, target, null);
             }
+            case "AI_POSTURE", "AI_EXPOSURE" -> aiSelection(kind, findingId);
             default -> new Selection(kind, null, Outcome.UNOWNED, null, "NO_ADAPTER");
         };
+    }
+
+    private Selection aiSelection(String kind, UUID findingId) {
+        if (authority.stateFor(Domain.AI_GRID) == State.LEGACY) {
+            return new Selection(kind, "ai-v1", Outcome.UNOWNED, null, "LEGACY_PENDING_MIGRATION");
+        }
+        List<Map<String, Object>> rows = jdbc.queryForList(aiTargets("f.id = ?") + "SELECT targets, owners, first_sid FROM per", findingId);
+        if (rows.isEmpty()) return new Selection(kind, "ai-v1", Outcome.UNOWNED, null, "NO_TARGET");
+        Map<String, Object> row = rows.get(0);
+        if (row.get("first_sid") == null) return new Selection(kind, "ai-v1", Outcome.UNOWNED, null, "SUBJECT_PENDING");
+        if (number(row, "targets") > 1 && number(row, "owners") > 1) {
+            return new Selection(kind, "ai-v1", Outcome.CONFLICT, null, "MULTIPLE_PRIMARY_TARGETS");
+        }
+        return new Selection(kind, "ai-v1", Outcome.CANONICAL_SUBJECT, (UUID) row.get("first_sid"), null);
     }
 
     /**
@@ -122,7 +179,12 @@ public class FindingSubjectAdapterRegistry {
         if (findingIds.isEmpty()) return 0;
         boolean cloudBom = authority.stateFor(Domain.CLOUD_BOM) == State.CANONICAL;
         boolean vulnerabilities = cloudBom || authority.stateFor(Domain.CORE) != State.LEGACY;
-        if (!vulnerabilities) return 0;
+        boolean ai = authority.stateFor(Domain.AI_GRID) != State.LEGACY;
+        int linked = vulnerabilities ? linkCoreFindings(findingIds, cloudBom) : 0;
+        return ai ? linked + linkAiFindings(findingIds) : linked;
+    }
+
+    private int linkCoreFindings(List<UUID> findingIds, boolean cloudBom) {
         String kinds = cloudBom ? "('VULNERABILITY','CRYPTO')" : "('VULNERABILITY')";
         // Joined to unnest() rather than "id = ANY (array)": with stale statistics the planner checks ANY row by row.
         List<Map<String, Object>> locked = jdbc.queryForList("SELECT f.id, f.finding_kind, f.asset_id FROM findings f"
@@ -138,6 +200,49 @@ public class FindingSubjectAdapterRegistry {
         int linked = linkTo(vulnerabilityTarget, "f.finding_kind = 'VULNERABILITY' AND f.asset_id IS NOT NULL", ids);
         if (cloudBom) linked += linkTo(CRYPTO_TARGET, "f.finding_kind = 'CRYPTO'", ids);
         return linked;
+    }
+
+    /** AI_POSTURE / AI_EXPOSURE among {@code findingIds}; the caller has checked that AI_GRID is not LEGACY. */
+    private int linkAiFindings(List<UUID> findingIds) {
+        List<UUID> locked = jdbc.queryForList("SELECT f.id FROM findings f JOIN unnest(?::uuid[]) AS ids(id) ON ids.id = f.id"
+                + " WHERE f.ownership_subject_id IS NULL AND f.finding_kind IN " + AI_KINDS
+                + " ORDER BY f.id FOR UPDATE OF f SKIP LOCKED", UUID.class, uuidArray(findingIds));
+        if (locked.isEmpty()) return 0;
+        return linkAi("f.id IN (SELECT ids.id FROM unnest(?::uuid[]) AS ids(id))", locked.size(), uuidArray(locked));
+    }
+
+    /**
+     * Links up to {@code limit} unlinked AI findings whose target resolves to one owner; conflicts and findings without a
+     * registered target subject are left alone. Candidates are limited to linkable ones so they cannot block the batch.
+     */
+    private int linkAi(String candidates, int limit, Object... args) {
+        Object[] params = java.util.Arrays.copyOf(args, args.length + 1);
+        params[args.length] = limit;
+        return jdbc.update(aiTargets("f.ownership_subject_id IS NULL AND f.finding_kind IN " + AI_KINDS + " AND " + candidates) + """
+                , pick AS (
+                    SELECT finding_id, first_sid FROM per WHERE first_sid IS NOT NULL AND NOT """ + " " + AI_CONFLICT + """
+                     ORDER BY finding_id LIMIT ?
+                )
+                UPDATE findings u SET ownership_subject_id = pick.first_sid FROM pick
+                 WHERE u.id = pick.finding_id AND u.ownership_subject_id IS NULL
+                """, params);
+    }
+
+    /** Populate step for AI findings once AI_GRID has left LEGACY; a no-op before. Returns how many were linked. */
+    @Transactional
+    public int linkAiBatch(int limit) {
+        if (authority.stateFor(Domain.AI_GRID) == State.LEGACY) return 0;
+        return linkAi("TRUE", limit);
+    }
+
+    /** Evidence for the AI link backlog: unlinked open or suppressed AI findings, and those held back as CONFLICT. */
+    @Transactional(readOnly = true)
+    public AiLinkBacklog aiLinkBacklog() {
+        if (authority.stateFor(Domain.AI_GRID) == State.LEGACY) return new AiLinkBacklog(0, 0);
+        Map<String, Object> row = jdbc.queryForMap(aiTargets("f.ownership_subject_id IS NULL AND f.status IN ('OPEN', 'SUPPRESSED')"
+                + " AND f.finding_kind IN " + AI_KINDS) + "SELECT count(*) FILTER (WHERE NOT " + AI_CONFLICT + ") AS unlinked,"
+                + " count(*) FILTER (WHERE " + AI_CONFLICT + ") AS conflicts FROM per");
+        return new AiLinkBacklog(number(row, "unlinked"), number(row, "conflicts"));
     }
 
     /** Keyed by an unnest() join, which plans as primary-key lookups whatever the table statistics say. */
