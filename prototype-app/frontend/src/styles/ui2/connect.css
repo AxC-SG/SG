@@ -936,6 +936,13 @@ html[data-ui='2'] .ui2-connect-family .ownership-member-add {
   gap: var(--dp-space-3);
 }
 
+/* A multi-line secret (an Okta private key) cannot use a password input, so it is masked like one. */
+html[data-ui='2'] .ui2-connect-family .ownership-secret-input {
+  width: 100%;
+  font-family: var(--dp-font-mono, monospace);
+  -webkit-text-security: disc;
+}
+
 html[data-ui='2'] .ui2-connect-family .ownership-alias-list {
   display: grid;
   gap: var(--dp-space-1);

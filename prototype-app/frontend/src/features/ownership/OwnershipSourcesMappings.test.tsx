@@ -171,7 +171,7 @@ describe('Ownership Sources and Mappings views', () => {
     renderHub('TENANT_ADMIN', 'sources');
 
     expect(await screen.findByText('Healthy')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Add ServiceNow source' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
     const form = await screen.findByRole('dialog', { name: 'Add ServiceNow source' });
     fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Second' } });
     fireEvent.change(within(form).getByLabelText('Instance URL'), { target: { value: 'https://second.service-now.com' } });
@@ -180,7 +180,7 @@ describe('Ownership Sources and Mappings views', () => {
     fireEvent.change(within(form).getByLabelText('People filter (sys_user)'), { target: { value: 'active=true' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Add source' }));
     await waitFor(() => expect(create).toHaveBeenCalledWith({
-      displayName: 'Second', instanceUrl: 'https://second.service-now.com', authType: 'BASIC', username: 'svc', secret: 's3cret',
+      kind: 'SERVICENOW', displayName: 'Second', instanceUrl: 'https://second.service-now.com', authType: 'BASIC', username: 'svc', secret: 's3cret',
       filters: { sys_user: 'active=true' }, schedule: 'PT24H'
     }));
     expect(await screen.findByText('Source Second saved.')).toBeInTheDocument();
@@ -193,6 +193,84 @@ describe('Ownership Sources and Mappings views', () => {
     expect(await screen.findByText('Complete scan queued.')).toBeInTheDocument();
   });
 
+  it('sourcesPanelConfiguresEntra', async () => {
+    vi.spyOn(api, 'listIdentitySources').mockResolvedValue([]);
+    const create = vi.spyOn(api, 'createIdentitySource').mockResolvedValue(source({
+      id: 'src-3', kind: 'ENTRA', displayName: 'Contoso Entra', instanceUrl: null, authType: null,
+      config: { directoryTenantId: 'contoso.com', clientId: '11111111-2222-3333-4444-555555555555', groupIds: [] }
+    }));
+    renderHub('TENANT_ADMIN', 'sources');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Add source' }));
+    const form = await screen.findByRole('dialog', { name: 'Add ServiceNow source' });
+    fireEvent.change(within(form).getByLabelText('Source type'), { target: { value: 'ENTRA' } });
+    expect(await screen.findByRole('dialog', { name: 'Add Microsoft Entra ID source' })).toBeInTheDocument();
+    expect(within(form).queryByLabelText('Instance URL')).not.toBeInTheDocument();
+    const secret = within(form).getByLabelText('Client secret');
+    expect(secret).toHaveAttribute('type', 'password');
+    expect(secret).toHaveValue('');
+    fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Contoso Entra' } });
+    fireEvent.change(within(form).getByLabelText('Directory (tenant) ID or domain'), { target: { value: ' contoso.com ' } });
+    fireEvent.change(within(form).getByLabelText('Application (client) ID'), { target: { value: '11111111-2222-3333-4444-555555555555' } });
+    fireEvent.change(secret, { target: { value: 'entra-s3cret' } });
+    fireEvent.change(within(form).getByLabelText('Group scope'), { target: { value: 'aaaa, bbbb  cccc' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Add source' }));
+
+    await waitFor(() => expect(create).toHaveBeenCalledWith({
+      kind: 'ENTRA', displayName: 'Contoso Entra', directoryTenantId: 'contoso.com', clientId: '11111111-2222-3333-4444-555555555555',
+      clientSecret: 'entra-s3cret', groupIds: ['aaaa', 'bbbb', 'cccc'], schedule: 'PT24H'
+    }));
+    expect(await screen.findByText('Source Contoso Entra saved.')).toBeInTheDocument();
+  });
+
+  it('configures an Okta source with either a private key or an API token, never both', async () => {
+    vi.spyOn(api, 'listIdentitySources').mockResolvedValue([]);
+    const create = vi.spyOn(api, 'createIdentitySource').mockResolvedValue(source({ kind: 'OKTA', displayName: 'Acme Okta' }));
+    renderHub('TENANT_ADMIN', 'sources');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Add source' }));
+    const form = await screen.findByRole('dialog', { name: 'Add ServiceNow source' });
+    fireEvent.change(within(form).getByLabelText('Source type'), { target: { value: 'OKTA' } });
+    fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Acme Okta' } });
+    fireEvent.change(within(form).getByLabelText('Org URL'), { target: { value: 'https://acme.okta.com' } });
+    fireEvent.change(within(form).getByLabelText('Client ID'), { target: { value: '0oa1' } });
+    fireEvent.change(within(form).getByLabelText('Private key (PEM)'), { target: { value: '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----' } });
+    fireEvent.change(within(form).getByLabelText('Authentication'), { target: { value: 'API_TOKEN' } });
+    expect(within(form).queryByLabelText('Private key (PEM)')).not.toBeInTheDocument();
+    const token = within(form).getByLabelText('API token');
+    expect(token).toHaveAttribute('type', 'password');
+    expect(token).toHaveValue('');
+    fireEvent.change(token, { target: { value: 'okta-t0ken' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Add source' }));
+
+    await waitFor(() => expect(create).toHaveBeenCalledWith({
+      kind: 'OKTA', displayName: 'Acme Okta', orgUrl: 'https://acme.okta.com', clientId: null, privateKeyPem: null, apiToken: 'okta-t0ken',
+      groupIds: [], schedule: 'PT24H'
+    }));
+  });
+
+  it('shows a configured Entra source with its secret as configured and never prefilled', async () => {
+    vi.spyOn(api, 'listIdentitySources').mockResolvedValue([source({
+      id: 'src-3', kind: 'ENTRA', displayName: 'Contoso Entra', instanceUrl: null, authType: null, state: 'ENABLED',
+      config: { directoryTenantId: 'contoso.com', clientId: '11111111-2222-3333-4444-555555555555', groupIds: ['aaaa'] }
+    })]);
+    const update = vi.spyOn(api, 'updateIdentitySource').mockResolvedValue(source({ kind: 'ENTRA' }));
+    renderHub('TENANT_ADMIN', 'sources');
+
+    expect(await screen.findByText(/Microsoft Entra ID · contoso.com/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const form = await screen.findByRole('dialog', { name: 'Edit Contoso Entra' });
+    expect(within(form).queryByLabelText('Source type')).not.toBeInTheDocument();
+    expect(within(form).getByText(/Configured · leave blank to keep/)).toBeInTheDocument();
+    expect(within(form).getByLabelText(/Client secret/)).toHaveValue('');
+    expect(within(form).getByLabelText('Group scope')).toHaveValue('aaaa');
+    fireEvent.click(within(form).getByRole('button', { name: 'Save source' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith('src-3', {
+      kind: 'ENTRA', displayName: 'Contoso Entra', directoryTenantId: 'contoso.com', clientId: '11111111-2222-3333-4444-555555555555',
+      clientSecret: null, groupIds: ['aaaa'], schedule: 'PT24H', version: 2
+    }));
+  });
+
   it('lets an inventory admin pause but not configure, and shows a failed load with retry', async () => {
     const list = vi.spyOn(api, 'listIdentitySources').mockRejectedValueOnce(new Error('Server unavailable'))
       .mockResolvedValue([source({ state: 'ERROR', health: 'FAILING', lastError: 'UNAVAILABLE: ServiceNow did not respond' })]);
@@ -203,7 +281,7 @@ describe('Ownership Sources and Mappings views', () => {
     fireEvent.click(screen.getByRole('button', { name: /retry/i }));
     expect(await screen.findByText('UNAVAILABLE: ServiceNow did not respond')).toBeInTheDocument();
     expect(list).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole('button', { name: 'Add ServiceNow source' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add source' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'Pause: Acme ServiceNow?' })).getByRole('button', { name: 'Pause source' }));
