@@ -91,16 +91,17 @@ public class FindingController {
             FindingsFilterRequest filterRequest
     ) {
         Tenant tenant = workspaceService.getWorkspace();
-        var filter = findingQueueService.resolveEffectiveFilter(filterRequest.getQueueKey(), filterRequest.toFilter());
+        var resolution = findingQueueService.resolve(filterRequest.getQueueKey(), filterRequest.toFilter());
+        var filter = resolution.filter();
         if (cursor != null || limit != null) {
             return findingQueryService.listByTenantCursor(
                     tenant,
                     cursor,
                     limit != null ? limit : size,
                     filter
-            );
+            ).withWarnings(resolution.warnings());
         }
-        return findingQueryService.listByTenantPage(tenant, page, size, filter);
+        return findingQueryService.listByTenantPage(tenant, page, size, filter).withWarnings(resolution.warnings());
     }
 
     @GetMapping("/groups")
