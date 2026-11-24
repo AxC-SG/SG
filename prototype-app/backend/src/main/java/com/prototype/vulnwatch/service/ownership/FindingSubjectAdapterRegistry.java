@@ -25,7 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
  *       the PRIMARY {@code ARTIFACT} or {@code SYSTEM} row, exposure the AFFECTED {@code AI_SYSTEM} row, each mapped to
  *       the AI row's {@code ownership_subject_id}. The exposure path and its ENTRY_POINT / ROOT_CAUSE artifacts explain
  *       a finding and are never its subject. With several targets whose effective owners differ the finding is a
- *       CONFLICT and stays unlinked; with one owner the first target in stable order wins. Nothing links while
+ *       CONFLICT and stays unlinked; a finding links only when every target row has a registered subject (otherwise
+ *       {@code SUBJECT_PENDING}, so a later owner difference is still detected); with one owner the first target in stable order wins. Nothing links while
  *       {@code AI_GRID} is LEGACY. AI-BOM VULNERABILITY findings stay with the CORE adapters.</li>
  * </ul>
  *
@@ -64,7 +65,7 @@ public class FindingSubjectAdapterRegistry {
     private static final String AI_KINDS = "('AI_POSTURE','AI_EXPOSURE')";
 
     /** More than one target subject, and their effective owners differ. */
-    private static final String AI_CONFLICT = "(targets > 1 AND owners > 1)";
+    private static final String AI_CONFLICT = "(pending = 0 AND targets > 1 AND owners > 1)";
 
     /**
      * Targets per AI finding that matches {@code where}: posture reads PRIMARY ARTIFACT / SYSTEM rows, exposure the
@@ -87,7 +88,7 @@ public class FindingSubjectAdapterRegistry {
                       LEFT JOIN ownership_effective_assignment ea ON ea.subject_id = os.id
                      WHERE """ + " " + where + """
                 ), per AS (
-                    SELECT finding_id, count(DISTINCT sid) AS targets,
+                    SELECT finding_id, count(DISTINCT sid) AS targets, count(*) FILTER (WHERE sid IS NULL) AS pending,
                            count(DISTINCT owner_key) FILTER (WHERE sid IS NOT NULL) AS owners,
                            (array_agg(sid ORDER BY at, fs_id) FILTER (WHERE sid IS NOT NULL))[1] AS first_sid
                       FROM tg GROUP BY finding_id
@@ -142,10 +143,12 @@ public class FindingSubjectAdapterRegistry {
         if (authority.stateFor(Domain.AI_GRID) == State.LEGACY) {
             return new Selection(kind, "ai-v1", Outcome.UNOWNED, null, "LEGACY_PENDING_MIGRATION");
         }
-        List<Map<String, Object>> rows = jdbc.queryForList(aiTargets("f.id = ?") + "SELECT targets, owners, first_sid FROM per", findingId);
+        List<Map<String, Object>> rows = jdbc.queryForList(aiTargets("f.id = ?") + "SELECT targets, owners, pending, first_sid FROM per", findingId);
         if (rows.isEmpty()) return new Selection(kind, "ai-v1", Outcome.UNOWNED, null, "NO_TARGET");
         Map<String, Object> row = rows.get(0);
-        if (row.get("first_sid") == null) return new Selection(kind, "ai-v1", Outcome.UNOWNED, null, "SUBJECT_PENDING");
+        if (row.get("first_sid") == null || number(row, "pending") > 0) {
+            return new Selection(kind, "ai-v1", Outcome.UNOWNED, null, "SUBJECT_PENDING");
+        }
         if (number(row, "targets") > 1 && number(row, "owners") > 1) {
             return new Selection(kind, "ai-v1", Outcome.CONFLICT, null, "MULTIPLE_PRIMARY_TARGETS");
         }
@@ -220,7 +223,7 @@ public class FindingSubjectAdapterRegistry {
         params[args.length] = limit;
         return jdbc.update(aiTargets("f.ownership_subject_id IS NULL AND f.finding_kind IN " + AI_KINDS + " AND " + candidates) + """
                 , pick AS (
-                    SELECT finding_id, first_sid FROM per WHERE first_sid IS NOT NULL AND NOT """ + " " + AI_CONFLICT + """
+                    SELECT finding_id, first_sid FROM per WHERE first_sid IS NOT NULL AND pending = 0 AND NOT """ + " " + AI_CONFLICT + """
                      ORDER BY finding_id LIMIT ?
                 )
                 UPDATE findings u SET ownership_subject_id = pick.first_sid FROM pick
