@@ -484,7 +484,14 @@ export type AiGridPolicyExecutionResult = AiAssessmentProcessing & {
 };
 
 /** What the artifact detail sends: no legacy display name (the page supplies it from the legacy owner fields). */
-export type AiOwnershipEnvelope = Omit<OwnershipSummary, 'displayName'>;
+export type AiOwnershipEnvelope = Omit<OwnershipSummary, 'displayName' | 'inheritanceDepth'> & {
+  /** Where the winning claim came from (for example MANUAL, CMDB); absent on legacy rows. */
+  ownerSource?: string | null;
+  /** 0 is a direct assignment, more is inherited through that many levels of containing subjects. */
+  inheritanceDepth?: number | null;
+  /** Why an unowned record has no team, for example a declared AI-BOM resource that is not linked to an artifact. */
+  reason?: string | null;
+};
 
 export type AiSecurityArtifact = {
   deployment?: AiAgentDeployment | null;
@@ -532,6 +539,8 @@ export type AiArtifactSummary = {
   totalFindings: number;
   policiesFailed: number;
   policiesTotal: number;
+  /** Owner model of this row (Release 3 F1); `CANONICAL` once AI_GRID has switched and the AI read wave is on. */
+  ownership?: AiOwnershipEnvelope | null;
 };
 
 export type AiActivityEvidence = {

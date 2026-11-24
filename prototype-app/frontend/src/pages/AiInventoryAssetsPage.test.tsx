@@ -362,6 +362,36 @@ describe('AiInventoryAssetsPage', () => {
 
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/connect/connectors'));
   });
+
+  it('shows owner columns and filters only once rows are canonical, and sends the owner team filter', async () => {
+    mockBaseline();
+    vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([{ id: 'team-1', name: 'Payments' } as never]);
+    const list = vi.spyOn(api, 'listAiArtifactSummaries').mockResolvedValue({ items: [
+      buildArtifact({ id: 'owned', name: 'Owned agent', ownership: {
+        authorityState: 'CANONICAL', authorityDomain: 'AI_GRID', ownershipStatus: 'OWNED', ownerTeamId: 'team-1', ownerTeam: 'Payments', ownerSource: 'MANUAL' } }),
+      buildArtifact({ id: 'pending', name: 'Pending agent', ownership: { authorityState: 'LEGACY_PENDING_MIGRATION', authorityDomain: 'AI_GRID' } }),
+    ], page: 0, size: 50, total: 2 });
+    vi.spyOn(api, 'getAiSecuritySummary').mockResolvedValue(emptySummary());
+    renderWithProviders(<AiInventoryAssetsPage />, { route: '/inventory/ai' });
+    expect(await screen.findByText('Owned agent')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Owner team' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Ownership source' })).toBeInTheDocument();
+    expect(screen.getAllByText('Payments').length).toBeGreaterThan(0);
+    expect(screen.getByText('Pending migration', { selector: 'span.panel-caption' })).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText('Ownership status'), { target: { value: 'UNOWNED' } });
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith(undefined, 0, 50, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, 'UNOWNED'));
+  });
+
+  it('keeps the legacy table and no owner controls while rows are not canonical', async () => {
+    mockBaseline();
+    vi.spyOn(api, 'listAiArtifactSummaries').mockResolvedValue({ items: [buildArtifact({ id: 'legacy', name: 'Legacy agent' })], page: 0, size: 50, total: 1 });
+    vi.spyOn(api, 'getAiSecuritySummary').mockResolvedValue(emptySummary());
+    renderWithProviders(<AiInventoryAssetsPage />, { route: '/inventory/ai' });
+    expect(await screen.findByText('Legacy agent')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Owner team' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Ownership status')).not.toBeInTheDocument();
+  });
 });
 
 function emptySummary() {

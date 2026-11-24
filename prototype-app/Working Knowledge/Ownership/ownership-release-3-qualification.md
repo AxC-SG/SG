@@ -31,9 +31,14 @@ the report. Nothing here changes a tenant that has not been switched.
   reported and gates nothing until the canary fixes a tolerance (phase-0C §2).
 - **Live numbers: OPEN.** Backlog, mismatch and conflict counts on a real tenant are not measured yet.
 
-- **PREREQUISITE (OPEN): do not accept AI_GRID go on any tenant until F1 (AI read wave) lands; until then AI list, action
-  queue, coverage and R2 certification read legacy owner columns.** Once the legacy writes stop, `owner_name` freezes,
-  new artifacts read null and new findings get a null `owner_group`. F1 removes this item.
+- **Prerequisite (RESOLVED by F1): the AI read wave.** AI lists and details, the action queue, coverage OWNER, the system
+  finding rows, the run metrics and the R2 `OWNER_AND_SLA_ROUTING` gate read the canonical team and status through
+  `OwnershipReadAdapter` when `app.ownership.read-waves.ai` includes the tenant (or `*`) and AI_GRID is CANONICAL. With the
+  wave empty, or the domain LEGACY or DARK, every reader keeps the legacy `owner_name` and `owner_group` text, so emptying
+  the wave is the rollback. Enable the wave for a tenant together with go, because once the legacy writes stop
+  `owner_name` freezes and new findings get a null `owner_group`. During the 24-hour wave observation watch the counter
+  `ownership.ai.read.legacy_label_mismatch` (tag `tenant`): it counts artifact reads whose legacy owner label differs from
+  the canonical team.
 
 ### Switch
 

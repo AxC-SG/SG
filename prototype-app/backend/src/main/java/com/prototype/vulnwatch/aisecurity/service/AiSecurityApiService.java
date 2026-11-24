@@ -135,6 +135,11 @@ public class AiSecurityApiService {
     @org.springframework.beans.factory.annotation.Autowired
     public void setDeploymentService(AiAgentDeploymentService service) { this.deploymentService = service; }
 
+    private AiOwnershipReadService ownershipRead;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOwnershipRead(AiOwnershipReadService value) { this.ownershipRead = value; }
+
     private AiGridOwnerAuthority ownerAuthority;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -316,21 +321,34 @@ public class AiSecurityApiService {
     public PageResponse<ArtifactResponse> knowledgeData(
             Tenant tenant, String provider, String kind, String sourceType, String sensitivity,
             String publicContentAccess, Boolean active, int page, int size) {
+        return knowledgeData(tenant, provider, kind, sourceType, sensitivity, publicContentAccess, active, null, null, page, size);
+    }
+
+    public PageResponse<ArtifactResponse> knowledgeData(
+            Tenant tenant, String provider, String kind, String sourceType, String sensitivity,
+            String publicContentAccess, Boolean active, UUID ownerTeamId, String ownershipStatus, int page, int size) {
         return inventory(tenant, List.of("KNOWLEDGE_BASE", "DATA_SOURCE", "DATA_STORE", "SEARCH_INDEX"), provider,
-                kind, sourceType, sensitivity, publicContentAccess, null, null, null, active, page, size);
+                kind, sourceType, sensitivity, publicContentAccess, null, null, null, active, ownerTeamId, ownershipStatus, page, size);
     }
 
     public PageResponse<ArtifactResponse> mcp(
             Tenant tenant, String provider, String role, String authenticationType, String endpointExposure,
             String synchronizationStatus, Boolean active, int page, int size) {
+        return mcp(tenant, provider, role, authenticationType, endpointExposure, synchronizationStatus, active, null, null, page, size);
+    }
+
+    public PageResponse<ArtifactResponse> mcp(
+            Tenant tenant, String provider, String role, String authenticationType, String endpointExposure,
+            String synchronizationStatus, Boolean active, UUID ownerTeamId, String ownershipStatus, int page, int size) {
         return inventory(tenant, List.of("MCP_GATEWAY", "MCP_TARGET", "MCP_SERVER"), provider,
-                role, null, null, null, authenticationType, endpointExposure, synchronizationStatus, active, page, size);
+                role, null, null, null, authenticationType, endpointExposure, synchronizationStatus, active,
+                ownerTeamId, ownershipStatus, page, size);
     }
 
     private PageResponse<ArtifactResponse> inventory(
             Tenant tenant, List<String> types, String provider, String kind, String sourceType, String sensitivity,
             String publicContentAccess, String authenticationType, String endpointExposure, String synchronizationStatus,
-            Boolean active, int page, int size) {
+            Boolean active, UUID ownerTeamId, String ownershipStatus, int page, int size) {
         int safePage = Math.max(0, page);
         int safeSize = Math.max(1, Math.min(100, size));
         return tenantExecution.run(tenant, () -> {
@@ -346,6 +364,7 @@ public class AiSecurityApiService {
                     .addValue("synchronizationStatus", filterValue("status", synchronizationStatus), Types.VARCHAR)
                     .addValue("active", active, Types.BOOLEAN)
                     .addValue("limit", safeSize, Types.INTEGER).addValue("offset", safePage * safeSize, Types.INTEGER);
+            String ownerFilter = ownerFilterSql("ai_security_artifacts", ownerTeamId, ownershipStatus, params);
             String where = """
                     where artifact_type = any(:types)
                       and (:provider is null or provider = :provider)
@@ -358,9 +377,10 @@ public class AiSecurityApiService {
                       and (:endpointExposure is null or attributes_json ->> 'endpointExposure' = :endpointExposure)
                       and (:synchronizationStatus is null or attributes_json ->> 'status' = :synchronizationStatus)
                       and (:active is null or active = :active)
-                    """;
+                    """ + ownerFilter;
             List<ArtifactResponse> items = jdbc.query("select " + ARTIFACT_SELECT_FIELDS + " from ai_security_artifacts " + where
                     + " order by active desc, last_observed_at desc, id limit :limit offset :offset", params, this::artifact);
+            items = withListOwnership(items);
             return new PageResponse<>(items, safePage, safeSize, count("select count(*) from ai_security_artifacts " + where, params));
         });
     }
@@ -411,6 +431,7 @@ public class AiSecurityApiService {
                      order by active desc, last_observed_at desc, id
                      limit :limit offset :offset
                     """, params, this::artifact);
+            items = withListOwnership(items);
             long total = count("""
                     select count(*) from ai_security_artifacts
                      where (:artifactType is null
@@ -459,6 +480,26 @@ public class AiSecurityApiService {
             int page,
             int size
     ) {
+        return artifactSummaries(tenant, artifactType, nativeKind, provider, subscription, severity, excludeNativeKinds,
+                excludeArtifactTypes, inventoryView, search, null, null, page, size);
+    }
+
+    public PageResponse<ArtifactSummaryResponse> artifactSummaries(
+            Tenant tenant,
+            String artifactType,
+            String nativeKind,
+            String provider,
+            String subscription,
+            String severity,
+            String excludeNativeKinds,
+            String excludeArtifactTypes,
+            String inventoryView,
+            String search,
+            UUID ownerTeamId,
+            String ownershipStatus,
+            int page,
+            int size
+    ) {
         validateArtifactTypeFilter(artifactType);
         if (inventoryView != null && !Set.of("AGENTS", "OTHERS").contains(inventoryView)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown AI inventory view");
@@ -503,7 +544,8 @@ public class AiSecurityApiService {
                     + ("OTHERS".equals(inventoryView) ? " and not " + AiAgentInventoryClassification.versionSql("a")
                             + " and not " + AiAgentInventoryClassification.agentSql("a") : "")
                     + " and (:search is null or position(lower(:search) in lower(a.name)) > 0)"
-                    + (artifactType == null && nativeKind == null ? " and not " + AiAgentInventoryClassification.versionSql("a") : "");
+                    + (artifactType == null && nativeKind == null ? " and not " + AiAgentInventoryClassification.versionSql("a") : "")
+                    + ownerFilterSql("a", ownerTeamId, ownershipStatus, params);
             List<ArtifactSummaryResponse> items = jdbc.query("with roster_page as (select a.* from ai_security_artifacts a "
                     + baseFilter + " order by a.active desc, a.last_observed_at desc, a.id limit :limit offset :offset) " + """
                     select a.id, a.name, a.native_kind, a.provider, a.account_id, a.region,
@@ -552,6 +594,10 @@ public class AiSecurityApiService {
                         .map(a -> new AiAgentDeploymentService.Agent(a.id(), a.nativeKind())).toList(), Instant.now());
                 items = items.stream().map(a -> a.withDeployment(metadata.get(a.id()))).toList();
             }
+            if (ownershipRead != null) {
+                Map<UUID, OwnershipEnvelope> envelopes = ownershipRead.envelopes(items.stream().map(ArtifactSummaryResponse::id).toList());
+                items = items.stream().map(a -> a.withOwnership(envelopes.get(a.id()))).toList();
+            }
             return new PageResponse<>(items, safePage, safeSize, total);
         });
     }
@@ -568,7 +614,7 @@ public class AiSecurityApiService {
                 rs.getLong("high_findings"),
                 rs.getLong("total_findings"),
                 rs.getLong("policies_failed"),
-                rs.getLong("policies_total"), null
+                rs.getLong("policies_total"), null, null
         );
     }
 
@@ -590,22 +636,36 @@ public class AiSecurityApiService {
      * legacy-pending-migration marker, so the page keeps the legacy owner fields and the confirm control.
      */
     private OwnershipEnvelope ownershipEnvelope(UUID artifactId) {
-        if (ownerAuthority == null) return null;
-        if (!ownerAuthority.canonical()) return new OwnershipEnvelope("LEGACY_PENDING_MIGRATION", "AI_GRID", null, null, null);
-        return jdbc.query("""
-                select coalesce(e.ownership_status, 'UNOWNED') as status, e.owner_team_id, t.name
-                  from ai_security_artifacts a
-                  left join ownership_effective_assignment e on e.subject_id = a.ownership_subject_id
-                  left join team t on t.id = e.owner_team_id
-                 where a.id = :id
-                """, Map.of("id", artifactId), (rs, n) -> new OwnershipEnvelope("CANONICAL", "AI_GRID", rs.getString(1),
-                rs.getObject(2, UUID.class), rs.getString(3))).stream().findFirst()
-                .orElse(new OwnershipEnvelope("CANONICAL", "AI_GRID", "UNOWNED", null, null));
+        if (ownershipRead == null) return null;
+        return ownershipRead.envelopes(List.of(artifactId)).get(artifactId);
+    }
+
+    /** List rows carry the same envelope as the detail (F1); legacy rows keep their legacy fields untouched. */
+    private List<ArtifactResponse> withListOwnership(List<ArtifactResponse> items) {
+        if (ownershipRead == null || items.isEmpty()) return items;
+        Map<UUID, OwnershipEnvelope> envelopes = ownershipRead.envelopes(items.stream().map(ArtifactResponse::id).toList());
+        return items.stream().map(a -> a.withOwnership(envelopes.get(a.id()))).toList();
+    }
+
+    /** The owner team / status filter of an AI list, or an empty string; 409 until the AI wave is canonical. */
+    private String ownerFilterSql(String alias, UUID teamId, String status, MapSqlParameterSource params) {
+        if (teamId == null && (status == null || status.isBlank())) return "";
+        if (ownershipRead == null) throw new ResponseStatusException(HttpStatus.CONFLICT, "AI ownership is not available");
+        String predicate = ownershipRead.filterPredicate(alias, teamId, status);
+        params.addValue("ownershipTeamId", teamId, Types.OTHER);
+        params.addValue("ownershipStatus", status == null || status.isBlank() ? null : status, Types.VARCHAR);
+        return " and " + predicate + " ";
     }
 
     /** Ownership envelope on the artifact detail; the list rows read ownership in the F1 read wave. */
     public record OwnershipEnvelope(String authorityState, String authorityDomain, String ownershipStatus, UUID ownerTeamId,
-                                    String ownerTeam) { }
+                                    String ownerTeam, String ownerSource, Integer inheritanceDepth, UUID originSubjectId,
+                                    String reason) {
+        public OwnershipEnvelope(String authorityState, String authorityDomain, String ownershipStatus, UUID ownerTeamId,
+                                 String ownerTeam) {
+            this(authorityState, authorityDomain, ownershipStatus, ownerTeamId, ownerTeam, null, null, null, null);
+        }
+    }
 
     public record AgentVersionResponse(UUID id, String name, String nativeKind, boolean definitionVersion,
                                        boolean servedVersion, Instant lastObservedAt) { }
@@ -1928,11 +1988,17 @@ public class AiSecurityApiService {
     public record ArtifactSummaryResponse(
             UUID id, String name, String nativeKind, String provider, String accountId, String region,
             long criticalFindings, long highFindings, long totalFindings,
-            long policiesFailed, long policiesTotal, AiAgentDeploymentService.Metadata deployment
+            long policiesFailed, long policiesTotal, AiAgentDeploymentService.Metadata deployment,
+            OwnershipEnvelope ownership
     ) {
         public ArtifactSummaryResponse withDeployment(AiAgentDeploymentService.Metadata value) {
             return new ArtifactSummaryResponse(id, name, nativeKind, provider, accountId, region,
-                    criticalFindings, highFindings, totalFindings, policiesFailed, policiesTotal, value);
+                    criticalFindings, highFindings, totalFindings, policiesFailed, policiesTotal, value, ownership);
+        }
+
+        public ArtifactSummaryResponse withOwnership(OwnershipEnvelope value) {
+            return new ArtifactSummaryResponse(id, name, nativeKind, provider, accountId, region,
+                    criticalFindings, highFindings, totalFindings, policiesFailed, policiesTotal, deployment, value);
         }
     }
 
