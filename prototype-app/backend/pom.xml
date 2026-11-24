@@ -19,6 +19,7 @@
     <properties>
         <java.version>17</java.version>
         <run.postgres.it>false</run.postgres.it>
+        <postgres.test.db-prefix></postgres.test.db-prefix>
         <!-- PostgreSQL integration test execution. Local runs stay in one JVM; CI overrides it.forkCount. -->
         <it.forkCount>1</it.forkCount>
         <it.context.cache.maxSize>3</it.context.cache.maxSize>
@@ -278,6 +279,7 @@
                         <postgres.test.admin-url>${postgres.test.admin-url}</postgres.test.admin-url>
                         <postgres.test.username>${postgres.test.username}</postgres.test.username>
                         <postgres.test.password>${postgres.test.password}</postgres.test.password>
+                        <postgres.test.db-prefix>${postgres.test.db-prefix}</postgres.test.db-prefix>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>
@@ -297,6 +299,7 @@
                         <postgres.test.admin-url>${postgres.test.admin-url}</postgres.test.admin-url>
                         <postgres.test.username>${postgres.test.username}</postgres.test.username>
                         <postgres.test.password>${postgres.test.password}</postgres.test.password>
+                        <postgres.test.db-prefix>${postgres.test.db-prefix}</postgres.test.db-prefix>
                     </systemPropertyVariables>
                 </configuration>
                 <executions>

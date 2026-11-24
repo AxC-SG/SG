@@ -27,7 +27,7 @@ public final class LocalPostgresTestDatabase {
         String adminUrl = systemPropertyOrDefault("postgres.test.admin-url", DEFAULT_ADMIN_URL);
         String username = systemPropertyOrDefault("postgres.test.username", System.getProperty("user.name"));
         String password = systemPropertyOrDefault("postgres.test.password", "");
-        String databaseName = "vulnwatch_it_" + sanitizeKey(key);
+        String databaseName = databaseName(key);
 
         try (Connection connection = DriverManager.getConnection(adminUrl, username, password);
              Statement statement = connection.createStatement()) {
@@ -39,6 +39,12 @@ public final class LocalPostgresTestDatabase {
 
         String databaseUrl = adminUrl.replaceFirst("/postgres$", "/" + databaseName);
         return new DatabaseConfig(databaseUrl, username, password);
+    }
+
+    /** Database name for a key; the optional {@code postgres.test.db-prefix} keeps parallel lanes apart. */
+    public static String databaseName(String key) {
+        String prefix = System.getProperty("postgres.test.db-prefix", "");
+        return "vulnwatch_it_" + (prefix.isBlank() ? "" : sanitizeKey(prefix)) + sanitizeKey(key);
     }
 
     private static String systemPropertyOrDefault(String name, String defaultValue) {
