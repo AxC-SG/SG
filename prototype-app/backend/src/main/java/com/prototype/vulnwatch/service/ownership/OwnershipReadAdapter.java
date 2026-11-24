@@ -49,18 +49,20 @@ public class OwnershipReadAdapter {
     /**
      * Read waves per consumer: a comma-separated tenant ID list or {@code *}, empty (off) by default. Campaigns and
      * tickets (Phase 0B §4.10 step 4) are enabled per tenant only after CORE is CANONICAL; emptying a wave is the
-     * rollback.
+     * rollback. The AI wave ({@code app.ownership.read-waves.ai}, Release 3 F1) gates every AI Grid reader on the
+     * AI_GRID domain; it is off by default.
      */
     public OwnershipReadAdapter(JdbcTemplate jdbc, OwnershipAuthorityService authority, OwnershipEffectiveCacheService cache,
                                 @Value("${app.ownership.read-waves.inventory:}") String inventory,
                                 @Value("${app.ownership.read-waves.findings:}") String findings,
                                 @Value("${app.ownership.read-waves.campaigns:}") String campaigns,
-                                @Value("${app.ownership.read-waves.tickets:}") String tickets) {
+                                @Value("${app.ownership.read-waves.tickets:}") String tickets,
+                                @Value("${app.ownership.read-waves.ai:}") String ai) {
         this.jdbc = jdbc;
         this.authority = authority;
         this.cache = cache;
         this.readWaves = Map.of(Consumer.INVENTORY, parse(inventory), Consumer.FINDINGS, parse(findings),
-                Consumer.CAMPAIGNS, parse(campaigns), Consumer.TICKETS, parse(tickets));
+                Consumer.CAMPAIGNS, parse(campaigns), Consumer.TICKETS, parse(tickets), Consumer.AI, parse(ai));
     }
 
     /** True when {@code consumer} reads canonical ownership for the current tenant. */
@@ -69,6 +71,11 @@ public class OwnershipReadAdapter {
         UUID tenant = TenantContext.getCurrentTenantId();
         boolean enabled = wave.contains("*") || (tenant != null && wave.contains(tenant.toString()));
         return enabled && authority.stateFor(domain) == State.CANONICAL;
+    }
+
+    /** True when the AI consumers read canonical ownership for the current tenant: the AI wave and AI_GRID authority. */
+    public boolean aiCanonical() {
+        return canonical(Consumer.AI, Domain.AI_GRID);
     }
 
     /** True when any domain is canonical for {@code consumer}; false without a DB call while the wave is off. */
@@ -129,6 +136,64 @@ public class OwnershipReadAdapter {
             byId.put(summary.objectId(), summary);
         });
         return byId;
+    }
+
+    /** An AI artifact's envelope plus its legacy owner label, which the wave telemetry compares against the canonical team. */
+    public record AiArtifactOwnership(Summary summary, String legacyOwnerLabel) { }
+
+    /**
+     * Owner envelopes of AI artifacts (Release 3 F1). Canonical only when the AI wave and AI_GRID authority are both
+     * on; otherwise every row is LEGACY_PENDING_MIGRATION with the legacy {@code owner_name} and no ownership query
+     * runs. Owner names are joined from {@code team} at read time.
+     */
+    @Transactional(readOnly = true)
+    public Map<UUID, AiArtifactOwnership> forAiArtifacts(List<UUID> artifactIds) {
+        List<UUID> ids = bounded(artifactIds);
+        if (ids.isEmpty()) return Map.of();
+        boolean canonical = aiCanonical();
+        Map<UUID, AiArtifactOwnership> byId = new LinkedHashMap<>();
+        if (!canonical) {
+            jdbc.query("SELECT id, owner_name FROM ai_security_artifacts WHERE id = ANY (?::uuid[])", rs -> {
+                UUID id = rs.getObject(1, UUID.class);
+                String label = rs.getString(2);
+                byId.put(id, new AiArtifactOwnership(legacy(id, Domain.AI_GRID.name(), label), label));
+            }, array(ids));
+            return byId;
+        }
+        jdbc.query("""
+                SELECT a.id, NULL, a.ownership_subject_id, e.owner_team_id, t.name, e.ownership_status, e.ownership_origin_subject_id,
+                       e.ownership_assignment_id, e.ownership_source_kind, e.ownership_resolved_at, e.ownership_stale, e.inheritance_depth,
+                       a.owner_name
+                  FROM ai_security_artifacts a
+                  LEFT JOIN ownership_effective_assignment e ON e.subject_id = a.ownership_subject_id
+                  LEFT JOIN team t ON t.id = e.owner_team_id
+                 WHERE a.id = ANY (?::uuid[])
+                """, rs -> {
+            Summary summary = summary(rs, true, Domain.AI_GRID.name());
+            byId.put(summary.objectId(), new AiArtifactOwnership(summary, rs.getString(13)));
+        }, array(ids));
+        return byId;
+    }
+
+    /**
+     * Predicate over {@code ai_security_artifacts} aliased {@code alias} for the AI inventory owner filters. Binds
+     * {@code :ownershipTeamId} and {@code :ownershipStatus} (named parameters, either may be null); an unlinked artifact
+     * is UNOWNED. Null when neither is set. 409 while the AI read wave is not canonical (legacy labels cannot be
+     * filtered by canonical team), 400 for an unknown status.
+     */
+    public String aiFilterPredicate(String alias, UUID teamId, String status) {
+        if (teamId == null && (status == null || status.isBlank())) return null;
+        if (!aiCanonical()) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "Owner team and ownership status filters are available once AI ownership is canonical");
+        }
+        if (status != null && !status.isBlank() && !Set.of("OWNED", "UNOWNED", "CONFLICT").contains(status)) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "Unknown ownership status");
+        }
+        return "(CAST(:ownershipTeamId AS uuid) IS NULL OR (SELECT e.owner_team_id FROM ownership_effective_assignment e WHERE e.subject_id = "
+                + alias + ".ownership_subject_id) = :ownershipTeamId)"
+                + " AND (CAST(:ownershipStatus AS text) IS NULL OR COALESCE((SELECT e.ownership_status FROM ownership_effective_assignment e"
+                + " WHERE e.subject_id = " + alias + ".ownership_subject_id), 'UNOWNED') = :ownershipStatus)";
     }
 
     /** Which component rows an occurrence read covers (Phase 0B §3.7). */

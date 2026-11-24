@@ -129,8 +129,9 @@ class AiGridOwnerAuthorityPostgresIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT owner_team_id FROM ownership_effective_assignment WHERE subject_id = ?", UUID.class, subject))
                 .isEqualTo(payments);
 
+        // F1: the AI read wave is empty in this class, so the detail stays legacy even though the domain is canonical.
         assertThat(artifactApi.artifact(tenant, artifact).ownership()).isEqualTo(
-                new AiSecurityApiService.OwnershipEnvelope("CANONICAL", "AI_GRID", "OWNED", payments, "Payments"));
+                new AiSecurityApiService.OwnershipEnvelope("LEGACY_PENDING_MIGRATION", "AI_GRID", null, null, null));
         enter();
         owners.putOwner(tenant, artifact, null, payments, "Payments owns it", "key-1", "admin");
         assertThat(count("ownership_claim")).as("a replayed key records nothing new").isEqualTo(1);
@@ -191,6 +192,22 @@ class AiGridOwnerAuthorityPostgresIntegrationTest {
         enter();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM findings WHERE finding_kind = 'AI_POSTURE' AND owner_group = 'Leftover Team'",
                 Integer.class)).as("LEGACY still stamps the owner group").isEqualTo(1);
+    }
+
+    @Test
+    void waveOffReturnsLegacyEnvelope() {
+        UUID artifact = artifact("{\"tags\":{}}");
+        aiSubjects.registerArtifacts(100);
+        authority("CANONICAL");
+        enter();
+        owners.putOwner(tenant, artifact, null, payments, "assigned", "key-wave-off", "admin");
+        resolution.resolveSubject(subjectOf(artifact), "test");
+        enter();
+        assertThat(artifactApi.artifact(tenant, artifact).ownership().authorityState()).isEqualTo("LEGACY_PENDING_MIGRATION");
+        var row = artifactApi.artifactSummaries(tenant, null, null, null, null, null, null, null, null, null, 0, 50).items().get(0);
+        assertThat(row.ownership().authorityState()).isEqualTo("LEGACY_PENDING_MIGRATION");
+        assertThatThrownBy(() -> artifactApi.artifactSummaries(tenant, null, null, null, null, null, null, null, null, null, payments, null, 0, 50))
+                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(409));
     }
 
     private UUID artifact(String attributes) {

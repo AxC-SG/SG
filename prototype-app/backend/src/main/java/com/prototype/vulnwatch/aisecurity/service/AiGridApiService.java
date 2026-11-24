@@ -551,8 +551,26 @@ public class AiGridApiService {
                 rs.getTimestamp(5).toInstant(), rs.getTimestamp(6) == null ? null : rs.getTimestamp(6).toInstant())));
     }
 
+    private AiOwnershipReadService owners;
+
+    /** F1: system finding rows show the canonical owner team when the AI read wave is on. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOwners(AiOwnershipReadService value) { this.owners = value; }
+
     public List<SystemFinding> systemFindings(Tenant tenant, UUID systemId) {
-        return tenantExecution.run(tenant, () -> jdbc.query("""
+        return tenantExecution.run(tenant, () -> withCanonicalOwners(systemFindingRows(systemId)));
+    }
+
+    private List<SystemFinding> withCanonicalOwners(List<SystemFinding> rows) {
+        if (owners == null || rows.isEmpty()) return rows;
+        Map<UUID, String> labels = owners.findingOwnerLabels(rows.stream().map(SystemFinding::id).toList());
+        if (labels.isEmpty()) return rows;
+        return rows.stream().map(row -> new SystemFinding(row.id(), row.findingKind(), row.title(), row.severity(), row.status(),
+                labels.getOrDefault(row.id(), row.ownerGroup()), row.dueAt(), row.lastObservedAt())).toList();
+    }
+
+    private List<SystemFinding> systemFindingRows(UUID systemId) {
+        return jdbc.query("""
                 select distinct f.id,f.finding_kind,f.title,f.severity_override,f.status,f.owner_group,
                        f.due_at,f.last_observed_at
                   from findings f join finding_subjects fs on fs.finding_id=f.id
@@ -564,7 +582,7 @@ public class AiGridApiService {
                  order by f.last_observed_at desc,f.id
                 """, Map.of("id", systemId), (rs, n) -> new SystemFinding(rs.getObject(1, UUID.class),
                 rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6),
-                rs.getTimestamp(7) == null ? null : rs.getTimestamp(7).toInstant(), rs.getTimestamp(8).toInstant())));
+                rs.getTimestamp(7) == null ? null : rs.getTimestamp(7).toInstant(), rs.getTimestamp(8).toInstant()));
     }
 
     public int reviseMembership(Tenant tenant, UUID systemId, UUID artifactId, String decision,

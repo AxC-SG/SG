@@ -83,12 +83,14 @@ public class AiSecurityController {
             @RequestParam(required = false) String excludeArtifactTypes,
             @RequestParam(required = false) String inventoryView,
             @RequestParam(required = false) String search,
+            @RequestParam(required = false) UUID ownerTeamId,
+            @RequestParam(required = false) String ownershipStatus,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "50") int size
     ) {
         Tenant tenant = tenant();
         return apiService.artifactSummaries(tenant, artifactType, nativeKind, provider, subscription, severity,
-                excludeNativeKinds, excludeArtifactTypes, inventoryView, search, page, size);
+                excludeNativeKinds, excludeArtifactTypes, inventoryView, search, ownerTeamId, ownershipStatus, page, size);
     }
 
     /** Purpose-built inventory views deliberately return the same redacted artifact contract as detail/graph. */
@@ -100,10 +102,13 @@ public class AiSecurityController {
             @RequestParam(required = false) String sensitivity,
             @RequestParam(required = false) String publicContentAccess,
             @RequestParam(required = false) Boolean active,
+            @RequestParam(required = false) UUID ownerTeamId,
+            @RequestParam(required = false) String ownershipStatus,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "50") int size
     ) {
-        return apiService.knowledgeData(tenant(), provider, kind, sourceType, sensitivity, publicContentAccess, active, page, size);
+        return apiService.knowledgeData(tenant(), provider, kind, sourceType, sensitivity, publicContentAccess, active,
+                ownerTeamId, ownershipStatus, page, size);
     }
 
     @GetMapping("/inventory/mcp")
@@ -114,10 +119,13 @@ public class AiSecurityController {
             @RequestParam(required = false) String endpointExposure,
             @RequestParam(required = false) String synchronizationStatus,
             @RequestParam(required = false) Boolean active,
+            @RequestParam(required = false) UUID ownerTeamId,
+            @RequestParam(required = false) String ownershipStatus,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "50") int size
     ) {
-        return apiService.mcp(tenant(), provider, role, authenticationType, endpointExposure, synchronizationStatus, active, page, size);
+        return apiService.mcp(tenant(), provider, role, authenticationType, endpointExposure, synchronizationStatus, active,
+                ownerTeamId, ownershipStatus, page, size);
     }
 
     @GetMapping("/artifacts/{artifactId}")

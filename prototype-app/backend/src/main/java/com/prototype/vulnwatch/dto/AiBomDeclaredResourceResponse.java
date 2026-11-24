@@ -23,6 +23,17 @@ public record AiBomDeclaredResourceResponse(
         String proposedBy,
         Instant proposedAt,
         Instant firstDeclaredAt,
-        Instant lastDeclaredAt
+        Instant lastDeclaredAt,
+        /**
+         * The linked artifact's ownership, read at request time and never stored on the BOM row (Release 3 F1, D5).
+         * Null while the AI read wave is off; an unlinked resource is Unowned with a reason.
+         */
+        com.prototype.vulnwatch.aisecurity.service.AiSecurityApiService.OwnershipEnvelope ownership
 ) {
+    public AiBomDeclaredResourceResponse withOwnership(
+            com.prototype.vulnwatch.aisecurity.service.AiSecurityApiService.OwnershipEnvelope value) {
+        return new AiBomDeclaredResourceResponse(id, sourceId, bomId, bomComponentId, resourceKind, name, version, identityKind,
+                identityValue, deploymentState, linkedArtifactId, linkMethod, linkReviewedBy, linkReviewedAt, proposedArtifactId,
+                proposedBy, proposedAt, firstDeclaredAt, lastDeclaredAt, value);
+    }
 }

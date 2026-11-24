@@ -19,6 +19,20 @@ public class AiExposureIntelligenceService {
     private final NamedParameterJdbcTemplate jdbc;
     private final TenantSchemaExecutionService tenantExecution;
 
+    private AiOwnershipReadService owners;
+
+    /** F1: AI Grid owner text reads the canonical team when the AI read wave is on; absent means legacy. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOwners(AiOwnershipReadService value) { this.owners = value; }
+
+    private boolean canonicalOwners() { return owners != null && owners.canonical(); }
+
+    private String ownerLabel(String alias) {
+        return owners == null ? "coalesce(" + alias + ".owner_name,'UNOWNED')" : owners.labelSql(alias, owners.canonical());
+    }
+
+    private String ownerJoin(String alias) { return owners == null ? "" : owners.join(alias, owners.canonical()); }
+
     public AiExposureIntelligenceService(NamedParameterJdbcTemplate jdbc, TenantSchemaExecutionService tenantExecution) {
         this.jdbc = jdbc;
         this.tenantExecution = tenantExecution;
@@ -56,14 +70,15 @@ public class AiExposureIntelligenceService {
                     select f.id, f.title, coalesce(f.severity_override,
                            case when f.risk_score >= 9 then 'CRITICAL' when f.risk_score >= 7 then 'HIGH'
                                 when f.risk_score >= 4 then 'MEDIUM' else 'LOW' end),
-                           coalesce(a.owner_name, 'UNOWNED'), coalesce(a.provider, 'UNKNOWN'),
+                           @@OWNER@@, coalesce(a.provider, 'UNKNOWN'),
                            coalesce(a.account_id, 'UNKNOWN'), f.last_observed_at
                       from findings f
                       join finding_subjects fs on fs.finding_id = f.id and fs.subject_type = 'ARTIFACT'
                            and fs.subject_role = 'PRIMARY'
-                      left join ai_security_artifacts a on a.id = fs.subject_id
+                      left join ai_security_artifacts a on a.id = fs.subject_id@@OWNERJOIN@@
                      where f.finding_kind = 'AI_POSTURE' and f.status = 'OPEN'
-                    """, (rs, n) -> {
+                    """.replace("@@OWNER@@", ownerLabel("a"))
+                    .replace("@@OWNERJOIN@@", ownerJoin("a")), (rs, n) -> {
                 String severity = rs.getString(3);
                 return new ActionQueueItem(rs.getObject(1, UUID.class), "POLICY_FINDING", rs.getString(2), severity,
                         severityPriority(severity), rs.getString(4), rs.getString(5), rs.getString(6),
@@ -98,13 +113,14 @@ public class AiExposureIntelligenceService {
         Instant now = Instant.now();
         return jdbc.query("""
                 select p.id,p.title,p.severity,p.confidence,p.root_cause_artifact_id,p.breakpoint,p.last_observed_at,
-                       coalesce(a.owner_name,'UNOWNED'),coalesce(a.provider,'UNKNOWN'),coalesce(a.account_id,'UNKNOWN'),
+                       @@OWNER@@,coalesce(a.provider,'UNKNOWN'),coalesce(a.account_id,'UNKNOWN'),
                        coalesce(a.business_criticality,''),coalesce(a.attributes_json::text,'{}'),
                        false activity_observed
                   from ai_grid_exposure_paths p
-                  join ai_security_artifacts a on a.id=p.root_cause_artifact_id
+                  join ai_security_artifacts a on a.id=p.root_cause_artifact_id@@OWNERJOIN@@
                  where p.status='OPEN' and p.state='VALIDATED_EXPOSURE'
-                """, (rs, n) -> priority(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
+                """.replace("@@OWNER@@", ownerLabel("a"))
+                .replace("@@OWNERJOIN@@", ownerJoin("a")), (rs, n) -> priority(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                 rs.getDouble(4), rs.getObject(5, UUID.class), rs.getString(6), rs.getTimestamp(7).toInstant(),
                 rs.getString(8), rs.getString(9), rs.getString(10), rs.getString(11), rs.getString(12),
                 rs.getBoolean(13), now))

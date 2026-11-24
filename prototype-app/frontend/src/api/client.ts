@@ -674,6 +674,8 @@ export type AiBomDeclaredResource = {
   proposedAt: string | null;
   firstDeclaredAt: string;
   lastDeclaredAt: string;
+  /** The linked artifact's ownership, read at request time (F1); null while the AI read wave is off. */
+  ownership?: AiOwnershipEnvelope | null;
 };
 
 export type AiBomCorrelationEvidence = {
@@ -848,6 +850,7 @@ import type {
   AiGridPolicySelection,
   AiGridBulkPolicySelectionResult,
   AiGridOwner,
+  AiOwnershipEnvelope,
   AiGridRunMetrics,
   AiGridPolicyExecutionResult,
   AiGridExposurePage,
@@ -2123,6 +2126,8 @@ export const api = {
     excludeArtifactTypes?: string,
     inventoryView?: 'AGENTS' | 'OTHERS',
     search?: string,
+    ownerTeamId?: string,
+    ownershipStatus?: string,
   ) => {
     const params = new URLSearchParams({ page: String(page), size: String(size) });
     if (artifactType) params.set('artifactType', artifactType);
@@ -2134,11 +2139,14 @@ export const api = {
     if (excludeArtifactTypes) params.set('excludeArtifactTypes', excludeArtifactTypes);
     if (inventoryView) params.set('inventoryView', inventoryView);
     if (search) params.set('search', search);
+    if (ownerTeamId) params.set('ownerTeamId', ownerTeamId);
+    if (ownershipStatus) params.set('ownershipStatus', ownershipStatus);
     return request<AiSecurityPage<AiArtifactSummary>>(`/ai-security/artifact-summaries?${params.toString()}`);
   },
   listAiKnowledgeDataInventory: (
     page = 0, size = 50, provider?: AiProvider, kind?: string,
     sourceType?: string, sensitivity?: string, publicContentAccess?: string, active?: boolean,
+    ownerTeamId?: string, ownershipStatus?: string,
   ) => {
     const params = new URLSearchParams({ page: String(page), size: String(size) });
     if (provider) params.set('provider', provider);
@@ -2147,11 +2155,14 @@ export const api = {
     if (sensitivity) params.set('sensitivity', sensitivity);
     if (publicContentAccess) params.set('publicContentAccess', publicContentAccess);
     if (active !== undefined) params.set('active', String(active));
+    if (ownerTeamId) params.set('ownerTeamId', ownerTeamId);
+    if (ownershipStatus) params.set('ownershipStatus', ownershipStatus);
     return request<AiSecurityPage<AiSecurityArtifact>>(`/ai-security/inventory/knowledge-data?${params.toString()}`);
   },
   listAiMcpInventory: (
     page = 0, size = 50, provider?: AiProvider, role?: string,
     authenticationType?: string, endpointExposure?: string, synchronizationStatus?: string, active?: boolean,
+    ownerTeamId?: string, ownershipStatus?: string,
   ) => {
     const params = new URLSearchParams({ page: String(page), size: String(size) });
     if (provider) params.set('provider', provider);
@@ -2160,6 +2171,8 @@ export const api = {
     if (endpointExposure) params.set('endpointExposure', endpointExposure);
     if (synchronizationStatus) params.set('synchronizationStatus', synchronizationStatus);
     if (active !== undefined) params.set('active', String(active));
+    if (ownerTeamId) params.set('ownerTeamId', ownerTeamId);
+    if (ownershipStatus) params.set('ownershipStatus', ownershipStatus);
     return request<AiSecurityPage<AiSecurityArtifact>>(`/ai-security/inventory/mcp?${params.toString()}`);
   },
   getAiBaselines: (artifactId: string) =>
