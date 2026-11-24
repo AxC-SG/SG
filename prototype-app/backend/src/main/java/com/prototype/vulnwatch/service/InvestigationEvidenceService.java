@@ -1,6 +1,11 @@
 package com.prototype.vulnwatch.service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -21,6 +26,39 @@ public class InvestigationEvidenceService {
 
     public InvestigationEvidenceService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    /** The latest investigation of the CVE that is not CLOSED, or null; evidence is only written against one. */
+    public Long latestOpenInvestigationId(String cveId) {
+        return jdbc.query("""
+                SELECT i.id FROM investigations i JOIN vulnerabilities v ON v.id = i.vulnerability_id
+                 WHERE v.external_id = ? AND i.status <> 'CLOSED' ORDER BY i.updated_at DESC, i.id DESC LIMIT 1""",
+                rs -> rs.next() ? rs.getLong(1) : null, cveId);
+    }
+
+    /**
+     * Records an org-wide CVE suppress as one {@code EXCEPTION} row when the CVE has an open investigation; otherwise
+     * nothing is written and the suppress keeps only its audit event. The row covers every SUPPRESSED finding of the
+     * vulnerability, has no team, and its hash covers the CVE, reason code, duration and finding IDs, never the
+     * justification (MVP §10.2).
+     */
+    @Transactional
+    public Optional<UUID> recordOrgCveSuppression(String cveId, UUID vulnerabilityId, String reasonCode, Integer durationDays, String actor) {
+        Long investigationId = latestOpenInvestigationId(cveId);
+        if (investigationId == null) return Optional.empty();
+        List<String> findingIds = jdbc.queryForList(
+                "SELECT id::text FROM findings WHERE vulnerability_id = ? AND status = 'SUPPRESSED' ORDER BY id::text", String.class, vulnerabilityId);
+        String payload = String.join("|", "ORG_CVE_SUPPRESS", cveId, reasonCode == null ? "" : reasonCode.trim(),
+                durationDays == null ? "" : durationDays.toString(), String.join(",", findingIds));
+        return Optional.of(record("EXCEPTION", investigationId, cveId, null, List.of(), findingIds.size(), sha256(payload), actor));
+    }
+
+    private static String sha256(String value) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
     }
 
     /**

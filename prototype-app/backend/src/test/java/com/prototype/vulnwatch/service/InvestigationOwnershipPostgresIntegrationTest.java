@@ -49,6 +49,8 @@ class InvestigationOwnershipPostgresIntegrationTest {
     @Autowired private TenantService tenantService;
     @Autowired private TenantSchemaMigrationService migrations;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private CveWorkflowFacade workflow;
+    @Autowired private CveDetailQueryFacade detail;
 
     private Tenant tenant;
     private UUID team;
@@ -246,6 +248,21 @@ class InvestigationOwnershipPostgresIntegrationTest {
 
         assertThatThrownBy(() -> assignments.assign(host, "HOST", team, "triage", null, null, lead.toString(), lead))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(403));
+    }
+
+    @Test
+    void investigationReadDtoCarriesLeadAndCoordinatingTeam() {
+        UUID lead = member(tenant, "ACTIVE");
+
+        var written = workflow.submitInvestigation(vulnerability.getExternalId(), submit(lead, team)).getBody();
+
+        assertThat(written.leadPrincipalId).isEqualTo(lead);
+        assertThat(written.coordinatingTeamId).isEqualTo(team);
+        var read = detail.getCveDetail(vulnerability.getExternalId()).getBody().investigations;
+        assertThat(read).singleElement().satisfies(dto -> {
+            assertThat(dto.leadPrincipalId).isEqualTo(lead);
+            assertThat(dto.coordinatingTeamId).isEqualTo(team);
+        });
     }
 
     private java.util.List<String> activities(Long investigationId) {

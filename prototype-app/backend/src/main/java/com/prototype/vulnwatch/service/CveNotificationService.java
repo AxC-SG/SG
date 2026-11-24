@@ -101,10 +101,7 @@ public class CveNotificationService {
         if (preview.recipients().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "NO_RECIPIENTS: no owner team has an open finding for this CVE");
         }
-        Long investigationId = jdbc.query("""
-                SELECT i.id FROM investigations i JOIN vulnerabilities v ON v.id = i.vulnerability_id
-                 WHERE v.external_id = ? AND i.status <> 'CLOSED' ORDER BY i.updated_at DESC, i.id DESC LIMIT 1""",
-                rs -> rs.next() ? rs.getLong(1) : null, cveId);
+        Long investigationId = evidence.latestOpenInvestigationId(cveId);
         if (investigationId == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "INVESTIGATION_REQUIRED: open an investigation for this CVE before exporting notifications");
         }
