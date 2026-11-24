@@ -76,4 +76,51 @@ describe('ManualAssignmentDialog', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Server down');
     expect(within(dialog).getByLabelText('Reason (required)')).toHaveValue('because');
   });
+
+  it('starts fresh on every opening: new idempotency key, no stale team, reason or preview', async () => {
+    vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([team, { ...team, id: 'team-2', name: 'Risk' }]);
+    vi.spyOn(api, 'previewSubjectManualAssignment').mockResolvedValue(preview());
+    const create = vi.spyOn(api, 'createSubjectManualAssignment').mockResolvedValue(preview());
+    const ui = (isOpen: boolean) => <ManualAssignmentDialog subjectType="APPLICATION" subjectId="asset-1" open={isOpen} onClose={vi.fn()} onAssigned={vi.fn()} />;
+    const { rerender } = renderWithProviders(ui(true));
+    async function assignTo(teamId: string, name: string) {
+      const dialog = await screen.findByRole('dialog', { name: 'Assign owner' });
+      await within(dialog).findByRole('option', { name });
+      fireEvent.change(within(dialog).getByLabelText('Owner team'), { target: { value: teamId } });
+      fireEvent.change(within(dialog).getByLabelText('Reason (required)'), { target: { value: `reason for ${name}` } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Preview' }));
+      await within(dialog).findByText(/3 findings on this item/);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm assignment' }));
+      await waitFor(() => expect(create).toHaveBeenCalledTimes(teamId === 'team-1' ? 1 : 2));
+    }
+    await assignTo('team-1', 'Payments');
+    rerender(ui(false));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    rerender(ui(true));
+    const dialog = await screen.findByRole('dialog', { name: 'Assign owner' });
+    expect(within(dialog).getByLabelText('Owner team')).toHaveValue('');
+    expect(within(dialog).getByLabelText('Reason (required)')).toHaveValue('');
+    expect(within(dialog).queryByText(/findings on this item/)).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Confirm assignment' })).toBeDisabled();
+    await assignTo('team-2', 'Risk');
+    const keys = create.mock.calls.map((call) => call[3]);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toEqual(expect.any(String));
+    expect(keys[1]).not.toEqual(keys[0]);
+  });
+
+  it('shows the server message for a 409 that is not the canonical-authority refusal', async () => {
+    vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([team]);
+    vi.spyOn(api, 'previewSubjectManualAssignment').mockRejectedValueOnce(new ApiError('This ownership source is paused', 409))
+      .mockRejectedValueOnce(new ApiError('Ownership for this subject is still managed by the legacy model; canonical changes are not accepted yet', 409));
+    open();
+    const dialog = await screen.findByRole('dialog', { name: 'Assign owner' });
+    await within(dialog).findByRole('option', { name: 'Payments' });
+    fireEvent.change(within(dialog).getByLabelText('Owner team'), { target: { value: 'team-1' } });
+    fireEvent.change(within(dialog).getByLabelText('Reason (required)'), { target: { value: 'r' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Preview' }));
+    expect(await within(dialog).findByText('This ownership source is paused')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Preview' }));
+    expect(await within(dialog).findByText(/available once ownership for this item is canonical/)).toBeInTheDocument();
+  });
 });

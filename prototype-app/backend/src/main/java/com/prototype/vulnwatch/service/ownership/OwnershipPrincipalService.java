@@ -3,6 +3,7 @@ package com.prototype.vulnwatch.service.ownership;
 import com.prototype.vulnwatch.service.InvestigationOwnershipRules;
 import com.prototype.vulnwatch.service.TenantContext;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -36,7 +37,7 @@ public class OwnershipPrincipalService {
         String term = q == null ? "" : q.strip();
         if (term.length() > MAX_QUERY) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Search text is too long");
         int bounded = limit == null ? MAX_LIMIT : Math.max(1, Math.min(limit, MAX_LIMIT));
-        String pattern = "%" + term.toLowerCase(java.util.Locale.ROOT).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+        String pattern = "%" + term.toLowerCase(Locale.ROOT).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
         return jdbc.query(SELECT + " AND lower(coalesce(u.display_name, '')) LIKE ? ESCAPE '\\' ORDER BY lower(coalesce(u.display_name, '')), u.id LIMIT ?",
                 (rs, i) -> principal(rs.getObject(1, UUID.class), rs.getString(2)), tenant(), pattern, bounded);
     }

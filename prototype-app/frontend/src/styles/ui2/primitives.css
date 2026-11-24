@@ -402,3 +402,64 @@ html[data-ui='2'] .ui2-sr-only {
   white-space: nowrap;
   border: 0;
 }
+
+/* Shared ownership summary card (CVE workbench, AI asset page, finding detail): not tied to one page family. */
+html[data-ui='2'] .ownership-summary-card {
+  display: grid;
+  gap: var(--dp-space-3);
+  padding: var(--dp-space-4);
+  border: 1px solid var(--dp-border);
+  border-radius: var(--dp-radius-md, 10px);
+  background: var(--dp-surface, transparent);
+}
+
+html[data-ui='2'] .ownership-summary-card .panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dp-space-2);
+}
+
+html[data-ui='2'] .ownership-summary-card h3 {
+  margin: 0;
+  font-size: var(--dp-text-md, 1rem);
+  color: var(--dp-text);
+}
+
+html[data-ui='2'] .ownership-summary-card dl {
+  display: grid;
+  grid-template-columns: minmax(110px, max-content) 1fr;
+  gap: var(--dp-space-2) var(--dp-space-4);
+  margin: 0;
+}
+
+html[data-ui='2'] .ownership-summary-card dl > div {
+  display: contents;
+}
+
+html[data-ui='2'] .ownership-summary-card dt {
+  color: var(--dp-text-2);
+  font-size: var(--dp-text-sm);
+}
+
+html[data-ui='2'] .ownership-summary-card dd {
+  margin: 0;
+  color: var(--dp-text);
+}
+
+/* Manual assignment dialog: the shared confirm panel, usable from any page family. */
+html[data-ui='2'] .manual-assignment-dialog {
+  display: grid;
+  gap: var(--dp-space-3);
+  width: min(560px, calc(100vw - 32px));
+}
+
+html[data-ui='2'] .manual-assignment-dialog > p,
+html[data-ui='2'] .manual-assignment-dialog > .notice {
+  margin: 0;
+}
+
+html[data-ui='2'] .manual-assignment-dialog label {
+  display: grid;
+  gap: var(--dp-space-1);
+}

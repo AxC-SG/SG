@@ -10,12 +10,12 @@ export function OwnershipSummaryCard({ summary, showPendingMigration = true }: {
   const pending = summary.authorityState !== 'CANONICAL';
   const owner = summary.ownerTeam ?? (pending ? summary.displayName : undefined);
   return (
-    <section className="detail-panel" aria-label="Ownership">
+    <section className="ownership-summary-card" aria-label="Ownership">
       <div className="panel-header">
         <h3>Ownership</h3>
         {(!pending || showPendingMigration) && <span className={status.className}>{status.label}</span>}
       </div>
-      <dl className="detail-list">
+      <dl>
         <div>
           <dt>{pending ? 'Legacy owner' : 'Owner team'}</dt>
           <dd>{owner || (pending ? 'Not recorded' : 'No owner team')}</dd>

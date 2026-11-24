@@ -128,9 +128,14 @@ class OwnershipPrincipalPostgresIntegrationTest {
     @Test
     void limitIsCappedAndOverlongQueryRejected() throws Exception {
         String admin = token("TENANT_ADMIN");
-        String body = mvc.perform(get("/api/ownership/principals").param("limit", "1000").header("Authorization", "Bearer " + admin))
+        String tag = "Cap" + UUID.randomUUID().toString().substring(0, 6);
+        for (int i = 0; i < 27; i++) seed(tag + String.format("%02d", i), "SECURITY_ANALYST", "ACTIVE", "ACTIVE", tenantService.getDefaultTenant());
+        String body = mvc.perform(get("/api/ownership/principals").param("q", tag).param("limit", "1000").header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertThat(json.readTree(body).size()).isLessThanOrEqualTo(25);
+        assertThat(json.readTree(body).size()).as("27 members match; the cap is 25").isEqualTo(25);
+        String one = mvc.perform(get("/api/ownership/principals").param("q", tag).param("limit", "3").header("Authorization", "Bearer " + admin))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(json.readTree(one)).hasSize(3);
         mvc.perform(get("/api/ownership/principals").param("q", "x".repeat(101)).header("Authorization", "Bearer " + admin))
                 .andExpect(status().isBadRequest());
     }
