@@ -193,10 +193,30 @@ public class OwnershipReadAdapter {
         if (status != null && !status.isBlank() && !Set.of("OWNED", "UNOWNED", "CONFLICT").contains(status)) {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "Unknown ownership status");
         }
+        if (cache.enabled()) return aiCachedFilterPredicate(alias, teamId, status);
         return "(CAST(:ownershipTeamId AS uuid) IS NULL OR (SELECT e.owner_team_id FROM ownership_effective_assignment e WHERE e.subject_id = "
                 + alias + ".ownership_subject_id) = :ownershipTeamId)"
                 + " AND (CAST(:ownershipStatus AS text) IS NULL OR COALESCE((SELECT e.ownership_status FROM ownership_effective_assignment e"
                 + " WHERE e.subject_id = " + alias + ".ownership_subject_id), 'UNOWNED') = :ownershipStatus)";
+    }
+
+    /**
+     * The AI owner filter on the effective cache, shaped by the filters actually set (Release 3 F7: the per-row live walk
+     * took 3 s at 250,000 artifacts). A team drives from the cache's team index, which carries the subject ID; a status
+     * alone reads each row's cache entry by key. As with the other cached filters, a linked artifact whose cache entry
+     * does not exist yet matches no team or status, and an unlinked one is UNOWNED.
+     */
+    private static String aiCachedFilterPredicate(String alias, UUID teamId, String status) {
+        boolean statusSet = status != null && !status.isBlank();
+        if (teamId != null) {
+            return alias + ".ownership_subject_id IN (SELECT c.subject_id FROM ownership_effective_cache c"
+                    + " WHERE c.role = 'TECHNICAL_OWNER' AND c.owner_team_id = :ownershipTeamId"
+                    + (statusSet ? " AND c.ownership_status = :ownershipStatus" : "") + ")";
+        }
+        // A scalar subquery is not flattened, so each row probes the cache's primary key instead of a hash join over it.
+        String cached = "(SELECT c.ownership_status FROM ownership_effective_cache c WHERE c.subject_id = " + alias
+                + ".ownership_subject_id AND c.role = 'TECHNICAL_OWNER') = :ownershipStatus";
+        return "UNOWNED".equals(status) ? "(" + alias + ".ownership_subject_id IS NULL OR " + cached + ")" : cached;
     }
 
     /** Which component rows an occurrence read covers (Phase 0B §3.7). */
@@ -668,13 +688,19 @@ public class OwnershipReadAdapter {
         boolean canonical = canonical(consumer, domain);
         String sql;
         if (cache.enabled()) {
+            // AI artifacts are a small family against a cache that also holds every inventory and occurrence subject, so
+            // a hash join scans the whole cache (2.8 s at 250,000 artifacts over 5 million rows, Release 3 F7). The
+            // LATERAL probe keeps it to one primary-key lookup per artifact.
+            String cacheJoin = consumer == Consumer.AI
+                    ? " LEFT JOIN LATERAL (SELECT c.subject_id, c.ownership_status, c.invalidated_at FROM ownership_effective_cache c"
+                            + " WHERE c.subject_id = x.ownership_subject_id AND c.role = 'TECHNICAL_OWNER' LIMIT 1) c ON true"
+                    : " LEFT JOIN ownership_effective_cache c ON c.subject_id = x.ownership_subject_id AND c.role = 'TECHNICAL_OWNER'";
             sql = "SELECT count(*) FILTER (WHERE c.ownership_status = 'OWNED') AS owned,"
                     + " count(*) FILTER (WHERE c.ownership_status = 'UNOWNED') AS unowned,"
                     + " count(*) FILTER (WHERE c.ownership_status = 'CONFLICT') AS conflict,"
                     + " count(*) FILTER (WHERE x.ownership_subject_id IS NULL) AS unlinked,"
                     + " count(*) FILTER (WHERE x.ownership_subject_id IS NOT NULL AND (c.subject_id IS NULL OR c.invalidated_at IS NOT NULL)) AS refreshing"
-                    + " FROM " + table + " x LEFT JOIN ownership_effective_cache c"
-                    + " ON c.subject_id = x.ownership_subject_id AND c.role = 'TECHNICAL_OWNER'" + scope;
+                    + " FROM " + table + " x" + cacheJoin + scope;
         } else {
             sql = "SELECT count(*) FILTER (WHERE e.ownership_status = 'OWNED') AS owned,"
                     + " count(*) FILTER (WHERE x.ownership_subject_id IS NOT NULL AND (e.ownership_status = 'UNOWNED' OR e.ownership_status IS NULL)) AS unowned,"

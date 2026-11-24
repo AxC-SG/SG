@@ -243,6 +243,12 @@ public class OktaDirectoryClient {
         return Math.min(Math.max(0L, reset * 1000L - nowMs), maxBackoffMs);
     }
 
+    /** The wait until {@code X-Rate-Limit-Reset}, not capped; null when the header is absent or not a number. */
+    static Long rawResetDelayMs(HttpHeaders headers, long nowMs) {
+        Long reset = number(headers.getFirst("X-Rate-Limit-Reset"));
+        return reset == null ? null : Math.max(0L, reset * 1000L - nowMs);
+    }
+
     private static Long number(String value) {
         if (value == null) return null;
         try {
@@ -257,8 +263,13 @@ public class OktaDirectoryClient {
     private ResponseEntity<String> send(Credentials credentials, String url, HttpMethod method, HttpEntity<?> entity, String operation) {
         OutboundPolicy policy = policies.forProvider(PROVIDER_KEY, null, null, null);
         String orgHost = credentials.orgHost();
-        ResponseEntity<String> response = http.exchange(url, method, entity, String.class, operation, policy,
-                context -> classify(context, operation, nowMs.getAsLong()), uri -> hostPolicy.validateOkta(uri, orgHost));
+        ResponseEntity<String> response;
+        try {
+            response = http.exchange(url, method, entity, String.class, operation, policy,
+                    context -> classify(context, operation, nowMs.getAsLong()), uri -> hostPolicy.validateOkta(uri, orgHost));
+        } finally {
+            hostPolicy.clearOktaApprovals();
+        }
         if (!response.getStatusCode().is2xxSuccessful()) {
             // Redirects are not followed: a 3xx is a failed read, never a hop to another host.
             throw new DirectoryClientException(DirectoryClientException.BAD_RESPONSE, response.getStatusCode().value(),
@@ -291,8 +302,12 @@ public class OktaDirectoryClient {
             Long reset = resetDelayMs(context.responseHeaders(), nowMs, max);
             Long delay = reset != null ? reset : (context.retryAfterDelayMs() == null ? null : Math.min(context.retryAfterDelayMs(), max));
             DirectoryThrottleTally.record(delay);
-            return OutboundFailureDecision.retry(delay, new DirectoryClientException(DirectoryClientException.RATE_LIMITED, 429,
-                    operation + " hit the Okta rate limit (HTTP 429)" + suffix));
+            DirectoryClientException limited = new DirectoryClientException(DirectoryClientException.RATE_LIMITED, 429,
+                    operation + " hit the Okta rate limit (HTTP 429)" + suffix);
+            // A reset (or Retry-After) beyond the back-off cap is not waited out: fail like Entra and let the next run retry.
+            Long wanted = rawResetDelayMs(context.responseHeaders(), nowMs);
+            if (wanted == null) wanted = context.retryAfterDelayMs();
+            return wanted != null && wanted > max ? OutboundFailureDecision.fail(limited) : OutboundFailureDecision.retry(delay, limited);
         }
         if (status != null && status >= 400 && status < 500 && status != 408) {
             return OutboundFailureDecision.fail(new DirectoryClientException(DirectoryClientException.BAD_RESPONSE, status,

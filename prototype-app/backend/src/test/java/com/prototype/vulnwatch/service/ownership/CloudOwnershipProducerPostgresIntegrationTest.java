@@ -221,6 +221,28 @@ class CloudOwnershipProducerPostgresIntegrationTest {
     }
 
     @Test
+    void anApprovalIsBoundToTheHeldRunAndNotToWhateverComesNext() {
+        // STRIDE finding 3: resuming approved the held retag of 120 resources, not a later run's other changes.
+        List<UUID> assets = new java.util.ArrayList<>();
+        for (int i = 0; i < 120; i++) assets.add(ec2("i-" + i, "us-east-1", "{\"team\":\"Payments\"}"));
+        assertThat(producer.publish(tenant.getId(), aws(scope("us-east-1"))).created()).isEqualTo(120);
+        enter();
+        assets.forEach(asset -> touch(asset, "{\"team\":\"Identity\"}"));
+        assertThat(producer.publish(tenant.getId(), aws(scope("us-east-1"))).pauseReason()).isEqualTo("ANOMALY");
+        enter();
+
+        sources.resume(Provider.AWS, "admin");
+        for (int i = 0; i < 120; i++) ec2("j-" + i, "us-east-1", "{\"team\":\"Payments\"}");
+        assets.forEach(asset -> touch(asset, "{\"team\":\"Identity\"}"));
+        Result other = producer.publish(tenant.getId(), aws(scope("us-east-1")));
+        enter();
+        assertThat(other.pauseReason()).as("a run proposing other changes is held again").isEqualTo("ANOMALY");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_claim WHERE status = 'ACTIVE' AND team_id = ?", Integer.class, payments))
+                .isEqualTo(120);
+        assertThat(sources.status(Provider.AWS).paused()).isTrue();
+    }
+
+    @Test
     void switchingAKeyOffEndsItsClaimsAndTheProducerIgnoresIt() {
         ec2("i-web", "us-east-1", "{\"owner\":\"Payments\",\"team\":\"Identity\"}");
         producer.publish(tenant.getId(), aws(scope("us-east-1")));
