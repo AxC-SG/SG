@@ -58,9 +58,6 @@
     }
   },
   "src/features/cve-workbench/components/WorkbenchMain.tsx": {
-    "react-hooks/refs": {
-      "count": 7
-    },
     "react-hooks/set-state-in-effect": {
       "count": 3
     }

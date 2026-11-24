@@ -109,7 +109,8 @@ export function CveTicketRoutingDialog({ target, open, onClose, onCreated }: {
   const unroutableConflict = canonical && preview.unroutable.some((item) => item.bucket === 'CONFLICT');
 
   return (
-    <Dialog isOpen={open} title="Create tickets" onClose={onClose} busy={pending} busyMessage="Creating the tickets…">
+    <Dialog isOpen={open} title="Create tickets" onClose={onClose} busy={pending} busyMessage="Creating the tickets…"
+      className="confirm-dialog confirm-dialog-content ticket-routing-dialog">
       {query.isPending && <p className="muted" role="status">Checking where these tickets would go…</p>}
       {query.isError && <div className="notice error" role="alert">The routing preview could not be loaded.</div>}
       {routingChanged && <div className="notice warning" role="alert">Routing changed; review and confirm again</div>}
