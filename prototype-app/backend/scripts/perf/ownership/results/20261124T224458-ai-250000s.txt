@@ -1,0 +1,534 @@
+# AI ownership benchmark  subjects=250000 runs=20 background=5000000  2026-11-24T17:14:58Z
+schema: platform migrations 31 (head V31), tenant migrations 49 (head V90)
+PostgreSQL 16.14 (Homebrew) on aarch64-apple-darwin25.6.0, compiled by Apple clang version 21.0.0 (clang-2100.1.1.101), 64-bit
+seed:               set_config              
+seed: --------------------------------------
+seed:  00000000-0000-0000-0000-0000000000be
+seed: (1 row)
+seed: 
+seed:         what        |  count  
+seed: --------------------+---------
+seed:  ai systems         |   10000
+seed:  assignments        |   16400
+seed:  claims             |   16400
+seed:  ownership subjects | 5252000
+seed:  cache rows         | 5250000
+seed:  edges              |  240000
+seed:  ai artifacts       |  245000
+seed: (7 rows)
+seed: 
+seed:  subject_type | ownership_status | count  
+seed: --------------+------------------+--------
+seed:  AI_ARTIFACT  | CONFLICT         |   2400
+seed:  AI_ARTIFACT  | OWNED            | 232800
+seed:  AI_ARTIFACT  | UNOWNED          |   4800
+seed:  AI_SYSTEM    | CONFLICT         |    100
+seed:  AI_SYSTEM    | OWNED            |   9500
+seed:  AI_SYSTEM    | UNOWNED          |    400
+seed: (6 rows)
+seed: 
+seed: real 770.58
+seed: user 0.00
+seed: sys 0.00
+SET
+              set_config              
+--------------------------------------
+ 00000000-0000-0000-0000-0000000000be
+(1 row)
+
+SET
+CREATE TABLE
+INSERT 0 7
+ artifact_subjects 
+-------------------
+ 240000
+(1 row)
+
+CREATE FUNCTION
+CREATE FUNCTION
+Output format is unaligned.
+== A1 AI inventory owner-team filter, list page
+Nested Loop Left Join (actual time=8690.603..8690.755 rows=50 loops=1)
+  Buffers: shared hit=4109737 read=366258 written=28
+  ->  Nested Loop Left Join (actual time=8690.599..8690.724 rows=50 loops=1)
+        Buffers: shared hit=4109737 read=366258 written=28
+        ->  Nested Loop Left Join (actual time=8690.573..8690.670 rows=50 loops=1)
+              Buffers: shared hit=4109737 read=366258 written=28
+              ->  Nested Loop Left Join (actual time=8690.559..8690.627 rows=50 loops=1)
+                    Buffers: shared hit=4109737 read=366258 written=28
+                    ->  Nested Loop Left Join (actual time=8690.550..8690.588 rows=50 loops=1)
+                          Buffers: shared hit=4109737 read=366258 written=28
+                          ->  Limit (actual time=8690.518..8690.524 rows=50 loops=1)
+                                Buffers: shared hit=4109737 read=366258 written=28
+                                ->  Sort (actual time=8690.511..8690.516 rows=50 loops=1)
+                                      Sort Key: a.active DESC, a.last_observed_at DESC, a.id
+                                      Sort Method: top-N heapsort  Memory: 35kB
+                                      Buffers: shared hit=4109737 read=366258 written=28
+                                      ->  Seq Scan on ai_security_artifacts a (actual time=35.470..8689.897 rows=1200 loops=1)
+                                            Filter: (((artifact_type)::text <> 'AI_AGENT_VERSION'::text) AND ((native_kind)::text <> ALL ('{AWS_AGENTCORE_RUNTIME_VERSION,AWS_BEDROCK_AGENT_VERSION,AZURE_CLASSIC_FOUNDRY_AGENT_VERSIONS,AZURE_FOUNDRY_AGENT_VERSION,AZURE_FOUNDRY_AGENT_VERSIONS,MICROSOFT_COPILOT_VERSION}'::text[])) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid) AND ((SubPlan 2) = 'a18fffcd-374a-c47a-8f68-35d4f0fc258b'::uuid))
+                                            Rows Removed by Filter: 243800
+                                            Buffers: shared hit=4109726 read=366258 written=28
+                                            SubPlan 2
+                                              ->  Nested Loop (actual time=0.046..0.046 rows=1 loops=187400)
+                                                    Buffers: shared hit=4109726 read=359075 written=28
+                                                    ->  Index Only Scan using ownership_subject_tenant_key on ownership_subject s (actual time=0.020..0.020 rows=1 loops=187400)
+                                                          Index Cond: ((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid) AND (id = a.ownership_subject_id))
+                                                          Heap Fetches: 0
+                                                          Buffers: shared hit=571223 read=158378 written=11
+                                                    ->  Nested Loop Left Join (actual time=0.025..0.025 rows=1 loops=182400)
+                                                          Join Filter: ((NOT walk.cycle) AND (NOT walk.missing) AND (walk.depth <= 6))
+                                                          Buffers: shared hit=3538503 read=200697 written=17
+                                                          CTE walk
+                                                            ->  Recursive Union (actual time=0.000..0.023 rows=2 loops=182400)
+                                                                  Buffers: shared hit=2996103 read=200697 written=17
+                                                                  ->  Result (actual time=0.000..0.000 rows=1 loops=182400)
+                                                                  ->  Nested Loop Left Join (actual time=0.009..0.009 rows=1 loops=446400)
+                                                                        Buffers: shared hit=2996103 read=200697 written=17
+                                                                        ->  Nested Loop (actual time=0.002..0.003 rows=1 loops=446400)
+                                                                              Buffers: shared hit=2127513 read=13287 written=1
+                                                                              ->  Nested Loop Left Join (actual time=0.001..0.001 rows=1 loops=446400)
+                                                                                    Filter: (a_1.id IS NULL)
+                                                                                    Rows Removed by Filter: 0
+                                                                                    Buffers: shared hit=1066748 read=3652
+                                                                                    ->  WorkTable Scan on walk w (actual time=0.000..0.000 rows=1 loops=446400)
+                                                                                          Filter: ((NOT cycle) AND (NOT missing) AND (depth <= 6))
+                                                                                    ->  Index Scan using ownership_assignment_direct_idx on ownership_assignment a_1 (actual time=0.001..0.001 rows=0 loops=446400)
+                                                                                          Index Cond: (subject_id = w.current_id)
+                                                                                          Filter: (((role)::text = 'TECHNICAL_OWNER'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                                                                                          Buffers: shared hit=1066748 read=3652
+                                                                              ->  Index Scan using ownership_subject_edge_child_idx on ownership_subject_edge e (actual time=0.002..0.002 rows=1 loops=268800)
+                                                                                    Index Cond: (child_subject_id = w.current_id)
+                                                                                    Filter: (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)
+                                                                                    Buffers: shared hit=1060765 read=9635 written=1
+                                                                        ->  Index Scan using ownership_subject_pkey on ownership_subject p (actual time=0.011..0.011 rows=1 loops=264000)
+                                                                              Index Cond: (id = e.parent_subject_id)
+                                                                              Filter: (((lifecycle_status)::text = 'ACTIVE'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                                                                              Buffers: shared hit=868590 read=187410 written=16
+                                                          ->  Limit (actual time=0.025..0.025 rows=1 loops=182400)
+                                                                Buffers: shared hit=2996103 read=200697 written=17
+                                                                ->  Sort (actual time=0.024..0.024 rows=1 loops=182400)
+                                                                      Sort Key: walk.depth DESC
+                                                                      Sort Method: quicksort  Memory: 25kB
+                                                                      Buffers: shared hit=2996103 read=200697 written=17
+                                                                      ->  CTE Scan on walk (actual time=0.000..0.024 rows=2 loops=182400)
+                                                                            Buffers: shared hit=2996103 read=200697 written=17
+                                                          ->  Index Scan using ownership_assignment_direct_idx on ownership_assignment a_2 (actual time=0.001..0.001 rows=1 loops=182400)
+                                                                Index Cond: (subject_id = walk.current_id)
+                                                                Filter: (((role)::text = 'TECHNICAL_OWNER'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                                                                Buffers: shared hit=542400
+                          ->  Aggregate (actual time=0.001..0.001 rows=1 loops=50)
+                                ->  Nested Loop (actual time=0.000..0.000 rows=0 loops=50)
+                                      Join Filter: (fs.finding_id = f.id)
+                                      ->  Seq Scan on findings f (actual time=0.000..0.000 rows=0 loops=50)
+                                            Filter: (((finding_kind)::text = ANY ('{AI_POSTURE,AI_EXPOSURE}'::text[])) AND ((status)::text = 'OPEN'::text) AND (((intelligence_eligibility)::text = 'ELIGIBLE'::text) OR (COALESCE(current_setting('app.include_ineligible_intelligence'::text, true), ''::text) = 'true'::text)) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid) AND ((COALESCE(severity_override, (CASE WHEN (risk_score >= '9'::double precision) THEN 'CRITICAL'::text WHEN (risk_score >= '7'::double precision) THEN 'HIGH'::text WHEN (risk_score >= '4'::double precision) THEN 'MEDIUM'::text ELSE 'LOW'::text END)::character varying))::text = 'CRITICAL'::text))
+                                      ->  Seq Scan on finding_subjects fs (never executed)
+                                            Filter: (((subject_role)::text = ANY ('{PRIMARY,ROOT_CAUSE}'::text[])) AND ((subject_type)::text = 'ARTIFACT'::text) AND (subject_id = a.id) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                    ->  Aggregate (actual time=0.000..0.001 rows=1 loops=50)
+                          ->  Nested Loop (actual time=0.000..0.000 rows=0 loops=50)
+                                Join Filter: (fs_1.finding_id = f_1.id)
+                                ->  Seq Scan on findings f_1 (actual time=0.000..0.000 rows=0 loops=50)
+                                      Filter: (((finding_kind)::text = ANY ('{AI_POSTURE,AI_EXPOSURE}'::text[])) AND ((status)::text = 'OPEN'::text) AND (((intelligence_eligibility)::text = 'ELIGIBLE'::text) OR (COALESCE(current_setting('app.include_ineligible_intelligence'::text, true), ''::text) = 'true'::text)) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid) AND ((COALESCE(severity_override, (CASE WHEN (risk_score >= '9'::double precision) THEN 'CRITICAL'::text WHEN (risk_score >= '7'::double precision) THEN 'HIGH'::text WHEN (risk_score >= '4'::double precision) THEN 'MEDIUM'::text ELSE 'LOW'::text END)::character varying))::text = 'HIGH'::text))
+                                ->  Seq Scan on finding_subjects fs_1 (never executed)
+                                      Filter: (((subject_role)::text = ANY ('{PRIMARY,ROOT_CAUSE}'::text[])) AND ((subject_type)::text = 'ARTIFACT'::text) AND (subject_id = a.id) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+              ->  Aggregate (actual time=0.001..0.001 rows=1 loops=50)
+                    ->  Nested Loop (actual time=0.000..0.000 rows=0 loops=50)
+                          Join Filter: (fs_2.finding_id = f_2.id)
+                          ->  Seq Scan on findings f_2 (actual time=0.000..0.000 rows=0 loops=50)
+                                Filter: (((finding_kind)::text = ANY ('{AI_POSTURE,AI_EXPOSURE}'::text[])) AND ((status)::text = 'OPEN'::text) AND (((intelligence_eligibility)::text = 'ELIGIBLE'::text) OR (COALESCE(current_setting('app.include_ineligible_intelligence'::text, true), ''::text) = 'true'::text)) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                          ->  Seq Scan on finding_subjects fs_2 (never executed)
+                                Filter: (((subject_role)::text = ANY ('{PRIMARY,ROOT_CAUSE}'::text[])) AND ((subject_type)::text = 'ARTIFACT'::text) AND (subject_id = a.id) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+        ->  Aggregate (actual time=0.001..0.001 rows=1 loops=50)
+              ->  Seq Scan on ai_grid_current_expected_candidates c (actual time=0.000..0.000 rows=0 loops=50)
+                    Filter: ((artifact_id = a.id) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+  ->  Aggregate (actual time=0.000..0.000 rows=1 loops=50)
+        ->  Seq Scan on ai_grid_current_expected_candidates c_1 (actual time=0.000..0.000 rows=0 loops=50)
+              Filter: ((artifact_id = a.id) AND ((decision)::text = 'FAIL'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+Planning:
+  Buffers: shared hit=1185 read=126 dirtied=10
+Planning Time: 14.079 ms
+Execution Time: 8690.946 ms
+== A1n AI inventory owner-team filter, total count
+Aggregate (actual time=2900.890..2900.891 rows=1 loops=1)
+  Buffers: shared hit=4118833 read=357151
+  ->  Seq Scan on ai_security_artifacts a (actual time=2.506..2900.836 rows=480 loops=1)
+        Filter: (((artifact_type)::text <> 'AI_AGENT_VERSION'::text) AND ((native_kind)::text <> ALL ('{AWS_AGENTCORE_RUNTIME_VERSION,AWS_BEDROCK_AGENT_VERSION,AZURE_CLASSIC_FOUNDRY_AGENT_VERSIONS,AZURE_FOUNDRY_AGENT_VERSION,AZURE_FOUNDRY_AGENT_VERSIONS,MICROSOFT_COPILOT_VERSION}'::text[])) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid) AND ((SubPlan 2) = '272e97bd-cbb0-1117-020b-538e74320341'::uuid))
+        Rows Removed by Filter: 244520
+        Buffers: shared hit=4118833 read=357151
+        SubPlan 2
+          ->  Nested Loop (actual time=0.015..0.015 rows=1 loops=187400)
+                Buffers: shared hit=4118833 read=349968
+                ->  Index Only Scan using ownership_subject_tenant_key on ownership_subject s (actual time=0.003..0.003 rows=1 loops=187400)
+                      Index Cond: ((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid) AND (id = a.ownership_subject_id))
+                      Heap Fetches: 0
+                      Buffers: shared hit=572674 read=156927
+                ->  Nested Loop Left Join (actual time=0.012..0.012 rows=1 loops=182400)
+                      Join Filter: ((NOT walk.cycle) AND (NOT walk.missing) AND (walk.depth <= 6))
+                      Buffers: shared hit=3546159 read=193041
+                      CTE walk
+                        ->  Recursive Union (actual time=0.000..0.010 rows=2 loops=182400)
+                              Buffers: shared hit=3003759 read=193041
+                              ->  Result (actual time=0.000..0.000 rows=1 loops=182400)
+                              ->  Nested Loop Left Join (actual time=0.004..0.004 rows=1 loops=446400)
+                                    Buffers: shared hit=3003759 read=193041
+                                    ->  Nested Loop (actual time=0.002..0.002 rows=1 loops=446400)
+                                          Buffers: shared hit=2130449 read=10351
+                                          ->  Nested Loop Left Join (actual time=0.001..0.001 rows=1 loops=446400)
+                                                Filter: (a_1.id IS NULL)
+                                                Rows Removed by Filter: 0
+                                                Buffers: shared hit=1067501 read=2899
+                                                ->  WorkTable Scan on walk w (actual time=0.000..0.000 rows=1 loops=446400)
+                                                      Filter: ((NOT cycle) AND (NOT missing) AND (depth <= 6))
+                                                ->  Index Scan using ownership_assignment_direct_idx on ownership_assignment a_1 (actual time=0.001..0.001 rows=0 loops=446400)
+                                                      Index Cond: (subject_id = w.current_id)
+                                                      Filter: (((role)::text = 'TECHNICAL_OWNER'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                                                      Buffers: shared hit=1067501 read=2899
+                                          ->  Index Scan using ownership_subject_edge_child_idx on ownership_subject_edge e (actual time=0.001..0.002 rows=1 loops=268800)
+                                                Index Cond: (child_subject_id = w.current_id)
+                                                Filter: (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)
+                                                Buffers: shared hit=1062948 read=7452
+                                    ->  Index Scan using ownership_subject_pkey on ownership_subject p (actual time=0.003..0.003 rows=1 loops=264000)
+                                          Index Cond: (id = e.parent_subject_id)
+                                          Filter: (((lifecycle_status)::text = 'ACTIVE'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                                          Buffers: shared hit=873310 read=182690
+                      ->  Limit (actual time=0.011..0.011 rows=1 loops=182400)
+                            Buffers: shared hit=3003759 read=193041
+                            ->  Sort (actual time=0.011..0.011 rows=1 loops=182400)
+                                  Sort Key: walk.depth DESC
+                                  Sort Method: quicksort  Memory: 25kB
+                                  Buffers: shared hit=3003759 read=193041
+                                  ->  CTE Scan on walk (actual time=0.000..0.010 rows=2 loops=182400)
+                                        Buffers: shared hit=3003759 read=193041
+                      ->  Index Scan using ownership_assignment_direct_idx on ownership_assignment a_2 (actual time=0.001..0.001 rows=1 loops=182400)
+                            Index Cond: (subject_id = walk.current_id)
+                            Filter: (((role)::text = 'TECHNICAL_OWNER'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                            Buffers: shared hit=542400
+Planning:
+  Buffers: shared hit=6 read=2
+Planning Time: 0.789 ms
+Execution Time: 2900.921 ms
+== A2 AI inventory status filter (UNOWNED), list page
+Nested Loop Left Join (actual time=3057.286..3057.417 rows=50 loops=1)
+  Buffers: shared hit=4118592 read=357392
+  ->  Nested Loop Left Join (actual time=3057.284..3057.391 rows=50 loops=1)
+        Buffers: shared hit=4118592 read=357392
+        ->  Nested Loop Left Join (actual time=3057.282..3057.365 rows=50 loops=1)
+              Buffers: shared hit=4118592 read=357392
+              ->  Nested Loop Left Join (actual time=3057.280..3057.338 rows=50 loops=1)
+                    Buffers: shared hit=4118592 read=357392
+                    ->  Nested Loop Left Join (actual time=3057.278..3057.310 rows=50 loops=1)
+                          Buffers: shared hit=4118592 read=357392
+                          ->  Limit (actual time=3057.270..3057.274 rows=50 loops=1)
+                                Buffers: shared hit=4118592 read=357392
+                                ->  Sort (actual time=3057.270..3057.272 rows=50 loops=1)
+                                      Sort Key: a.active DESC, a.last_observed_at DESC, a.id
+                                      Sort Method: top-N heapsort  Memory: 31kB
+                                      Buffers: shared hit=4118592 read=357392
+                                      ->  Seq Scan on ai_security_artifacts a (actual time=0.331..3054.563 rows=9800 loops=1)
+                                            Filter: (((artifact_type)::text <> 'AI_AGENT_VERSION'::text) AND ((native_kind)::text <> ALL ('{AWS_AGENTCORE_RUNTIME_VERSION,AWS_BEDROCK_AGENT_VERSION,AZURE_CLASSIC_FOUNDRY_AGENT_VERSIONS,AZURE_FOUNDRY_AGENT_VERSION,AZURE_FOUNDRY_AGENT_VERSIONS,MICROSOFT_COPILOT_VERSION}'::text[])) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid) AND ((COALESCE((SubPlan 2), 'UNOWNED'::character varying))::text = 'UNOWNED'::text))
+                                            Rows Removed by Filter: 235200
+                                            Buffers: shared hit=4118592 read=357392
+                                            SubPlan 2
+                                              ->  Nested Loop (actual time=0.015..0.016 rows=1 loops=187400)
+                                                    Buffers: shared hit=4118592 read=350209
+                                                    ->  Index Only Scan using ownership_subject_tenant_key on ownership_subject s (actual time=0.003..0.003 rows=1 loops=187400)
+                                                          Index Cond: ((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid) AND (id = a.ownership_subject_id))
+                                                          Heap Fetches: 0
+                                                          Buffers: shared hit=572709 read=156892
+                                                    ->  Nested Loop Left Join (actual time=0.013..0.013 rows=1 loops=182400)
+                                                          Join Filter: ((NOT walk.cycle) AND (NOT walk.missing) AND (walk.depth <= 6))
+                                                          Buffers: shared hit=3545883 read=193317
+                                                          CTE walk
+                                                            ->  Recursive Union (actual time=0.000..0.010 rows=2 loops=182400)
+                                                                  Buffers: shared hit=3003483 read=193317
+                                                                  ->  Result (actual time=0.000..0.000 rows=1 loops=182400)
+                                                                  ->  Nested Loop Left Join (actual time=0.004..0.004 rows=1 loops=446400)
+                                                                        Buffers: shared hit=3003483 read=193317
+                                                                        ->  Nested Loop (actual time=0.002..0.002 rows=1 loops=446400)
+                                                                              Buffers: shared hit=2130455 read=10345
+                                                                              ->  Nested Loop Left Join (actual time=0.001..0.001 rows=1 loops=446400)
+                                                                                    Filter: (a_1.id IS NULL)
+                                                                                    Rows Removed by Filter: 0
+                                                                                    Buffers: shared hit=1067501 read=2899
+                                                                                    ->  WorkTable Scan on walk w (actual time=0.000..0.000 rows=1 loops=446400)
+                                                                                          Filter: ((NOT cycle) AND (NOT missing) AND (depth <= 6))
+                                                                                    ->  Index Scan using ownership_assignment_direct_idx on ownership_assignment a_1 (actual time=0.001..0.001 rows=0 loops=446400)
+                                                                                          Index Cond: (subject_id = w.current_id)
+                                                                                          Filter: (((role)::text = 'TECHNICAL_OWNER'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                                                                                          Buffers: shared hit=1067501 read=2899
+                                                                              ->  Index Scan using ownership_subject_edge_child_idx on ownership_subject_edge e (actual time=0.002..0.002 rows=1 loops=268800)
+                                                                                    Index Cond: (child_subject_id = w.current_id)
+                                                                                    Filter: (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)
+                                                                                    Buffers: shared hit=1062954 read=7446
+                                                                        ->  Index Scan using ownership_subject_pkey on ownership_subject p (actual time=0.003..0.003 rows=1 loops=264000)
+                                                                              Index Cond: (id = e.parent_subject_id)
+                                                                              Filter: (((lifecycle_status)::text = 'ACTIVE'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                                                                              Buffers: shared hit=873028 read=182972
+                                                          ->  Limit (actual time=0.012..0.012 rows=1 loops=182400)
+                                                                Buffers: shared hit=3003483 read=193317
+                                                                ->  Sort (actual time=0.011..0.011 rows=1 loops=182400)
+                                                                      Sort Key: walk.depth DESC
+                                                                      Sort Method: quicksort  Memory: 25kB
+                                                                      Buffers: shared hit=3003483 read=193317
+                                                                      ->  CTE Scan on walk (actual time=0.000..0.011 rows=2 loops=182400)
+                                                                            Buffers: shared hit=3003483 read=193317
+                                                          ->  Index Scan using ownership_assignment_direct_idx on ownership_assignment a_2 (actual time=0.001..0.001 rows=1 loops=182400)
+                                                                Index Cond: (subject_id = walk.current_id)
+                                                                Filter: (((role)::text = 'TECHNICAL_OWNER'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                                                                Buffers: shared hit=542400
+                          ->  Aggregate (actual time=0.001..0.001 rows=1 loops=50)
+                                ->  Nested Loop (actual time=0.000..0.000 rows=0 loops=50)
+                                      Join Filter: (fs.finding_id = f.id)
+                                      ->  Seq Scan on findings f (actual time=0.000..0.000 rows=0 loops=50)
+                                            Filter: (((finding_kind)::text = ANY ('{AI_POSTURE,AI_EXPOSURE}'::text[])) AND ((status)::text = 'OPEN'::text) AND (((intelligence_eligibility)::text = 'ELIGIBLE'::text) OR (COALESCE(current_setting('app.include_ineligible_intelligence'::text, true), ''::text) = 'true'::text)) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid) AND ((COALESCE(severity_override, (CASE WHEN (risk_score >= '9'::double precision) THEN 'CRITICAL'::text WHEN (risk_score >= '7'::double precision) THEN 'HIGH'::text WHEN (risk_score >= '4'::double precision) THEN 'MEDIUM'::text ELSE 'LOW'::text END)::character varying))::text = 'CRITICAL'::text))
+                                      ->  Seq Scan on finding_subjects fs (never executed)
+                                            Filter: (((subject_role)::text = ANY ('{PRIMARY,ROOT_CAUSE}'::text[])) AND ((subject_type)::text = 'ARTIFACT'::text) AND (subject_id = a.id) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                    ->  Aggregate (actual time=0.000..0.000 rows=1 loops=50)
+                          ->  Nested Loop (actual time=0.000..0.000 rows=0 loops=50)
+                                Join Filter: (fs_1.finding_id = f_1.id)
+                                ->  Seq Scan on findings f_1 (actual time=0.000..0.000 rows=0 loops=50)
+                                      Filter: (((finding_kind)::text = ANY ('{AI_POSTURE,AI_EXPOSURE}'::text[])) AND ((status)::text = 'OPEN'::text) AND (((intelligence_eligibility)::text = 'ELIGIBLE'::text) OR (COALESCE(current_setting('app.include_ineligible_intelligence'::text, true), ''::text) = 'true'::text)) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid) AND ((COALESCE(severity_override, (CASE WHEN (risk_score >= '9'::double precision) THEN 'CRITICAL'::text WHEN (risk_score >= '7'::double precision) THEN 'HIGH'::text WHEN (risk_score >= '4'::double precision) THEN 'MEDIUM'::text ELSE 'LOW'::text END)::character varying))::text = 'HIGH'::text))
+                                ->  Seq Scan on finding_subjects fs_1 (never executed)
+                                      Filter: (((subject_role)::text = ANY ('{PRIMARY,ROOT_CAUSE}'::text[])) AND ((subject_type)::text = 'ARTIFACT'::text) AND (subject_id = a.id) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+              ->  Aggregate (actual time=0.000..0.000 rows=1 loops=50)
+                    ->  Nested Loop (actual time=0.000..0.000 rows=0 loops=50)
+                          Join Filter: (fs_2.finding_id = f_2.id)
+                          ->  Seq Scan on findings f_2 (actual time=0.000..0.000 rows=0 loops=50)
+                                Filter: (((finding_kind)::text = ANY ('{AI_POSTURE,AI_EXPOSURE}'::text[])) AND ((status)::text = 'OPEN'::text) AND (((intelligence_eligibility)::text = 'ELIGIBLE'::text) OR (COALESCE(current_setting('app.include_ineligible_intelligence'::text, true), ''::text) = 'true'::text)) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                          ->  Seq Scan on finding_subjects fs_2 (never executed)
+                                Filter: (((subject_role)::text = ANY ('{PRIMARY,ROOT_CAUSE}'::text[])) AND ((subject_type)::text = 'ARTIFACT'::text) AND (subject_id = a.id) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+        ->  Aggregate (actual time=0.000..0.000 rows=1 loops=50)
+              ->  Seq Scan on ai_grid_current_expected_candidates c (actual time=0.000..0.000 rows=0 loops=50)
+                    Filter: ((artifact_id = a.id) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+  ->  Aggregate (actual time=0.000..0.000 rows=1 loops=50)
+        ->  Seq Scan on ai_grid_current_expected_candidates c_1 (actual time=0.000..0.000 rows=0 loops=50)
+              Filter: ((artifact_id = a.id) AND ((decision)::text = 'FAIL'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+Planning:
+  Buffers: shared hit=58 read=29
+Planning Time: 8.210 ms
+Execution Time: 3057.473 ms
+== A3 AI coverage counts (cache off)
+Aggregate (actual time=4016.891..4016.893 rows=1 loops=1)
+  Buffers: shared hit=5655718 read=490666
+  ->  Nested Loop Left Join (actual time=0.026..3989.958 rows=245000 loops=1)
+        Buffers: shared hit=5655718 read=490666
+        ->  Seq Scan on ai_security_artifacts x (actual time=0.004..74.354 rows=245000 loops=1)
+              Filter: (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)
+              Buffers: shared read=7183
+        ->  Nested Loop (actual time=0.016..0.016 rows=1 loops=245000)
+              Buffers: shared hit=5655718 read=483483
+              ->  Index Only Scan using ownership_subject_tenant_key on ownership_subject s (actual time=0.003..0.003 rows=1 loops=245000)
+                    Index Cond: ((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid) AND (id = x.ownership_subject_id))
+                    Heap Fetches: 0
+                    Buffers: shared hit=752506 read=207495
+              ->  Nested Loop Left Join (actual time=0.013..0.013 rows=1 loops=240000)
+                    Join Filter: ((NOT walk.cycle) AND (NOT walk.missing) AND (walk.depth <= 6))
+                    Buffers: shared hit=4903212 read=275988
+                    CTE walk
+                      ->  Recursive Union (actual time=0.000..0.011 rows=3 loops=240000)
+                            Buffers: shared hit=4188012 read=275988
+                            ->  Result (actual time=0.000..0.000 rows=1 loops=240000)
+                            ->  Nested Loop Left Join (actual time=0.004..0.004 rows=1 loops=613440)
+                                  Buffers: shared hit=4188012 read=275988
+                                  ->  Nested Loop (actual time=0.002..0.002 rows=1 loops=613440)
+                                        Buffers: shared hit=2957314 read=12926
+                                        ->  Nested Loop Left Join (actual time=0.001..0.001 rows=1 loops=613440)
+                                              Filter: (a_1.id IS NULL)
+                                              Rows Removed by Filter: 0
+                                              Buffers: shared hit=1456622 read=5458
+                                              ->  WorkTable Scan on walk w (actual time=0.000..0.000 rows=1 loops=613440)
+                                                    Filter: ((NOT cycle) AND (NOT missing) AND (depth <= 6))
+                                              ->  Index Scan using ownership_assignment_direct_idx on ownership_assignment a_1 (actual time=0.001..0.001 rows=0 loops=613440)
+                                                    Index Cond: (subject_id = w.current_id)
+                                                    Filter: (((role)::text = 'TECHNICAL_OWNER'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                                                    Buffers: shared hit=1456622 read=5458
+                                        ->  Index Scan using ownership_subject_edge_child_idx on ownership_subject_edge e (actual time=0.001..0.001 rows=1 loops=378240)
+                                              Index Cond: (child_subject_id = w.current_id)
+                                              Filter: (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)
+                                              Buffers: shared hit=1500692 read=7468
+                                  ->  Index Scan using ownership_subject_pkey on ownership_subject p (actual time=0.003..0.003 rows=1 loops=373440)
+                                        Index Cond: (id = e.parent_subject_id)
+                                        Filter: (((lifecycle_status)::text = 'ACTIVE'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                                        Buffers: shared hit=1230698 read=263062
+                    ->  Limit (actual time=0.012..0.012 rows=1 loops=240000)
+                          Buffers: shared hit=4188012 read=275988
+                          ->  Sort (actual time=0.012..0.012 rows=1 loops=240000)
+                                Sort Key: walk.depth DESC
+                                Sort Method: quicksort  Memory: 25kB
+                                Buffers: shared hit=4188012 read=275988
+                                ->  CTE Scan on walk (actual time=0.000..0.011 rows=3 loops=240000)
+                                      Buffers: shared hit=4188012 read=275988
+                    ->  Index Scan using ownership_assignment_direct_idx on ownership_assignment a (actual time=0.001..0.001 rows=1 loops=240000)
+                          Index Cond: (subject_id = walk.current_id)
+                          Filter: (((role)::text = 'TECHNICAL_OWNER'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                          Buffers: shared hit=715200
+Planning:
+  Buffers: shared hit=28 read=25
+Planning Time: 2.065 ms
+Execution Time: 4016.922 ms
+== A3c AI coverage counts (cache on)
+Finalize Aggregate (actual time=2485.629..2486.674 rows=1 loops=1)
+  Buffers: shared hit=152 read=156784
+  ->  Gather (actual time=2481.912..2486.670 rows=3 loops=1)
+        Workers Planned: 2
+        Workers Launched: 2
+        Buffers: shared hit=152 read=156784
+        ->  Partial Aggregate (actual time=2470.706..2470.707 rows=1 loops=3)
+              Buffers: shared hit=152 read=156784
+              ->  Parallel Hash Right Join (actual time=40.086..2464.271 rows=81667 loops=3)
+                    Hash Cond: (c.subject_id = x.ownership_subject_id)
+                    Buffers: shared hit=152 read=156784
+                    ->  Parallel Seq Scan on ownership_effective_cache c (actual time=0.443..2221.475 rows=1750000 loops=3)
+                          Filter: (((role)::text = 'TECHNICAL_OWNER'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                          Buffers: shared read=149623
+                    ->  Parallel Hash (actual time=34.392..34.393 rows=81667 loops=3)
+                          Buckets: 262144  Batches: 1  Memory Usage: 13504kB
+                          Buffers: shared hit=32 read=7151
+                          ->  Parallel Seq Scan on ai_security_artifacts x (actual time=0.124..29.441 rows=81667 loops=3)
+                                Filter: (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)
+                                Buffers: shared hit=32 read=7151
+Planning:
+  Buffers: shared hit=101 read=32
+Planning Time: 4.642 ms
+Execution Time: 2486.690 ms
+== A4 single-subject resolution (contained artifact, 2 hops)
+Nested Loop (actual time=0.043..0.044 rows=1 loops=1)
+  Buffers: shared hit=32
+  ->  Index Only Scan using ownership_subject_tenant_key on ownership_subject s (actual time=0.006..0.006 rows=1 loops=1)
+        Index Cond: ((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid) AND (id = 'c625e51c-edd1-f475-78e9-ad67802a6768'::uuid))
+        Heap Fetches: 0
+        Buffers: shared hit=5
+  ->  Nested Loop Left Join (actual time=0.036..0.037 rows=1 loops=1)
+        Join Filter: ((NOT walk.cycle) AND (NOT walk.missing) AND (walk.depth <= 6))
+        Buffers: shared hit=27
+        CTE walk
+          ->  Recursive Union (actual time=0.001..0.031 rows=3 loops=1)
+                Buffers: shared hit=25
+                ->  Result (actual time=0.000..0.001 rows=1 loops=1)
+                ->  Nested Loop Left Join (actual time=0.009..0.010 rows=1 loops=3)
+                      Buffers: shared hit=25
+                      ->  Nested Loop (actual time=0.006..0.006 rows=1 loops=3)
+                            Buffers: shared hit=17
+                            ->  Nested Loop Left Join (actual time=0.003..0.003 rows=1 loops=3)
+                                  Filter: (a_1.id IS NULL)
+                                  Buffers: shared hit=6
+                                  ->  WorkTable Scan on walk w (actual time=0.000..0.000 rows=1 loops=3)
+                                        Filter: ((NOT cycle) AND (NOT missing) AND (depth <= 6))
+                                  ->  Index Scan using ownership_assignment_direct_idx on ownership_assignment a_1 (actual time=0.002..0.002 rows=0 loops=3)
+                                        Index Cond: (subject_id = w.current_id)
+                                        Filter: (((role)::text = 'TECHNICAL_OWNER'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                                        Buffers: shared hit=6
+                            ->  Index Scan using ownership_subject_edge_child_idx on ownership_subject_edge e (actual time=0.003..0.003 rows=1 loops=3)
+                                  Index Cond: (child_subject_id = w.current_id)
+                                  Filter: (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)
+                                  Buffers: shared hit=11
+                      ->  Index Scan using ownership_subject_pkey on ownership_subject p (actual time=0.003..0.003 rows=1 loops=2)
+                            Index Cond: (id = e.parent_subject_id)
+                            Filter: (((lifecycle_status)::text = 'ACTIVE'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                            Buffers: shared hit=8
+        ->  Limit (actual time=0.033..0.033 rows=1 loops=1)
+              Buffers: shared hit=25
+              ->  Sort (actual time=0.033..0.033 rows=1 loops=1)
+                    Sort Key: walk.depth DESC
+                    Sort Method: top-N heapsort  Memory: 25kB
+                    Buffers: shared hit=25
+                    ->  CTE Scan on walk (actual time=0.001..0.031 rows=3 loops=1)
+                          Buffers: shared hit=25
+        ->  Index Scan using ownership_assignment_direct_idx on ownership_assignment a (actual time=0.000..0.001 rows=0 loops=1)
+              Index Cond: (subject_id = walk.current_id)
+              Filter: (((role)::text = 'TECHNICAL_OWNER'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+              Buffers: shared hit=2
+        SubPlan 2
+          ->  Index Scan using ownership_claim_active_subject_idx on ownership_claim c (never executed)
+                Index Cond: ((subject_id = a.subject_id) AND ((role)::text = 'TECHNICAL_OWNER'::text))
+                Filter: ((priority = a.winning_priority) AND ((stale_after IS NULL) OR (stale_after > now())) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+Planning:
+  Buffers: shared hit=143 read=29
+Planning Time: 4.683 ms
+Execution Time: 0.089 ms
+== A5 list-page envelopes (forAiArtifacts, 50 ids)
+Nested Loop Left Join (actual time=11.198..16.163 rows=50 loops=1)
+  Buffers: shared hit=1207 read=180
+  ->  Nested Loop Left Join (actual time=11.010..15.532 rows=50 loops=1)
+        Buffers: shared hit=1113 read=178
+        ->  Bitmap Heap Scan on ai_security_artifacts a (actual time=10.479..10.495 rows=50 loops=1)
+              Recheck Cond: (id = ANY ('{6c2305e6-d05a-3095-19d1-672125eb496e,65cdb2ef-89f4-5b2d-52ad-88e09bd033eb,81c979e9-23d7-81e6-20a1-f53fbd6d79fb,7473e3fb-e15d-e3f2-d0a4-68ac8ca210d3,a3fc38ec-e614-4b2f-7d2c-93af6e171f12,aa5b6de9-c9f6-dd9c-1747-56ed169bcd9b,d73d5b87-7476-73e2-4623-3105688d0c54,24593abc-6ff6-f039-b32b-d0a86c978314,f46075c0-5a50-430d-5d45-fac1892e1543,7f8a2cce-df59-5aef-159a-0c18f147ca26,6b48dac0-2c11-1833-2389-0c165faa9c54,ad0423e6-a94f-27cf-190c-df0a802a8148,12149fc5-0e5c-2dca-7df0-2b22e3213454,ecacc78a-36b5-0db8-edc7-b2f24cb2bf3b,a9bbdb7c-9ee6-7500-2077-27c49d00dffc,325920fe-5cac-aeda-660b-8c73072228e7,66709e98-df1c-90b5-e056-a4fee7313135,beac6c97-6627-40b9-30c4-c899e236d109,60faebb5-40a7-1c17-f0bb-611c0656a6e9,eecd42cf-7761-0844-5f98-3451880986b9,4b3274e9-6f10-f2ca-7db2-2563c7ad2f16,77ab8903-23c3-a38a-42af-27cd53b097d2,47a7d022-b12e-fcce-2a49-4990e3b83910,8bb08465-52ac-e6f2-9b92-9820da029eac,129b0ad0-a544-a890-48a6-3e5031f6b7f6,e314f698-f6ff-a8f3-dfb4-3c670cce8331,a534b252-e7c8-c314-89d0-41715646a211,18031ad0-2ebd-59ca-80f0-48dce6ef4bc7,9fbcb16b-516d-95d2-9f9d-cc377350a7a2,2c11ae31-f56a-6e3c-3617-f26028c1c39f,3d3ba0ca-9720-90e3-6856-34119c590778,b927fb7d-6f3f-3df2-a9b6-397cf122d4cd,a9f7e4a6-e771-917d-b9a1-06031cb1e864,a937d32d-2fc1-cf71-2665-1e981b4272d7,48743ec2-9885-760c-f476-a501809de684,97bab9bd-8d18-f55c-66e5-07672b6ffd1b,f216d78c-f1b2-470a-94c6-4ee4a9c6ce38,02a83da1-798a-52ee-4bee-e5db5f40f31c,81f19074-5730-4925-e5c5-ed56ce034125,628f8ffa-2c61-6a69-ecc1-baa97ba75ae0,cd2210a7-cb07-35dd-e1cc-ce1380ad3d97,10f0b981-9891-e677-58fa-e9e4780efcc9,892b28cc-b3d7-3148-0efd-59e4416a5486,01e99462-4961-eb09-cecb-99eb5a21aeff,dfaec971-820f-8e17-9eff-9e09b02a00d3,b7851a17-9f5d-f547-b5b8-80781b7500c1,99e21f55-66b5-5db6-3e4d-f58c3c6ea73c,1fbc82f6-8de1-ec9d-6e02-cdbe23108c9d,ada261f2-f06f-5a67-0957-1403546d73e3,ff1af51c-afc1-62fe-acbc-25f777595dce}'::uuid[]))
+              Filter: (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)
+              Heap Blocks: exact=2
+              Buffers: shared hit=93 read=59
+              ->  Bitmap Index Scan on ai_security_artifacts_pkey (actual time=10.473..10.473 rows=50 loops=1)
+                    Index Cond: (id = ANY ('{6c2305e6-d05a-3095-19d1-672125eb496e,65cdb2ef-89f4-5b2d-52ad-88e09bd033eb,81c979e9-23d7-81e6-20a1-f53fbd6d79fb,7473e3fb-e15d-e3f2-d0a4-68ac8ca210d3,a3fc38ec-e614-4b2f-7d2c-93af6e171f12,aa5b6de9-c9f6-dd9c-1747-56ed169bcd9b,d73d5b87-7476-73e2-4623-3105688d0c54,24593abc-6ff6-f039-b32b-d0a86c978314,f46075c0-5a50-430d-5d45-fac1892e1543,7f8a2cce-df59-5aef-159a-0c18f147ca26,6b48dac0-2c11-1833-2389-0c165faa9c54,ad0423e6-a94f-27cf-190c-df0a802a8148,12149fc5-0e5c-2dca-7df0-2b22e3213454,ecacc78a-36b5-0db8-edc7-b2f24cb2bf3b,a9bbdb7c-9ee6-7500-2077-27c49d00dffc,325920fe-5cac-aeda-660b-8c73072228e7,66709e98-df1c-90b5-e056-a4fee7313135,beac6c97-6627-40b9-30c4-c899e236d109,60faebb5-40a7-1c17-f0bb-611c0656a6e9,eecd42cf-7761-0844-5f98-3451880986b9,4b3274e9-6f10-f2ca-7db2-2563c7ad2f16,77ab8903-23c3-a38a-42af-27cd53b097d2,47a7d022-b12e-fcce-2a49-4990e3b83910,8bb08465-52ac-e6f2-9b92-9820da029eac,129b0ad0-a544-a890-48a6-3e5031f6b7f6,e314f698-f6ff-a8f3-dfb4-3c670cce8331,a534b252-e7c8-c314-89d0-41715646a211,18031ad0-2ebd-59ca-80f0-48dce6ef4bc7,9fbcb16b-516d-95d2-9f9d-cc377350a7a2,2c11ae31-f56a-6e3c-3617-f26028c1c39f,3d3ba0ca-9720-90e3-6856-34119c590778,b927fb7d-6f3f-3df2-a9b6-397cf122d4cd,a9f7e4a6-e771-917d-b9a1-06031cb1e864,a937d32d-2fc1-cf71-2665-1e981b4272d7,48743ec2-9885-760c-f476-a501809de684,97bab9bd-8d18-f55c-66e5-07672b6ffd1b,f216d78c-f1b2-470a-94c6-4ee4a9c6ce38,02a83da1-798a-52ee-4bee-e5db5f40f31c,81f19074-5730-4925-e5c5-ed56ce034125,628f8ffa-2c61-6a69-ecc1-baa97ba75ae0,cd2210a7-cb07-35dd-e1cc-ce1380ad3d97,10f0b981-9891-e677-58fa-e9e4780efcc9,892b28cc-b3d7-3148-0efd-59e4416a5486,01e99462-4961-eb09-cecb-99eb5a21aeff,dfaec971-820f-8e17-9eff-9e09b02a00d3,b7851a17-9f5d-f547-b5b8-80781b7500c1,99e21f55-66b5-5db6-3e4d-f58c3c6ea73c,1fbc82f6-8de1-ec9d-6e02-cdbe23108c9d,ada261f2-f06f-5a67-0957-1403546d73e3,ff1af51c-afc1-62fe-acbc-25f777595dce}'::uuid[]))
+                    Buffers: shared hit=93 read=57
+        ->  Nested Loop (actual time=0.100..0.101 rows=1 loops=50)
+              Buffers: shared hit=1020 read=119
+              ->  Index Only Scan using ownership_subject_tenant_key on ownership_subject s (actual time=0.004..0.004 rows=1 loops=50)
+                    Index Cond: ((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid) AND (id = a.ownership_subject_id))
+                    Heap Fetches: 0
+                    Buffers: shared hit=157 read=44
+              ->  Nested Loop Left Join (actual time=0.096..0.096 rows=1 loops=50)
+                    Join Filter: ((NOT walk.cycle) AND (NOT walk.missing) AND (walk.depth <= 6))
+                    Buffers: shared hit=863 read=75
+                    CTE walk
+                      ->  Recursive Union (actual time=0.000..0.010 rows=2 loops=50)
+                            Buffers: shared hit=613 read=29
+                            ->  Result (actual time=0.000..0.000 rows=1 loops=50)
+                            ->  Nested Loop Left Join (actual time=0.005..0.005 rows=0 loops=99)
+                                  Buffers: shared hit=613 read=29
+                                  ->  Nested Loop (actual time=0.003..0.003 rows=0 loops=99)
+                                        Buffers: shared hit=443 read=3
+                                        ->  Nested Loop Left Join (actual time=0.002..0.002 rows=1 loops=99)
+                                              Filter: (a_2.id IS NULL)
+                                              Rows Removed by Filter: 0
+                                              Buffers: shared hit=246 read=1
+                                              ->  WorkTable Scan on walk w (actual time=0.000..0.000 rows=1 loops=99)
+                                                    Filter: ((NOT cycle) AND (NOT missing) AND (depth <= 6))
+                                              ->  Index Scan using ownership_assignment_direct_idx on ownership_assignment a_2 (actual time=0.001..0.001 rows=0 loops=99)
+                                                    Index Cond: (subject_id = w.current_id)
+                                                    Filter: (((role)::text = 'TECHNICAL_OWNER'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                                                    Buffers: shared hit=246 read=1
+                                        ->  Index Scan using ownership_subject_edge_child_idx on ownership_subject_edge e (actual time=0.002..0.002 rows=1 loops=50)
+                                              Index Cond: (child_subject_id = w.current_id)
+                                              Filter: (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)
+                                              Buffers: shared hit=197 read=2
+                                  ->  Index Scan using ownership_subject_pkey on ownership_subject p (actual time=0.003..0.003 rows=1 loops=49)
+                                        Index Cond: (id = e.parent_subject_id)
+                                        Filter: (((lifecycle_status)::text = 'ACTIVE'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                                        Buffers: shared hit=170 read=26
+                    ->  Limit (actual time=0.011..0.011 rows=1 loops=50)
+                          Buffers: shared hit=613 read=29
+                          ->  Sort (actual time=0.011..0.011 rows=1 loops=50)
+                                Sort Key: walk.depth DESC
+                                Sort Method: quicksort  Memory: 25kB
+                                Buffers: shared hit=613 read=29
+                                ->  CTE Scan on walk (actual time=0.000..0.011 rows=2 loops=50)
+                                      Buffers: shared hit=613 read=29
+                    ->  Index Scan using ownership_assignment_direct_idx on ownership_assignment a_1 (actual time=0.001..0.001 rows=1 loops=50)
+                          Index Cond: (subject_id = walk.current_id)
+                          Filter: (((role)::text = 'TECHNICAL_OWNER'::text) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                          Buffers: shared hit=149
+                    SubPlan 2
+                      ->  Index Scan using ownership_claim_active_subject_idx on ownership_claim c (actual time=0.085..0.085 rows=1 loops=49)
+                            Index Cond: ((subject_id = a_1.subject_id) AND ((role)::text = 'TECHNICAL_OWNER'::text))
+                            Filter: ((priority = a_1.winning_priority) AND ((stale_after IS NULL) OR (stale_after > now())) AND (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))
+                            Buffers: shared hit=101 read=46
+  ->  Memoize (actual time=0.012..0.012 rows=1 loops=50)
+        Cache Key: a_1.team_id
+        Cache Mode: logical
+        Hits: 1  Misses: 49  Evictions: 0  Overflows: 0  Memory Usage: 7kB
+        Buffers: shared hit=94 read=2
+        ->  Index Scan using team_pkey on team t (actual time=0.008..0.008 rows=1 loops=49)
+              Index Cond: (id = a_1.team_id)
+              Filter: (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)
+              Buffers: shared hit=94 read=2
+Planning:
+  Buffers: shared hit=97 read=12
+Planning Time: 2.523 ms
+Execution Time: 16.200 ms
+Output format is aligned.
+psql:/Users/gowrikarthik.gadela/Desktop/AI Projects/SG-lane-e/prototype-app/backend/scripts/perf/ownership/ai_queries.sql:84: NOTICE:  A1 AI inventory owner-team filter, list page : p50 2766.3 ms, p95 3182.7 ms, max 3272.4 ms (budget 750 ms) MISS
+psql:/Users/gowrikarthik.gadela/Desktop/AI Projects/SG-lane-e/prototype-app/backend/scripts/perf/ownership/ai_queries.sql:84: NOTICE:  A1n AI inventory owner-team filter, total count : p50 2705.4 ms, p95 3137.0 ms, max 3149.7 ms (budget 750 ms) MISS
+psql:/Users/gowrikarthik.gadela/Desktop/AI Projects/SG-lane-e/prototype-app/backend/scripts/perf/ownership/ai_queries.sql:84: NOTICE:  A2 AI inventory status filter (UNOWNED), list page : p50 3542.6 ms, p95 6102.1 ms, max 6923.9 ms (budget 750 ms) MISS
+psql:/Users/gowrikarthik.gadela/Desktop/AI Projects/SG-lane-e/prototype-app/backend/scripts/perf/ownership/ai_queries.sql:84: NOTICE:  A3 AI coverage counts (cache off) : p50 4066.0 ms, p95 4391.6 ms, max 4432.2 ms (budget 1000 ms) MISS
+psql:/Users/gowrikarthik.gadela/Desktop/AI Projects/SG-lane-e/prototype-app/backend/scripts/perf/ownership/ai_queries.sql:84: NOTICE:  A3c AI coverage counts (cache on) : p50 2489.6 ms, p95 2841.3 ms, max 2978.2 ms (budget 1000 ms) MISS
+psql:/Users/gowrikarthik.gadela/Desktop/AI Projects/SG-lane-e/prototype-app/backend/scripts/perf/ownership/ai_queries.sql:84: NOTICE:  A4 single-subject resolution (contained artifact, 2 hops) : p50 2.0 ms, p95 3.0 ms, max 5.9 ms (budget 250 ms) PASS
+psql:/Users/gowrikarthik.gadela/Desktop/AI Projects/SG-lane-e/prototype-app/backend/scripts/perf/ownership/ai_queries.sql:84: NOTICE:  A5 list-page envelopes (forAiArtifacts, 50 ids) : p50 16.0 ms, p95 35.7 ms, max 48.5 ms (budget 250 ms) PASS
+DO

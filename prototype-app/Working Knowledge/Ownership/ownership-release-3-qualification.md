@@ -257,6 +257,221 @@ deployment only.
 6. Revoke the secret and confirm three failures leave the source in ERROR with a code and no secret in the text.
 7. Record search p95 on the deployed database at the tenant's size, and the incremental freshness distribution for a week.
 
+## Release 3 scorecard (F7, MVP §18)
+
+Branch evidence is from `feat/ownership-release-3-lane-e` on November 24, 2026. Rows not built in Release 3 (legacy
+removal, the security penetration test, PII purge) belong to cleanup (§16.7) or to the deployment block and say so.
+
+| §18 category | Evidence | Status |
+|---|---|---|
+| Identity: Entra and Okta journeys | `EntraDirectorySyncPostgresIntegrationTest`, `OktaDirectorySyncPostgresIntegrationTest` (`oneEmailAcrossEntraAndOktaIsOnePersonWithTwoIdentities`), `DirectoryLinkingPostgresIntegrationTest` (`twoIdentitiesOfOneSourceSharingAnEmailNeverMergeIntoOnePerson`), the Entra source browser journey | Automated against mocks and fakes; a real Entra tenant and Okta org are OPEN |
+| Producers: AI Grid claims | `AiGridOwnershipProducerPostgresIntegrationTest` (exact team or alias, unmapped values as review items, anomaly hold, nothing published while LEGACY) | Automated |
+| AI inventory: one assignment model | `AiSubjectAdapterPostgresIntegrationTest`, `AiGridOwnerAuthorityPostgresIntegrationTest` (canonical confirm creates a manual claim, no `owner_group`), `AiOwnershipReadWavePostgresIntegrationTest`, the AI artifact assignment browser journey | Automated |
+| AI findings: registered target, multi-target conflict, no runtime | `Release3JourneysPostgresIntegrationTest#journey14_…` (posture to PRIMARY artifact, exposure to AFFECTED system, CONFLICT read, runtime endpoints 410), `FindingSubjectAdapterPostgresIntegrationTest` | Automated; journey 14 found and fixed a false Unowned (commit `9859852a`) |
+| Exceptions | `Release3JourneysPostgresIntegrationTest#journey15_…`, `#journey18_…`, `OwnershipExceptionJourneysPostgresIntegrationTest#journey16_…`, `FindingExceptionWorkflowControllerPostgresIntegrationTest#ownerChangeAfterFalsePositiveKeepsExceptionAndSnapshot`, `FindingExceptionPolicyPostgresIntegrationTest`, `CampaignExceptionLifecyclePostgresIntegrationTest`, the finding false-positive browser journey | Automated |
+| Suppression rules | `SuppressionRuleOwnershipPredicatePostgresIntegrationTest` (ownership predicates rejected, non-ownership lifecycle unchanged) | Automated; the shared matcher surviving legacy removal is a cleanup (§16.7) gate |
+| CVE investigation | `InvestigationOwnershipPostgresIntegrationTest`, `OwnershipExceptionJourneysPostgresIntegrationTest#journey20_…`, `Release3JourneysPostgresIntegrationTest#journey19_…`, `CveOwnershipCoveragePostgresIntegrationTest`, the workbench-to-tickets browser journey | Automated |
+| Ticket | `TicketRoutingPostgresIntegrationTest` (per-batch override, preview and create see different findings gives 409, mixed domains use the legacy path, `onlyTheMvpOverrideRolesMayOverrideRouting`), `Release3JourneysPostgresIntegrationTest#journey21_…`, `TicketAuthorizationPostgresIntegrationTest` | Automated |
+| Isolation | `Release3TenantIsolationPostgresIntegrationTest` (MVP §11 tests 1–12 for every Release 3 table and controller, 59 tests); `schedulerWithoutTenantContextFailsClosed`; `CampaignExceptionExpiryJob` refuses to run without a tenant | Automated |
+| Cutover: AI_GRID switch and AI wave rollback | `Release3JourneysPostgresIntegrationTest#journey22_…` (one writer in LEGACY, DARK and CANONICAL; emptying the AI wave restores the legacy shape and keeps claims), `OwnershipCutoverPostgresIntegrationTest` | Automated; the canary rehearsal and its tolerance are OPEN |
+| Performance (§13) | see "Release 3 service levels" below | **Not passing:** CVE coverage passes (100,000) and AI single-subject and list reads pass; the AI owner filter and AI coverage miss at 250,000. A fix is on `fix/ownership-ai-cached-filter`, not yet tested (OPEN). CVE coverage at 300,000 not run (OPEN) |
+| Accessibility | the four browser journeys with axe and keyboard checks (see "Browser journeys and accessibility") | Automated (journeys, axe, keyboard); pinned-image visual comparison and screen-reader checks OPEN |
+| Operations | metrics, alerts and runbooks (directory section 2–4, runbooks below) | Defined; none deployed or exercised by an operator (OPEN) |
+| Security | STRIDE review below; deployed KMS authentication and the penetration test | STRIDE done; KMS and penetration test OPEN |
+| Legacy removal | not Release 3: §16.7 cleanup removes the legacy endpoints, writers and UI | Not started (cleanup) |
+
+### §17.3 journeys named by F7
+
+| # | Journey | Test |
+|---|---|---|
+| 4 | Entra and Okta sync with one canonical person and several external identities | `OktaDirectorySyncPostgresIntegrationTest#oneEmailAcrossEntraAndOktaIsOnePersonWithTwoIdentities`, `EntraDirectorySyncPostgresIntegrationTest#sameEmailFromServiceNowAndEntraLinksOnePerson` |
+| 14 | AI posture and exposure findings resolve the intended AI target; conflict on differently owned primaries; runtime APIs 410 | `Release3JourneysPostgresIntegrationTest#journey14_aiFindingsResolveTheirIntendedTargetConflictOnDifferentlyOwnedPrimariesAndRuntimeIsGone` |
+| 15 | Direct and requested suppression, false positive and accepted risk keep ownership and owner-at-decision snapshots | `Release3JourneysPostgresIntegrationTest#journey15_everyExceptionPathRetainsOwnershipAndRecordsTheOwnerAtDecision` |
+| 16 | Expiry or reversal reopens under the current owner | `OwnershipExceptionJourneysPostgresIntegrationTest#journey16_expiredSuppressionReopensUnderTheCurrentOwnerAndKeepsTheDecisionSnapshot` |
+| 17 | An owner change while suppressed changes the effective owner, not the exception | `FindingExceptionWorkflowControllerPostgresIntegrationTest#ownerChangeAfterFalsePositiveKeepsExceptionAndSnapshot`, and the second half of journey 15 |
+| 18 | AI and BOM/CBOM exception workflows keep their canonical targets and type-specific gates | `Release3JourneysPostgresIntegrationTest#journey18_aiAndBomExceptionWorkflowsKeepTheirCanonicalTargetsAndTypeSpecificGates` |
+| 19 | One CVE across several teams shows every bucket plus Unowned and Conflict, and never owns the CVE | `Release3JourneysPostgresIntegrationTest#journey19_oneCveShowsEveryTeamBucketPlusUnownedAndConflictWithoutOwningTheCve` |
+| 20 | CVE findings derive their owner from the subject; lead and coordinator do not overwrite it | `OwnershipExceptionJourneysPostgresIntegrationTest#journey20_cveFindingsKeepTheirCanonicalOwnerWhenALeadAndCoordinatorAreNamed` |
+| 21 | Notification, campaign and mixed-team ticket previews use stable IDs and keep exception decisions | `Release3JourneysPostgresIntegrationTest#journey21_notificationCampaignAndTicketPreviewsUseStableIdsAndPreserveExceptionDecisions` |
+| 22 | The AI_GRID switch prevents overlapping writers; the AI wave rolls back without discarding claims | `Release3JourneysPostgresIntegrationTest#journey22_aiGridSwitchKeepsOneWriterAndTheAiReadWaveRollsBackWithoutDiscardingClaims` |
+
+Journey 22 empties the AI wave at runtime by swapping the adapter's parsed wave set; in production the wave is a
+configuration value read at start, so the rollback is a configuration change plus a restart.
+
+### Browser journeys and accessibility (F7 Steps 1–2)
+
+Fixture-backed journeys in `frontend/e2e/`, run with `node e2e/run.mjs journeys` against the built UI 2 artifact. Each
+axe check fails on any violation not already in `e2e/axe-baseline/ui2.json` for that route, theme and width; each keyboard
+check covers focus on open, Tab staying inside and wrapping, the named controls being reachable, and Escape returning focus
+to the opener (`e2e/journey-a11y.mjs`).
+
+| Journey | File | Asserts |
+|---|---|---|
+| CVE workbench to tickets | `e2e/cve-journey.mjs` | owner coverage by team plus Unowned; the preview carries the CVE and the selected component IDs; one batch per team with its group; create sends the preview's `routingHash` and the same component IDs; axe on the ownership section and the dialog; dialog keyboard |
+| Finding false positive | `e2e/findings-journey.mjs` | justification required; the PUT sends `SUPPRESSED` with `exceptionType: FALSE_POSITIVE` and no expiry; the Exception panel shows the type and "No expiry"; axe on the dialog and the page; dialog keyboard |
+| AI artifact assignment | `e2e/inventory-journey.mjs` | canonical AI_GRID card shows "No owner team"; assign a team with a reason through preview and confirm; the body is `{teamId, reason, expiresAt: null}` with an Idempotency-Key; axe on the page and the dialog; dialog keyboard |
+| Configure an Entra source | `e2e/connect-journey.mjs` | permissions text shown; save disabled until a secret is entered; the secret field is a password field and never shown; POST body kind ENTRA without echoing the secret; test shows user and group counts; axe on the panel and both dialogs; dialog keyboard |
+
+**Run on November 24, 2026:** 6/6 journey files passed in both themes (findings 83, cve 122, connect 156, inventory 124,
+governance 168, experience 264 checks), with no unexpected API call. Axe found one new Release 3 violation, heading order
+on the Ownership and Owner coverage cards, fixed in `4babbd9f`. The workbench asset table keeps its existing `label`,
+`select-name` and `empty-table-header` entries, which the baseline already lists for the dedicated assets route.
+Before this work every journey file failed, because recent endpoints had no fixtures; those fixtures were added in
+`1df5f61e`.
+
+**Not run here (OPEN):** the pinned-image screenshot comparison and the full route sweep. Docker is not available on this
+machine and visual baselines are only comparable inside `mcr.microsoft.com/playwright:v<pinned>`, so the run used a local
+Chromium 1243 headless shell. Run `npm run e2e:visual` and the on-demand sweep in the pinned image (the `frontend-e2e-sweep`
+workflow) and review any diff before release. No baseline was updated.
+
+### Release 3 service levels (F7, MVP §13)
+
+Measured locally on November 24, 2026 (PostgreSQL 16, macOS arm64, 20 samples per query) with new manual scripts in
+`backend/scripts/perf/ownership/`: `run_ai_benchmark.sh <subjects> <runs>` (seed `ai_seed.sql`, queries `ai_queries.sql`)
+and `run_cve_coverage_benchmark.sh <occurrences> <runs>` (seed `cve_coverage_seed.sql`, queries
+`cve_coverage_queries.sql`, with the statements rendered from the compiled `OwnershipReadAdapter.coverageSql` by
+`render_coverage_sql.sh`). Each run uses a disposable `ownership_bench_*` database with the full tenant schema
+(`bench_full_schema.sh`) and 5,000,000 background ownership subjects and cache rows (the expected tenant's occurrence
+count; the 3x runs keep 5 million rather than 15 million). Results are under `results/`.
+
+| Query | Size | p50 / p95 / max | Budget | Result |
+|---|---|---|---|---|
+| AI inventory owner-team filter, list page (live walk) | 250,000 | 2,766 / 3,183 / 3,272 ms | 750 ms | **MISS** |
+| AI owner-team filter, total count | 250,000 | 2,705 / 3,137 / 3,150 ms | 750 ms | **MISS** |
+| AI status filter (UNOWNED), list page | 250,000 | 3,543 / 6,102 / 6,924 ms | 750 ms | **MISS** |
+| AI coverage counts, cache off | 250,000 | 4,066 / 4,392 / 4,432 ms | 1,000 ms | **MISS** |
+| AI coverage counts, cache on (hash join over the whole cache) | 250,000 | 2,490 / 2,841 / 2,978 ms | 1,000 ms | **MISS** |
+| AI single-subject resolution | 250,000 | 2.0 / 3.0 / 5.9 ms | 250 ms | PASS |
+| AI list-page owner envelopes (50 artifacts) | 250,000 | 16 / 36 / 49 ms | 250 ms | PASS |
+| AI owner-team filter, list page | 750,000 | 10,019 / 12,361 / 12,368 ms | completes | completes; **MISS** on budget |
+| AI owner-team filter, total count | 750,000 | 10,849 / 15,357 / 16,708 ms | completes | completes |
+| AI status filter (UNOWNED) | 750,000 | 10,488 / 11,353 / 11,775 ms | completes | completes |
+| AI coverage, cache off / cache on | 750,000 | p95 14,716 / 3,831 ms | completes | completes |
+| AI single-subject resolution / list envelopes | 750,000 | p95 4.1 / 54 ms | 250 ms | PASS |
+| CVE ownership coverage statement, cache on | 100,000 | 498 / 643 / 824 ms | 1,000 ms | PASS |
+| CVE coverage service total, cache on (known-CVE check, coverage, team names) | 100,000 | 485 / 848 / 965 ms | 1,000 ms | PASS |
+| CVE coverage statement, live walk (cache off, the default) | 100,000 | 1,344 / 1,450 / 2,459 ms | 1,000 ms | MISS (the budget is "cached/projected") |
+
+Seed times: AI 771 s (250,000) and 1,060 s (750,000); CVE 913 s (100,000).
+
+**Why the AI rows miss.** The AI owner filter runs the live effective-owner walk once per artifact through a correlated
+subquery, even with the cache on, and the cached coverage count is planned as a parallel hash join that scans the whole
+5-million-row cache to count about 250,000 artifacts. The single-subject and list-page reads are far under budget.
+
+**Fix written, not yet tested (OPEN).** Branch `fix/ownership-ai-cached-filter` holds a change to `OwnershipReadAdapter`
+that reads the cache for the AI owner filter when it is enabled (a team drives from `ownership_effective_cache_team_idx`;
+a status alone probes the cache key per row) and counts AI coverage with one key lookup per artifact (`LEFT JOIN
+LATERAL`), plus `AiOwnershipCachedFilterPostgresIntegrationTest`. It compiles; the test and the benchmark have not been
+run. `ai_queries.sql` already carries the new shapes (A1c, A1nc, A2c, A2oc and A3c in LATERAL form, with the old plain
+join kept as A3c-old). To close this row: run that IT and the AI read-wave, dashboard and journey ITs, then
+`run_ai_benchmark.sh 250000 20` and `run_ai_benchmark.sh 750000 20`, and merge the branch if the budgets pass.
+
+**Not run (OPEN):** CVE coverage at 300,000 occurrences (3x); the run was stopped before it finished.
+
+**Enablement consequence.** Even with the fix, the AI filters meet the budget only on the effective cache, as the Release 1
+inventory filters do. A tenant gets `APP_OWNERSHIP_EFFECTIVE_CACHE_ENABLED=true` before it is added to the AI read wave.
+
+**Risk noted for cleanup.** Inventory coverage uses the same plain join to the cache. Release 1's benchmark had no other
+rows in the cache, so it may show the same full-cache scan at production size. Re-measure it with the 5-million background
+seed before general availability.
+
+## STRIDE review (F7, MVP §10.5)
+
+Read-only code review of the Release 3 diff on November 24, 2026, covering the Entra and Okta sources, identity linking,
+AI claim admission, CVE multi-team aggregation, notification recipient selection and export, the per-batch ticket
+override, and the governed exports and dashboards. No High finding. Runtime behavior was not part of the review; the
+tests named above cover it.
+
+| Surface | Main threats checked | Result |
+|---|---|---|
+| Entra and Okta sources | SSRF through the org URL or tenant ID, a paging link carrying the token to another host, redirects and DNS rebinding, TLS, secret disclosure, who may configure | Mitigated: fixed Graph hosts, Okta host allow-list per request, `nextLink`/`deltaLink`/`Link` revalidated, redirects disabled, pinned resolver, secrets in `TenantDataCipher` and redacted, configure is TENANT_ADMIN only, enable needs a bound preview token |
+| Identity linking | one provider spoofing or merging people | **Finding 1 (Medium), fixed** (below); cross-source email trust is Low and inherent |
+| AI claim admission | a tag claiming a team, mass retagging, approval scope, a legacy writer after cutover | Mitigated: exact team or alias only, anomaly hold and pause, no publish while LEGACY, canonical owner endpoint needs MANUAL_ASSIGN and an idempotency key |
+| CVE multi-team aggregation | cross-tenant read, first-owner fallback, stale cache | Mitigated: 404 for another tenant's CVE, buckets by team ID, unlinked findings count as Unowned and are never linked, refreshing subjects kept out of buckets |
+| Notification recipients and export | preview and export diverging, recipient PII, injection | Mitigated: export re-hashes the targets (409 `NOTIFICATION_PREVIEW_CHANGED`), only OWNED teams are recipients, the address is never selected, control characters flattened and leading `= + - @` quoted |
+| Per-batch ticket override | who may override, preview and create diverging | **Finding 2, fixed** (below); the routing hash is HMAC-signed with a TTL and create recomputes it |
+| Governed exports and dashboards | role gating, tenant scope, audit content, formula injection | Mitigated: role check before work, one audit row with counts and references only, `escapeCell` |
+
+Findings and their disposition:
+
+1. **Medium, fixed (`c08ee72c`).** Two identities from one source with the same email (Okta allows it) were linked to one
+   person, so the second inherited the first one's groups and the person's fields flipped every sync. The second identity
+   is now AMBIGUOUS with reason `EMAIL_SHARED_IN_SOURCE`, an admin resolve to that person returns 409, and tenant V90 adds
+   a partial unique index on `external_identity (tenant_id, source_id, user_id)`. Test:
+   `DirectoryLinkingPostgresIntegrationTest#twoIdentitiesOfOneSourceSharingAnEmailNeverMergeIntoOnePerson`.
+2. **Low, fixed (`f2ad9f79`).** Any ticket creator, including PLATFORM_OWNER, could override routing. An override now
+   needs TENANT_ADMIN, INVENTORY_ADMIN or SECURITY_ANALYST (403 otherwise), and the dialog hides it. INVENTORY_ADMIN
+   cannot reach the ticket endpoints; that is an approved deviation (phase-0C §0.2a).
+3. **Low, open.** An AI Grid (and cloud) anomaly approval lets the next run apply whatever it then proposes; it is not
+   bound to the held run's counts. Follow-up: bind the approval to the held run's digest.
+4. **Low, open.** `OutboundHostPolicy` keeps one process-wide set of approved Okta hosts, so `validateAny` and the
+   connect-time resolver accept a host approved by any tenant. The host is still an Okta-domain public host, and each
+   provider request is checked against its own source. Follow-up: pass the approved host per request.
+5. **Low, open.** The Okta client retries a 429 even when the reset time is beyond the back-off cap; Entra fails instead.
+   Follow-up: fail as Entra does.
+6. **Low, accepted.** The routing hash does not cover the override reason (the contract allows this), and the override
+   group is free text. The reason is still recorded on every attempt and finding event.
+
+Pen-test focus that remains (MVP §10.5): cross-tenant access, SSRF through the Okta custom-domain allow-list, IDOR on
+the new endpoints, CSV injection in the notification and CVE exports, and secret exposure in source views.
+
+## Enablement order (Release 3)
+
+Release 2's order (its section 2) still applies first. Every Release 3 switch is off by default, and the pilot stays
+all-LEGACY with waves empty until the KMS tenant-key wrapper exists (decision D1).
+
+1. **Tenant keys.** As in Release 2. Entra and Okta secrets, private keys and directory PII need them.
+2. **Entra and Okta.** Set `app.ownership.entra.directory-enabled` or `app.ownership.okta.directory-enabled`. In Ownership,
+   Sources: configure, test, preview (audited), enable. The first run is the baseline load. Map ENTRA and OKTA groups to
+   teams in Mappings. These sources create no ownership claims (D3).
+3. **CORE canonical with the findings and tickets waves.** Release 3 makes every CVE ticket caller send the routing hash,
+   so the Release 2 caveat (keep the tickets wave off for workbench users) is lifted once this build is deployed.
+4. **AI Grid producer.** Set `app.ownership.ai-grid.producer-enabled`. Claims are evidence until AI_GRID is CANONICAL.
+5. **AI_GRID.** Needs CORE CANONICAL. LEGACY to DARK registers AI subjects and links AI findings. Qualify (every gate 0,
+   read the `evidence.*` lines, the mismatch tolerance from the canary) and go with the report hash.
+6. **AI read wave.** Turn on the effective cache (`APP_OWNERSHIP_EFFECTIVE_CACHE_ENABLED=true`) first; the AI filters meet
+   their budget only on the cache. Then add the tenant to `app.ownership.read-waves.ai` together with go, because after go the legacy owner
+   columns freeze. Watch `ownership.ai.read.legacy_label_mismatch` for 24 hours.
+
+## Rollback (Release 3)
+
+One row per Release 3 flag and wave. Release 2's rollback table still applies to its own switches.
+
+| What | How | What is kept |
+|---|---|---|
+| Entra source | Pause or disable the source, or set `app.ownership.entra.directory-enabled=false` (refuses configure, test, preview, enable, resume and sync with 409; pause and disable always work) | Imported people, groups, memberships |
+| Okta source | The same, with `app.ownership.okta.directory-enabled=false` | Imported people, groups, memberships |
+| AI Grid producer | `app.ownership.ai-grid.producer-enabled=false`, or pause the AI Grid ownership source | Claims already published |
+| AI_GRID before go | DARK to LEGACY (`POST /api/ownership/authority/AI_GRID`) | Dark subjects, links and claims |
+| AI_GRID after go | Not reversible through the API. Empty the AI wave, pause the producer, forward-fix | All ownership data |
+| AI read wave | Remove the tenant from `app.ownership.read-waves.ai` and restart; readers return to the legacy `owner_name` and `owner_group` text (frozen since go) | Claims and assignments (journey 22) |
+| Findings, tickets, campaigns, inventory waves | As in Release 2: empty the matching wave | All ownership data |
+| Ticket routing hash on CVE callers | Empty the tickets wave; every caller falls back to the legacy create without a hash | Attempts and snapshots |
+| Typed exceptions | No flag: the new columns are nullable and null is legacy behavior (phase-0C §3.7) | Exception rows and snapshots |
+
+## Runbooks (Release 3 additions)
+
+Directory runbooks 1–5 are in "Directory sources (D5)", section 4. These cover the rest of MVP §19 for Release 3.
+
+6. **AI Grid consumer rollback.**
+   - Symptom: AI lists, details or the action queue show wrong owners after the AI wave is on, or
+     `ownership.ai.read.legacy_label_mismatch` keeps rising.
+   - Check: the subject explanation (`GET /api/ownership/subjects/AI_ARTIFACT/{id}`) and the producer's review items.
+   - Action: remove the tenant from `app.ownership.read-waves.ai` and restart. Claims stay. Fix the mapping or claim, then
+     add the tenant back. Remember that the legacy text is frozen at go, so the rollback shows the owner at go, not the
+     current one.
+7. **AI_GRID canary failure during switch steps 1–4.**
+   - Before go (DARK): return to LEGACY. Dark subjects and links stay and are reused on the next attempt.
+   - At qualification: a non-zero gate blocks go. `unregisteredAiSubjects` or `aiLinkBacklog` drain through the
+     maintenance job; `recentAiProducerAnomalyHolds` clears 24 hours after the last hold; `coreNotCanonical` needs CORE first.
+   - After go: no API rollback. Pause the producer, empty the AI wave, correct mappings or claims, and let re-resolution
+     converge.
+8. **Same-email identities in one source.** An `AMBIGUOUS_IDENTITY` review item with reason `EMAIL_SHARED_IN_SOURCE`.
+   Confirm in the provider whether they are two people. Resolve by creating a new person; linking to the existing person
+   is refused (409) by design.
+9. **Ticket override refused (403).** The caller is not TENANT_ADMIN, INVENTORY_ADMIN or SECURITY_ANALYST. A platform owner
+   creates tickets on the derived routing; ask a tenant admin or analyst to override.
+
 ## Open items across Release 3
 
 One list of everything above that stays OPEN. Each item is defined in its section; none is closed by this list.
@@ -272,3 +487,10 @@ One list of everything above that stays OPEN. Each item is defined in its sectio
 | Incremental freshness against live Entra and Okta (95% within schedule plus 15 minutes) | Directory sources (D5), section 6 | OPEN |
 | Search p95 on a deployed database (real tenant HMAC tokens, production instance size, concurrent load) | Directory sources (D5), section 6 | OPEN |
 | Deployed KMS tenant-key wrapper | Directory sources (D5), section 6 | OPEN |
+| Pinned-image screenshot comparison and full route sweep for the Release 3 screens | Browser journeys and accessibility | OPEN |
+| Screen-reader check of the new dialogs | Release 3 scorecard, Accessibility | OPEN |
+| STRIDE findings 3–5 (anomaly approval not bound to the held run, process-wide Okta host set, Okta retry past the cap) | STRIDE review | OPEN (Low) |
+| Penetration test of the Release 3 surfaces | STRIDE review | OPEN |
+| AI owner filter and AI coverage miss the §13 budgets at 250,000 artifacts; fix on `fix/ownership-ai-cached-filter`, untested | Release 3 service levels | OPEN (blocks the Performance gate) |
+| CVE coverage at 300,000 occurrences (3x) not run | Release 3 service levels | OPEN |
+| Inventory coverage at production cache size (possible full-cache scan) | Release 3 service levels | OPEN (cleanup) |

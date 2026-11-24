@@ -55,17 +55,31 @@ CMDB/cloud structured fields", and §6.9 gives it priority 6. Release 3 builds n
   TEAM recipients and notifications benefit.
 - The traceability row for MVP §6.8 and §6.9 in the implementation plan names this deviation.
 
+### 0.2a Approved deviation from MVP §5: who overrides ticket routing (F7)
+
+**Approved by the user, November 24, 2026.** MVP §5 allows TENANT_ADMIN, INVENTORY_ADMIN and SECURITY_ANALYST (with a
+reason) to override external ticket routing. The ticket preview and create endpoints admit PLATFORM_OWNER, TENANT_ADMIN
+and SECURITY_ANALYST (phase-0B decision of November 14, 2026), and an override is only ever sent through them.
+
+- An override, request-wide or per batch, is refused with 403 unless the caller holds TENANT_ADMIN, INVENTORY_ADMIN or
+  SECURITY_ANALYST (`TicketRoutingService.OVERRIDE_ROLES`). A platform owner creates tickets on the derived routing only;
+  the routing dialog hides the Override control for it (`canOverrideTicketRouting`).
+- INVENTORY_ADMIN stays allowed by the override check, but it cannot reach the ticket endpoints, so in practice it cannot
+  override. Giving it ticket creation would reopen the phase-0B decision; that is a product change, not part of Release 3.
+- Test: `TicketRoutingPostgresIntegrationTest.onlyTheMvpOverrideRolesMayOverrideRouting`,
+  `CveTicketRoutingDialog.test.tsx` (`platformOwnerCannotOverrideRouting`, `inventoryAdminCanOverrideRouting`).
+
 ### 0.3 Migration symbols
 
-Migration numbers are **not approved**. Each symbol has status "number PENDING — assigned at merge after user
-confirmation (D7)". Nobody takes a number before the user confirms it.
+Migration numbers were assigned at merge after user confirmation (D7). The table records the numbers taken.
 
 | Symbol | Line | Task | Contents | Status |
 |---|---|---|---|---|
-| `M-EXC` | tenant | B1 (also carries B2's table and B5's columns) | `findings.exception_type`, `finding_events.exception_type`, `finding_suppression_requests.exception_type`, `finding_exception_policy`, `campaign_exceptions` status check and `expires_at` | number PENDING — assigned at merge after user confirmation (D7) |
-| `M-INV` | tenant | C1 (plus the cache table from C2 only if the SLO is missed) | `investigations` and `investigation_runbook` columns, `investigation_action_evidence` | number PENDING — assigned at merge after user confirmation (D7) |
-| `M-AI` | tenant | E1 | `ownership_subject_id` on `ai_security_artifacts` and `ai_grid_systems` | number PENDING — assigned at merge after user confirmation (D7) |
+| `M-EXC` | tenant | B1 (also carries B2's table and B5's columns) | `findings.exception_type`, `finding_events.exception_type`, `finding_suppression_requests.exception_type`, `finding_exception_policy`, `campaign_exceptions` status check and `expires_at` | tenant V82–V87 (`V82__finding_exception_model`, `V83__finding_exception_policy`, `V84__finding_suppression_request_optional_expiry`, `V85__finding_compensating_control`, `V86__campaign_exception_lifecycle`, `V87__finding_suppression_request_optional_control`) |
+| `M-INV` | tenant | C1 (plus the cache table from C2 only if the SLO is missed) | `investigations` and `investigation_runbook` columns, `investigation_action_evidence` | tenant V88 (`V88__investigation_ownership`) |
+| `M-AI` | tenant | E1 | `ownership_subject_id` on `ai_security_artifacts` and `ai_grid_systems` | tenant V89 (`V89__ai_ownership_subjects`) |
 | `M-PROJ` | tenant | F2, only if needed | finding projection ownership columns | SKIPPED by Task F2 — not needed, see §0.4 |
+| `M-LINK` | tenant | F7 (STRIDE finding 1) | partial unique index `external_identity (tenant_id, source_id, user_id) WHERE user_id IS NOT NULL`: one linked identity per person per source | **tenant V90**, approved by the user, November 24, 2026 |
 | `P-QUEUE` | platform | F3 (the spec allows at most one) | saved-queue storage change, if the task needs one | NOT USED by Task F3 — `ownerTeamId` and `ownershipStatus` are already persisted in the queue filter JSON, so there is no storage change; the symbol stays unused |
 
 **Merge order** (from the plan's Execution order): `M-EXC` (B1), then `M-INV` (C1), then `M-AI` (E1), then `M-PROJ`
@@ -82,7 +96,7 @@ that is allowed only because it is unmerged.
 
 | Item | Owner | Blocks |
 |---|---|---|
-| Migration numbers for `M-EXC`, `M-INV`, `M-AI`, `M-PROJ`, `P-QUEUE` | the user, at merge | Merge of B1, C1, E1, F2 |
+| ~~Migration numbers~~ RESOLVED: `M-EXC` V82–V87, `M-INV` V88, `M-AI` V89, `M-LINK` V90; `M-PROJ` and `P-QUEUE` unused | the user | none |
 | ~~Whether F2 needs `M-PROJ`~~ RESOLVED: no. `finding_list_projection` is rebuilt per tenant by DELETE+INSERT (`FindingProjectionRefreshService`) on workflow events, and ownership propagation (claims, assignments, cache refresh) does not trigger it, so owner columns copied into it would go stale. F2 instead joins `ownership_effective_cache` (owner team and status) at query time in `FindingProjectionQueryService`, behind the findings wave. `FindingProjectionOwnershipPostgresIntegrationTest.queryPlanUsesIndex` seeds 100,000 findings and asserts the team filter drives from `ownership_effective_cache_team_idx` and `findings_ownership_subject_idx` with no sequential scan (first page about 34 ms, a nested loop on those two existing indexes). The controller offered tenant V90 for one additive index if the plan needed it; it did not, so no migration was taken. Reopen `M-PROJ` (tenant V90 or later) only if that budget is missed, and then ownership propagation must also trigger a projection refresh. `P-QUEUE` (F3) is likewise unused: F3 rejects a legacy owner key with 400 on save, while F8 answers a workflow owner-group write with 409 (input validation versus state conflict) | Task F2, F3 | none |
 | AI_GRID dark-comparison tolerance (§2.6) | Canary tenant rehearsal | AI_GRID switch |
 | Whether CVE coverage needs `cve_ownership_coverage_cache` (§4.5) | Task C2 measurement | `M-INV` content |
