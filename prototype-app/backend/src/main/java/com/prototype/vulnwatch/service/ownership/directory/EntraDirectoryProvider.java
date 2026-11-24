@@ -7,10 +7,13 @@ import com.prototype.vulnwatch.client.DirectoryClientException;
 import com.prototype.vulnwatch.client.EntraDirectoryClient;
 import com.prototype.vulnwatch.client.EntraDirectoryClient.Credentials;
 import com.prototype.vulnwatch.client.EntraDirectoryClient.GraphPage;
+import com.prototype.vulnwatch.service.ownership.DirectoryService.GroupField;
+import com.prototype.vulnwatch.service.ownership.DirectoryService.IdentityField;
 import com.prototype.vulnwatch.service.ownership.DirectoryService.ObservedGroup;
 import com.prototype.vulnwatch.service.ownership.DirectoryService.ObservedIdentity;
 import com.prototype.vulnwatch.service.ownership.IdentitySourceService;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -227,13 +230,17 @@ public class EntraDirectoryProvider implements DirectoryProviderClient {
             boolean removed = item.has("@removed");
             if (USERS.equals(table)) {
                 if (!removed) rows.add(new ObservedUserRow(identity(sourceId, item, id), null));
-                else if (complete) rows.add(new ObservedUserRow(new ObservedIdentity(sourceId, id, null, null, null, null, false), null));
+                else if (complete) rows.add(new ObservedUserRow(new ObservedIdentity(sourceId, id, null, null, null, null, false,
+                        EnumSet.of(IdentityField.ACTIVE)), null));
             } else {
                 if (removed) {
-                    if (complete) rows.add(new ObservedGroupRow(new ObservedGroup(sourceId, id, null, false)));
+                    if (complete) rows.add(new ObservedGroupRow(new ObservedGroup(sourceId, id, null, false, EnumSet.of(GroupField.ACTIVE))));
                     continue;
                 }
-                rows.add(new ObservedGroupRow(new ObservedGroup(sourceId, id, text(item.path("displayName")), true)));
+                String groupName = text(item.path("displayName"));
+                // A delta row carries at least the changed properties: a missing name is unchanged, not a null name.
+                rows.add(new ObservedGroupRow(new ObservedGroup(sourceId, id, groupName, true,
+                        !item.has("displayName") ? EnumSet.of(GroupField.ACTIVE) : EnumSet.allOf(GroupField.class))));
                 for (JsonNode member : item.path("members@delta")) {
                     String memberId = text(member.path("id"));
                     String type = text(member.path("@odata.type"));
@@ -246,7 +253,10 @@ public class EntraDirectoryProvider implements DirectoryProviderClient {
         }
     }
 
-    /** {@code accountEnabled = false} is inactive; a missing flag is not read as inactive. */
+    /**
+     * {@code accountEnabled = false} is inactive. A delta row carries at least the changed properties, so every field the
+     * row lacks is left out of {@code present}: it means unchanged, and a missing flag is neither active nor inactive.
+     */
     static ObservedIdentity identity(UUID sourceId, JsonNode user, String id) {
         String name = text(user.path("displayName"));
         if (name == null) {
@@ -254,9 +264,18 @@ public class EntraDirectoryProvider implements DirectoryProviderClient {
                     .filter(Objects::nonNull).toList());
             name = joined.isBlank() ? null : joined;
         }
-        boolean active = !(user.has("accountEnabled") && user.path("accountEnabled").isBoolean() && !user.path("accountEnabled").asBoolean());
-        return new ObservedIdentity(sourceId, id, name, text(user.path("mail")), text(user.path("userPrincipalName")),
-                text(user.path("employeeId")), active);
+        boolean activeKnown = user.has("accountEnabled") && user.path("accountEnabled").isBoolean();
+        boolean active = !activeKnown || user.path("accountEnabled").asBoolean();
+        String mail = text(user.path("mail"));
+        String upn = text(user.path("userPrincipalName"));
+        String employee = text(user.path("employeeId"));
+        Set<IdentityField> present = EnumSet.noneOf(IdentityField.class);
+        if (name != null || user.has("displayName")) present.add(IdentityField.DISPLAY_NAME);
+        if (user.has("mail")) present.add(IdentityField.EMAIL);
+        if (user.has("userPrincipalName")) present.add(IdentityField.USERNAME);
+        if (user.has("employeeId")) present.add(IdentityField.EMPLOYEE_NUMBER);
+        if (activeKnown) present.add(IdentityField.ACTIVE);
+        return new ObservedIdentity(sourceId, id, name, mail, upn, employee, active, present);
     }
 
     // ----- cursors ------------------------------------------------------------------------------------------
