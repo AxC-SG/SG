@@ -550,13 +550,26 @@ public class OwnershipReadAdapter {
         return jdbc.queryForList(sql, UUID.class, teamId, teamId, status, status, after, after, page);
     }
 
+    /** True when the findings list reads canonical ownership for the current tenant (the findings wave and CORE authority). */
+    public boolean findingsCanonical() {
+        return canonical(Consumer.FINDINGS, Domain.CORE);
+    }
+
+    /** Whether the effective cache backs list reads (so a list query may join it instead of walking live). */
+    public boolean cacheEnabled() {
+        return cache.enabled();
+    }
+
     /**
      * Subquery selecting the IDs of CORE (VULNERABILITY) findings whose effective owner team and/or status match, for
      * the findings list's projection filter (plan §9.7). It binds {@code :ownershipTeamId} and {@code :ownershipStatus}
-     * (either may be null). Uses the effective cache when it is enabled, like {@link #filter}. Rejected with 409 while
-     * findings ownership is not canonical: legacy owner labels cannot be filtered by canonical team.
+     * (either may be null). With the effective cache on the statement is shaped by the filters actually set, so a team
+     * filter drives from the cache's {@code (owner_team_id, ownership_status)} index and never scans the findings
+     * table (Release 3 F2); an OR-null predicate would hide the filter from the planner. Without the cache it walks the
+     * live view. Rejected with 409 while findings ownership is not canonical: legacy owner labels cannot be filtered
+     * by canonical team.
      */
-    public String findingFilterSubquery(String status) {
+    public String findingFilterSubquery(UUID teamId, String status) {
         if (!canonical(Consumer.FINDINGS, Domain.CORE)) {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
                     "Owner team and ownership status filters are available once findings ownership is canonical");
@@ -565,16 +578,26 @@ public class OwnershipReadAdapter {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
                     "Unknown ownership status");
         }
-        return cache.enabled()
-                ? "SELECT f.id FROM findings f LEFT JOIN ownership_effective_cache c ON c.subject_id = f.ownership_subject_id"
-                        + " AND c.role = 'TECHNICAL_OWNER' WHERE f.finding_kind = 'VULNERABILITY'"
-                        + " AND (CAST(:ownershipTeamId AS uuid) IS NULL OR c.owner_team_id = :ownershipTeamId)"
-                        + " AND (CAST(:ownershipStatus AS text) IS NULL OR CASE WHEN f.ownership_subject_id IS NULL THEN 'UNOWNED'"
-                        + " ELSE c.ownership_status END = :ownershipStatus)"
-                : "SELECT f.id FROM findings f LEFT JOIN ownership_effective_assignment e ON e.subject_id = f.ownership_subject_id"
-                        + " WHERE f.finding_kind = 'VULNERABILITY'"
-                        + " AND (CAST(:ownershipTeamId AS uuid) IS NULL OR e.owner_team_id = :ownershipTeamId)"
-                        + " AND (CAST(:ownershipStatus AS text) IS NULL OR COALESCE(e.ownership_status, 'UNOWNED') = :ownershipStatus)";
+        if (!cache.enabled()) {
+            return "SELECT f.id FROM findings f LEFT JOIN ownership_effective_assignment e ON e.subject_id = f.ownership_subject_id"
+                    + " WHERE f.finding_kind = 'VULNERABILITY'"
+                    + " AND (CAST(:ownershipTeamId AS uuid) IS NULL OR e.owner_team_id = :ownershipTeamId)"
+                    + " AND (CAST(:ownershipStatus AS text) IS NULL OR COALESCE(e.ownership_status, 'UNOWNED') = :ownershipStatus)";
+        }
+        if (teamId != null) {
+            // A team is only ever OWNED, so the team index answers it; a status refines within the team.
+            return "SELECT f.id FROM ownership_effective_cache c JOIN findings f ON f.ownership_subject_id = c.subject_id"
+                    + " AND f.finding_kind = 'VULNERABILITY' WHERE c.role = 'TECHNICAL_OWNER' AND c.owner_team_id = :ownershipTeamId"
+                    + (status == null ? "" : " AND c.ownership_status = :ownershipStatus");
+        }
+        if ("UNOWNED".equals(status)) {
+            // An unlinked finding is UNOWNED; a linked one is UNOWNED on its cached result (a missing row matches nothing).
+            return "SELECT f.id FROM findings f LEFT JOIN ownership_effective_cache c ON c.subject_id = f.ownership_subject_id"
+                    + " AND c.role = 'TECHNICAL_OWNER' WHERE f.finding_kind = 'VULNERABILITY'"
+                    + " AND (f.ownership_subject_id IS NULL OR c.ownership_status = :ownershipStatus)";
+        }
+        return "SELECT f.id FROM ownership_effective_cache c JOIN findings f ON f.ownership_subject_id = c.subject_id"
+                + " AND f.finding_kind = 'VULNERABILITY' WHERE c.role = 'TECHNICAL_OWNER' AND c.ownership_status = :ownershipStatus";
     }
 
     @Transactional(readOnly = true)

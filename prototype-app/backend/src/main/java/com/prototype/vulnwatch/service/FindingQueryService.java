@@ -90,7 +90,7 @@ public class FindingQueryService {
         int safeSize = Math.max(1, Math.min(200, size));
         Pageable pageable = PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "updatedAt"));
 
-        Specification<Finding> specification = FindingFilterSpecifications.byFilter(tenant, filter);
+        Specification<Finding> specification = FindingFilterSpecifications.byFilter(tenant, filter, legacyOwnerLabels(tenant));
         Page<Finding> findings = tenantSchemaExecutionService.run(tenant, () -> findingRepository.findAll(specification, pageable));
         // Affected-resource summaries are loaded once for this already-paginated page, not
         // per finding and never via a join into the specification above.
@@ -147,7 +147,7 @@ public class FindingQueryService {
     }
 
     public List<Finding> listEntitiesByTenantFilter(Tenant tenant, FindingsFilter filter) {
-        Specification<Finding> specification = FindingFilterSpecifications.byFilter(tenant, filter);
+        Specification<Finding> specification = FindingFilterSpecifications.byFilter(tenant, filter, legacyOwnerLabels(tenant));
         return tenantSchemaExecutionService.run(
                 tenant,
                 () -> findingRepository.findAll(specification, Sort.by(Sort.Direction.DESC, "updatedAt"))
@@ -269,6 +269,11 @@ public class FindingQueryService {
 
     public FindingResponse toResponse(Finding finding, List<AffectedAiResourceSummary> affectedAiResources) {
         return toResponse(finding, affectedAiResources, null);
+    }
+
+    /** The free-text owner and support-group filters apply only while the findings wave is off (F2). */
+    private boolean legacyOwnerLabels(Tenant tenant) {
+        return ownershipReads == null || !tenantSchemaExecutionService.run(tenant, ownershipReads::findingsCanonical);
     }
 
     /**
@@ -398,7 +403,10 @@ public class FindingQueryService {
         putIfPresent(map, "updatedAt", summary.resolvedAt());
         putIfPresent(map, "stale", summary.stale());
         putIfPresent(map, "inheritanceDepth", summary.inheritanceDepth());
-        if (asset != null && hasText(asset.getSupportGroup())) map.put("supportGroup", asset.getSupportGroup());
+        if (asset != null && hasText(asset.getSupportGroup())) {
+            map.put("supportGroup", asset.getSupportGroup());
+            map.put("supportGroupRole", "EVIDENCE");
+        }
         return map;
     }
 

@@ -65,8 +65,8 @@ confirmation (D7)". Nobody takes a number before the user confirms it.
 | `M-EXC` | tenant | B1 (also carries B2's table and B5's columns) | `findings.exception_type`, `finding_events.exception_type`, `finding_suppression_requests.exception_type`, `finding_exception_policy`, `campaign_exceptions` status check and `expires_at` | number PENDING — assigned at merge after user confirmation (D7) |
 | `M-INV` | tenant | C1 (plus the cache table from C2 only if the SLO is missed) | `investigations` and `investigation_runbook` columns, `investigation_action_evidence` | number PENDING — assigned at merge after user confirmation (D7) |
 | `M-AI` | tenant | E1 | `ownership_subject_id` on `ai_security_artifacts` and `ai_grid_systems` | number PENDING — assigned at merge after user confirmation (D7) |
-| `M-PROJ` | tenant | F2, only if needed | finding projection ownership columns | number PENDING — assigned at merge after user confirmation (D7); may be skipped (§0.4) |
-| `P-QUEUE` | platform | F3 (the spec allows at most one) | saved-queue storage change, if the task needs one | number PENDING — assigned at merge after user confirmation (D7); F3 as written needs none, so this symbol is reserved |
+| `M-PROJ` | tenant | F2, only if needed | finding projection ownership columns | SKIPPED by Task F2 — not needed, see §0.4 |
+| `P-QUEUE` | platform | F3 (the spec allows at most one) | saved-queue storage change, if the task needs one | NOT USED by Task F3 — `ownerTeamId` and `ownershipStatus` are already persisted in the queue filter JSON, so there is no storage change; the symbol stays unused |
 
 **Merge order** (from the plan's Execution order): `M-EXC` (B1), then `M-INV` (C1), then `M-AI` (E1), then `M-PROJ`
 (F2, if needed). Each one bumps the four head files (`TenantSchemaCompatibility`, `application.yml`,
@@ -83,7 +83,7 @@ that is allowed only because it is unmerged.
 | Item | Owner | Blocks |
 |---|---|---|
 | Migration numbers for `M-EXC`, `M-INV`, `M-AI`, `M-PROJ`, `P-QUEUE` | the user, at merge | Merge of B1, C1, E1, F2 |
-| Whether F2 needs `M-PROJ`: Task F2 checks `FindingProjectionRefreshService` first and records the answer here if the migration is skipped | Task F2 | F2 |
+| ~~Whether F2 needs `M-PROJ`~~ RESOLVED: no. `finding_list_projection` is rebuilt per tenant by DELETE+INSERT (`FindingProjectionRefreshService`) on workflow events, and ownership propagation (claims, assignments, cache refresh) does not trigger it, so owner columns copied into it would go stale. F2 instead joins `ownership_effective_cache` (owner team and status) at query time in `FindingProjectionQueryService`, behind the findings wave. `FindingProjectionOwnershipPostgresIntegrationTest.queryPlanUsesIndex` seeds 100,000 findings and asserts the team filter drives from `ownership_effective_cache_team_idx` and `findings_ownership_subject_idx` with no sequential scan (first page about 34 ms, a nested loop on those two existing indexes). The controller offered tenant V90 for one additive index if the plan needed it; it did not, so no migration was taken. Reopen `M-PROJ` (tenant V90 or later) only if that budget is missed, and then ownership propagation must also trigger a projection refresh. `P-QUEUE` (F3) is likewise unused: F3 rejects a legacy owner key with 400 on save, while F8 answers a workflow owner-group write with 409 (input validation versus state conflict) | Task F2, F3 | none |
 | AI_GRID dark-comparison tolerance (§2.6) | Canary tenant rehearsal | AI_GRID switch |
 | Whether CVE coverage needs `cve_ownership_coverage_cache` (§4.5) | Task C2 measurement | `M-INV` content |
 

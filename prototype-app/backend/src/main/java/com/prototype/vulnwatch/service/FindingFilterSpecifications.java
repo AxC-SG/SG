@@ -30,6 +30,15 @@ public final class FindingFilterSpecifications {
     }
 
     public static Specification<Finding> byFilter(Tenant tenant, FindingsFilter filter) {
+        return byFilter(tenant, filter, true);
+    }
+
+    /**
+     * {@code legacyOwnerLabels} is false once the findings read wave is canonical: the free-text {@code ownerGroup} and
+     * {@code supportGroup} filters then no longer apply, because those columns are evidence and not the owner
+     * (Release 3 F2). Owner filtering is by stable team ID and status on the cursor path.
+     */
+    public static Specification<Finding> byFilter(Tenant tenant, FindingsFilter filter, boolean legacyOwnerLabels) {
         if (filter.hasOwnershipFilter()) {
             // The canonical ownership filter exists only on the projection (cursor) path; refusing here keeps both
             // paths from returning different result sets for the same filter.
@@ -49,13 +58,13 @@ public final class FindingFilterSpecifications {
                 .and(byVulnerabilityId(filter.vulnerabilityId()))
                 .and(byPackageName(filter.packageName()))
                 .and(byEcosystem(filter.ecosystem()))
-                .and(byOwnerGroup(filter.ownerGroup()))
+                .and(legacyOwnerLabels ? byOwnerGroup(filter.ownerGroup()) : Specification.<Finding>unrestricted())
                 .and(byAssignedTo(filter.assignedTo()))
                 .and(byUnassignedOnly(filter.unassignedOnly()))
                 .and(byIncidentLinked(filter.incidentLinked()))
                 .and(byDueDateBand(filter.dueDateBand()))
                 .and(byAssetName(filter.assetName()))
-                .and(bySupportGroup(filter.supportGroup()))
+                .and(legacyOwnerLabels ? bySupportGroup(filter.supportGroup()) : Specification.<Finding>unrestricted())
                 .and(byPatchAvailable(filter.patchAvailable()))
                 .and(bySuppressedUntilBand(filter.suppressedUntilBand()))
                 .and(byExceptionType(filter.exceptionType()))
