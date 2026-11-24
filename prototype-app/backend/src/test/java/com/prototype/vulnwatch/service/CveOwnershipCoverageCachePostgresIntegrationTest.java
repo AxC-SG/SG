@@ -7,6 +7,7 @@ import com.prototype.vulnwatch.domain.Vulnerability;
 import com.prototype.vulnwatch.domain.VulnerabilitySource;
 import com.prototype.vulnwatch.repo.VulnerabilityRepository;
 import com.prototype.vulnwatch.service.CveOwnershipCoverageService.CveOwnershipCoverage;
+import com.prototype.vulnwatch.service.ownership.OwnershipClaimService.ClaimRequest;
 import com.prototype.vulnwatch.service.ownership.OwnershipEffectiveCacheService;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
 import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
@@ -40,6 +41,8 @@ class CveOwnershipCoverageCachePostgresIntegrationTest {
 
     @Autowired private CveOwnershipCoverageService coverage;
     @Autowired private OwnershipEffectiveCacheService cache;
+    @Autowired private com.prototype.vulnwatch.service.ownership.InventorySubjectAdapter inventory;
+    @Autowired private com.prototype.vulnwatch.service.ownership.OwnershipClaimService claims;
     @Autowired private com.prototype.vulnwatch.service.ownership.TeamNamespaceService teams;
     @Autowired private VulnerabilityRepository vulnerabilities;
     @Autowired private TenantService tenantService;
@@ -78,6 +81,70 @@ class CveOwnershipCoverageCachePostgresIntegrationTest {
     void clear() {
         TenantContext.clear();
         TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
+    }
+
+    @Test
+    void cacheOnMissingRowCountsAsStaleNotUnowned() {
+        UUID payments = teams.createTeam("Payments", null, null, "admin").id();
+        UUID subject = host();
+        claims.recordClaim(new ClaimRequest(subject, payments, null, "SERVICENOW", "SERVICENOW", null, "cmdb:one", "v1", "sn",
+                Instant.now(), null, null, null, "sn"));
+        finding(subject);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_effective_cache WHERE subject_id = ?", Integer.class, subject))
+                .as("no cache row yet").isZero();
+
+        CveOwnershipCoverage before = coverage.coverage(tenant, vulnerability.getExternalId());
+        assertThat(before.buckets()).as("an owned-but-uncached subject is neither TEAM nor UNOWNED").isEmpty();
+        assertThat(before.staleCount()).isEqualTo(1);
+
+        cache.expandBatch(100);
+        CveOwnershipCoverage after = coverage.coverage(tenant, vulnerability.getExternalId());
+        assertThat(after.staleCount()).isZero();
+        assertThat(after.buckets()).singleElement().satisfies(b -> {
+            assertThat(b.bucket()).isEqualTo("TEAM");
+            assertThat(b.teamId()).isEqualTo(payments);
+        });
+    }
+
+    @Test
+    void cacheOnInvalidatedRowCountsAsStale() {
+        UUID payments = teams.createTeam("Payments", null, null, "admin").id();
+        UUID subject = host();
+        claims.recordClaim(new ClaimRequest(subject, payments, null, "SERVICENOW", "SERVICENOW", null, "cmdb:one", "v1", "sn",
+                Instant.now(), null, null, null, "sn"));
+        finding(subject);
+        cache.expandBatch(100);
+        assertThat(coverage.coverage(tenant, vulnerability.getExternalId()).staleCount()).isZero();
+
+        cache.enqueue(subject, "ASSIGNMENT_CHANGED");
+        cache.expandBatch(100);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_effective_cache WHERE subject_id = ? AND invalidated_at IS NOT NULL",
+                Integer.class, subject)).as("the row is invalidated").isEqualTo(1);
+        CveOwnershipCoverage invalidated = coverage.coverage(tenant, vulnerability.getExternalId());
+        assertThat(invalidated.buckets()).isEmpty();
+        assertThat(invalidated.staleCount()).isEqualTo(1);
+
+        cache.refreshBatch(100);
+        CveOwnershipCoverage refreshed = coverage.coverage(tenant, vulnerability.getExternalId());
+        assertThat(refreshed.staleCount()).isZero();
+        assertThat(refreshed.buckets()).singleElement().extracting(b -> b.teamId()).isEqualTo(payments);
+    }
+
+    private UUID host() {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO assets (id, business_criticality, created_at, identifier, name, state, type) VALUES (?, 'HIGH', now(), ?, ?, 'ACTIVE', 'HOST')",
+                id, id.toString(), id.toString());
+        return inventory.subjectForAsset(id).orElseThrow();
+    }
+
+    private void finding(UUID subject) {
+        UUID asset = jdbc.queryForObject("SELECT id FROM assets WHERE ownership_subject_id = ?", UUID.class, subject);
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO findings (id, tenant_id, created_at, updated_at, creation_source, display_id, matched_by, risk_score, confidence_score, status,
+                    finding_kind, asset_id, ownership_subject_id, vulnerability_id)
+                VALUES (?, ?, now(), now(), 'AUTOMATIC', ?, 'TEST', 5.0, 1.0, 'OPEN', 'VULNERABILITY', ?, ?, ?)""",
+                id, tenant.getId(), "S-" + id.toString().substring(0, 8), asset, subject, vulnerability.getId());
     }
 
     @Test

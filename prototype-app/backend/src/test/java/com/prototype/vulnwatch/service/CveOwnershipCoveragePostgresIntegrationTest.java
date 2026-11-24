@@ -142,6 +142,24 @@ class CveOwnershipCoveragePostgresIntegrationTest {
     }
 
     @Test
+    void liveStaleOwnerClaimCountsInStaleCount() {
+        UUID payments = teams.createTeam("Payments", null, null, "admin").id();
+        UUID fresh = host();
+        UUID stale = host();
+        claims.recordClaim(new ClaimRequest(fresh, payments, null, "SERVICENOW", "SERVICENOW", null, "cmdb:fresh", "v1", "sn",
+                Instant.now(), null, null, null, "sn"));
+        claims.recordClaim(new ClaimRequest(stale, payments, null, "SERVICENOW", "SERVICENOW", null, "cmdb:stale", "v1", "sn",
+                Instant.now().minusSeconds(7200), Instant.now().minusSeconds(3600), null, null, "sn"));
+        finding(fresh, "OPEN", null);
+        finding(stale, "OPEN", null);
+
+        CveOwnershipCoverage result = coverage.coverage(tenant, vulnerability.getExternalId());
+
+        assertThat(result.staleCount()).as("only the finding whose claim went stale").isEqualTo(1);
+        assertThat(bucket(result, "TEAM", payments).openFindings()).isEqualTo(2);
+    }
+
+    @Test
     void exceptionStatesCounted() {
         UUID payments = teams.createTeam("Payments", null, null, "admin").id();
         UUID a = host();
@@ -186,7 +204,7 @@ class CveOwnershipCoveragePostgresIntegrationTest {
     /** Every occurrence is its own subject: the live walk's worst case. Recorded, not gated; the cache run gates it. */
     @Test
     void coverageWithOneSubjectPerOccurrenceIsMeasured() {
-        long p95 = measure(CveCoverageSeed.FLAT, false);
+        long p95 = measure(CveCoverageSeed.FLAT, true);
         assertThat(p95).isPositive();
     }
 
