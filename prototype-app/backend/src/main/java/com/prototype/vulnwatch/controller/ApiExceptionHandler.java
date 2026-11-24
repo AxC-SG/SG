@@ -47,6 +47,12 @@ public class ApiExceptionHandler {
         return body;
     }
 
+    /** A source action refused with a stable code (for example {@code PROVIDER_NOT_AVAILABLE}): 409. */
+    @ExceptionHandler(com.prototype.vulnwatch.service.ownership.SourceUnavailableException.class)
+    public ResponseEntity<Map<String, Object>> handleSourceUnavailable(com.prototype.vulnwatch.service.ownership.SourceUnavailableException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(error(ex.code(), ex.getReason()));
+    }
+
     @ExceptionHandler(CryptoSuppressionPolicyException.class)
     @ResponseStatus(HttpStatus.FORBIDDEN)
     public Map<String, Object> handleCryptoSuppressionPolicy(CryptoSuppressionPolicyException ex) {

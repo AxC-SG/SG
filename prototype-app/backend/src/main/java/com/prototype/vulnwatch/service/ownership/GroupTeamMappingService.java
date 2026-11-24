@@ -60,6 +60,8 @@ public class GroupTeamMappingService {
     static final String P_PREVIEW_TOKEN = "ownership.group_mapping.preview_token";
     static final String SUGGESTION_REASON = "EXACT_NAME_MATCH";
     private static final int MAX_REASON = 500;
+    /** Directory kinds whose groups can map to teams. Only SERVICENOW groups ever resolve CMDB support groups (GroupMappingResolver). */
+    private static final java.util.Set<String> MAPPABLE_KINDS = java.util.Set.of("SERVICENOW", "ENTRA", "OKTA");
 
     private record GroupFacts(UUID id, String sysId, String instance, UUID currentMappingId, UUID currentTeamId) { }
 
@@ -89,7 +91,7 @@ public class GroupTeamMappingService {
 
     // ----- reads ----------------------------------------------------------------------------------------------
 
-    /** External groups of ServiceNow sources whose name starts with {@code query} (case-insensitive), by name. */
+    /** External groups of ServiceNow, Entra and Okta sources whose name starts with {@code query} (case-insensitive), by name. */
     @Transactional(readOnly = true)
     public List<GroupRow> groups(String query, int limit) {
         String prefix = query == null ? "" : query.strip().toLowerCase(Locale.ROOT);
@@ -97,7 +99,7 @@ public class GroupTeamMappingService {
         return jdbc.query("""
                 SELECT e.id, e.source_id, s.display_name, e.display_name, e.status FROM external_group e
                   JOIN identity_source s ON s.id = e.source_id
-                 WHERE s.kind = 'SERVICENOW' AND lower(e.display_name) LIKE ? ESCAPE '\\'
+                 WHERE s.kind IN ('SERVICENOW','ENTRA','OKTA') AND lower(e.display_name) LIKE ? ESCAPE '\\'
                  ORDER BY lower(e.display_name), e.id LIMIT ?
                 """, (rs, n) -> {
                     UUID id = rs.getObject(1, UUID.class);
@@ -255,7 +257,7 @@ public class GroupTeamMappingService {
                   JOIN identity_source s ON s.id = e.source_id WHERE e.id = ?
                 """, externalGroupId);
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "External group not found");
-        if (!"SERVICENOW".equals(rows.get(0).get("kind"))) throw conflict("Only ServiceNow groups map to teams here");
+        if (!MAPPABLE_KINDS.contains((String) rows.get(0).get("kind"))) throw conflict("Only ServiceNow, Entra and Okta groups map to teams here");
         Mapping active = mappingFor(externalGroupId, "ACTIVE");
         String sysId = cipher.decrypt(TenantContext.getCurrentTenantId(), DirectoryService.P_EXTERNAL_ID, (String) rows.get(0).get("external_id_enc"));
         return new GroupFacts(externalGroupId, sysId, (String) rows.get(0).get("instance"), active == null ? null : active.id(),

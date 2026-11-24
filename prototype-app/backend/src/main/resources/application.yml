@@ -408,6 +408,12 @@ app:
       # missed the filter/coverage budgets). Changes are always recorded; this switches on the per-minute
       # refresh and the cached reads. Detail reads and correctness-sensitive writes always use the live walk.
       enabled: ${APP_OWNERSHIP_EFFECTIVE_CACHE_ENABLED:false}
+    # Directory sync per identity-source kind (default off; ServiceNow's switch is app.ownership.servicenow.directory-enabled).
+    # A kind that is off refuses configure, test, preview, enable, resume and sync with 409; pause and disable always work.
+    entra:
+      directory-enabled: ${APP_OWNERSHIP_ENTRA_DIRECTORY_ENABLED:false}
+    okta:
+      directory-enabled: ${APP_OWNERSHIP_OKTA_DIRECTORY_ENABLED:false}
   cmdb:
     servicenow:
       base-url: ${CMDB_SERVICENOW_BASE_URL:}
