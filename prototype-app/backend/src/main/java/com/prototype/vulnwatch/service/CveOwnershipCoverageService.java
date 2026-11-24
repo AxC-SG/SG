@@ -1,7 +1,6 @@
 package com.prototype.vulnwatch.service;
 
 import com.prototype.vulnwatch.domain.Tenant;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domain;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Consumer;
 import java.util.ArrayList;
@@ -28,7 +27,8 @@ import org.springframework.web.server.ResponseStatusException;
  * subject, not per finding), groups by team ID so a rename never splits a bucket, and never links a finding that has
  * no subject yet: such a finding is UNOWNED. Findings are CORE (vulnerability) findings, so the bucket is canonical
  * only when the CAMPAIGNS read wave is on and CORE is CANONICAL; otherwise every row is PENDING_MIGRATION under its
- * legacy owner label, never UNOWNED. {@code exceptionStates} comes from {@link CampaignOutcomeClassifier#sql}.
+ * legacy owner label, never UNOWNED. {@code staleCount} counts findings whose owner cannot be trusted yet: a stale owner
+ * claim on the live walk, or a subject awaiting a cache refresh (kept out of the buckets) when the effective cache is on. {@code exceptionStates} comes from {@link CampaignOutcomeClassifier#sql}.
  */
 @Service
 public class CveOwnershipCoverageService {
@@ -57,10 +57,16 @@ public class CveOwnershipCoverageService {
         Integer known = jdbc.queryForObject("SELECT count(*) FROM vulnerabilities WHERE external_id = ?", Integer.class, cveId);
         if (known == null || known == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "CVE not found");
 
-        boolean canonical = readAdapter.canonical(Consumer.CAMPAIGNS, Domain.CORE);
+        OwnershipReadAdapter.CveCoverage read = readAdapter.cveCoverage(Consumer.CAMPAIGNS, cveId);
+        boolean canonical = read.canonical();
         Map<String, Row> rows = new LinkedHashMap<>();
         int stale = 0;
-        for (OwnershipReadAdapter.CveCoverageRow r : readAdapter.cveCoverage(canonical, cveId)) {
+        for (OwnershipReadAdapter.CveCoverageRow r : read.rows()) {
+            if ("REFRESHING".equals(r.bucket())) {
+                // Owner not yet known (cache row missing or invalidated): not a bucket, counted as stale.
+                if (r.outcome() == null) stale += r.stale();
+                continue;
+            }
             Row row = rows.computeIfAbsent(r.bucket() + "|" + r.teamId() + "|" + r.label(), k -> new Row(r.bucket(), r.teamId(), r.label()));
             if (r.outcome() != null) {
                 if (EXCEPTION_OUTCOMES.contains(r.outcome())) row.states.put(r.outcome(), r.findings());

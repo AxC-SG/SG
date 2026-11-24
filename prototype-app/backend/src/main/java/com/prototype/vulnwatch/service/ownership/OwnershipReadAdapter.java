@@ -230,27 +230,32 @@ public class OwnershipReadAdapter {
 
     private static final String COVERAGE_EFFECTIVE_LIVE = """
             , eff AS (
-                SELECT s.sid, e.ownership_status, e.owner_team_id, COALESCE(e.ownership_stale, false) AS stale
+                SELECT s.sid, e.ownership_status, e.owner_team_id, COALESCE(e.ownership_stale, false) AS stale, false AS refreshing
                   FROM (SELECT DISTINCT sid FROM fx WHERE sid IS NOT NULL) s
                  CROSS JOIN LATERAL ownership_effective_for(s.sid) e
             )""";
 
-    /** Cached results carry no staleness (the cache holds stable IDs only), so stale is reported as 0 from the cache. */
+    /**
+     * A linked subject with no cache row, or an invalidated one, is awaiting refresh: it is neither owned nor unowned
+     * yet (the convention of {@link #filter}, {@link #forAllAssets} and {@link #coverage}), so it is reported as
+     * REFRESHING and counted as stale. Staleness of an owner claim is not cached, so only refresh state is reported.
+     */
     private static final String COVERAGE_EFFECTIVE_CACHED = """
             , eff AS (
-                SELECT c.subject_id AS sid, c.ownership_status, c.owner_team_id, false AS stale
-                  FROM ownership_effective_cache c
-                  JOIN (SELECT DISTINCT sid FROM fx WHERE sid IS NOT NULL) s ON s.sid = c.subject_id
-                 WHERE c.role = 'TECHNICAL_OWNER'
+                SELECT s.sid, c.ownership_status, c.owner_team_id, false AS stale,
+                       (c.subject_id IS NULL OR c.invalidated_at IS NOT NULL) AS refreshing
+                  FROM (SELECT DISTINCT sid FROM fx WHERE sid IS NOT NULL) s
+                  LEFT JOIN ownership_effective_cache c ON c.subject_id = s.sid AND c.role = 'TECHNICAL_OWNER'
             )""";
 
     private static final String COVERAGE_CANONICAL_TAIL = """
             , classified AS (
-                SELECT CASE WHEN eff.ownership_status = 'OWNED' AND eff.owner_team_id IS NOT NULL THEN 'TEAM'
+                SELECT CASE WHEN eff.refreshing THEN 'REFRESHING'
+                            WHEN eff.ownership_status = 'OWNED' AND eff.owner_team_id IS NOT NULL THEN 'TEAM'
                             WHEN eff.ownership_status = 'CONFLICT' THEN 'CONFLICT'
                             ELSE 'UNOWNED' END AS bucket,
-                       CASE WHEN eff.ownership_status = 'OWNED' THEN eff.owner_team_id END AS team_id,
-                       NULL::text AS label, COALESCE(eff.stale, false) AS stale,
+                       CASE WHEN NOT COALESCE(eff.refreshing, false) AND eff.ownership_status = 'OWNED' THEN eff.owner_team_id END AS team_id,
+                       NULL::text AS label, COALESCE(eff.stale, false) OR COALESCE(eff.refreshing, false) AS stale,
                        fx.status, fx.asset_id, fx.component_id, %s AS outcome
                   FROM fx LEFT JOIN eff ON eff.sid = fx.sid
             )""".formatted(COVERAGE_OUTCOME);
@@ -277,20 +282,26 @@ public class OwnershipReadAdapter {
         return COVERAGE_FINDINGS + (cached ? COVERAGE_EFFECTIVE_CACHED : COVERAGE_EFFECTIVE_LIVE) + COVERAGE_CANONICAL_TAIL + COVERAGE_AGGREGATE;
     }
 
+    /** The envelope of {@link #cveCoverage}: whether the read was canonical, and the aggregate rows. */
+    public record CveCoverage(boolean canonical, List<CveCoverageRow> rows) { }
+
     /**
-     * Affected-owner coverage rows for a CVE's VULNERABILITY findings, in one statement. {@code canonical} is the
-     * caller's gate (the consumer's read wave and CORE authority, see {@link #canonical}); when false every row is
-     * PENDING_MIGRATION under its legacy label and no ownership query runs. When canonical it reads the effective
-     * owner once per distinct subject: from {@code ownership_effective_cache} when the cache is enabled (a linked row
-     * with no cache entry yet counts as UNOWNED until it refreshes, and staleness is not cached), else from the live
-     * walk. Read-only; a finding with no subject is UNOWNED and is never linked here.
+     * Affected-owner coverage rows for a CVE's VULNERABILITY findings, in one statement. The consumer's read wave and
+     * CORE authority are checked here ({@link #canonical}); when not canonical every row is PENDING_MIGRATION under its
+     * legacy label and no ownership query runs. When canonical it reads the effective owner once per distinct subject:
+     * from {@code ownership_effective_cache} when the cache is enabled, else from the live walk. With the cache, a
+     * linked subject with no cache row or an invalidated one is returned as bucket REFRESHING (all its rows have
+     * {@code stale} set) so the caller keeps it out of the owner buckets and counts it as stale; on the live walk
+     * {@code stale} is the owner claim's staleness. Read-only; a finding with no subject is UNOWNED and is never linked.
      */
     @Transactional(readOnly = true)
-    public List<CveCoverageRow> cveCoverage(boolean canonical, String cveId) {
-        return jdbc.query(coverageSql(canonical, cache.enabled()), (rs, n) -> new CveCoverageRow(rs.getString("bucket"),
+    public CveCoverage cveCoverage(Consumer consumer, String cveId) {
+        boolean canonical = canonical(consumer, Domain.CORE);
+        List<CveCoverageRow> rows = jdbc.query(coverageSql(canonical, cache.enabled()), (rs, n) -> new CveCoverageRow(rs.getString("bucket"),
                 rs.getObject("team_id", UUID.class), rs.getString("label"),
                 rs.getInt("outcome_grouped") == 0 ? rs.getString("outcome") : null, rs.getInt("assets"), rs.getInt("occurrences"),
                 rs.getInt("open_findings"), rs.getInt("findings"), rs.getInt("stale")), cveId);
+        return new CveCoverage(canonical, rows);
     }
 
     /** Owner-team coverage of a software identity's occurrences, by stable team ID (§3.7); never stored. */

@@ -534,15 +534,24 @@ local PostgreSQL (developer Mac). Two shapes, both 100,000 affected occurrences:
 
 | Shape | Cache off (live walk) p95 | Cache on p95 | SLO 1,000 ms |
 |---|---:|---:|---|
-| 25,000 hosts x 4 occurrences (25,000 distinct subjects) | 384 ms (359-395) | 183 ms (172-186) | both pass |
-| 100,000 hosts x 1 occurrence (100,000 distinct subjects, worst case) | **1,135 ms** (1,094-1,137) | 313 ms (271-338) | **cache off MISSES; cache on passes** |
+| 25,000 hosts x 4 occurrences (25,000 distinct subjects) | 384 ms (a later run on a slower machine: 620 ms) | 198 ms (183-230 over three runs) | both pass |
+| 100,000 hosts x 1 occurrence (100,000 distinct subjects, worst case) | **1,135 ms** (second run 1,144 ms) | 405 ms (313-470 over three runs) | **cache off MISSES; cache on passes** |
 
 **Ruling recorded:** the coverage SLO is met only with `app.ownership.effective-cache.enabled=true` once a CVE's findings span
 about 100,000 distinct subjects; without the cache it holds only while the affected subjects number far fewer (25,000 in the
 first shape). This matches phase 0A §7 (the live walk misses the coverage budget, the cache passes it). Because the cache
 meets the SLO, `cve_ownership_coverage_cache` was **not** added and no migration was taken (tenant head stays V88). Enable the
-cache before turning the CAMPAIGNS wave on for a tenant with CVEs of this size. With the cache on, a linked subject without
-a cache row yet counts as UNOWNED until it refreshes, and `staleCount` is 0 because staleness is not cached.
+cache before turning the CAMPAIGNS wave on for a tenant with CVEs of this size.
+
+`staleCount` and the cache. With the cache on, a linked subject with no cache row, or one whose row is invalidated, is
+awaiting refresh (the "refreshing" state of `OwnershipReadAdapter.coverage` and the null status of `forAllAssets`). Coverage
+keeps such findings **out of every bucket** (they are not UNOWNED and not counted as current) and adds them to `staleCount`.
+On the live walk `staleCount` counts findings whose owner claim has gone stale, and those findings stay in their owner's
+bucket. So `staleCount` means "findings whose owner cannot be trusted yet" on both paths, but it is not additive: with the
+cache off the stale findings are inside the buckets, with it on the refreshing findings are outside them. Clients must not
+derive totals from `staleCount`.
+Staleness of a claim is not cached, so with the cache on only refresh state is reported. The adapter applies the read-wave
+and CORE gate itself (`cveCoverage(Consumer, cveId)` returns the `canonical` flag), so a caller cannot bypass it.
 
 Cache-off plan, 25,000 x 4 (`EXPLAIN (ANALYZE, BUFFERS)`, long key/expression lines elided, execution 416 ms):
 
@@ -567,6 +576,32 @@ Planning:
   Buffers: shared hit=14
 Planning Time: 0.734 ms
 Execution Time: 416.150 ms
+```
+
+Cache-off plan, 100,000 x 1 (the miss case; execution 1,229 ms in the plan run, p95 1,135-1,144 ms over 20 runs; the cost is the
+100,000 `ownership_effective_for` walks):
+
+```
+GroupAggregate  (cost=51764.29..52722.63 rows=3334 width=156) (actual time=1169.430..1226.925 rows=85 loops=1)
+  Buffers: shared hit=2937851, temp read=1750 written=1774
+  CTE fx
+    ...
+                                                  Buffers: shared hit=2373909
+                                                  ->  CTE Scan on walk  (cost=0.00..0.22 rows=11 width=54) (actual time=0.000..0.008 rows=3 loops=100000)
+                                                        Buffers: shared hit=2373909
+                                      ->  Index Scan using ownership_assignment_direct_idx on ownership_assignment a  (cost=0.28..8.30 rows=1 width=56 ...
+                                            Index Cond: (subject_id = walk.current_id)
+                                            Filter: ((role)::text = 'TECHNICAL_OWNER'::text)
+                                            Buffers: shared hit=290000
+                                      SubPlan 3
+                                        ->  Index Scan using ownership_claim_active_subject_idx on ownership_claim c  (cost=0.28..8.31 rows=1 width=0) ...
+                                              Index Cond: ((subject_id = a.subject_id) AND ((role)::text = 'TECHNICAL_OWNER'::text))
+                                              Filter: ((priority = a.winning_priority) AND ((stale_after IS NULL) OR (stale_after > now())))
+                                              Buffers: shared hit=270000
+Planning:
+  Buffers: shared hit=16
+Planning Time: 0.836 ms
+Execution Time: 1229.344 ms
 ```
 
 Cache-on plan, 25,000 x 4 (execution time in the last lines):
