@@ -158,6 +158,7 @@ Copy `src/main/resources/application-local.example.yml` to the ignored `applicat
 | `APP_TENANT_KEY_LOCAL_MASTER_KEY` | Master key for the `local` wrapper | (empty) |
 | `APP_OWNERSHIP_EFFECTIVE_CACHE_ENABLED` | Cached ownership filter and coverage reads plus the per-minute cache refresh | `false` |
 | `app.ownership.servicenow.directory-enabled` | ServiceNow identity-source configuration, connection test, preview, enable, resume, sync-now and the scheduled directory sync (Phase 0B §1). Pause and disable always work. Not to be enabled outside test tenants until a representative instance is validated | `false` |
+| `app.ownership.entra.directory-enabled` / `app.ownership.okta.directory-enabled` (`APP_OWNERSHIP_ENTRA_DIRECTORY_ENABLED`, `APP_OWNERSHIP_OKTA_DIRECTORY_ENABLED`) | Entra ID and Okta identity-source configuration, test, preview, enable, resume and sync-now, per kind. Each kind also needs its provider client (not present until the Entra and Okta clients ship: such calls return 409 `PROVIDER_NOT_AVAILABLE`). Pause and disable always work | `false` |
 | `app.ownership.cloud.producer-enabled` | AWS/GCP ownership producer after discovery syncs, GCP `projects.get` label reads, and the 15-minute-to-7-day connector interval rule (Phase 0B §2). Claims still count only once `CLOUD_BOM` is `CANONICAL` | `false` |
 | `OPENAI_API_KEY` | Optional credential for explicitly enabled local assistance | empty; key alone never enables it |
 | `NVD_API_KEY` | NVD rate-limited API key | (empty = unauthenticated) |

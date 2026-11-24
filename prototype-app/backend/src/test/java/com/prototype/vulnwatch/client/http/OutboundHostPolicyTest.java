@@ -109,4 +109,26 @@ class OutboundHostPolicyTest {
             throw new IllegalStateException(ex);
         }
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"acme.okta.com", "acme.oktapreview.com", "acme.okta-emea.com", "a.b.okta.com", "acme-1.okta.com"})
+    void oktaDomainHostsAreAccepted(String host) {
+        org.junit.jupiter.api.Assertions.assertTrue(OutboundHostPolicy.isOktaDomainHost(host));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"evil-okta.com", "okta.com.evil.test", "okta.com", "oktapreview.com", ".okta.com", "a..okta.com",
+            "-a.okta.com", "10.0.0.1", "::1", "acme.okta.com.evil.test", "acmeokta.com", ""})
+    void otherHostsAreNotOktaDomainHosts(String host) {
+        org.junit.jupiter.api.Assertions.assertFalse(OutboundHostPolicy.isOktaDomainHost(host));
+    }
+
+    @Test
+    void oktaOrgHostAlsoAcceptsExactHostsListedUnderOktaInTheAdditionalHosts() {
+        OutboundHostPolicy policy = new OutboundHostPolicy("test=example.test", "okta=Login.Corp.test;jira=jira.corp.test");
+        org.junit.jupiter.api.Assertions.assertTrue(policy.isOktaOrgHost("login.corp.test"));
+        org.junit.jupiter.api.Assertions.assertTrue(policy.isOktaOrgHost("acme.okta.com"));
+        org.junit.jupiter.api.Assertions.assertFalse(policy.isOktaOrgHost("jira.corp.test"));
+        org.junit.jupiter.api.Assertions.assertFalse(policy.isOktaOrgHost("sub.login.corp.test"));
+    }
 }

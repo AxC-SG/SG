@@ -15,6 +15,8 @@ import com.prototype.vulnwatch.security.tenantkey.TenantDataCipher;
 import com.prototype.vulnwatch.security.tenantkey.TenantKeyRegistry;
 import com.prototype.vulnwatch.service.AuditEventService;
 import com.prototype.vulnwatch.service.TenantContext;
+import com.prototype.vulnwatch.service.ownership.directory.DirectoryProviderClient;
+import com.prototype.vulnwatch.service.ownership.directory.DirectoryProviderRegistry;
 import java.net.URI;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -39,31 +41,45 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Configures ServiceNow identity sources (Phase 0B contract §1.1–§1.2): validation, encryption,
+ * Configures identity sources (Phase 0B contract §1.1–§1.2) for ServiceNow, Entra ID and Okta: validation, encryption,
  * connection tests, lifecycle rules and audit. The rows are written by {@link DirectoryService},
  * the single writer of {@code identity_source} (plan §7.6).
  *
  * <p>Credentials are encrypted with the tenant key and never returned. The instance URL is checked
  * against the outbound host policy at save and again by the client on every request. A new source
  * starts {@code DISABLED} and is enabled only with a token from a preview of its current scope.
- * Configuring, testing, previewing, enabling, resuming and sync-now need {@code app.ownership.servicenow.directory-enabled}; pausing and
- * disabling always work, so a source can be stopped after the switch is turned off.
+ * Configuring, testing, previewing, enabling, resuming and sync-now need the kind's switch
+ * ({@code app.ownership.servicenow|entra|okta.directory-enabled}), no platform kill switch for that kind, and, for
+ * test, preview, enable, resume and sync-now, a registered {@link DirectoryProviderClient} (else 409
+ * {@code PROVIDER_NOT_AVAILABLE}). Pausing and disabling always work, so a source can be stopped after a switch is turned off.
  */
 @Service
 public class IdentitySourceService {
 
     public static final String KIND = "SERVICENOW";
+    static final List<String> KINDS = List.of(KIND, "ENTRA", "OKTA");
     public static final Duration DEFAULT_SCHEDULE = Duration.ofHours(24);
     static final String P_CREDENTIALS = "identity_source.credentials";
     private static final int MAX_REASON = 500;
 
     /** What an admin submits. A null secret keeps the stored one, unless the URL, auth type or username changes. */
     public record ServiceNowSourceRequest(String displayName, String instanceUrl, String authType, String username,
-                                          String secret, Map<String, String> filters, String schedule, Long version) { }
+                                          String secret, Map<String, String> filters, String schedule, Long version)
+            implements SourceRequest {
+        @Override
+        public String kind() {
+            return KIND;
+        }
+
+        @Override
+        public String toString() {
+            return "ServiceNowSourceRequest[redacted]";
+        }
+    }
 
     /** A source as the API shows it. Credentials are reported only as present or absent. */
     public record SourceView(UUID id, String kind, String displayName, String instanceUrl, String authType,
-                             boolean hasCredentials, Map<String, String> filters, String schedule, String state,
+                             boolean hasCredentials, Map<String, String> filters, Map<String, Object> config, String schedule, String state,
                              String health, Instant lastSuccessAt, String lastError, long version) { }
 
     public record TableCheck(String table, String outcome, Long rowCount) { }
@@ -98,11 +114,15 @@ public class IdentitySourceService {
     private final OwnershipClaimService claims;
     private final DirectoryImportService runs;
     private final ObjectMapper json;
-    private final boolean enabled;
+    private final DirectoryProviderRegistry providers;
+    private final Map<String, Boolean> enabled;
 
     public IdentitySourceService(JdbcTemplate jdbc, DirectoryService directory, TenantDataCipher cipher, AuditEventService audit, OutboundHostPolicy hostPolicy,
                                  ServiceNowDirectoryClient client, OwnershipClaimService claims, DirectoryImportService runs, ObjectMapper json,
-                                 @Value("${app.ownership.servicenow.directory-enabled:false}") boolean enabled) {
+                                 DirectoryProviderRegistry providers,
+                                 @Value("${app.ownership.servicenow.directory-enabled:false}") boolean serviceNowEnabled,
+                                 @Value("${app.ownership.entra.directory-enabled:false}") boolean entraEnabled,
+                                 @Value("${app.ownership.okta.directory-enabled:false}") boolean oktaEnabled) {
         this.jdbc = jdbc;
         this.runs = runs;
         this.directory = directory;
@@ -112,7 +132,8 @@ public class IdentitySourceService {
         this.client = client;
         this.claims = claims;
         this.json = json;
-        this.enabled = enabled;
+        this.providers = providers;
+        this.enabled = Map.of(KIND, serviceNowEnabled, "ENTRA", entraEnabled, "OKTA", oktaEnabled);
     }
 
     // ----- reads ----------------------------------------------------------------------------------------------
@@ -130,9 +151,26 @@ public class IdentitySourceService {
     // ----- configuration --------------------------------------------------------------------------------------
 
     @Transactional
-    public SourceView create(ServiceNowSourceRequest req, String actor) {
-        requireEnabled();
+    public SourceView create(SourceRequest request, String actor) {
+        requireKindEnabled(request.kind());
         UUID tenant = requireReady();
+        if (request instanceof ServiceNowSourceRequest req) return createServiceNow(tenant, req, actor);
+        if (request instanceof EntraSourceRequest req) {
+            return createProvider(tenant, req, ProviderSourceValidation.entra(req, true), req.schedule(), actor);
+        }
+        OktaSourceRequest okta = (OktaSourceRequest) request;
+        return createProvider(tenant, okta, ProviderSourceValidation.okta(okta, true, hostPolicy), okta.schedule(), actor);
+    }
+
+    private SourceView createProvider(UUID tenant, SourceRequest req, ProviderSourceValidation.Validated validated, String schedule, String actor) {
+        String name = displayName(req.displayName());
+        String cadence = schedule(schedule);
+        UUID id = directory.createProviderSource(req.kind(), name, encryptSecrets(tenant, validated.secrets()), write(validated.scope()), cadence, actor);
+        audit.record("ownership.identity_source.created", "identity_source", id.toString(), OwnershipEvents.json(Map.of("kind", req.kind())));
+        return get(id).orElseThrow();
+    }
+
+    private SourceView createServiceNow(UUID tenant, ServiceNowSourceRequest req, String actor) {
         String name = displayName(req.displayName());
         String url = instanceUrl(req.instanceUrl());
         ServiceNowAuthType authType = authType(req.authType());
@@ -151,11 +189,62 @@ public class IdentitySourceService {
      * filter returns an enabled or paused source to DISABLED, because enabling needs a preview of the current scope.
      */
     @Transactional
-    public SourceView update(UUID id, ServiceNowSourceRequest req, String actor) {
-        requireEnabled();
+    public SourceView update(UUID id, SourceRequest request, String actor) {
+        requireKindEnabled(request.kind());
         UUID tenant = requireReady();
+        Row current = requireSource(id);
+        if (!current.kind().equals(request.kind())) throw conflict("The source is a " + current.kind() + " source; its kind cannot change");
+        if (request instanceof ServiceNowSourceRequest req) return updateServiceNow(tenant, id, current, req, actor);
+        if (request instanceof EntraSourceRequest req) return updateEntra(tenant, id, current, req, actor);
+        return updateOkta(tenant, id, current, (OktaSourceRequest) request, actor);
+    }
+
+    private SourceView updateEntra(UUID tenant, UUID id, Row current, EntraSourceRequest req, String actor) {
         if (req.version() == null) throw bad("version is required");
-        Row current = requireServiceNow(id);
+        ProviderSourceValidation.Validated validated = ProviderSourceValidation.entra(req, false);
+        boolean pairingChanged = !validated.scope().get("directoryTenantId").equals(current.scope().get("directoryTenantId"))
+                || !validated.scope().get("clientId").equals(current.scope().get("clientId"));
+        return updateProvider(tenant, id, current, req, validated, req.schedule(), pairingChanged,
+                "Enter the client secret again when changing the directory or application ID", req.version());
+    }
+
+    private SourceView updateOkta(UUID tenant, UUID id, Row current, OktaSourceRequest req, String actor) {
+        if (req.version() == null) throw bad("version is required");
+        ProviderSourceValidation.Validated validated = ProviderSourceValidation.okta(req, false, hostPolicy);
+        boolean pairingChanged = !validated.scope().get("orgUrl").equals(current.scope().get("orgUrl"))
+                || !Objects.equals(validated.scope().get("clientId"), current.scope().get("clientId"));
+        if (validated.secrets().isEmpty() && current.scope().get("authMode") != null) {
+            validated.scope().put("authMode", current.scope().get("authMode"));
+        }
+        return updateProvider(tenant, id, current, req, validated, req.schedule(), pairingChanged,
+                "Enter the private key or API token again when changing the org URL or client ID", req.version());
+    }
+
+    /** Shared by Entra and Okta: secrets are replaced only when given, and a changed pairing needs them again. */
+    private SourceView updateProvider(UUID tenant, UUID id, Row current, SourceRequest req, ProviderSourceValidation.Validated validated,
+                                      String scheduleValue, boolean pairingChanged, String pairingMessage, long version) {
+        String name = displayName(req.displayName());
+        String schedule = schedule(scheduleValue);
+        boolean secretGiven = !validated.secrets().isEmpty();
+        if (pairingChanged && !secretGiven) throw bad(pairingMessage);
+        String endpointKey = "ENTRA".equals(current.kind()) ? "directoryTenantId" : "orgUrl";
+        boolean scopeChanged = !Objects.equals(validated.scope().get(endpointKey), current.scope().get(endpointKey))
+                || !Objects.equals(validated.scope().get("clientId"), current.scope().get("clientId"))
+                || !Objects.equals(validated.scope().get("groupIds"), current.scope().get("groupIds"));
+        String state = scopeChanged && !"DISABLED".equals(current.state()) ? "DISABLED" : current.state();
+        boolean endpointChanged = !Objects.equals(validated.scope().get(endpointKey), current.scope().get(endpointKey));
+        boolean changed = directory.updateProviderSource(id, current.kind(), name,
+                secretGiven ? encryptSecrets(tenant, validated.secrets()) : current.credentialsEnc(), write(validated.scope()), schedule,
+                state, endpointChanged || scopeChanged, version);
+        if (!changed) throw conflict("The source changed since it was loaded; reload and try again");
+        audit.record("ownership.identity_source.updated", "identity_source", id.toString(), OwnershipEvents.json(Map.of(
+                "scopeChanged", scopeChanged, "credentialsChanged", secretGiven,
+                "scheduleChanged", !schedule.equals(current.schedule()), "state", state)));
+        return get(id).orElseThrow();
+    }
+
+    private SourceView updateServiceNow(UUID tenant, UUID id, Row current, ServiceNowSourceRequest req, String actor) {
+        if (req.version() == null) throw bad("version is required");
         String name = displayName(req.displayName());
         String url = instanceUrl(req.instanceUrl());
         ServiceNowAuthType authType = authType(req.authType());
@@ -194,10 +283,18 @@ public class IdentitySourceService {
      * across the HTTP calls.
      */
     public ConnectionTest testConnection(UUID id, String actor) {
-        requireEnabled();
-        requireNotKilled();
+        requireAnyKindEnabled();
         UUID tenant = requireReady();
-        Row source = requireServiceNow(id);
+        Row source = requireUsable(id);
+        ConnectionTest result = KIND.equals(source.kind()) ? testServiceNow(tenant, source)
+                : ProviderProbe.test(provider(source.kind()), id);
+        audit.record("ownership.identity_source.connection_tested", "identity_source", id.toString(), OwnershipEvents.json(Map.of(
+                "succeeded", result.succeeded(), "failure", result.failure() == null ? "" : result.failure())),
+                result.succeeded() ? "SUCCESS" : "FAILURE");
+        return result;
+    }
+
+    private ConnectionTest testServiceNow(UUID tenant, Row source) {
         Connection connection = connection(tenant, source);
         Map<String, String> filters = storedFilters(source.scope());
         List<TableCheck> checks = new ArrayList<>();
@@ -214,9 +311,6 @@ public class IdentitySourceService {
         } catch (ServiceNowDirectoryException error) {
             result = new ConnectionTest(false, error.kind().name(), error.getMessage(), List.copyOf(checks));
         }
-        audit.record("ownership.identity_source.connection_tested", "identity_source", id.toString(), OwnershipEvents.json(Map.of(
-                "succeeded", result.succeeded(), "failure", result.failure() == null ? "" : result.failure())),
-                result.succeeded() ? "SUCCESS" : "FAILURE");
         return result;
     }
 
@@ -226,10 +320,28 @@ public class IdentitySourceService {
      * transactional, so no transaction is held across the HTTP calls.
      */
     public Preview preview(UUID id, String actor) {
-        requireEnabled();
-        requireNotKilled();
+        requireAnyKindEnabled();
         UUID tenant = requireReady();
-        Row source = requireServiceNow(id);
+        Row source = requireUsable(id);
+        Preview result = KIND.equals(source.kind()) ? previewServiceNow(tenant, source, actor)
+                : previewProvider(tenant, source, actor);
+        int sampleRows = result.tables().stream().mapToInt(t -> t.samples().size()).sum();
+        audit.record("ownership.identity_source.previewed", "identity_source", id.toString(), OwnershipEvents.json(Map.of(
+                "sampleRows", sampleRows, "succeeded", result.succeeded(), "failure", result.failure() == null ? "" : result.failure())),
+                result.succeeded() ? "SUCCESS" : "FAILURE");
+        return result;
+    }
+
+    private Preview previewProvider(UUID tenant, Row source, String actor) {
+        ProviderProbe.Sampled sampled = ProviderProbe.preview(provider(source.kind()), source.id(), SAMPLE_ROWS);
+        if (!sampled.succeeded()) return new Preview(false, sampled.failure(), sampled.message(), sampled.tables(), null, null);
+        Instant expiresAt = Instant.now().plus(IdentitySourcePreviewToken.TTL);
+        String token = IdentitySourcePreviewToken.issue(mac(tenant), source.id(), source.version(), scopeHash(source), actor, expiresAt);
+        return new Preview(true, null, "Preview complete", sampled.tables(), token, expiresAt);
+    }
+
+    private Preview previewServiceNow(UUID tenant, Row source, String actor) {
+        UUID id = source.id();
         Connection connection = connection(tenant, source);
         Map<String, String> filters = storedFilters(source.scope());
         List<TablePreview> tables = new ArrayList<>();
@@ -250,10 +362,6 @@ public class IdentitySourceService {
         } catch (ServiceNowDirectoryException error) {
             result = new Preview(false, error.kind().name(), error.getMessage(), List.copyOf(tables), null, null);
         }
-        int sampleRows = result.tables().stream().mapToInt(t -> t.samples().size()).sum();
-        audit.record("ownership.identity_source.previewed", "identity_source", id.toString(), OwnershipEvents.json(Map.of(
-                "sampleRows", sampleRows, "succeeded", result.succeeded(), "failure", result.failure() == null ? "" : result.failure())),
-                result.succeeded() ? "SUCCESS" : "FAILURE");
         return result;
     }
 
@@ -264,15 +372,15 @@ public class IdentitySourceService {
      */
     @Transactional
     public SourceView enable(UUID id, String previewToken, String actor) {
-        requireEnabled();
-        requireNotKilled();
+        requireAnyKindEnabled();
         UUID tenant = requireReady();
-        Row source = requireServiceNow(id);
+        Row source = requireUsable(id);
+        provider(source.kind());
         if (!"DISABLED".equals(source.state())) throw conflict("Only a disabled source can be enabled");
         if (!IdentitySourcePreviewToken.valid(mac(tenant), previewToken, id, source.version(), scopeHash(source), actor, Instant.now())) {
             throw conflict("Preview the source again before enabling it: the preview is missing, expired or out of date");
         }
-        if (!directory.setProviderSourceState(id, KIND, List.of("DISABLED"), "ENABLED", source.version())) {
+        if (!directory.setProviderSourceState(id, source.kind(), List.of("DISABLED"), "ENABLED", source.version())) {
             throw conflict("The source changed since it was previewed; preview it again");
         }
         UUID runId = runs.queueProviderRun(id, true, actor);
@@ -289,10 +397,10 @@ public class IdentitySourceService {
      */
     @Transactional
     public SyncRequest syncNow(UUID id, boolean complete, String actor) {
-        requireEnabled();
-        requireNotKilled();
+        requireAnyKindEnabled();
         requireReady();
-        Row source = requireServiceNow(id);
+        Row source = requireUsable(id);
+        provider(source.kind());
         if (!"ENABLED".equals(source.state())) throw conflict("Only an enabled source can be synced");
         UUID runId = runs.queueProviderRun(id, complete, actor);
         audit.record("ownership.identity_source.sync_requested", "identity_source", id.toString(),
@@ -307,13 +415,34 @@ public class IdentitySourceService {
     public SyncSetup syncSetup(UUID id) {
         UUID tenant = requireReady();
         Row source = requireServiceNow(id);
+        return new SyncSetup(connection(tenant, source), storedFilters(source.scope()), scheduleOf(source));
+    }
+
+    /**
+     * For Entra and Okta providers only, which run with the tenant selected: the decrypted credentials (a map such as
+     * {@code clientSecret}, or {@code privateKeyPem} or {@code apiToken}) and the stored non-secret scope. Never returned to an API.
+     */
+    public DirectoryProviderClient.Connection providerConnection(UUID id) {
+        UUID tenant = requireReady();
+        Row source = requireSource(id);
+        if (KIND.equals(source.kind())) throw conflict("ServiceNow sources connect through syncSetup");
+        if (source.credentialsEnc() == null) throw conflict("The source has no stored credentials");
+        return new DirectoryProviderClient.Connection(decryptSecrets(tenant, source.credentialsEnc()), source.scope());
+    }
+
+    /** The source's sync interval, the default when it is unreadable. */
+    public Duration providerSchedule(UUID id) {
+        return scheduleOf(requireSource(id));
+    }
+
+    private static Duration scheduleOf(Row source) {
         Duration schedule;
         try {
             schedule = OwnershipSourcePolicy.requireValidInterval(Duration.parse(source.schedule() == null ? DEFAULT_SCHEDULE.toString() : source.schedule()));
         } catch (DateTimeParseException | IllegalArgumentException invalid) {
             schedule = DEFAULT_SCHEDULE;
         }
-        return new SyncSetup(connection(tenant, source), storedFilters(source.scope()), schedule);
+        return schedule;
     }
 
     private Function<String, byte[]> mac(UUID tenant) {
@@ -344,9 +473,10 @@ public class IdentitySourceService {
      */
     @Transactional
     public SourceView resume(UUID id, String actor) {
-        requireEnabled();
-        requireNotKilled();
+        requireAnyKindEnabled();
         requireReady();
+        Row source = requireUsable(id);
+        provider(source.kind());
         transition(id, List.of("PAUSED"), "ENABLED", "Only a paused source can be resumed");
         UUID runId = runs.queueProviderRun(id, false, actor);
         audit.record("ownership.identity_source.resumed", "identity_source", id.toString(), OwnershipEvents.json(Map.of("runId", runId)));
@@ -362,8 +492,8 @@ public class IdentitySourceService {
     }
 
     private void transition(UUID id, List<String> from, String to, String refusal) {
-        requireServiceNow(id);
-        if (!directory.setProviderSourceState(id, KIND, from, to)) throw conflict(refusal);
+        Row source = requireSource(id);
+        if (!directory.setProviderSourceState(id, source.kind(), from, to)) throw conflict(refusal);
     }
 
     // ----- helpers --------------------------------------------------------------------------------------------
@@ -377,9 +507,29 @@ public class IdentitySourceService {
     }
 
     private Row requireServiceNow(UUID id) {
-        Row row = find(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Identity source not found"));
+        Row row = requireSource(id);
         if (!KIND.equals(row.kind())) throw conflict("Only ServiceNow sources are configured here");
         return row;
+    }
+
+    /** A provider source (ServiceNow, Entra or Okta) of this tenant; manual and CSV sources are not configured here. */
+    private Row requireSource(UUID id) {
+        Row row = find(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Identity source not found"));
+        if (!KINDS.contains(row.kind())) throw conflict("Only ServiceNow, Entra and Okta sources are configured here");
+        return row;
+    }
+
+    /** A source whose kind is switched on and not under a platform kill switch. */
+    private Row requireUsable(UUID id) {
+        Row row = requireSource(id);
+        requireKindEnabled(row.kind());
+        requireKindNotKilled(row.kind());
+        return row;
+    }
+
+    private DirectoryProviderClient provider(String kind) {
+        return providers.find(kind).orElseThrow(() -> new SourceUnavailableException(SourceUnavailableException.PROVIDER_NOT_AVAILABLE,
+                "No directory provider is available for " + label(kind) + " sources in this environment"));
     }
 
     private Row row(ResultSet rs, int n) throws SQLException {
@@ -392,8 +542,9 @@ public class IdentitySourceService {
     private static SourceView view(Row row) {
         Object url = row.scope().get("instanceUrl");
         Object authType = row.scope().get("authType");
+        Map<String, Object> config = KIND.equals(row.kind()) ? Map.of() : new LinkedHashMap<>(row.scope());
         return new SourceView(row.id(), row.kind(), row.displayName(), url == null ? null : url.toString(),
-                authType == null ? null : authType.toString(), row.credentialsEnc() != null, storedFilters(row.scope()),
+                authType == null ? null : authType.toString(), row.credentialsEnc() != null, storedFilters(row.scope()), config,
                 row.schedule(), row.state(), row.health(), row.lastSuccessAt(), row.lastError(), row.version());
     }
 
@@ -520,6 +671,18 @@ public class IdentitySourceService {
         }
     }
 
+    private String encryptSecrets(UUID tenant, Map<String, String> secrets) {
+        return cipher.encrypt(tenant, P_CREDENTIALS, write(secrets));
+    }
+
+    private Map<String, String> decryptSecrets(UUID tenant, String credentialsEnc) {
+        try {
+            return json.readValue(cipher.decrypt(tenant, P_CREDENTIALS, credentialsEnc), new TypeReference<Map<String, String>>() { });
+        } catch (JsonProcessingException unreadable) {
+            throw new IllegalStateException("Stored identity-source credentials are unreadable");
+        }
+    }
+
     private String write(Object value) {
         try {
             return json.writeValueAsString(value);
@@ -536,12 +699,34 @@ public class IdentitySourceService {
         }
     }
 
-    private void requireEnabled() {
-        if (!enabled) throw conflict("ServiceNow directory sync is not enabled in this environment");
+    /** Cheap first gate for calls that name only a source id: with every kind off nothing is read. */
+    private void requireAnyKindEnabled() {
+        if (enabled.values().stream().noneMatch(Boolean::booleanValue)) {
+            throw new SourceUnavailableException(SourceUnavailableException.SOURCE_KIND_DISABLED,
+                    "Directory sync is not enabled in this environment");
+        }
     }
 
-    private void requireNotKilled() {
-        if (claims.sourcePaused(KIND)) throw conflict("ServiceNow sources are paused by the platform kill switch");
+    private void requireKindEnabled(String kind) {
+        if (!Boolean.TRUE.equals(enabled.get(kind))) {
+            throw new SourceUnavailableException(SourceUnavailableException.SOURCE_KIND_DISABLED,
+                    label(kind) + " directory sync is not enabled in this environment");
+        }
+    }
+
+    private void requireKindNotKilled(String kind) {
+        if (claims.sourcePaused(kind)) {
+            throw new SourceUnavailableException(SourceUnavailableException.SOURCE_KIND_PAUSED,
+                    label(kind) + " sources are paused by the platform kill switch");
+        }
+    }
+
+    private static String label(String kind) {
+        return switch (kind) {
+            case "ENTRA" -> "Entra ID";
+            case "OKTA" -> "Okta";
+            default -> "ServiceNow";
+        };
     }
 
     private UUID requireReady() {

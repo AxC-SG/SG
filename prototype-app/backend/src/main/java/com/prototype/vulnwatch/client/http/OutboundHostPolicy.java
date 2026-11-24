@@ -40,7 +40,12 @@ public final class OutboundHostPolicy {
             "csaf-cisa=www.cisa.gov"
     );
 
+    /** Okta's own domains. A tenant's org URL must be a host under one of them, or be listed under {@code okta=} in the additional hosts. */
+    private static final java.util.List<String> OKTA_DOMAINS = java.util.List.of("okta.com", "oktapreview.com", "okta-emea.com");
+    private static final java.util.regex.Pattern DNS_LABEL = java.util.regex.Pattern.compile("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?");
+
     private final Map<String, Set<String>> allowedHosts;
+    private final Set<String> additionalOktaHosts;
     private final Function<String, InetAddress[]> resolver;
 
     public OutboundHostPolicy(String configuredAllowlist) {
@@ -62,10 +67,11 @@ public final class OutboundHostPolicy {
     }
 
     OutboundHostPolicy(String configuredAllowlist, String additionalAllowlist, Function<String, InetAddress[]> resolver) {
+        Map<String, Set<String>> additional = parseAllowlist(additionalAllowlist == null ? "" : additionalAllowlist);
         this.allowedHosts = mergeAllowlists(
                 parseAllowlist(configuredAllowlist == null || configuredAllowlist.isBlank()
-                        ? DEFAULT_ALLOWLIST : configuredAllowlist),
-                parseAllowlist(additionalAllowlist == null ? "" : additionalAllowlist));
+                        ? DEFAULT_ALLOWLIST : configuredAllowlist), additional);
+        this.additionalOktaHosts = additional.getOrDefault("okta", Set.of());
         this.resolver = resolver;
     }
 
@@ -89,6 +95,33 @@ public final class OutboundHostPolicy {
                         throw new IllegalStateException(ex);
                     }
                 });
+    }
+
+    /**
+     * Whether {@code host} (already lower case, no port) is a host under Okta's domains: it ends, on a label boundary, in
+     * {@code .okta.com}, {@code .oktapreview.com} or {@code .okta-emea.com} with at least one valid label before the
+     * suffix. {@code okta.com} itself, {@code evil-okta.com} and {@code okta.com.evil.test} are not.
+     */
+    public static boolean isOktaDomainHost(String host) {
+        if (host == null || isIpLiteral(host)) return false;
+        for (String domain : OKTA_DOMAINS) {
+            String suffix = "." + domain;
+            if (host.length() > suffix.length() && host.endsWith(suffix)) {
+                String prefix = host.substring(0, host.length() - suffix.length());
+                return java.util.Arrays.stream(prefix.split("\\.", -1)).allMatch(label -> DNS_LABEL.matcher(label).matches());
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether {@code host} may be an Okta org host: a host under Okta's domains, or exactly a host listed under
+     * {@code okta=} in HTTP_OUTBOUND_ADDITIONAL_ALLOWED_HOSTS (a custom domain). Call with the lower-case URI host.
+     */
+    public boolean isOktaOrgHost(String host) {
+        if (host == null) return false;
+        String normalized = host.toLowerCase(Locale.ROOT);
+        return isOktaDomainHost(normalized) || additionalOktaHosts.contains(normalized);
     }
 
     public void validate(String providerKey, URI uri) {

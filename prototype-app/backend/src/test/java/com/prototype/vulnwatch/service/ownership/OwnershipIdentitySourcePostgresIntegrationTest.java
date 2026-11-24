@@ -30,6 +30,8 @@ import com.prototype.vulnwatch.service.ownership.IdentitySourceService.Connectio
 import com.prototype.vulnwatch.service.ownership.IdentitySourceService.Preview;
 import com.prototype.vulnwatch.service.ownership.IdentitySourceService.TablePreview;
 import com.prototype.vulnwatch.service.ownership.IdentitySourceService.ServiceNowSourceRequest;
+import com.prototype.vulnwatch.service.ownership.directory.DirectoryProviderClient;
+import java.util.Set;
 import com.prototype.vulnwatch.service.ownership.IdentitySourceService.SourceView;
 import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
 import com.prototype.vulnwatch.support.PostgresITSupport;
@@ -60,6 +62,34 @@ class OwnershipIdentitySourcePostgresIntegrationTest {
     static void properties(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
         registry.add("app.ownership.servicenow.directory-enabled", () -> "true");
+        registry.add("app.ownership.entra.directory-enabled", () -> "true");
+        // app.ownership.okta.directory-enabled stays at its default: off
+    }
+
+    /** An Entra provider that can be taken away, to prove the registry answers 409 PROVIDER_NOT_AVAILABLE rather than failing. */
+    @org.springframework.boot.test.context.TestConfiguration
+    static class FakeEntraProvider {
+        static final java.util.concurrent.atomic.AtomicBoolean AVAILABLE = new java.util.concurrent.atomic.AtomicBoolean(true);
+        static final java.util.concurrent.atomic.AtomicReference<Object> SEEN_CREDENTIALS = new java.util.concurrent.atomic.AtomicReference<>();
+
+        @org.springframework.context.annotation.Bean
+        DirectoryProviderClient fakeEntra(@org.springframework.context.annotation.Lazy IdentitySourceService sources) {
+            return new DirectoryProviderClient() {
+                @Override public String kind() { return AVAILABLE.get() ? "ENTRA" : "NONE"; }
+                @Override public String actor() { return "entra-test"; }
+                @Override public List<String> tables() { return List.of("users"); }
+                @Override public Set<RowKind> emits(String table) { return Set.of(RowKind.USER); }
+                @Override public Connection connect(UUID sourceId) {
+                    Connection c = sources.providerConnection(sourceId);
+                    SEEN_CREDENTIALS.set(c.credentials());
+                    return c;
+                }
+                @Override public Page fetch(Connection c, String table, ProviderCursor from, boolean complete) {
+                    return new Page(List.of(new ObservedUserRow(new DirectoryService.ObservedIdentity(UUID.randomUUID(), "u1",
+                            "Ada Lovelace", "ada@acme.test", "ada", null, true), null)), null, true, false);
+                }
+            };
+        }
     }
 
     @Autowired private IdentitySourceService sources;
@@ -333,6 +363,127 @@ class OwnershipIdentitySourcePostgresIntegrationTest {
         assertStatus(409, () -> sources.update(manual, request(URL, "BASIC", "svc", SECRET, null, null, 0L), "admin"));
         assertStatus(409, () -> sources.disable(manual, "admin"));
         assertStatus(404, () -> sources.testConnection(UUID.randomUUID(), "admin"));
+    }
+
+    private static final String GUID = "11111111-2222-3333-4444-555555555555";
+    private static final String ENTRA_SECRET = "entra-client-s3cret";
+    private static final String OKTA_TOKEN = "okta-api-t0ken";
+
+    private static EntraSourceRequest entra(String tenantId, String secret, List<String> groups, Long version) {
+        return new EntraSourceRequest("Contoso Entra", tenantId, GUID, secret, groups, null, version);
+    }
+
+    @Test
+    void entraSourceStoresEncryptedWriteOnlyCredentials() throws Exception {
+        FakeEntraProvider.AVAILABLE.set(true);
+        SourceView created = sources.create(entra("Contoso.com", ENTRA_SECRET, List.of(GUID), null), "admin");
+
+        assertThat(created.kind()).isEqualTo("ENTRA");
+        assertThat(created.state()).isEqualTo("DISABLED");
+        assertThat(created.hasCredentials()).isTrue();
+        assertThat(created.config()).containsEntry("directoryTenantId", "contoso.com").containsEntry("clientId", GUID)
+                .containsEntry("groupIds", List.of(GUID));
+        assertThat(json.writeValueAsString(created)).doesNotContain(ENTRA_SECRET);
+        assertThat(json.writeValueAsString(sources.list())).doesNotContain(ENTRA_SECRET);
+
+        Map<String, Object> row = jdbc.queryForMap("SELECT credentials_enc, scope_config::text AS scope FROM identity_source WHERE id = ?", created.id());
+        assertThat((String) row.get("credentials_enc")).startsWith("enc:t1:").doesNotContain(ENTRA_SECRET);
+        assertThat((String) row.get("scope")).doesNotContain(ENTRA_SECRET).doesNotContain("clientSecret");
+        assertThat(jdbc.queryForObject("SELECT details_json::text FROM audit_events WHERE target_id = ? AND action = 'ownership.identity_source.created'",
+                String.class, created.id().toString())).doesNotContain(ENTRA_SECRET).contains("ENTRA");
+
+        enter(newTenant(false));
+        assertStatus(503, () -> sources.create(entra(GUID, ENTRA_SECRET, null, null), "admin"));
+    }
+
+    @Test
+    void entraUpdateKeepsTheStoredSecretUnlessThePairingChanges() {
+        SourceView created = sources.create(entra(GUID, ENTRA_SECRET, null, null), "admin");
+        String before = jdbc.queryForObject("SELECT credentials_enc FROM identity_source WHERE id = ?", String.class, created.id());
+
+        SourceView renamed = sources.update(created.id(), new EntraSourceRequest("Renamed", GUID, GUID, null, null, "PT12H", created.version()), "admin");
+        assertThat(renamed.displayName()).isEqualTo("Renamed");
+        assertThat(jdbc.queryForObject("SELECT credentials_enc FROM identity_source WHERE id = ?", String.class, created.id())).isEqualTo(before);
+
+        assertStatus(400, () -> sources.update(created.id(), entra("other.example.com", null, null, renamed.version()), "admin"));
+        SourceView moved = sources.update(created.id(), entra("other.example.com", "new-secret", null, renamed.version()), "admin");
+        assertThat(moved.config()).containsEntry("directoryTenantId", "other.example.com");
+        assertThat(jdbc.queryForObject("SELECT credentials_enc FROM identity_source WHERE id = ?", String.class, created.id())).isNotEqualTo(before);
+        assertStatus(409, () -> sources.update(created.id(), entra(GUID, "x", null, renamed.version()), "admin"));
+        assertStatus(409, () -> sources.update(created.id(), request(URL, "BASIC", "svc", SECRET, null, null, moved.version()), "admin"));
+    }
+
+    @Test
+    void entraLifecycleReachesTheRegisteredProviderWithDecryptedCredentials() {
+        FakeEntraProvider.AVAILABLE.set(true);
+        SourceView created = sources.create(entra(GUID, ENTRA_SECRET, null, null), "admin");
+
+        ConnectionTest test = sources.testConnection(created.id(), "admin");
+        assertThat(test.succeeded()).isTrue();
+        assertThat(FakeEntraProvider.SEEN_CREDENTIALS.get()).isEqualTo(Map.of("clientSecret", ENTRA_SECRET));
+        Preview preview = sources.preview(created.id(), "admin");
+        assertThat(preview.succeeded()).isTrue();
+        assertThat(preview.tables().get(0).samples().get(0)).containsEntry("name", "Ada Lovelace");
+        SourceView enabled = sources.enable(created.id(), preview.previewToken(), "admin");
+        assertThat(enabled.state()).isEqualTo("ENABLED");
+        assertThat(sources.syncNow(created.id(), false, "admin").runId()).isNotNull();
+        assertThat(sources.pause(created.id(), null, "admin").state()).isEqualTo("PAUSED");
+        assertThat(sources.resume(created.id(), "admin").state()).isEqualTo("ENABLED");
+        assertThat(jdbc.queryForObject("SELECT details_json::text FROM audit_events WHERE target_id = ? AND action = 'ownership.identity_source.connection_tested'",
+                String.class, created.id().toString())).doesNotContain(ENTRA_SECRET);
+    }
+
+    @Test
+    void aKindWithNoRegisteredProviderConfiguresButRefusesTestPreviewEnableAndSyncWith409() {
+        FakeEntraProvider.AVAILABLE.set(false);
+        try {
+            SourceView created = sources.create(entra(GUID, ENTRA_SECRET, null, null), "admin");
+            for (Runnable action : List.<Runnable>of(() -> sources.testConnection(created.id(), "admin"), () -> sources.preview(created.id(), "admin"),
+                    () -> sources.enable(created.id(), "x.y", "admin"), () -> sources.syncNow(created.id(), false, "admin"),
+                    () -> sources.resume(created.id(), "admin"))) {
+                assertThatThrownBy(action::run).isInstanceOfSatisfying(SourceUnavailableException.class, ex -> {
+                    assertThat(ex.getStatusCode().value()).isEqualTo(409);
+                    assertThat(ex.code()).isEqualTo("PROVIDER_NOT_AVAILABLE");
+                });
+            }
+            jdbc.update("UPDATE identity_source SET state = 'ENABLED' WHERE id = ?", created.id());
+            assertThat(sources.disable(created.id(), "admin").state()).as("disable always works").isEqualTo("DISABLED");
+        } finally {
+            FakeEntraProvider.AVAILABLE.set(true);
+        }
+    }
+
+    @Test
+    void kindFlagOffReturns409() {
+        // The Okta switch is off: even a stored Okta source cannot be tested, previewed, enabled, synced or resumed.
+        UUID okta = directory.createProviderSource("OKTA", "Okta", null, "{\"orgUrl\":\"https://acme.okta.com\"}", "PT24H", "admin");
+        assertStatus(409, () -> sources.create(new OktaSourceRequest("Okta", "https://acme.okta.com", null, null, OKTA_TOKEN, null, null, null), "admin"));
+        assertStatus(409, () -> sources.testConnection(okta, "admin"));
+        assertStatus(409, () -> sources.preview(okta, "admin"));
+        assertStatus(409, () -> sources.enable(okta, "x.y", "admin"));
+        assertStatus(409, () -> sources.syncNow(okta, false, "admin"));
+        assertStatus(409, () -> sources.resume(okta, "admin"));
+        jdbc.update("UPDATE identity_source SET state = 'ENABLED' WHERE id = ?", okta);
+        assertThat(sources.disable(okta, "admin").state()).as("disable always works").isEqualTo("DISABLED");
+    }
+
+    @Test
+    void killSwitchBlocksOnlyThatKind() {
+        FakeEntraProvider.AVAILABLE.set(true);
+        SourceView entra = sources.create(entra(GUID, ENTRA_SECRET, null, null), "admin");
+        SourceView serviceNow = sources.create(request(URL, "BASIC", "svc", SECRET, null, null, null), "admin");
+        jdbc.update("""
+                INSERT INTO platform.ownership_kill_switches (id, source_kind, tenant_id, state, reason, updated_by)
+                VALUES (?, 'ENTRA', ?, 'PAUSED', 'incident', 'operator')
+                """, UUID.randomUUID(), tenant.getId());
+        when(client.probe(any(), any(), any())).thenAnswer(call -> new TableProbe(call.getArgument(1), ProbeOutcome.READABLE, 1L));
+
+        assertThatThrownBy(() -> sources.testConnection(entra.id(), "admin")).isInstanceOfSatisfying(SourceUnavailableException.class,
+                ex -> assertThat(ex.code()).isEqualTo("SOURCE_KIND_PAUSED"));
+        assertStatus(409, () -> sources.preview(entra.id(), "admin"));
+        assertThat(sources.testConnection(serviceNow.id(), "admin").succeeded()).as("ServiceNow is unaffected").isTrue();
+        jdbc.update("UPDATE identity_source SET state = 'ENABLED' WHERE id = ?", entra.id());
+        assertThat(sources.disable(entra.id(), "admin").state()).as("disable always works").isEqualTo("DISABLED");
     }
 
     private void stubReadableSamples() {
