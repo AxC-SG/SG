@@ -239,6 +239,12 @@ export function FindingsPage() {
   const canonicalFindingOwnership = findingsOwnershipCoverage.data?.authorityState === 'CANONICAL';
   const ownerTeamsQuery = useOwnershipTeamsQuery('', 'ACTIVE', canonicalFindingOwnership);
   const ownerTeams = ownerTeamsQuery.data ?? [];
+  // Once findings ownership is canonical the free-text Owner Group is gone and Support Group is evidence only: the
+  // columns and filters follow the wave (Release 3 F2), and the server ignores both free-text filters.
+  const columns = React.useMemo(() => ALL_COLUMNS
+    .filter(c => !(canonicalFindingOwnership && c.key === 'ownerGroup'))
+    .map(c => (canonicalFindingOwnership && c.key === 'supportGroup' ? { ...c, label: 'Support Group (evidence)' } : c)),
+  [canonicalFindingOwnership]);
   // Exception filters (MVP §9.9): exception state, independent of the owner filters above.
   const [exceptionTypeFilter, setExceptionTypeFilter] = React.useState<'' | ExceptionType>('');
   const [exceptionStateFilter, setExceptionStateFilter] = React.useState<'' | ExceptionState>('');
@@ -296,7 +302,7 @@ export function FindingsPage() {
     assignedTo: colFilters.assignedTo.trim() || undefined,
     dueDateBand: dueDateBand ?? undefined,
     assetName: colFilters.asset.trim() || undefined,
-    supportGroup: colFilters.supportGroup.trim() || undefined,
+    supportGroup: !canonicalFindingOwnership && colFilters.supportGroup.trim() || undefined,
     incidentLinked: incidentLinked || colFilters.incidentId.trim().length > 0 || undefined,
     assetType: assetTypeFilter.length > 0 ? assetTypeFilter : undefined,
     ownerTeamId: canonicalFindingOwnership && ownerTeamFilter ? ownerTeamFilter : undefined,
@@ -662,7 +668,7 @@ export function FindingsPage() {
   if (colFilters.package)  activeChips.push({ key:'package', label:'Package', value: colFilters.package, onRemove:()=>setColFilter('package','') });
   if (colFilters.asset)    activeChips.push({ key:'asset', label:'Asset', value: colFilters.asset, onRemove:()=>setColFilter('asset','') });
   if (colFilters.owner)    activeChips.push({ key:'owner', label:'Owner', value: colFilters.owner, onRemove:()=>setColFilter('owner','') });
-  if (colFilters.supportGroup) activeChips.push({ key:'supportGroup', label:'Support Group', value: colFilters.supportGroup, onRemove:()=>setColFilter('supportGroup','') });
+  if (!canonicalFindingOwnership && colFilters.supportGroup) activeChips.push({ key:'supportGroup', label:'Support Group', value: colFilters.supportGroup, onRemove:()=>setColFilter('supportGroup','') });
   if (colFilters.assignedTo) activeChips.push({ key:'assignedTo', label:'Assigned', value: colFilters.assignedTo, onRemove:()=>setColFilter('assignedTo','') });
   if (colFilters.incidentId) activeChips.push({ key:'incidentId', label:'Incident ID', value: colFilters.incidentId, onRemove:()=>setColFilter('incidentId','') });
   if (colFilters.risk)     activeChips.push({ key:'risk', label:'Risk at least', value: colFilters.risk, onRemove:()=>setColFilter('risk','') });
@@ -833,7 +839,7 @@ export function FindingsPage() {
         )}
         {(['findingId','cveId','asset','owner','supportGroup','package','assignedTo','incidentId'] as readonly string[]).includes(colKey) && (
           <input autoFocus className="fpl-col-filter-input"
-            placeholder={`Search ${ALL_COLUMNS.find(c=>c.key===colKey)?.label}…`}
+            placeholder={`Search ${columns.find(c=>c.key===colKey)?.label}…`}
             value={(colFilters as unknown as Record<string,string>)[colKey] ?? ''}
             onChange={e=>setColFilter(colKey as 'findingId'|'cveId'|'asset'|'owner'|'supportGroup'|'package'|'assignedTo'|'incidentId', e.target.value)}
           />
@@ -869,6 +875,7 @@ export function FindingsPage() {
           {colKey === 'priority' && (
             <span className="fpl-th-info" title="Scout AI-computed priority score (0\u201310) based on exploitability, SLA proximity, EOL risk, and blast radius">&#9432;</span>
           )}
+          {!(canonicalFindingOwnership && colKey === 'supportGroup') && (
           <button className="fpl-filter-btn" title={`Filter ${label}`}
             onClick={e=>{
               e.stopPropagation();
@@ -884,6 +891,7 @@ export function FindingsPage() {
               <path d="M1 2h10l-4 5v3l-2-1V7z"/>
             </svg>
           </button>
+          )}
         </div>
         {renderColFilterPopover(colKey)}
       </th>
@@ -957,7 +965,7 @@ export function FindingsPage() {
     return null;
   }
 
-  const visColDefs = ALL_COLUMNS.filter(c=>c.alwaysVisible||visibleCols.has(c.key));
+  const visColDefs = columns.filter(c=>c.alwaysVisible||visibleCols.has(c.key));
 
   // ── modal ──────────────────────────────────────────────────────────────────
   function renderModal() {
@@ -1295,7 +1303,7 @@ export function FindingsPage() {
               <div className="fpl-colvis-popover fpl-colvis-popover--right" role="group" aria-label="Visible columns"
                 onKeyDown={e=>{ if (e.key==='Escape') { setShowColVis(false); (colVisRef.current?.querySelector('.fpl-colvis-btn') as HTMLButtonElement | null)?.focus(); } }}>
                 <div className="fpl-colvis-header"><span>VISIBLE COLUMNS</span><button className="fpl-col-filter-clear" onClick={()=>saveColVis(new Set(DEFAULT_VISIBLE))}>Reset</button></div>
-                {ALL_COLUMNS.filter(c=>!c.alwaysVisible).map(c=>(
+                {columns.filter(c=>!c.alwaysVisible).map(c=>(
                   <label key={c.key} className="fpl-colvis-item">
                     <input type="checkbox" checked={visibleCols.has(c.key)} onChange={()=>{
                       const n = new Set(visibleCols);
