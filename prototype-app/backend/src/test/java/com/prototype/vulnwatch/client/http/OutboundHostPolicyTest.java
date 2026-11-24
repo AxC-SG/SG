@@ -86,6 +86,44 @@ class OutboundHostPolicyTest {
     }
 
     @Test
+    void validateOktaAcceptsOnlyTheSourcesOwnOrgHostOverHttps() {
+        InetAddress[] publicAddress = {address("93.184.216.34")};
+        var policy = new OutboundHostPolicy("", "okta=login.corp.test", host -> publicAddress);
+        assertDoesNotThrow(() -> policy.validateOkta(URI.create("https://acme.okta.com/api/v1/users?limit=200"), "acme.okta.com"));
+        assertDoesNotThrow(() -> policy.validateOkta(URI.create("https://ACME.okta.com/oauth2/v1/token"), "acme.okta.com"));
+        assertDoesNotThrow(() -> policy.validateOkta(URI.create("https://login.corp.test/api/v1/users"), "login.corp.test"));
+        // The org URL stored with the source is the only host, even when another Okta host is valid.
+        assertThrows(IllegalArgumentException.class, () -> policy.validateOkta(URI.create("https://other.okta.com/api/v1/users?after=1"), "acme.okta.com"));
+        assertThrows(IllegalArgumentException.class, () -> policy.validateOkta(URI.create("https://evil-okta.com/api/v1/users"), "evil-okta.com"));
+        assertThrows(IllegalArgumentException.class, () -> policy.validateOkta(URI.create("https://okta.com.evil.test/api/v1/users"), "okta.com.evil.test"));
+        assertThrows(IllegalArgumentException.class, () -> policy.validateOkta(URI.create("https://okta.com/api/v1/users"), "okta.com"));
+        assertThrows(IllegalArgumentException.class, () -> policy.validateOkta(URI.create("https://93.184.216.34/api/v1/users"), "93.184.216.34"));
+        assertThrows(IllegalArgumentException.class, () -> policy.validateOkta(URI.create("https://[2001:db8::1]/api/v1/users"), "[2001:db8::1]"));
+        assertThrows(IllegalArgumentException.class, () -> policy.validateOkta(URI.create("http://acme.okta.com/api/v1/users"), "acme.okta.com"));
+        assertThrows(IllegalArgumentException.class, () -> policy.validateOkta(URI.create("https://acme.okta.com:8443/api/v1/users"), "acme.okta.com"));
+        assertThrows(IllegalArgumentException.class, () -> policy.validateOkta(URI.create("https://user@acme.okta.com/api/v1/users"), "acme.okta.com"));
+        assertThrows(IllegalArgumentException.class, () -> policy.validateOkta(URI.create("https://acme.okta.com/api/v1/users"), null));
+    }
+
+    @Test
+    void validateOktaKeepsThePrivateAddressGuardAndOnlyApprovedHostsReachTheTransport() {
+        var privatePolicy = new OutboundHostPolicy("", "", host -> new InetAddress[]{address("10.0.0.5")});
+        assertThrows(IllegalArgumentException.class, () -> privatePolicy.validateOkta(URI.create("https://acme.okta.com/api/v1/users"), "acme.okta.com"));
+        assertThrows(IllegalArgumentException.class, () -> privatePolicy.resolveForConnection("acme.okta.com"));
+
+        InetAddress[] publicAddress = {address("93.184.216.34")};
+        var policy = new OutboundHostPolicy("", "", host -> publicAddress);
+        // No Okta host is reachable until a source's own host was validated; then only that host is, and still never by wildcard.
+        assertThrows(IllegalArgumentException.class, () -> policy.validateAny(URI.create("https://acme.okta.com/x")));
+        policy.validateOkta(URI.create("https://acme.okta.com/x"), "acme.okta.com");
+        assertDoesNotThrow(() -> policy.validateAny(URI.create("https://acme.okta.com/x")));
+        assertDoesNotThrow(() -> policy.resolveForConnection("acme.okta.com"));
+        assertThrows(IllegalArgumentException.class, () -> policy.validateAny(URI.create("https://other.okta.com/x")));
+        assertThrows(IllegalArgumentException.class, () -> policy.resolveForConnection("other.okta.com"));
+        assertThrows(IllegalArgumentException.class, () -> policy.validate("okta", URI.create("https://acme.okta.com/x")));
+    }
+
+    @Test
     void additionalHostsApplyOnTopOfAnExplicitReplacementList() {
         InetAddress[] publicAddress = {address("93.184.216.34")};
         var policy = new OutboundHostPolicy("provider=approved.example", "jira=acme.atlassian.example", host -> publicAddress);

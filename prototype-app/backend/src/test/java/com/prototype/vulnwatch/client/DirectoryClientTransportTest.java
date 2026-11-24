@@ -47,4 +47,10 @@ class DirectoryClientTransportTest {
         EntraDirectoryClient client = new EntraDirectoryClient(http, policies, new ObjectMapper());
         assertThat(transportOf((OutboundHttpClient) ReflectionTestUtils.getField(client, "http"))).isInstanceOf(CheckedOutboundRequestFactory.class);
     }
+
+    @Test
+    void theOktaClientIsBuiltOnTheCheckedTransport() {
+        OktaDirectoryClient client = new OktaDirectoryClient(http, policies, policy, new ObjectMapper());
+        assertThat(transportOf((OutboundHttpClient) ReflectionTestUtils.getField(client, "http"))).isInstanceOf(CheckedOutboundRequestFactory.class);
+    }
 }
