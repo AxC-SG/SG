@@ -65,8 +65,9 @@ export function OktaFields({ form, set, configured }: FieldsProps) {
           </label>
           <label>
             <span>Private key (PEM)<Configured configured={configured} /></span>
-            <textarea className="ownership-secret-input" rows={4} spellCheck={false} autoComplete="off" required={!configured}
-              value={form.privateKeyPem} onChange={(event) => set('privateKeyPem', event.target.value)} />
+            <input type="password" spellCheck={false} autoComplete="new-password" required={!configured}
+              placeholder="Paste the PEM; line breaks are optional" value={form.privateKeyPem}
+              onChange={(event) => set('privateKeyPem', event.target.value)} />
           </label>
         </>
       )}
