@@ -24,10 +24,34 @@ public class FindingQueueResolutionService {
         this.personalFindingQueueService = personalFindingQueueService;
     }
 
+    /** Advisory code for a stored queue whose free-text owner key is no longer applied (Release 3 F3). */
+    public static final String LEGACY_OWNER_FILTER_IGNORED = "LEGACY_OWNER_FILTER_IGNORED";
+
+    /** The effective filter and the advisory codes the request should carry. */
+    public record Resolution(FindingsFilter filter, List<String> warnings) { }
+
+    private com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter ownershipReads;
+
+    /** Absent in narrow unit tests, where the findings wave is off by definition. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOwnershipReads(com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter ownershipReads) {
+        this.ownershipReads = ownershipReads;
+    }
+
     @Transactional(readOnly = true)
     public FindingsFilter resolveEffectiveFilter(String queueRef, FindingsFilter adHocFilter) {
+        return resolve(queueRef, adHocFilter).filter();
+    }
+
+    /**
+     * Resolves the queue and ad hoc filters. While the findings wave is canonical a stored queue's free-text
+     * {@code ownerGroup} and {@code supportGroup} are dropped and reported as {@link #LEGACY_OWNER_FILTER_IGNORED}; they
+     * are never matched as text (F3).
+     */
+    @Transactional(readOnly = true)
+    public Resolution resolve(String queueRef, FindingsFilter adHocFilter) {
         if (!FindingFilterSpecifications.hasText(queueRef)) {
-            return adHocFilter;
+            return new Resolution(adHocFilter, List.of());
         }
         FindingsFilter builtInFilter = findingQueueDefinitionService.findBuiltInFilter(queueRef).orElse(null);
         FindingsFilter queueFilter;
@@ -40,8 +64,13 @@ public class FindingQueueResolutionService {
             queueFilter = personalFindingQueueService.loadQueueFilterForCurrentUser(tenant, queueRef);
             queueTitle = personalFindingQueueService.queueTitleForCurrentUser(tenant, queueRef);
         }
+        List<String> warnings = List.of();
+        if (queueFilter.hasLegacyOwnerLabels() && ownershipReads != null && ownershipReads.findingsCanonical()) {
+            queueFilter = queueFilter.withoutLegacyOwnerLabels();
+            warnings = List.of(LEGACY_OWNER_FILTER_IGNORED);
+        }
         validateCompatible(queueFilter, adHocFilter, queueTitle);
-        return merge(queueFilter, adHocFilter);
+        return new Resolution(merge(queueFilter, adHocFilter), warnings);
     }
 
     private void validateCompatible(FindingsFilter queueFilter, FindingsFilter adHocFilter, String queueTitle) {
