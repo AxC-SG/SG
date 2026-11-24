@@ -143,6 +143,8 @@ export function CutoverPanel({ domain = 'CORE' }: { domain?: OwnershipSwitchDoma
                   <p className="panel-caption">
                     The tolerance for artifacts whose legacy owner differs from the canonical team is not set yet; it is decided
                     from the canary. Review the differing count before accepting.
+                    Do not accept the switch until the AI read wave (F1) lands; until then AI lists, the action queue, coverage and R2
+                    certification read legacy owner columns.
                   </p>
                 )}
                 <p className="panel-caption">If this evidence changes before you accept (for example a sync adds claims), the report hash changes and the report must be reviewed again.</p>

@@ -232,7 +232,7 @@ export function AiAssetDetailPage({ artifactId }: AiAssetDetailPageProps) {
 
   const overviewOwnerFooter = canonicalOwnership && artifact ? (
     <div className="ai-security-owner-confirmation">
-      <OwnershipSummaryCard summary={canonicalOwnership} />
+      <OwnershipSummaryCard summary={{ ...canonicalOwnership, displayName: artifact.ownerName ?? '' }} />
       {canManualAssign(actor) && (
         <button type="button" className="btn btn-secondary" onClick={() => setAssigning(true)}>Assign owner</button>
       )}

@@ -68,12 +68,13 @@ public class AiGridOwnershipSourceService {
         reviews.close(id, state, note, actor);
         if (item.isEmpty()) return;
         boolean approved = "RESOLVED".equals(state);
-        if (isPaused()) {
+        boolean wasPaused = isPaused();
+        if (wasPaused) {
             setKillSwitch("ACTIVE", approved ? ANOMALY_APPROVED : RESUMED, actor);
             resolution.enqueueSubjectsOfSource(SOURCE_KIND);
         }
         audit.record("ownership.ai_grid_producer.anomaly_reviewed", "ownership_source", SOURCE_KIND,
-                OwnershipEvents.json(Map.of("source", SOURCE_KIND, "anomalyApproved", approved)));
+                OwnershipEvents.json(Map.of("source", SOURCE_KIND, "anomalyApproved", approved && wasPaused)));
     }
 
     private boolean isPaused() {

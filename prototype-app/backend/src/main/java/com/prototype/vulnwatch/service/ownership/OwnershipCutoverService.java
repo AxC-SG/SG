@@ -139,7 +139,7 @@ public class OwnershipCutoverService {
     }
 
     /**
-     * Release 3 E4 gates and evidence for {@code AI_GRID}. Gates: every active artifact and system is registered, the
+     * Release 3 E4 gates and evidence for {@code AI_GRID}. Gates: CORE is already canonical (so a blocked go says why), every active artifact and system is registered, the
      * AI finding link backlog is 0 (findings with two targets of different owners are conflicts, reported below and not
      * a gate), and the producer has had no anomaly hold in the last 24 hours. Evidence ({@code evidence.} keys, same
      * shape as CLOUD_BOM): the backlog and unregistered counts, and how many artifacts' legacy {@code owner_name}
@@ -151,12 +151,13 @@ public class OwnershipCutoverService {
                 SELECT (SELECT count(*) FROM ai_security_artifacts WHERE active AND ownership_subject_id IS NULL)
                      + (SELECT count(*) FROM ai_grid_systems WHERE status = 'ACTIVE' AND ownership_subject_id IS NULL)""");
         FindingSubjectAdapterRegistry.AiLinkBacklog backlog = findingAdapters.aiLinkBacklog();
+        checks.put("coreNotCanonical", authority.stateFor(Domain.CORE) == State.CANONICAL ? 0L : 1L);
         checks.put("unregisteredAiSubjects", unregistered);
         checks.put("aiLinkBacklog", backlog.unlinked());
         checks.put("recentAiProducerAnomalyHolds", count("""
                 SELECT count(*) FROM ownership_review_item
                  WHERE item_type = 'PRODUCER_ANOMALY' AND source_kind = 'AI_GRID' AND last_seen_at > now() - interval '24 hours'"""));
-        gates.addAll(List.of("unregisteredAiSubjects", "aiLinkBacklog", "recentAiProducerAnomalyHolds"));
+        gates.addAll(List.of("coreNotCanonical", "unregisteredAiSubjects", "aiLinkBacklog", "recentAiProducerAnomalyHolds"));
         Comparison comparison = compareAi();
         checks.put("evidence.aiUnregisteredSubjects", unregistered);
         checks.put("evidence.aiLinkBacklogFindings", backlog.unlinked());

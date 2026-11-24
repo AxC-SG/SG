@@ -37,6 +37,7 @@ class AiGridOwnershipProducerPostgresIntegrationTest {
 
     @Autowired private AiGridOwnershipProducer producer;
     @Autowired private AiGridOwnershipSourceService sources;
+    @Autowired private OwnershipReviewService reviewService;
     @Autowired private AiSubjectAdapter aiSubjects;
     @Autowired private TeamNamespaceService teams;
     @Autowired private OwnershipResolutionService resolution;
@@ -172,6 +173,8 @@ class AiGridOwnershipProducerPostgresIntegrationTest {
         holdAnAnomalousRun();
         UUID item = jdbc.queryForObject("SELECT id FROM ownership_review_item WHERE item_type = 'PRODUCER_ANOMALY' AND state = 'OPEN'", UUID.class);
         sources.closeReviewItem(item, "RESOLVED", "reviewed", "admin");
+        assertThat(jdbc.queryForObject("SELECT details_json::text FROM audit_events WHERE action = 'ownership.ai_grid_producer.anomaly_reviewed'",
+                String.class)).contains("\"anomalyApproved\": true");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_review_item WHERE state = 'OPEN' AND item_type = 'PRODUCER_ANOMALY'",
                 Integer.class)).isZero();
 
@@ -202,6 +205,14 @@ class AiGridOwnershipProducerPostgresIntegrationTest {
         assertThat(producer.publish(retry)).as("resumed but not approved: judged again and held").isEqualTo(new PublishResult(0, 0, 0));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_claim WHERE status = 'ACTIVE' AND team_id = ?", Integer.class, payments))
                 .isEqualTo(100);
+    }
+
+    @Test
+    void resolvingAnItemWhileNotPausedGrantsNoApproval() {
+        UUID item = reviewService.raise("PRODUCER_ANOMALY", "PRODUCER_ANOMALY|AI_GRID|AI_GRID", null, "AI_GRID", java.util.Map.of());
+        sources.closeReviewItem(item, "RESOLVED", null, "admin");
+        assertThat(jdbc.queryForObject("SELECT details_json::text FROM audit_events WHERE action = 'ownership.ai_grid_producer.anomaly_reviewed'",
+                String.class)).contains("\"anomalyApproved\": false");
     }
 
     private UUID holdAnAnomalousRun() {
