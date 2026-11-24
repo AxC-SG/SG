@@ -16,10 +16,10 @@ public final class OwnershipSourcePolicy {
     static final Duration EXPIRY_CAP = Duration.ofDays(30);
 
     /** An anomaly pause needs at least this many proposed changes and this share of the source's active claims... */
-    static final int ANOMALY_MIN_CHANGES = 100;
-    static final double ANOMALY_FRACTION = 0.10;
+    public static final int ANOMALY_MIN_CHANGES = 100;
+    public static final double ANOMALY_FRACTION = 0.10;
     /** ...or this many proposed changes regardless of percentage. */
-    static final int ANOMALY_ABSOLUTE_CHANGES = 10_000;
+    public static final int ANOMALY_ABSOLUTE_CHANGES = 10_000;
 
     private OwnershipSourcePolicy() { }
 
