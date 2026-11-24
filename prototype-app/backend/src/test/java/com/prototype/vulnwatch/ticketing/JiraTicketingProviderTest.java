@@ -229,6 +229,40 @@ class JiraTicketingProviderTest {
     }
 
     @Test
+    void jiraBodyShowsOwnerTeamAndGroupSeparately() throws Exception {
+        givenConfig(config(true, null, "Task", null));
+        givenCreateResponse("{\"id\":\"1\",\"key\":\"SEC-1\"}");
+
+        provider.createForFinding(tenant, finding(), new TicketRequest(null, null, null, null, null, "caller-group", null, null,
+                "Payments Support", java.util.UUID.randomUUID(), "Payments Platform"));
+
+        ArgumentCaptor<HttpEntity<?>> captor = captor();
+        org.mockito.Mockito.verify(outbound).exchange(anyString(), eq(HttpMethod.POST), captor.capture(),
+                eq(String.class), anyString(), any(), any());
+        String body = objectMapper.readTree(String.valueOf(captor.getValue().getBody())).path("fields").toString();
+        assertTrue(body.contains("Owner team: Payments Platform"), body);
+        assertTrue(body.contains("Assignment group: Payments Support"), body);
+        assertFalse(body.contains("AI Platform Team"), "a routed ticket never falls back to the free-text owner group: " + body);
+    }
+
+    @Test
+    void aRoutedTeamWithNoGroupDoesNotFallBackToTheLegacyOwnerGroup() throws Exception {
+        givenConfig(config(true, null, "Task", null));
+        givenCreateResponse("{\"id\":\"1\",\"key\":\"SEC-1\"}");
+
+        provider.createForFinding(tenant, finding(), new TicketRequest(null, null, null, null, null, null, null, null,
+                null, java.util.UUID.randomUUID(), "Payments Platform"));
+
+        ArgumentCaptor<HttpEntity<?>> captor = captor();
+        org.mockito.Mockito.verify(outbound).exchange(anyString(), eq(HttpMethod.POST), captor.capture(),
+                eq(String.class), anyString(), any(), any());
+        String body = objectMapper.readTree(String.valueOf(captor.getValue().getBody())).path("fields").toString();
+        assertTrue(body.contains("Owner team: Payments Platform"), body);
+        assertFalse(body.contains("Owner group"), body);
+        assertFalse(body.contains("AI Platform Team"), body);
+    }
+
+    @Test
     void aLegacyFindingStillShowsTheOwnerGroupText() throws Exception {
         givenConfig(config(true, null, "Task", null));
         givenCreateResponse("{\"id\":\"1\",\"key\":\"SEC-1\"}");

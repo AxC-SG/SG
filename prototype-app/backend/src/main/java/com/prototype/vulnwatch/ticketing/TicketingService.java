@@ -152,7 +152,7 @@ public class TicketingService {
                 Batch batch = plan.preview().batches().get(0);
                 attempt = attemptFor(plan.targets().get(findingId), batch, attempt.batchId(), context.safeChoice());
                 // §4.9: the routed group replaces anything the caller supplied.
-                effective = withGroup(effective, batch.assignmentGroup());
+                effective = withBatch(effective, batch);
             }
             TicketRef ref = active.createForFinding(tenant, finding, effective);
             link(finding, ref);
@@ -220,7 +220,8 @@ public class TicketingService {
             List<TicketAsset> batchAssets = assetsByComponent.entrySet().stream().filter(e -> components.contains(e.getKey()))
                     .map(e -> withoutGroup(e.getValue())).toList();
             CveTicketRequest batchRequest = new CveTicketRequest(cveId, batch.assignmentGroup(), request.severity(), request.priority(),
-                    request.dueDate(), request.assignee(), request.notes(), request.solutionInfo(), batchAssets, true);
+                    request.dueDate(), request.assignee(), request.notes(), request.solutionInfo(), batchAssets, true,
+                    batch.teamId(), batch.teamName());
             try {
                 TicketRef ref = provider.createForCve(tenant, batchRequest);
                 List<Finding> findings = findingRepository.findAllById(batch.findingIds());
@@ -441,9 +442,10 @@ public class TicketingService {
         }
     }
 
-    private static TicketRequest withGroup(TicketRequest request, String group) {
+    private static TicketRequest withBatch(TicketRequest request, Batch batch) {
+        String group = batch.assignmentGroup();
         return new TicketRequest(request.title(), request.severity(), request.priority(), request.dueDate(), request.assignee(), group,
-                request.notes(), request.solutionInfo(), group);
+                request.notes(), request.solutionInfo(), group, batch.teamId(), batch.teamName());
     }
 
     private static TicketAsset withoutGroup(TicketAsset asset) {

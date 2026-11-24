@@ -159,6 +159,8 @@ public class FindingsScoreService {
         attrs.put("ASSET.environment", asset.getEnvironment());
         attrs.put("ASSET.assetType", asset.getType() != null ? asset.getType().name() : null);
         attrs.put("ASSET.status", asset.getState() != null ? asset.getState().name() : null);
+        // ASSET.owner is the observed (CMDB) owner label, kept as EVIDENCE for score rules. It is not the resolved owner:
+        // canonical ownership lives in the ownership model, and a rule on this attribute does not follow team renames.
         attrs.put("ASSET.owner", asset.getOwnerTeam());
         attrs.put("ASSET.region", asset.getCloudRegion());
         attrs.put("ASSET.cloudProvider", asset.getCloudProvider());
