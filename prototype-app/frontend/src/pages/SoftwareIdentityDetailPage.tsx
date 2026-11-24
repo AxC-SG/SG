@@ -894,12 +894,31 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
               <KVRow label="Vendor / Publisher">
                 <input className="sdi-table-input" value={draftVendor} onChange={(e) => setDraftVendor(e.target.value)} placeholder="Vendor or publisher name" />
               </KVRow>
-              <KVRow label="Owner">
-                <input className="sdi-table-input" value={draftMetadata.owner} onChange={(e) => setDraftMetadata({ ...draftMetadata, owner: e.target.value })} placeholder="Application owner or team" />
-              </KVRow>
-              <KVRow label="Support Group">
-                <input className="sdi-table-input" value={draftMetadata.supportGroup} onChange={(e) => setDraftMetadata({ ...draftMetadata, supportGroup: e.target.value })} placeholder="Support / resolver group" />
-              </KVRow>
+              {detail.ownershipCoverage ? (
+                <KVRow label="Recorded values">
+                  <details className="fd3-details">
+                    <summary>Observed ownership evidence</summary>
+                    <p className="panel-caption">Recorded in software metadata, not resolved from ownership. Owner teams are shown above, by occurrence.</p>
+                    <div className="fd3-kv-table">
+                      <KVRow label="Recorded owner">
+                        <input className="sdi-table-input" value={draftMetadata.owner} onChange={(e) => setDraftMetadata({ ...draftMetadata, owner: e.target.value })} placeholder="Application owner or team" />
+                      </KVRow>
+                      <KVRow label="Recorded support group">
+                        <input className="sdi-table-input" value={draftMetadata.supportGroup} onChange={(e) => setDraftMetadata({ ...draftMetadata, supportGroup: e.target.value })} placeholder="Support / resolver group" />
+                      </KVRow>
+                    </div>
+                  </details>
+                </KVRow>
+              ) : (
+                <>
+                  <KVRow label="Owner">
+                    <input className="sdi-table-input" value={draftMetadata.owner} onChange={(e) => setDraftMetadata({ ...draftMetadata, owner: e.target.value })} placeholder="Application owner or team" />
+                  </KVRow>
+                  <KVRow label="Support Group">
+                    <input className="sdi-table-input" value={draftMetadata.supportGroup} onChange={(e) => setDraftMetadata({ ...draftMetadata, supportGroup: e.target.value })} placeholder="Support / resolver group" />
+                  </KVRow>
+                </>
+              )}
               <KVRow label="Licensed">
                 <select className="sdi-table-input" value={draftMetadata.licensed} onChange={(e) => setDraftMetadata({ ...draftMetadata, licensed: e.target.value })}>
                   <option value="Unknown">Unknown</option>

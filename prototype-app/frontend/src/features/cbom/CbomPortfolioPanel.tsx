@@ -67,12 +67,15 @@ export function CbomPortfolioPanel({ canManage }: { canManage: boolean }) {
             {GROUPS.map((group) => <option key={group.value} value={group.value}>{group.label}</option>)}
           </select>
         </label>
+        {groupBy === 'supportGroup' && (
+          <p className="panel-caption">Grouped by recorded CMDB values, not resolved owners. Group by owner team for ownership.</p>
+        )}
         <AsyncSection state={portfolio.isPending ? 'pending' : portfolio.isError ? 'error' : (portfolio.data?.groups.length ?? 0) === 0 ? 'empty' : 'ready'}
           loadingLabel="Loading portfolio…" errorMessage="The portfolio rollup could not be loaded." onRetry={() => void portfolio.refetch()}
           retryLabel="Retry portfolio rollup" emptyMessage="No assets have active cryptographic inventory yet.">
           <div className="table-scroll">
             <table className="data-table">
-              <thead><tr><th>Group</th><th>Assets</th><th>Crypto assets</th><th>Critical</th><th>High</th><th>Quantum-vulnerable</th><th>Open crypto findings</th><th>Overdue</th><th>Avg posture</th></tr></thead>
+              <thead><tr><th>{groupBy === 'supportGroup' ? 'Support group (evidence)' : 'Group'}</th><th>Assets</th><th>Crypto assets</th><th>Critical</th><th>High</th><th>Quantum-vulnerable</th><th>Open crypto findings</th><th>Overdue</th><th>Avg posture</th></tr></thead>
               <tbody>
                 {(portfolio.data?.groups ?? []).map((group) => (
                   <tr key={group.teamId ?? `${group.ownerBucket ?? 'group'}-${group.group}`}>

@@ -25,6 +25,8 @@ import {
   writeSearchValuesToSearch
 } from '../features/inventory/searchState';
 import type { InventoryViewKey } from '../features/inventory/types';
+import { OwnerFilters } from '../features/ownership/OwnerFilters';
+import { EMPTY_OWNER_FILTER, type OwnerFilterValue } from '../features/ownership/ownerFilterValue';
 import { isCanonicalOwnership, lacksResolvedOwner, resolvedOwnerLabel } from '../features/ownership/resolvedOwnership';
 
 const PAGE_SIZE = 50;
@@ -268,6 +270,15 @@ function matchesQuickFilter(record: HostInventoryRecord, filter: HostQuickFilter
   }
 }
 
+/** Owner team and status filters read the envelope (stable team ID), never a raw owner name. */
+function matchesOwnerFilter(record: HostInventoryRecord, filter: OwnerFilterValue): boolean {
+  if (filter.ownerTeamId === '' && filter.ownershipStatus === '') return true;
+  const ownership = record.asset.ownership;
+  if (!isCanonicalOwnership(ownership)) return false;
+  if (filter.ownerTeamId !== '' && ownership.ownerTeamId !== filter.ownerTeamId) return false;
+  return filter.ownershipStatus === '' || ownership.ownershipStatus === filter.ownershipStatus;
+}
+
 function matchesSearch(record: HostInventoryRecord, query: string): boolean {
   if (!query) {
     return true;
@@ -277,9 +288,10 @@ function matchesSearch(record: HostInventoryRecord, query: string): boolean {
     record.asset.name,
     record.asset.identifier,
     record.detail.host.environment ?? record.asset.environment,
-    record.asset.ownership?.ownerTeamName ?? '',
-    record.asset.ownerTeam,
-    record.detail.host.ownerEmail ?? record.asset.ownerEmail,
+    // Once the owner is resolved, raw owner values are evidence and no longer match an owner search.
+    ...(isCanonicalOwnership(record.asset.ownership)
+      ? [resolvedOwnerLabel(record.asset.ownership)]
+      : [record.asset.ownerTeam, record.detail.host.ownerEmail ?? record.asset.ownerEmail]),
     record.detail.host.supportGroup,
     record.operatingSystem,
     ...record.detail.software.map((software) => software.displayName),
@@ -372,6 +384,7 @@ export function InventoryPage(_: Props) {
   );
   const [searchValue, setSearchValue] = React.useState(initialSearchValue);
   const [quickFilter, setQuickFilter] = React.useState<HostQuickFilter>(initialQuickFilter);
+  const [ownerFilter, setOwnerFilter] = React.useState<OwnerFilterValue>(EMPTY_OWNER_FILTER);
   const [selectedEnvironments, setSelectedEnvironments] = React.useState<string[]>(initialEnvironments);
   const [selectedOperatingSystems, setSelectedOperatingSystems] = React.useState<string[]>(initialOperatingSystems);
   const [selectedSourceSystems, setSelectedSourceSystems] = React.useState<string[]>(initialSourceSystems);
@@ -457,9 +470,11 @@ export function InventoryPage(_: Props) {
     setSearchParams
   ]);
 
+  const anyCanonicalOwner = React.useMemo(() => hostRecords.some((record) => isCanonicalOwnership(record.asset.ownership)), [hostRecords]);
+
   const filteredRecords = React.useMemo(
     () => hostRecords.filter((record) => {
-      if (!matchesQuickFilter(record, quickFilter) || !matchesSearch(record, searchValue.trim())) {
+      if (!matchesQuickFilter(record, quickFilter) || !matchesSearch(record, searchValue.trim()) || !matchesOwnerFilter(record, ownerFilter)) {
         return false;
       }
       if (selectedEnvironments.length > 0 && !selectedEnvironments.includes(hostEnvironment(record))) {
@@ -482,13 +497,14 @@ export function InventoryPage(_: Props) {
       searchValue,
       selectedEnvironments,
       selectedOperatingSystems,
-      selectedSourceSystems
+      selectedSourceSystems,
+      ownerFilter
     ]
   );
 
   React.useEffect(() => {
     setPage(0);
-  }, [quickFilter, searchValue, selectedEnvironments, selectedOperatingSystems, selectedSourceSystems]);
+  }, [quickFilter, searchValue, ownerFilter, selectedEnvironments, selectedOperatingSystems, selectedSourceSystems]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRecords.length / PAGE_SIZE));
   const paginatedRecords = React.useMemo(
@@ -658,6 +674,7 @@ export function InventoryPage(_: Props) {
   }, [location.pathname, location.search, navigate]);
   const clearFilters = React.useCallback(() => {
     setSearchValue('');
+    setOwnerFilter(EMPTY_OWNER_FILTER);
     setQuickFilter('all');
     setSelectedEnvironments([]);
     setSelectedOperatingSystems([]);
@@ -709,6 +726,7 @@ export function InventoryPage(_: Props) {
             placeholder="hostname, OS, software..."
           />
         </label>
+        <OwnerFilters value={ownerFilter} onChange={setOwnerFilter} offered={anyCanonicalOwner} notCanonical={false} />
         <button
           type="button"
           className="btn btn-secondary inventory-refresh-btn"
@@ -897,7 +915,7 @@ export function InventoryPage(_: Props) {
                   <th>Environment</th>
                   <th>OS</th>
                   <th>Owner</th>
-                  <th>Support Group</th>
+                  <th>{anyCanonicalOwner ? 'Support Group (evidence)' : 'Support Group'}</th>
                   <th>Software</th>
                   <th>Applicable CVEs</th>
                   <th>Open Findings</th>
