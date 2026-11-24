@@ -89,6 +89,13 @@ public class DirectoryProviderSync {
         }
     }
 
+    /** A page said the provider's incremental state is gone; the run restarts as a complete scan. */
+    private static final class ResetRequested extends RuntimeException {
+        ResetRequested() {
+            super("RESET_REQUIRED", null, false, false);
+        }
+    }
+
     private record PendingManager(String managerExternalId, boolean countedUnchanged) { }
 
     private static final class Run {
@@ -100,6 +107,8 @@ public class DirectoryProviderSync {
         final Map<String, ProviderCursor> cursors = new LinkedHashMap<>();
         final List<String> anomalyTables = new ArrayList<>();
         Connection connection;
+        /** True for a complete scan: queued or due as one, or promoted from an incremental run by a provider reset. */
+        boolean complete;
         int total;
         int created;
         int updated;
@@ -112,6 +121,7 @@ public class DirectoryProviderSync {
             this.start = start;
             this.deadline = deadline;
             this.provider = provider;
+            this.complete = start.complete();
         }
 
         ProviderRunCounts counts() {
@@ -183,8 +193,13 @@ public class DirectoryProviderSync {
         try {
             run.connection = runner.runScoped(tenant, () -> provider.connect(sourceId));
             run.cursors.putAll(runner.runScoped(tenant, () -> storedCursors(run)));
-            for (String table : provider.tables()) syncTable(run, table);
-            if (start.complete()) reconcileAbsent(run);
+            try {
+                for (String table : provider.tables()) syncTable(run, table);
+            } catch (ResetRequested reset) {
+                restartAsCompleteScan(run);
+                for (String table : provider.tables()) syncTable(run, table);
+            }
+            if (run.complete) reconcileAbsent(run);
             state = run.anomalyTables.isEmpty() ? "APPLIED" : "PARTIAL";
         } catch (RunStopped stopped) {
             state = stopped.state;
@@ -198,13 +213,26 @@ public class DirectoryProviderSync {
             LOG.warn("{} directory sync run {} failed: {}", provider.kind(), start.runId(), failure.getClass().getName());
         }
         finish(run, state, error);
-        return new RunResult(start.runId(), state, start.complete(), run.counts(), List.copyOf(run.anomalyTables));
+        return new RunResult(start.runId(), state, run.complete, run.counts(), List.copyOf(run.anomalyTables));
+    }
+
+    /**
+     * A provider lost its incremental state (Graph answering 410, for example). Discards the run's partial delta state,
+     * stored cursors included, and reads every table again from the start in this same run. Deactivation stays deferred:
+     * {@link #reconcileAbsent} runs only after that scan read every table without a page error. A second reset during
+     * the scan is a page error ({@code RESET_REQUIRED}), so the run fails rather than looping.
+     */
+    private void restartAsCompleteScan(Run run) {
+        run.complete = true;
+        run.cursors.clear();
+        run.anomalyTables.clear();
+        runner.runScoped(run.tenant, () -> directory.advanceSyncCursor(run.sourceId, cursorJson(run)));
     }
 
     // ----- tables -------------------------------------------------------------------------------------------
 
     private void syncTable(Run run, String table) {
-        ProviderCursor from = run.start.complete() ? null : run.cursors.get(table);
+        ProviderCursor from = run.complete ? null : run.cursors.get(table);
         boolean exempt = run.start.exemptTables().contains(table);
         if (!exempt) {
             Set<UUID> seenActive = new HashSet<>();
@@ -217,7 +245,7 @@ public class DirectoryProviderSync {
                 }
             }));
             long active = runner.runScoped(run.tenant, () -> activeRows(run, table));
-            long absent = run.start.complete() ? Math.max(0, active - seenActive.size()) : 0;
+            long absent = run.complete ? Math.max(0, active - seenActive.size()) : 0;
             if (OwnershipSourcePolicy.anomalous(planned[1] + absent, planned[0], active, run.start.baseline())) {
                 hold(run, table, planned[0], planned[1], absent, active);
                 return;
@@ -261,7 +289,11 @@ public class DirectoryProviderSync {
         run.provider.beginPass(run.connection);
         while (true) {
             checkStillRunning(run);
-            Page page = run.provider.fetch(run.connection, table, after, run.start.complete());
+            Page page = run.provider.fetch(run.connection, table, after, run.complete);
+            if (page.resetRequired()) {
+                if (run.complete) throw new ProviderFailure("RESET_REQUIRED", "The provider asked for another rescan during a complete scan");
+                throw new ResetRequested();
+            }
             work.accept(page);
             if (page.last() || page.rows().isEmpty()) return;
             after = page.next();
@@ -426,7 +458,7 @@ public class DirectoryProviderSync {
             Map<String, Object> details = new LinkedHashMap<>();
             details.put("runId", run.start.runId().toString());
             details.put("state", state);
-            details.put("complete", run.start.complete());
+            details.put("complete", run.complete);
             details.put("created", run.created);
             details.put("updated", run.updated);
             details.put("rejected", run.rejected);
