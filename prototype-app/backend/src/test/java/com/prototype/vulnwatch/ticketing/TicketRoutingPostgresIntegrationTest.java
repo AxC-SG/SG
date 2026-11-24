@@ -39,6 +39,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -99,12 +101,42 @@ class TicketRoutingPostgresIntegrationTest {
         enter();
         when(providers.activeProvider(any())).thenReturn(Optional.of(provider));
         when(providers.configuredSystems(any())).thenReturn(List.of(TicketingSystem.JIRA));
+        actAs("ROLE_SECURITY_ANALYST");
     }
 
     @AfterEach
     void clear() {
+        SecurityContextHolder.clearContext();
         TenantContext.clear();
         TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
+    }
+
+    @Test
+    void onlyTheMvpOverrideRolesMayOverrideRouting() {
+        UUID a = finding(host(payments));
+        Choice requestWide = new Choice(null, "grp-coordinator", "Coordinated fix", Map.of());
+        Choice perBatch = batchChoice(Map.of(Choice.batchKey("TEAM", payments), new BatchOverride("grp-x", "On call")));
+        for (String role : List.of("ROLE_TENANT_ADMIN", "ROLE_INVENTORY_ADMIN", "ROLE_SECURITY_ANALYST")) {
+            actAs(role);
+            assertThat(ticketing.previewForFindings(tenant, List.of(a), requestWide).batches()).as(role).isNotEmpty();
+            assertThat(ticketing.previewForFindings(tenant, List.of(a), perBatch).batches()).as(role).isNotEmpty();
+        }
+        for (String role : List.of("ROLE_PLATFORM_OWNER", "ROLE_READ_ONLY_AUDITOR")) {
+            actAs(role);
+            for (Choice choice : List.of(requestWide, perBatch)) {
+                assertThatThrownBy(() -> ticketing.previewForFindings(tenant, List.of(a), choice)).as(role)
+                        .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
+            }
+            // Without an override the routing is derived, so a platform owner can still preview.
+            assertThat(ticketing.previewForFindings(tenant, List.of(a), Choice.none()).batches()).as(role).isNotEmpty();
+        }
+        SecurityContextHolder.clearContext();
+        assertThatThrownBy(() -> ticketing.previewForFindings(tenant, List.of(a), requestWide))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
+    }
+
+    private static void actAs(String role) {
+        SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken("actor", null, role));
     }
 
     @Test

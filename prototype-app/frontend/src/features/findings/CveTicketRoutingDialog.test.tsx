@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from '../../api/client';
 import { renderWithProviders } from '../../test/test-utils';
 import { cveWorkbenchApi } from '../cve-workbench/api';
+import { ActorContextState } from '../auth/context';
+import type { ActorContext } from '../auth/types';
 import type { TicketPreview } from '../connect/types';
 import { CveTicketRoutingDialog } from './CveTicketRoutingDialog';
 import type { CveTicketTarget } from './useCveTicketRouting';
@@ -34,10 +36,18 @@ const canonical = (overrides: Partial<TicketPreview> = {}): TicketPreview => ({
 
 afterEach(() => vi.restoreAllMocks());
 
-function open() {
+const actorWith = (roles: string[]): ActorContext => ({
+  creator: false, principal: 'user', userId: 'user', tenantId: 't1', tenantName: 'Tenant', roles,
+});
+
+function open(roles: string[] = ['SECURITY_ANALYST']) {
   const onCreated = vi.fn();
   const onClose = vi.fn();
-  renderWithProviders(<CveTicketRoutingDialog target={target} open onClose={onClose} onCreated={onCreated} />);
+  renderWithProviders(
+    <ActorContextState.Provider value={actorWith(roles)}>
+      <CveTicketRoutingDialog target={target} open onClose={onClose} onCreated={onCreated} />
+    </ActorContextState.Provider>,
+  );
   return { onCreated, onClose };
 }
 
@@ -138,7 +148,11 @@ describe('CveTicketRoutingDialog', () => {
     vi.spyOn(api, 'previewTickets').mockResolvedValue(canonical());
     const create = vi.spyOn(cveWorkbenchApi, 'createCveTickets').mockResolvedValue([]);
     const short: CveTicketTarget = { ...target, base: { ...target.base, affectedAssets: target.base.affectedAssets.slice(0, 1) } };
-    renderWithProviders(<CveTicketRoutingDialog target={short} open onClose={vi.fn()} onCreated={vi.fn()} />);
+    renderWithProviders(
+      <ActorContextState.Provider value={actorWith(['SECURITY_ANALYST'])}>
+        <CveTicketRoutingDialog target={short} open onClose={vi.fn()} onCreated={vi.fn()} />
+      </ActorContextState.Provider>,
+    );
     await screen.findByText('Payments');
     fireEvent.click(screen.getByRole('button', { name: 'Create ticket' }));
     expect(await screen.findByText(/missing for 1 selected component/)).toBeInTheDocument();
@@ -156,5 +170,20 @@ describe('CveTicketRoutingDialog', () => {
     expect(screen.getByRole('button', { name: 'Apply override' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Reason for the override'), { target: { value: 'Because' } });
     expect(screen.getByRole('button', { name: 'Apply override' })).toBeEnabled();
+  });
+
+  it('platformOwnerCannotOverrideRouting', async () => {
+    vi.spyOn(api, 'previewTickets').mockResolvedValue(canonical());
+    open(['PLATFORM_OWNER']);
+    await screen.findByText('Payments');
+    expect(screen.queryByRole('button', { name: 'Override Payments' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Override / })).not.toBeInTheDocument();
+  });
+
+  it('inventoryAdminCanOverrideRouting', async () => {
+    vi.spyOn(api, 'previewTickets').mockResolvedValue(canonical());
+    open(['INVENTORY_ADMIN']);
+    await screen.findByText('Payments');
+    expect(screen.getByRole('button', { name: 'Override Payments' })).toBeInTheDocument();
   });
 });

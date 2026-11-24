@@ -45,6 +45,11 @@ export function canRunSecurityWorkflow(actor: ActorContext | null): boolean {
   return !isPlatformScopeOnly(actor) && hasAnyRole(actor, ['PLATFORM_OWNER', 'TENANT_ADMIN', 'SECURITY_ANALYST']);
 }
 
+/** MVP §5: overriding external ticket routing (with a reason). A platform owner creates tickets on derived routing only. */
+export function canOverrideTicketRouting(actor: ActorContext | null): boolean {
+  return !isPlatformScopeOnly(actor) && hasAnyRole(actor, ['TENANT_ADMIN', 'INVENTORY_ADMIN', 'SECURITY_ANALYST']);
+}
+
 export function canRefreshTenantExposure(actor: ActorContext | null): boolean {
   return !isPlatformScopeOnly(actor) && hasAnyRole(actor, ['PLATFORM_OWNER', 'TENANT_ADMIN', 'SECURITY_ANALYST']);
 }
