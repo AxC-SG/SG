@@ -279,21 +279,6 @@ public class AiGridApiService {
         });
     }
 
-    public AiGridOwnershipService.OwnerView confirmOwner(Tenant tenant, UUID artifactId, String ownerName,
-                                                          String actor, String reason) {
-        return tenantExecution.run(tenant, () -> transactions.execute(status -> {
-            AiGridOwnershipService.OwnerView result = ownership.confirm(
-                    tenant, artifactId, ownerName, actor, reason);
-            UUID runId = jdbc.query("""
-                    select run_id from ai_grid_snapshot_manifests where artifact_id = :artifactId
-                     order by observed_at desc, created_at desc limit 1
-                    """, Map.of("artifactId", artifactId), rs -> rs.next() ? rs.getObject(1, UUID.class) : null);
-            if (runId != null) metrics.refreshUtilityMetrics(tenant, runId);
-            refreshCurrentProjection(tenant, runId);
-            return result;
-        }));
-    }
-
     public List<PolicyView> policies(Tenant tenant) {
         return tenantExecution.run(tenant, () -> jdbc.query("""
                 select distinct on (p.policy_id)

@@ -40,9 +40,7 @@ public class AiGridExposureFindingService {
         this.workflow = workflow;
     }
 
-    private AiGridOwnerAuthority ownerAuthority;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void configureOwnerAuthority(AiGridOwnerAuthority ownerAuthority) { this.ownerAuthority = ownerAuthority; }
 
     private AiGridFindingService canonical;
     @org.springframework.beans.factory.annotation.Autowired
@@ -147,8 +145,6 @@ public class AiGridExposureFindingService {
         finding.setConfidenceScore(input.confidence());
         finding.setSeverityOverride(input.severity());
         finding.setEvidence(evidence);
-        String owner = authoritativeOwner(input.systemId());
-        if (owner != null) finding.setOwnerGroup(owner);
         workflow.markObserved(finding, now, input.runId());
         finding.touch();
         finding = findings.saveAndFlush(finding);
@@ -190,18 +186,6 @@ public class AiGridExposureFindingService {
         findings.save(finding);
     }
 
-    private String authoritativeOwner(UUID systemId) {
-        if (ownerAuthority != null && ownerAuthority.canonical()) return null; // E5: no legacy owner_group stamp once canonical
-        List<String> owners = jdbc.query("""
-                select a.owner_name from ai_grid_systems s
-                join ai_grid_system_revisions r on r.system_id=s.id and r.revision=s.current_revision
-                join ai_grid_system_memberships m on m.system_revision_id=r.id
-                join ai_security_artifacts a on a.id=m.artifact_id
-                where s.id=:id and a.owner_state in ('CONFIRMED','INFERRED') and a.owner_name is not null
-                order by case a.owner_state when 'CONFIRMED' then 0 else 1 end, a.id limit 1
-                """, Map.of("id", systemId), (rs, n) -> rs.getString(1));
-        return owners.isEmpty() ? null : owners.get(0);
-    }
 
     private void link(Tenant tenant, UUID findingId, String type, UUID subjectId, String role, Integer revision) {
         if (subjectId == null) return;

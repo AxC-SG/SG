@@ -73,10 +73,6 @@ class ManualFindingOwnershipPostgresIntegrationTest {
                 host, "host-" + host, "host-" + host);
         claims.recordClaim(new ClaimRequest(inventory.subjectForAsset(host).orElseThrow(), payments, null, "SERVICENOW", "SERVICENOW", null,
                 "servicenow:cmdb_ci:" + host + ":support_group", "v1", "sn-1", Instant.now(), null, null, null, "test"));
-        jdbc.update("""
-                INSERT INTO ownership_rules (id, tenant_id, name, condition_json, user_group, execution_order, created_at, updated_at)
-                VALUES (?, ?, 'Hosts', '{"logic":"AND","conditions":[{"table":"ASSET","column":"assetType","operator":"is","value":"HOST"}]}',
-                        'Legacy Hosts Group', 10, now(), now())""", UUID.randomUUID(), tenant.getId());
         component = component();
         vulnerability = vulnerability();
         enter();

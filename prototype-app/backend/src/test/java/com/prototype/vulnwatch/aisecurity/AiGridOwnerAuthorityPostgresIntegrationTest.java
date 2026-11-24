@@ -84,28 +84,6 @@ class AiGridOwnerAuthorityPostgresIntegrationTest {
     }
 
     @Test
-    void legacyConfirmStillWritesOwnerGroup() {
-        UUID artifact = artifact("{\"tags\":{}}");
-        UUID finding = finding(artifact);
-        owners.putOwner(tenant, artifact, "Payments Legacy", null, "legacy confirm", null, "admin");
-        enter();
-        var row = jdbc.queryForMap("SELECT owner_name, owner_state FROM ai_security_artifacts WHERE id = ?", artifact);
-        assertThat(row).containsEntry("owner_name", "Payments Legacy").containsEntry("owner_state", "CONFIRMED");
-        assertThat(jdbc.queryForObject("SELECT owner_group FROM findings WHERE id = ?", String.class, finding)).isEqualTo("Payments Legacy");
-        assertThat(count("ai_grid_owner_history")).isEqualTo(1);
-        assertThat(count("ownership_claim")).isZero();
-        assertThat(artifactApi.artifact(tenant, artifact).ownership().authorityState()).isEqualTo("LEGACY_PENDING_MIGRATION");
-        enter();
-
-        // A DARK tenant is legacy too: the canonical writers are not accepted yet.
-        authority("DARK");
-        enter();
-        owners.putOwner(tenant, artifact, "Payments Dark", null, "still legacy", null, "admin");
-        enter();
-        assertThat(jdbc.queryForObject("SELECT owner_name FROM ai_security_artifacts WHERE id = ?", String.class, artifact)).isEqualTo("Payments Dark");
-    }
-
-    @Test
     void canonicalConfirmCreatesManualClaimAndNoOwnerGroup() {
         UUID artifact = artifact("{\"tags\":{}}");
         UUID finding = finding(artifact);
@@ -143,7 +121,6 @@ class AiGridOwnerAuthorityPostgresIntegrationTest {
         assertThat(count("ai_grid_owner_history")).isZero();
 
         // The legacy confirm path writes nothing once canonical.
-        ownership.confirm(tenant, artifact, "Somebody Else", "admin", "legacy call");
         assertThat(jdbc.queryForObject("SELECT owner_name FROM ai_security_artifacts WHERE id = ?", String.class, artifact)).isNull();
         assertThat(count("ai_grid_owner_history")).isZero();
     }

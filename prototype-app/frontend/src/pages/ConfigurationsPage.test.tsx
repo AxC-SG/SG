@@ -8,7 +8,7 @@ import { ActorContextState } from '../features/auth/context';
 import type { ActorContext } from '../features/auth/types';
 import { DEFAULT_FINDINGS_SCORE_CONFIG_JSON } from '../features/configurations/defaults';
 import type { TicketPreview } from '../features/connect/types';
-import type { OwnershipRuleResponse, RiskPolicy, SuppressionRule } from '../features/configurations/types';
+import type { RiskPolicy, SuppressionRule } from '../features/configurations/types';
 import { defaultRiskPolicy } from '../test/fixtures';
 import { renderWithProviders } from '../test/test-utils';
 import { ConfigurationsPage } from './ConfigurationsPage';
@@ -32,7 +32,6 @@ describe('ConfigurationsPage', () => {
   function mockBaseApis() {
     vi.spyOn(api, 'getAuthContext').mockResolvedValue(TENANT_ADMIN_CONTEXT);
     vi.spyOn(api, 'getRiskPolicy').mockResolvedValue(defaultRiskPolicy());
-    vi.spyOn(api, 'listOwnershipRules').mockResolvedValue([]);
     vi.spyOn(api, 'getOwnershipCoverage').mockResolvedValue({
       authorityState: 'LEGACY_PENDING_MIGRATION', owned: 0, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0,
     });
@@ -494,24 +493,6 @@ describe('ConfigurationsPage', () => {
 
     const alert = await screen.findByText(/The saved configuration could not be loaded, so local defaults are shown/);
     expect(within(alert).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
-  });
-
-  it('shows an ownership load failure with Retry instead of an empty rule list', async () => {
-    mockBaseApis();
-    const rule: OwnershipRuleResponse = {
-      id: 'own-1', name: 'Payments services', condition: '{"logic":"AND","conditions":[]}', userGroup: 'Payments',
-      executionOrder: 1, matchedCount: 3, createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z',
-    };
-    vi.spyOn(api, 'listOwnershipRules').mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce([rule]);
-    // The legacy editor now lives in the Ownership & Directory hub's pending-migration view.
-    renderConfigPageAsTenantAdmin({ route: `${pathForConfigurationsView('ownership')}?view=legacy` });
-    expect(await screen.findByText(/Legacy ownership rules — pending migration/)).toBeInTheDocument();
-
-    expect(await screen.findByText('Ownership rules could not be loaded.')).toBeInTheDocument();
-    expect(screen.queryByText('No ownership rules defined yet.')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    const region = await screen.findByRole('region', { name: 'Ownership rules' });
-    expect(within(region).getByText('Payments services')).toBeInTheDocument();
   });
 
   it('lists suppression rules in a labelled scroll region and confirms deletes in a named dialog', async () => {

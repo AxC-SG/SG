@@ -140,11 +140,6 @@ public class AiSecurityApiService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setOwnershipRead(AiOwnershipReadService value) { this.ownershipRead = value; }
 
-    private AiGridOwnerAuthority ownerAuthority;
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setOwnerAuthority(AiGridOwnerAuthority authority) { this.ownerAuthority = authority; }
-
     public SummaryResponse summary(Tenant tenant) {
         return tenantExecution.run(tenant, () -> {
             Map<String, Long> counts = jdbc.query("""
