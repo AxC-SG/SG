@@ -29,6 +29,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import com.prototype.vulnwatch.controller.CveDetailController;
 import org.springframework.web.server.ResponseStatusException;
 
 /** Real-PostgreSQL proof for server-side CVE notification preview and export (Release 3 C3, MVP §10.2, §10.4, §11 test 12). */
@@ -53,6 +57,7 @@ class CveNotificationPostgresIntegrationTest {
     @Autowired private TenantSchemaMigrationService migrations;
     @Autowired private TenantKeyRegistry keys;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private CveWorkflowFacade workflow;
 
     private Tenant tenant;
     private Vulnerability vulnerability;
@@ -67,6 +72,7 @@ class CveNotificationPostgresIntegrationTest {
 
     @AfterEach
     void clear() {
+        SecurityContextHolder.clearContext();
         TenantContext.clear();
         TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
@@ -340,6 +346,67 @@ class CveNotificationPostgresIntegrationTest {
                 });
         assertThatThrownBy(() -> notifications.preview(tenant, "CVE-2099-NOSUCH"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(404));
+    }
+
+    @Test
+    void orgCveSuppressWritesExceptionEvidence() {
+        UUID payments = teams.createTeam("Payments", null, null, "admin").id();
+        ownedFinding("pay-1", payments);
+        ownedFinding("pay-2", payments);
+        long investigationId = investigation("IN_PROGRESS");
+        analyst();
+
+        workflow.suppressCve(vulnerability.getExternalId(), suppress("RISK_ACCEPTED", "WAF rule 42 blocks the vector", 30));
+
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                SELECT investigation_id, cve_external_id, action_type, team_id, cardinality(assignment_ids) AS assignments, finding_count, payload_hash, actor
+                  FROM investigation_action_evidence""");
+        assertThat(rows).singleElement().satisfies(r -> {
+            assertThat(r.get("investigation_id")).isEqualTo(investigationId);
+            assertThat(r.get("cve_external_id")).isEqualTo(vulnerability.getExternalId());
+            assertThat(r.get("action_type")).isEqualTo("EXCEPTION");
+            assertThat(r.get("team_id")).as("an org-wide suppress is not a team action").isNull();
+            assertThat(((Number) r.get("assignments")).intValue()).isZero();
+            assertThat(r.get("finding_count")).as("the suppressed findings").isEqualTo(2);
+            assertThat((String) r.get("payload_hash")).hasSize(64);
+            assertThat(r.get("actor")).isEqualTo("analyst-1");
+        });
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM findings WHERE status = 'SUPPRESSED'", Integer.class)).isEqualTo(2);
+        String evidence = jdbc.queryForObject("SELECT string_agg(row_to_json(e)::text, ' ') FROM investigation_action_evidence e", String.class);
+        assertThat(evidence).doesNotContain("WAF rule");
+
+        workflow.suppressCve(vulnerability.getExternalId(), suppress("RISK_ACCEPTED", "Different words, same decision", 30));
+        assertThat(jdbc.queryForList("SELECT DISTINCT payload_hash FROM investigation_action_evidence", String.class))
+                .as("the hash covers CVE, reason code, duration and finding IDs, never the justification").hasSize(1);
+        workflow.suppressCve(vulnerability.getExternalId(), suppress("RISK_ACCEPTED", "Longer window", 90));
+        assertThat(jdbc.queryForList("SELECT DISTINCT payload_hash FROM investigation_action_evidence", String.class)).hasSize(2);
+    }
+
+    @Test
+    void orgCveSuppressWithoutOpenInvestigationWritesNoEvidence() {
+        UUID payments = teams.createTeam("Payments", null, null, "admin").id();
+        ownedFinding("pay-1", payments);
+        investigation("CLOSED");
+        analyst();
+
+        var response = workflow.suppressCve(vulnerability.getExternalId(), suppress("RISK_ACCEPTED", "Accepted by the CISO", 30));
+
+        assertThat(response.getBody().suppressed).isTrue();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM findings WHERE status = 'SUPPRESSED'", Integer.class)).isEqualTo(1);
+        assertThat(evidenceCount()).as("evidence needs an open investigation; the suppress itself is unchanged").isZero();
+    }
+
+    private void analyst() {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("analyst-1", "n/a",
+                List.of(new SimpleGrantedAuthority("ROLE_SECURITY_ANALYST"))));
+    }
+
+    private static CveDetailController.SuppressRequest suppress(String reason, String justification, Integer days) {
+        CveDetailController.SuppressRequest request = new CveDetailController.SuppressRequest();
+        request.reason = reason;
+        request.justification = justification;
+        request.duration = days;
+        return request;
     }
 
     private Map<UUID, NotificationRecipient> byTeam(NotificationPreview preview) {
