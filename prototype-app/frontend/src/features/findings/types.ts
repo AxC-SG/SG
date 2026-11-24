@@ -75,6 +75,8 @@ export type Finding = {
   closedRuleId?: string;
   ownershipSyncedAt?: string;
   ownership?: OwnershipSummary;
+  /** The assigned application principal (an active workspace member); the free-text assignedTo is legacy history. */
+  assigneePrincipalId?: string | null;
   /** Declared AI-BOM resources this VULNERABILITY finding transitively affects, if any. */
   affectedAiResources?: Array<{ id: string; name: string; resourceKind: string }>;
 };
@@ -249,6 +251,8 @@ export type FindingBulkWorkflowRequest = {
   ownershipSource?: string[];
   workflowStatus?: 'OPEN' | 'RESOLVED' | 'SUPPRESSED' | 'AUTO_CLOSED';
   assignedTo?: string;
+  /** An active workspace member; validated once for the request. Never changes ownership. */
+  assigneePrincipalId?: string;
   dueAt?: string;
   suppressionReason?: string;
   suppressedUntil?: string;
@@ -257,11 +261,15 @@ export type FindingBulkWorkflowRequest = {
   actor?: string;
 };
 
+/** A row the bulk update refused (a free-text owner-group change on a canonical finding is 409); it is left untouched. */
+export type FindingBulkRowRejection = { findingId: string; status: number; reason: string };
+
 export type FindingBulkWorkflowResponse = {
   targeted: number;
   updated: number;
   failed: number;
   message: string;
+  rejected?: FindingBulkRowRejection[];
 };
 
 export type FindingSuppressionRequestCreate = {

@@ -154,6 +154,13 @@ public class Finding {
     @Column(name = "exception_type", length = 24)
     private FindingExceptionType exceptionType;
 
+    /**
+     * The assigned application principal (an active workspace member), Release 3 F8. Read-only here: a JPA flush must never
+     * overwrite it, so {@code FindingWorkflowService} writes the column itself and mirrors the value onto this field.
+     */
+    @Column(name = "assignee_principal_id", insertable = false, updatable = false)
+    private UUID assigneePrincipalId;
+
     /** The compensating control of an ACCEPTED_RISK exception; null for every other type. Only the canonical writer sets it. */
     @Column(name = "compensating_control", columnDefinition = "text")
     private String compensatingControl;
@@ -328,6 +335,8 @@ public class Finding {
         this.vulnerability = vulnerability;
     }
 
+    public UUID getAssigneePrincipalId() { return assigneePrincipalId; }
+    public void setAssigneePrincipalId(UUID assigneePrincipalId) { this.assigneePrincipalId = assigneePrincipalId; }
     public String getFindingKind() { return findingKind; }
     public void setFindingKind(String findingKind) { this.findingKind = findingKind; }
     public String getFingerprint() { return fingerprint; }
