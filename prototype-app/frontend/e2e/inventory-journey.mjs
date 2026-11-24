@@ -16,7 +16,9 @@ import path from 'node:path';
 import { newContext } from './browser.mjs';
 import { unexpectedFailures } from './known-failures.mjs';
 import { actor, failOnUnexpectedApi, routeFixtures } from './fixtures.mjs';
+import { describeViolations, dialogKeyboard, newAxeViolations } from './journey-a11y.mjs';
 import {
+  CANONICAL_AI_ASSET_ID,
   PRIMARY_AI_ASSET_ID,
   PRIMARY_DECLARED_RESOURCE_ID,
   PRIMARY_HOST_ID,
@@ -47,7 +49,7 @@ async function newPage(theme, width, actorOverride = actor) {
   const context = await newContext(browser, { viewport: { width, height: 1000 } });
   await context.addInitScript((value) => localStorage.setItem('scoutai-theme', value), theme);
   const requests = [];
-  await routeFixtures(context, { actorOverride, onRequest: (request) => requests.push({ url: request.url(), method: request.method() }) });
+  await routeFixtures(context, { actorOverride, onRequest: (request) => requests.push({ url: request.url(), method: request.method(), body: request.postData(), headers: request.headers() }) });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -218,6 +220,42 @@ for (const theme of themes) {
   await page.getByLabel('Close AI asset detail').click();
   await page.waitForURL(/\/inventory\/ai\/assets/);
   check(tag('close AI asset detail returns to list'), new URL(page.url()).pathname === '/inventory/ai/assets', here(page));
+
+  // ── Release 3: assign an owner team to an AI_GRID-canonical artifact ──────
+  await page.goto(`${base}/inventory/ai/${CANONICAL_AI_ASSET_ID}`, { waitUntil: 'networkidle' });
+  const ownershipCard = page.getByRole('region', { name: 'Ownership' });
+  await ownershipCard.waitFor();
+  const ownershipText = await ownershipCard.innerText();
+  check(tag('canonical AI artifact shows the ownership summary'), /Owner team\s*No owner team/.test(ownershipText) && !/Legacy owner/.test(ownershipText), ownershipText);
+  const aiDetailAxe = await newAxeViolations(page, { route: `/inventory/ai/${PRIMARY_AI_ASSET_ID}`, theme, width: 1440 });
+  check(tag('canonical AI artifact detail has no new axe violations'), aiDetailAxe.length === 0, describeViolations(aiDetailAxe));
+  const assignOpener = page.getByRole('button', { name: 'Assign owner' });
+  await assignOpener.click();
+  const assignDialog = page.getByRole('dialog', { name: 'Assign owner' });
+  await assignDialog.getByRole('option', { name: 'Data Platform' }).waitFor({ state: 'attached' });
+  const assignKeys = await dialogKeyboard(page, assignDialog, { reach: ['Owner team', 'Reason (required)', 'Expires (optional)', 'Cancel'], escape: { opener: assignOpener } });
+  check(tag('assign owner dialog is keyboard reachable and closes on Escape'), assignKeys.ok, JSON.stringify(assignKeys));
+  await assignOpener.click();
+  await assignDialog.getByLabel('Owner team').selectOption({ label: 'Data Platform' });
+  await assignDialog.getByLabel('Reason (required)').fill('Support agent runs in the data platform subscription.');
+  requests.length = 0;
+  await assignDialog.getByRole('button', { name: 'Preview', exact: true }).click();
+  await assignDialog.getByText('The effective owner of this item would change.').waitFor();
+  const assignAxe = await newAxeViolations(page, { route: `/inventory/ai/${PRIMARY_AI_ASSET_ID}`, theme, width: 1440, include: '.manual-assignment-dialog' });
+  check(tag('assign owner dialog has no new axe violations'), assignAxe.length === 0, describeViolations(assignAxe));
+  await shot(page, tag('ai-assign-owner'));
+  const subjectPath = `/ownership/subjects/AI_ARTIFACT/${CANONICAL_AI_ASSET_ID}/manual-assignment`;
+  await assignDialog.getByRole('button', { name: 'Confirm assignment' }).click();
+  await assignDialog.waitFor({ state: 'detached' });
+  const previewCall = calls(requests, `${subjectPath}/preview`, 'POST').at(-1);
+  const assignCall = calls(requests, subjectPath, 'POST').at(-1);
+  const assignBody = assignCall?.body ? JSON.parse(assignCall.body) : null;
+  check(tag('assignment preview names the chosen team'), previewCall && JSON.parse(previewCall.body).teamId === 'team-data', previewCall?.body);
+  check(tag('assignment sends teamId and reason'), assignBody?.teamId === 'team-data' && assignBody.reason === 'Support agent runs in the data platform subscription.'
+    && assignBody.expiresAt === null && Object.keys(assignBody).sort().join() === 'expiresAt,reason,teamId', assignCall?.body);
+  check(tag('assignment is idempotent by key'), Boolean(assignCall?.headers['idempotency-key']));
+  await settle(page);
+  check(tag('artifact detail is read again after assignment'), calls(requests, `/ai-security/artifacts/${CANONICAL_AI_ASSET_ID}`).length >= 1);
 
   // ── Declared resources ────────────────────────────────────────────────────
   await page.goto(`${base}/inventory/ai/declared-resources`, { waitUntil: 'networkidle' });

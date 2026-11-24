@@ -221,6 +221,20 @@ const exposureDetail = (exposure) => ({
   associations: [{ systemId: 'system-claims', artifactId: null, role: 'ENTRY' }, { systemId: null, artifactId: 'artifact-3', role: 'ROOT_CAUSE' }],
 });
 
+/** `GET /findings/{id}/exception` for a fixture finding; the journey answers it itself after a write. */
+export function exceptionSummary(finding, overrides = {}) {
+  const suppressed = finding.status === 'SUPPRESSED';
+  return {
+    findingId: finding.id, findingKind: finding.findingKind ?? 'VULNERABILITY', findingStatus: finding.status,
+    exceptionType: suppressed ? 'DEFERRED' : null, exceptionState: suppressed ? 'ACTIVE' : 'NONE',
+    reason: suppressed ? 'PENDING_PATCH' : null, compensatingControl: null, suppressedUntil: suppressed ? iso(30) : null,
+    suppressionRuleId: null, suppressionRuleName: null, currentOwnerTeam: null, currentOwnershipStatus: null,
+    requestStatus: null, requestedBy: suppressed ? 'fixture.analyst@example.test' : null, requestedAt: suppressed ? iso(-3) : null,
+    ownerTeamAtRequest: null, decidedBy: suppressed ? 'fixture.analyst@example.test' : null, decidedAt: suppressed ? iso(-3) : null, ownerTeamAtDecision: null,
+    ...overrides,
+  };
+}
+
 const NOT_FOUND = Symbol('not-found');
 export { NOT_FOUND };
 
@@ -239,6 +253,13 @@ export function findingsFixtureFor(rawUrl) {
   if (path === '/findings/groups') {
     const scoped = narrow(findings, params);
     return counts(scoped, groupKey(params.get('field') ?? 'severity')).sort((left, right) => right.count - left.count);
+  }
+  // Exception panel read model (Release 3 B4): an open finding has none; the suppressed fixture rows are deferrals.
+  const exception = path.match(/^\/findings\/([^/]+)\/exception$/);
+  if (exception) {
+    const id = decodeURIComponent(exception[1]);
+    const finding = findings.find((candidate) => candidate.id === id) ?? aiFindings.find((candidate) => candidate.id === id);
+    return finding ? exceptionSummary(finding) : NOT_FOUND;
   }
   // Direct finding-detail entry: the backend looks findings up by UUID only (display IDs are N01).
   const attempts = path.match(/^\/findings\/([^/]+)\/ticket-attempts$/);

@@ -18,6 +18,16 @@ const AZURE_SUB = 'sub-7f3a2c91-0d4e-4b8a-9c61-fixture00001';
 export const PRIMARY_HOST_ID = 'host-prod-api-gw-01';
 export const PRIMARY_SOFTWARE_IDENTITY_ID = 'si-log4j-core';
 export const PRIMARY_AI_ASSET_ID = 'ai-agent-claims-triage';
+// The AI artifact whose detail reads the canonical AI_GRID ownership envelope (Release 3 E5): no owner team yet, so an
+// analyst assigns one. Only the detail response carries it; list rows never do.
+export const CANONICAL_AI_ASSET_ID = 'ai-agent-foundry-support';
+const canonicalAiOwnership = {
+  authorityState: 'CANONICAL', authorityDomain: 'AI_GRID', ownershipStatus: 'UNOWNED', ownerTeamId: null, assignmentId: null,
+  ownerSource: null, inheritanceDepth: null, reason: 'No owner claim from a producer or a manual assignment yet.',
+  originSubjectId: null, originSystemId: null, originSystemName: null, originSystemRootArtifactId: null,
+};
+const subjectAssignment = (id) => ({ subjectId: `subject-${id}`, currentTeamId: null, currentStatus: 'UNOWNED', directFindings: 1,
+  wouldChange: true, blockedByDirectClaim: false, conflict: false, alreadyEffective: false, affectedFindings: 1 });
 export const PRIMARY_DECLARED_RESOURCE_ID = 'dr-claims-model';
 export const PRIMARY_BOM_ID = 'bom-0001';
 
@@ -955,7 +965,7 @@ export function inventoryFixtureFor(rawUrl, method = 'GET') {
   if (aiMatch && aiById.has(decodeURIComponent(aiMatch[1]))) {
     const id = decodeURIComponent(aiMatch[1]);
     const rest = aiMatch[2] ?? '';
-    if (rest === '') return ok(aiById.get(id).artifact);
+    if (rest === '') return ok(id === CANONICAL_AI_ASSET_ID ? { ...aiById.get(id).artifact, ownership: canonicalAiOwnership } : aiById.get(id).artifact);
     if (rest === '/versions') return ok(aiPage(agentVersions(id), params));
     if (rest === '/digest-baselines') return ok(baselines(id));
     if (rest === '/digest-baselines/observations') return ok(baselineObservations(id));
@@ -963,6 +973,9 @@ export function inventoryFixtureFor(rawUrl, method = 'GET') {
     if (rest === '/activity-evidence') return ok([]);
     return ok(baselines(id)[0] ?? {});
   }
+  // Manual owner assignment on an AI artifact subject: preview, then confirm.
+  const subject = path.match(/^\/ownership\/subjects\/AI_ARTIFACT\/([^/]+)\/manual-assignment(\/preview)?$/);
+  if (subject && method === 'POST' && aiById.has(decodeURIComponent(subject[1]))) return ok(subjectAssignment(decodeURIComponent(subject[1])));
   const postureMatch = path.match(/^\/ai-assets\/([^/]+)\/posture$/);
   if (postureMatch && aiById.has(decodeURIComponent(postureMatch[1]))) return ok(posture(decodeURIComponent(postureMatch[1])));
   const ownerMatch = path.match(/^\/ai-artifacts\/([^/]+)\/owner$/);
