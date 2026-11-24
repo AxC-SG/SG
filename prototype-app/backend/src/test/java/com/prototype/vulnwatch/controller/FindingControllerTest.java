@@ -352,7 +352,8 @@ class FindingControllerTest {
     void bulkWorkflowWithFindingIdsDelegatesToWorkflowService() throws Exception {
         UUID id1 = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
         UUID id2 = UUID.fromString("cccccccc-cccc-cccc-cccc-cccccccccccc");
-        when(findingWorkflowService.updateWorkflowBulkByIds(eq(List.of(id1, id2)), any())).thenReturn(2);
+        when(findingWorkflowService.updateWorkflowBulkOutcomeByIds(eq(List.of(id1, id2)), any()))
+                .thenReturn(new com.prototype.vulnwatch.service.FindingWorkflowService.BulkOutcome(2, List.of()));
 
         FindingBulkWorkflowRequest req = new FindingBulkWorkflowRequest(
                 List.of(id1, id2), null, null, null, null, null, null, null, null,
@@ -364,7 +365,31 @@ class FindingControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.targeted").value(2))
                 .andExpect(jsonPath("$.updated").value(2))
-                .andExpect(jsonPath("$.failed").value(0));
+                .andExpect(jsonPath("$.failed").value(0))
+                .andExpect(jsonPath("$.rejected").isEmpty());
+    }
+
+    @Test
+    void bulkWorkflowReportsRowsRefusedForACanonicalOwnerGroup() throws Exception {
+        UUID id1 = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        UUID principal = UUID.fromString("dddddddd-dddd-dddd-dddd-dddddddddddd");
+        when(findingWorkflowService.updateWorkflowBulkOutcomeByIds(eq(List.of(id1)), org.mockito.ArgumentMatchers.argThat(update ->
+                principal.equals(update.assigneePrincipalId()) && "Group".equals(update.ownerGroup()))))
+                .thenReturn(new com.prototype.vulnwatch.service.FindingWorkflowService.BulkOutcome(0,
+                        List.of(new com.prototype.vulnwatch.dto.FindingBulkWorkflowResponse.RowRejection(id1, 409, "OWNER_GROUP_CANONICAL"))));
+
+        FindingBulkWorkflowRequest req = new FindingBulkWorkflowRequest(
+                List.of(id1), null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, principal, "Group");
+
+        mockMvc.perform(post("/api/findings/bulk-workflow")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.updated").value(0))
+                .andExpect(jsonPath("$.failed").value(1))
+                .andExpect(jsonPath("$.rejected[0].findingId").value(id1.toString()))
+                .andExpect(jsonPath("$.rejected[0].status").value(409));
     }
 
     @Test
@@ -456,6 +481,7 @@ class FindingControllerTest {
                 null,
                 null,
                 false,
+                null,
                 null,
                 null,
                 null,

@@ -375,7 +375,8 @@ public class FindingQueryService {
                 finding.getVerificationRequestedAt(),
                 finding.getVerificationCompletedAt(),
                 finding.getVerificationActor(),
-                finding.getExceptionType() == null ? null : finding.getExceptionType().name());
+                finding.getExceptionType() == null ? null : finding.getExceptionType().name(),
+                finding.getAssigneePrincipalId());
     }
 
     /**

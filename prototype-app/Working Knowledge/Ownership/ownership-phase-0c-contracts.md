@@ -776,3 +776,18 @@ per-team block).
   `authorityState: LEGACY_PENDING_MIGRATION` while CORE is not canonical for the findings wave.
 
 No schema change.
+
+## 7. Finding assignee as an application principal (Task F8)
+
+- `FindingWorkflowUpdateRequest` and `FindingBulkWorkflowRequest` gain `assigneePrincipalId` (an ACTIVE member of the
+  workspace: 404 when there is no membership here, 400 when inactive). The bulk request also accepts `ownerGroup`. A
+  bulk request validates the assignee once, not per row. `FindingResponse` gains `assigneePrincipalId`.
+- The assignee is stored in `findings.assignee_principal_id` (written by `FindingWorkflowService`, mapped read-only on
+  the entity so a flush cannot overwrite it) and never touches the owner team, subject, claims or assignments.
+- A free-text `ownerGroup` on a finding whose domain is canonical for the findings consumer is **409**
+  (`OWNER_GROUP_CANONICAL`); the domain comes from the finding kind (`domainForFindingKind`) and the findings wave.
+  On the bulk path the canonical rows are refused one by one in `rejected: [{findingId, status: 409, reason}]` and
+  **nothing** from the request is applied to them (no half-routing); legacy rows in the same request are applied in full.
+- Bulk still applies each row through `applyWorkflowUpdate`, so suppression goes through
+  `CanonicalSuppressionMutationService` and the exception policy: there is no second writer.
+- Canonical per row is the envelope's `authorityState` on the finding; there is no extra wave endpoint.

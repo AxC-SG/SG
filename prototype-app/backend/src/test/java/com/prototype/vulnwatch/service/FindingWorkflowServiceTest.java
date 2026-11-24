@@ -2,6 +2,7 @@ package com.prototype.vulnwatch.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -29,6 +30,7 @@ import com.prototype.vulnwatch.repo.FindingCommentRepository;
 import com.prototype.vulnwatch.repo.FindingEventRepository;
 import com.prototype.vulnwatch.repo.FindingRepository;
 import com.prototype.vulnwatch.repo.RiskPolicyRepository;
+import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
 import jakarta.persistence.EntityNotFoundException;
 import java.time.Instant;
 import java.util.List;
@@ -115,7 +117,7 @@ class FindingWorkflowServiceTest {
         Finding finding = new Finding();
         finding.setStatus(FindingStatus.OPEN);
         ReflectionTestUtils.setField(finding, "id", UUID.randomUUID());
-        when(findingRepository.findById(finding.getId())).thenReturn(Optional.of(finding));
+        org.mockito.Mockito.lenient().when(findingRepository.findById(finding.getId())).thenReturn(Optional.of(finding));
         org.mockito.Mockito.lenient().when(findingRepository.save(finding)).thenReturn(finding);
         org.mockito.Mockito.lenient().when(findingEventRepository.save(any(FindingEvent.class))).thenAnswer(inv -> inv.getArgument(0));
         return finding;
@@ -284,5 +286,123 @@ class FindingWorkflowServiceTest {
         assertEquals(findingId, timeline.findingId());
         assertEquals(0, timeline.events().size());
         assertEquals(0, timeline.comments().size());
+    }
+
+    // ── Release 3 F8: application principal assignee and owner-group rules ──────────────────────────────
+
+    private static FindingWorkflowUpdateRequest assign(UUID principal, String ownerGroup) {
+        return new FindingWorkflowUpdateRequest(null, null, ownerGroup, null, null, null, "analyst", null, null, null, principal);
+    }
+
+    private Finding tenantFinding(Tenant tenant) {
+        Finding finding = openFinding();
+        finding.setTenant(tenant);
+        return finding;
+    }
+
+    private static Tenant tenantWithId() {
+        Tenant tenant = new Tenant();
+        ReflectionTestUtils.setField(tenant, "id", UUID.randomUUID());
+        return tenant;
+    }
+
+    private OwnershipReadAdapter canonicalCore(boolean canonical) {
+        OwnershipReadAdapter reads = mock(OwnershipReadAdapter.class);
+        org.mockito.Mockito.lenient().when(reads.canonical(OwnershipReadAdapter.Consumer.FINDINGS, com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domain.CORE)).thenReturn(canonical);
+        service.setOwnershipReads(reads);
+        return reads;
+    }
+
+    @Test
+    void assigneeMustBeActiveMember() {
+        Tenant tenant = tenantWithId();
+        Finding finding = tenantFinding(tenant);
+        UUID principal = UUID.randomUUID();
+        InvestigationOwnershipRules rules = mock(InvestigationOwnershipRules.class);
+        org.mockito.Mockito.doThrow(new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                "assigneePrincipalId is not an active member of this workspace")).when(rules).requireActiveMember(tenant.getId(), principal, "assigneePrincipalId");
+        service.setOwnershipRules(rules);
+        org.springframework.jdbc.core.JdbcTemplate jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        service.setMembershipJdbc(jdbc);
+
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> service.updateWorkflow(finding.getId(), assign(principal, null)));
+
+        verify(findingRepository, never()).save(any(Finding.class));
+        verify(jdbc, never()).update(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.<Object[]>any());
+    }
+
+    @Test
+    void assigneeDoesNotChangeOwnership() {
+        Tenant tenant = tenantWithId();
+        Finding finding = tenantFinding(tenant);
+        finding.setOwnerGroup("Legacy Group");
+        UUID principal = UUID.randomUUID();
+        service.setOwnershipRules(mock(InvestigationOwnershipRules.class));
+        org.springframework.jdbc.core.JdbcTemplate jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        service.setMembershipJdbc(jdbc);
+        canonicalCore(true);
+
+        service.updateWorkflow(finding.getId(), assign(principal, null));
+
+        assertEquals(principal, finding.getAssigneePrincipalId());
+        assertEquals("Legacy Group", finding.getOwnerGroup());
+        // The only statement is the assignee column on this finding: no subject, claim or assignment is touched.
+        verify(jdbc).update("UPDATE findings SET assignee_principal_id = ? WHERE id = ?", principal, finding.getId());
+        org.mockito.Mockito.verifyNoMoreInteractions(jdbc);
+    }
+
+    @Test
+    void ownerGroupRejectedForCanonicalFinding() {
+        Finding finding = tenantFinding(tenantWithId());
+        canonicalCore(true);
+
+        org.springframework.web.server.ResponseStatusException rejected = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.updateWorkflow(finding.getId(), assign(null, "New Group")));
+
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT, rejected.getStatusCode());
+        assertNull(finding.getOwnerGroup());
+        verify(findingRepository, never()).save(any(Finding.class));
+    }
+
+    @Test
+    void ownerGroupStillAcceptedForLegacyDomain() {
+        Finding finding = tenantFinding(tenantWithId());
+        canonicalCore(false);
+
+        service.updateWorkflow(finding.getId(), assign(null, "  New Group "));
+
+        assertEquals("New Group", finding.getOwnerGroup());
+    }
+
+    @Test
+    void mixedBulkOwnerGroupRejectsCanonicalRowsWithoutHalfApplying() {
+        Tenant tenant = tenantWithId();
+        Finding canonical = tenantFinding(tenant);
+        canonical.setFindingKind("VULNERABILITY");
+        Finding legacy = openFinding();
+        legacy.setTenant(tenant);
+        legacy.setFindingKind("AI_POSTURE");
+        UUID principal = UUID.randomUUID();
+        InvestigationOwnershipRules rules = mock(InvestigationOwnershipRules.class);
+        service.setOwnershipRules(rules);
+        service.setMembershipJdbc(mock(org.springframework.jdbc.core.JdbcTemplate.class));
+        OwnershipReadAdapter reads = mock(OwnershipReadAdapter.class);
+        when(reads.canonical(OwnershipReadAdapter.Consumer.FINDINGS, com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domain.CORE)).thenReturn(true);
+        when(reads.canonical(OwnershipReadAdapter.Consumer.FINDINGS, com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domain.AI_GRID)).thenReturn(false);
+        service.setOwnershipReads(reads);
+
+        var outcome = service.updateWorkflowBulkOutcome(List.of(canonical, legacy), assign(principal, "Group B"));
+
+        assertEquals(1, outcome.updated());
+        assertEquals(1, outcome.rejected().size());
+        assertEquals(canonical.getId(), outcome.rejected().get(0).findingId());
+        assertEquals(409, outcome.rejected().get(0).status());
+        // Nothing from the request reached the canonical row: no group and no assignee.
+        assertNull(canonical.getOwnerGroup());
+        assertNull(canonical.getAssigneePrincipalId());
+        assertEquals("Group B", legacy.getOwnerGroup());
+        assertEquals(principal, legacy.getAssigneePrincipalId());
+        // The assignee is validated once for the request, not once per row.
+        verify(rules, org.mockito.Mockito.times(1)).requireActiveMember(tenant.getId(), principal, "assigneePrincipalId");
     }
 }
