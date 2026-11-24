@@ -505,6 +505,33 @@ evidence row per team and one `audit_events` row. A custom recipient appears in 
 masked reference labeled "custom (not an owner)". Exports escape values beginning with `=`, `+`, `-` or `@`
 (MVP §10.4).
 
+**As built (Task C3):**
+
+- **Targets.** `OwnershipReadAdapter.cveNotificationTargets` reads the CVE's OPEN VULNERABILITY findings with the same
+  gate and owner read as coverage (§4.5: CAMPAIGNS wave, CORE canonical, effective cache when enabled). Recipients are
+  teams owning at least one OPEN finding. `excludedUnowned` and `excludedConflict` count OPEN findings. Findings whose
+  cache row is refreshing are not notified; they are not in the response but are in the hash. Not canonical: preview
+  and export return 409 `OWNERSHIP_NOT_CANONICAL`, and the existing client-side panel is unchanged.
+- **Channel.** The team address is write-only (phase-0B §4.6), so `channel` is `"EMAIL"` when one is set and null
+  otherwise. No address is returned, exported, audited or written to evidence.
+- **Custom recipients.** `preview(tenant, cveId)` has no custom-recipient input, so none appear; the masked
+  "custom (not an owner)" reference waits for the UI task that adds one.
+- **Hash.** SHA-256 over stable IDs and counts: per team its ID, assets, open findings, channel presence and origin
+  assignment IDs, plus the excluded and refreshing counts. A rename does not change it; a coverage change does.
+  Export recomputes it and returns 409 `NOTIFICATION_PREVIEW_CHANGED` on a mismatch, writing nothing.
+- **Investigation.** Evidence rows need an investigation (`investigation_id bigint NOT NULL`), so the export attaches
+  to the CVE's most recently updated non-CLOSED investigation and returns 409 `INVESTIGATION_REQUIRED` when there is
+  none. `InvestigationEvidenceService.record` takes `Long investigationId` (the sketch above says UUID).
+- **Body.** One block per team, `Group: … / Subject: … / body`, joined by `---`, with the standard-patch template
+  (the export takes no user template; the UI task can add one), due date `TBD`, and at most 500 asset names per team
+  followed by `(+N more)`. An export with no recipients returns 409 `NO_RECIPIENTS`.
+- **Evidence and audit.** One `NOTIFY_EXPORT` row per team (team ID, sorted origin assignment IDs, open-finding count,
+  SHA-256 of the team's block) and one `cve_detail.notifications.exported` audit event (CVE, investigation, preview
+  hash, team IDs, evidence IDs, counts), in one transaction. `NotificationExport.evidenceId` is the first team's row;
+  the audit event lists all of them.
+- **Still open:** `CAMPAIGN_LAUNCH` and `TICKET_BATCH` evidence writers (§4.3) were not added; the plan's C3 steps do
+  not include them.
+
 ### 4.5 Coverage endpoint (Task C2)
 
 ```java
