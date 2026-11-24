@@ -13,6 +13,7 @@ import {
 import { CloudSourcesSection } from './CloudSourcesSection';
 import { SourceCheckDialog } from './SourceCheckDialog';
 import { SourceFormDialog } from './SourceFormDialog';
+import { KIND_LABELS } from './sourceForm';
 import type { IdentitySource } from './types';
 
 const COLUMNS: DataTableColumn[] = [
@@ -53,6 +54,17 @@ const ACTION_COPY: Record<IdentitySourceAction, { title: string; message: string
   disable: { title: 'Disable', message: 'Turns the source off. Enabling it again needs a new preview.', confirm: 'Disable source', done: 'Source disabled.' }
 };
 
+/** Where a source reads from, for the table's second line. */
+function endpoint(source: IdentitySource): string {
+  switch (source.kind) {
+    case 'SERVICENOW': return source.instanceUrl ?? '';
+    case 'OKTA': return source.config?.orgUrl ?? '';
+    case 'ENTRA': return source.config?.directoryTenantId ?? '';
+    case 'MANUAL': return 'Manual entry';
+    default: return 'CSV import';
+  }
+}
+
 function formatTime(value: string | null): string {
   if (!value) return '—';
   const parsed = new Date(value);
@@ -62,7 +74,7 @@ function formatTime(value: string | null): string {
 type Props = { canConfigure: boolean; canPause: boolean; canConfigureProducer?: boolean };
 
 /**
- * Identity sources (Phase 0B contract §1.1–§1.7): ServiceNow directory sources with their lifecycle, plus the
+ * Identity sources (Phase 0B contract §1.1–§1.7): ServiceNow, Entra ID and Okta directory sources with their lifecycle, plus the
  * tenant's manual and CSV sources, which are listed but not configured here. Every action is enforced by the server;
  * the buttons shown follow the role matrix and the source's state.
  */
@@ -90,7 +102,7 @@ export function SourcesPanel({ canConfigure, canPause, canConfigureProducer = fa
   };
 
   const rows = (sources.data ?? []).map((source) => {
-    const serviceNow = source.kind === 'SERVICENOW';
+    const provider = source.kind === 'SERVICENOW' || source.kind === 'ENTRA' || source.kind === 'OKTA';
     const state = STATE_LABELS[source.state];
     return {
       id: source.id,
@@ -99,15 +111,15 @@ export function SourcesPanel({ canConfigure, canPause, canConfigureProducer = fa
           content: (
             <div>
               <strong>{source.displayName}</strong>
-              <div className="ownership-wrap">{serviceNow ? source.instanceUrl : source.kind === 'MANUAL' ? 'Manual entry' : 'CSV import'}</div>
+              <div className="ownership-wrap">{provider ? `${KIND_LABELS[source.kind as keyof typeof KIND_LABELS]} · ` : ''}{endpoint(source)}</div>
             </div>
           )
         },
         state: { content: <span className={`status-pill ${state.tone}`}>{state.label}</span> },
-        health: { content: serviceNow ? HEALTH_LABELS[source.health] : '—' },
-        lastSuccess: { content: serviceNow ? formatTime(source.lastSuccessAt) : '—' },
+        health: { content: provider ? HEALTH_LABELS[source.health] : '—' },
+        lastSuccess: { content: provider ? formatTime(source.lastSuccessAt) : '—' },
         lastError: { content: <span className="ownership-wrap">{source.lastError ?? '—'}</span> },
-        actions: { content: serviceNow ? actions(source) : <span>Not configured here</span> }
+        actions: { content: provider ? actions(source) : <span>Not configured here</span> }
       }
     };
   });
@@ -138,11 +150,11 @@ export function SourcesPanel({ canConfigure, canPause, canConfigureProducer = fa
     <div className="ownership-panel">
       <div className="ownership-toolbar">
         <p>
-          Directory sources bring people, groups and memberships into the directory. A ServiceNow source starts disabled and
-          is enabled only after a connection test and a preview.
+          Directory sources bring people, groups and memberships into the directory from ServiceNow, Microsoft Entra ID or
+          Okta. A source starts disabled and is enabled only after a connection test and a preview.
         </p>
         {canConfigure && (
-          <button type="button" className="btn btn-primary" onClick={() => setEditing('new')}>Add ServiceNow source</button>
+          <button type="button" className="btn btn-primary" onClick={() => setEditing('new')}>Add source</button>
         )}
       </div>
       {message && <div className="notice success" role="status">{message}</div>}
@@ -153,7 +165,7 @@ export function SourcesPanel({ canConfigure, canPause, canConfigureProducer = fa
         onRetry={() => void sources.refetch()}
         retrying={sources.isFetching}
         emptyTitle="No identity sources yet"
-        emptyMessage={canConfigure ? 'Add a ServiceNow source to sync the directory.' : 'A tenant admin can add a ServiceNow source.'}
+        emptyMessage={canConfigure ? 'Add a ServiceNow, Entra ID or Okta source to sync the directory.' : 'A tenant admin can add a directory source.'}
         refreshError={sources.isError && sources.data ? 'The latest sources could not be loaded; showing the previous result.' : undefined}
         isRefreshing={sources.isFetching && !sources.isPending}
       >

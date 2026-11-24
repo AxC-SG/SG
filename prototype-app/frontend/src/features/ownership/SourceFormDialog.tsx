@@ -1,14 +1,10 @@
 import React from 'react';
 import { ownershipErrorText } from './errors';
 import { OwnershipFormDialog } from './OwnershipFormDialog';
+import { EntraFields, OktaFields } from './ProviderSourceFields';
 import { useSaveIdentitySourceMutation } from './queries';
-import type { IdentitySource, IdentitySourceRequest, IdentitySourceTable } from './types';
-
-const TABLES: Array<{ table: IdentitySourceTable; label: string }> = [
-  { table: 'sys_user', label: 'People filter (sys_user)' },
-  { table: 'sys_user_group', label: 'Groups filter (sys_user_group)' },
-  { table: 'sys_user_grmember', label: 'Memberships filter (sys_user_grmember)' }
-];
+import { initialForm, isValid, KIND_LABELS, type SourceFormState, TABLES, toPayload } from './sourceForm';
+import type { DirectoryProviderKind, IdentitySource } from './types';
 
 type Props = {
   /** null closes the dialog; 'new' adds a source; otherwise the source to edit. */
@@ -17,45 +13,35 @@ type Props = {
   onSaved: (source: IdentitySource) => void;
 };
 
+const DESCRIPTIONS: Record<DirectoryProviderKind, string> = {
+  SERVICENOW: 'Use a dedicated integration account with read access to sys_user, sys_user_group and sys_user_grmember only. The source starts disabled.',
+  ENTRA: 'Register an application in Entra ID with the application permissions User.Read.All, Group.Read.All and GroupMember.Read.All (admin consent). Entra brings in people, groups and team membership only. The source starts disabled.',
+  OKTA: 'Create an API service app (private key) or an API token with read-only access to users and groups. Okta brings in people, groups and team membership only. The source starts disabled.'
+};
+
 /**
- * Add or edit a ServiceNow identity source (Phase 0B contract §1.1–§1.2). The password or token is write-only: it is
- * never shown, and leaving it blank keeps the stored one unless the instance URL, auth type or username changes.
- * Changing the URL or a filter returns an enabled source to Disabled, because enabling needs a preview of the new scope.
+ * Add or edit an identity source (Phase 0B contract §1.1–§1.2; Release 3 adds Entra ID and Okta). Secrets are write-only:
+ * they are never shown or prefilled, and leaving them blank keeps the stored one unless the endpoint or account changes.
+ * Changing the endpoint, scope or a filter returns an enabled source to Disabled, because enabling needs a preview of the new scope.
  */
 export function SourceFormDialog({ source, onClose, onSaved }: Props) {
   const editing = source !== null && source !== 'new' ? source : null;
   const save = useSaveIdentitySourceMutation();
   const nameRef = React.useRef<HTMLInputElement>(null);
-  const [form, setForm] = React.useState<IdentitySourceRequest>(() => initial(editing));
-  const set = <K extends keyof IdentitySourceRequest>(key: K, value: IdentitySourceRequest[K]) => setForm((f) => ({ ...f, [key]: value }));
+  const [form, setForm] = React.useState<SourceFormState>(() => initialForm(editing));
+  const set = <K extends keyof SourceFormState>(key: K, value: SourceFormState[K]) => setForm((f) => ({ ...f, [key]: value }));
+  const kindLabel = KIND_LABELS[form.kind];
+  const valid = isValid(form, editing !== null);
 
-  const valid = form.displayName.trim() !== '' && form.instanceUrl.trim() !== ''
-    && (form.authType === 'BEARER' || (form.username ?? '').trim() !== '')
-    && (editing !== null || (form.secret ?? '').trim() !== '');
-
-  const submit = () => {
-    const filters = Object.fromEntries(Object.entries(form.filters).filter(([, value]) => (value ?? '').trim() !== ''));
-    save.mutate({
-      sourceId: editing?.id ?? null,
-      payload: {
-        ...form,
-        displayName: form.displayName.trim(),
-        instanceUrl: form.instanceUrl.trim(),
-        username: form.authType === 'BASIC' ? (form.username ?? '').trim() : null,
-        secret: (form.secret ?? '').trim() === '' ? null : form.secret,
-        schedule: (form.schedule ?? '').trim() === '' ? null : (form.schedule ?? '').trim(),
-        filters
-      }
-    }, { onSuccess: onSaved });
-  };
+  const submit = () => save.mutate({ sourceId: editing?.id ?? null, payload: toPayload(form, editing?.version) }, { onSuccess: onSaved });
 
   return (
     <OwnershipFormDialog
       isOpen={source !== null}
-      title={editing ? `Edit ${editing.displayName}` : 'Add ServiceNow source'}
+      title={editing ? `Edit ${editing.displayName}` : `Add ${kindLabel} source`}
       description={editing
-        ? 'Stored credentials are never shown: enter the username again, and leave the password or token blank to keep it. Changing the instance URL, authentication or username needs the secret again. Changing the instance URL or a filter disables the source until it is previewed and enabled again.'
-        : 'Use a dedicated integration account with read access to sys_user, sys_user_group and sys_user_grmember only. The source starts disabled.'}
+        ? 'Stored credentials are never shown. Leave a secret blank to keep it; changing the endpoint, application or account needs the secret again. Changing the endpoint, scope or a filter disables the source until it is previewed and enabled again.'
+        : DESCRIPTIONS[form.kind]}
       submitLabel={editing ? 'Save source' : 'Add source'}
       busy={save.isPending}
       busyMessage="Saving the source…"
@@ -65,10 +51,39 @@ export function SourceFormDialog({ source, onClose, onSaved }: Props) {
       onClose={onClose}
       initialFocusRef={nameRef}
     >
+      {editing === null && (
+        <label>
+          <span>Source type</span>
+          <select value={form.kind} onChange={(event) => setForm({ ...initialForm(null, event.target.value as DirectoryProviderKind), displayName: form.displayName })}>
+            {(Object.keys(KIND_LABELS) as DirectoryProviderKind[]).map((kind) => <option key={kind} value={kind}>{KIND_LABELS[kind]}</option>)}
+          </select>
+        </label>
+      )}
       <label>
         <span>Name</span>
         <input ref={nameRef} required value={form.displayName} onChange={(event) => set('displayName', event.target.value)} />
       </label>
+      {form.kind === 'ENTRA' && <EntraFields form={form} set={set} configured={editing?.hasCredentials === true} />}
+      {form.kind === 'OKTA' && <OktaFields form={form} set={set} configured={editing?.hasCredentials === true} />}
+      {form.kind === 'SERVICENOW' && <ServiceNowFields form={form} set={set} editing={editing !== null} />}
+      <label>
+        <span>Schedule (ISO-8601, PT15M to P7D)</span>
+        <input placeholder="PT24H" value={form.schedule} onChange={(event) => set('schedule', event.target.value)} />
+      </label>
+      {form.kind === 'SERVICENOW' && TABLES.map(({ table, label }) => (
+        <label key={table}>
+          <span>{label}</span>
+          <input placeholder="Optional encoded query, e.g. active=true" value={form.filters[table] ?? ''}
+            onChange={(event) => set('filters', { ...form.filters, [table]: event.target.value })} />
+        </label>
+      ))}
+    </OwnershipFormDialog>
+  );
+}
+
+function ServiceNowFields({ form, set, editing }: { form: SourceFormState; set: <K extends keyof SourceFormState>(key: K, value: SourceFormState[K]) => void; editing: boolean }) {
+  return (
+    <>
       <label>
         <span>Instance URL</span>
         <input required type="url" placeholder="https://acme.service-now.com" value={form.instanceUrl}
@@ -84,38 +99,14 @@ export function SourceFormDialog({ source, onClose, onSaved }: Props) {
       {form.authType === 'BASIC' && (
         <label>
           <span>Integration account username</span>
-          <input required autoComplete="off" value={form.username ?? ''} onChange={(event) => set('username', event.target.value)} />
+          <input required autoComplete="off" value={form.username} onChange={(event) => set('username', event.target.value)} />
         </label>
       )}
       <label>
         <span>{form.authType === 'BASIC' ? 'Password' : 'Token'}{editing ? ' (leave blank to keep)' : ''}</span>
-        <input type="password" autoComplete="new-password" required={editing === null} value={form.secret ?? ''}
+        <input type="password" autoComplete="new-password" required={!editing} value={form.secret}
           onChange={(event) => set('secret', event.target.value)} />
       </label>
-      <label>
-        <span>Schedule (ISO-8601, PT15M to P7D)</span>
-        <input placeholder="PT24H" value={form.schedule ?? ''} onChange={(event) => set('schedule', event.target.value)} />
-      </label>
-      {TABLES.map(({ table, label }) => (
-        <label key={table}>
-          <span>{label}</span>
-          <input placeholder="Optional encoded query, e.g. active=true" value={form.filters[table] ?? ''}
-            onChange={(event) => set('filters', { ...form.filters, [table]: event.target.value })} />
-        </label>
-      ))}
-    </OwnershipFormDialog>
+    </>
   );
-}
-
-function initial(source: IdentitySource | null): IdentitySourceRequest {
-  return {
-    displayName: source?.displayName ?? '',
-    instanceUrl: source?.instanceUrl ?? '',
-    authType: source?.authType ?? 'BASIC',
-    username: null,
-    secret: null,
-    filters: { ...(source?.filters ?? {}) },
-    schedule: source?.schedule ?? 'PT24H',
-    ...(source ? { version: source.version } : {})
-  };
 }
