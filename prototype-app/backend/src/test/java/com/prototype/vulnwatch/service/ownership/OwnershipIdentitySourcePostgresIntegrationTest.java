@@ -100,6 +100,8 @@ class OwnershipIdentitySourcePostgresIntegrationTest {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ObjectMapper json;
     @MockitoBean private ServiceNowDirectoryClient client;
+    /** The real Entra provider is taken out of the registry, so the fake above is the only ENTRA provider the tests see. */
+    @MockitoBean private com.prototype.vulnwatch.service.ownership.directory.EntraDirectoryProvider realEntra;
     /** Allows the two test instances without DNS; any other host is rejected by the real policy. */
     @TestBean private OutboundHostPolicy hostPolicy;
 
@@ -111,6 +113,7 @@ class OwnershipIdentitySourcePostgresIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        when(realEntra.kind()).thenReturn("NONE");
         tenant = newTenant(true);
         enter(tenant);
     }
