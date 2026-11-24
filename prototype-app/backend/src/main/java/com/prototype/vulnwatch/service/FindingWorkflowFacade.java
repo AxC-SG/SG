@@ -52,7 +52,6 @@ public class FindingWorkflowFacade {
     private final FindingWorkflowService findingWorkflowService;
     private final OrgCveRecordService orgCveRecordService;
     private final FindingSlaService findingSlaService;
-    private final OwnershipRuleService ownershipRuleService;
     private final ObjectMapper objectMapper;
     private final TenantSchemaExecutionService tenantSchemaExecutionService;
     private final FindingUpsertService findingUpsertService;
@@ -72,7 +71,6 @@ public class FindingWorkflowFacade {
             FindingWorkflowService findingWorkflowService,
             OrgCveRecordService orgCveRecordService,
             FindingSlaService findingSlaService,
-            OwnershipRuleService ownershipRuleService,
             ObjectMapper objectMapper,
             TenantSchemaExecutionService tenantSchemaExecutionService,
             FindingUpsertService findingUpsertService
@@ -85,7 +83,6 @@ public class FindingWorkflowFacade {
         this.findingWorkflowService = findingWorkflowService;
         this.orgCveRecordService = orgCveRecordService;
         this.findingSlaService = findingSlaService;
-        this.ownershipRuleService = ownershipRuleService;
         this.objectMapper = objectMapper;
         this.tenantSchemaExecutionService = tenantSchemaExecutionService;
         this.findingUpsertService = findingUpsertService;
@@ -372,7 +369,6 @@ public class FindingWorkflowFacade {
                         created.setSeverityOverride(severityOverride.toUpperCase());
                     }
                     applyManualEvidence(created, evidence);
-                    applyLegacyOwnerGroup(created);
                     created.touch();
 
                     FindingUpsertService.UpsertResult upsertResult = findingUpsertService.upsert(created, existingFinding -> {
@@ -652,16 +648,8 @@ public class FindingWorkflowFacade {
         }
         applyManualEvidence(finding, evidence);
         finding.setPrecedenceTrace(state.getTraceJson());
-        applyLegacyOwnerGroup(finding);
         finding.touch();
         return finding;
-    }
-
-    /** The legacy owner-group rules stop stamping manual findings once CORE has left LEGACY; the subject owns them then. */
-    private void applyLegacyOwnerGroup(Finding finding) {
-        if (ownershipAuthority == null || ownershipAuthority.stateFor(OwnershipAuthorityService.Domain.CORE) == OwnershipAuthorityService.State.LEGACY) {
-            ownershipRuleService.applyOwnerGroupToFinding(finding);
-        }
     }
 
     /** Links created and reopened findings to their ownership subject, and records the requested assignee (never an owner). */
