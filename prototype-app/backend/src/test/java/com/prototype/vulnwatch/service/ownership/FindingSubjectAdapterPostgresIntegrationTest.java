@@ -345,6 +345,33 @@ class FindingSubjectAdapterPostgresIntegrationTest {
     }
 
     @Test
+    void aFindingWithAnUnregisteredTargetStaysPendingAndConflictsOnceRegistered() {
+        authority("AI_GRID", "DARK");
+        enter();
+        UUID first = aiArtifact("first");
+        registerAi();
+        claims.recordClaim(serviceNow(artifactSubject(first), payments, "ai-a"));
+        UUID second = aiArtifact("second");
+        UUID finding = aiFinding("AI_POSTURE");
+        subjectRow(finding, "ARTIFACT", first, "PRIMARY");
+        subjectRow(finding, "ARTIFACT", second, "PRIMARY");
+
+        FindingSubjectAdapterRegistry.Selection selection = registry.select(finding);
+        assertThat(selection.outcome()).isEqualTo(Outcome.UNOWNED);
+        assertThat(selection.reason()).isEqualTo("SUBJECT_PENDING");
+        assertThat(registry.linkFindings(List.of(finding))).isZero();
+        assertThat(registry.linkAiBatch(100)).isZero();
+        assertThat(subjectOf(finding)).isNull();
+        assertThat(registry.aiLinkBacklog().unlinked()).isEqualTo(1);
+
+        registerAi();
+        claims.recordClaim(serviceNow(artifactSubject(second), identity, "ai-b"));
+        assertThat(registry.select(finding).outcome()).isEqualTo(Outcome.CONFLICT);
+        assertThat(registry.linkAiBatch(100)).isZero();
+        assertThat(subjectOf(finding)).isNull();
+    }
+
+    @Test
     void primaryTargetsWithTheSameOwnerLinkTheFirstInStableOrder() {
         authority("AI_GRID", "DARK");
         enter();
