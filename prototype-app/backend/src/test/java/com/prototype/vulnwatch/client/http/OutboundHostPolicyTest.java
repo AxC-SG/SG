@@ -75,6 +75,17 @@ class OutboundHostPolicyTest {
     }
 
     @Test
+    void entraDirectoryMayReachOnlyGraphAndTheLoginEndpoint() {
+        InetAddress[] publicAddress = {address("93.184.216.34")};
+        var policy = new OutboundHostPolicy("", "", host -> publicAddress);
+        assertDoesNotThrow(() -> policy.validate("entra-directory", URI.create("https://graph.microsoft.com/v1.0/users/delta")));
+        assertDoesNotThrow(() -> policy.validate("entra-directory", URI.create("https://login.microsoftonline.com/t/oauth2/v2.0/token")));
+        assertThrows(IllegalArgumentException.class, () -> policy.validate("entra-directory", URI.create("https://graph.microsoft.com.evil.test/x")));
+        assertThrows(IllegalArgumentException.class, () -> policy.validate("entra-directory", URI.create("https://api.github.com/x")));
+        assertThrows(IllegalArgumentException.class, () -> policy.validate("entra-directory", URI.create("http://graph.microsoft.com/x")));
+    }
+
+    @Test
     void additionalHostsApplyOnTopOfAnExplicitReplacementList() {
         InetAddress[] publicAddress = {address("93.184.216.34")};
         var policy = new OutboundHostPolicy("provider=approved.example", "jira=acme.atlassian.example", host -> publicAddress);
