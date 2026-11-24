@@ -664,7 +664,9 @@ Execution Time: 186.968 ms
   stamp applies only while `stateFor(CORE) == LEGACY`; otherwise `FindingSubjectAdapterRegistry.linkFindings` links the
   subject (Task C4). An assignee never changes ownership.
 - Campaign preview: `POST /api/campaigns/preview` (writer roles) links findings first and then computes
-  `CampaignLedger.preview`; the read-only GET stays for read-only roles (Task C6).
+  `CampaignLedger.preview`, in a read-write transaction, so its owner distribution matches the snapshot create records.
+  It writes no campaign rows, and linking is a no-op while no domain is CANONICAL. Read-only roles have no preview,
+  as before (Task C6).
 - Rollback: the new columns are additive, so the old UI keeps reading `assigned_to`; the campaigns wave covers coverage
   and campaign launch, and the tickets wave covers batching.
 

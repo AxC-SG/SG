@@ -91,7 +91,7 @@ public class CampaignController {
         return campaignService.create(tenant, request, requestActorService.currentActor().userId());
     }
 
-    /** Phase 0B §4.2: the create body, writing nothing. */
+    /** Phase 0B §4.2: the create body, writing no campaign rows (it links findings first; phase-0C §4.6). */
     @PostMapping("/preview")
     @PreAuthorize("hasAnyRole('PLATFORM_OWNER','TENANT_ADMIN','SECURITY_ANALYST')")
     public CampaignPreviewResponse preview(@RequestBody CampaignCreateRequest request) {

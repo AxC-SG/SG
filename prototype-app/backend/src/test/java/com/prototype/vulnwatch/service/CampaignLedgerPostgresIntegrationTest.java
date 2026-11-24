@@ -218,6 +218,25 @@ class CampaignLedgerPostgresIntegrationTest {
     }
 
     @Test
+    void linkingPreviewMatchesCreateSnapshot() {
+        UUID host = ownedHost(payments);
+        UUID unlinked = unlinkedFinding(host);
+
+        CampaignPreviewResponse preview = campaigns.preview(tenant, cveRequest("Preview", false, List.of()));
+        enter();
+        assertThat(preview.distribution()).singleElement().satisfies(b -> {
+            assertThat(b.bucket()).isEqualTo("TEAM");
+            assertThat(b.teamId()).isEqualTo(payments);
+        });
+        assertThat(count("campaigns")).as("preview writes no campaign rows").isZero();
+        assertThat(count("campaign_findings")).isZero();
+
+        UUID campaign = create(cveRequest("Kernel", false, List.of()));
+        assertThat(snapshot(campaign, unlinked)).isEqualTo("OWNED|" + payments + "|CREATE");
+        assertThat(subjectOf(unlinked)).isEqualTo(assetSubject(host));
+    }
+
+    @Test
     void noFindingIsLinkedOnDemandWhileNoDomainIsCanonical() {
         authority("CORE", "DARK");
         enter();
@@ -226,6 +245,9 @@ class CampaignLedgerPostgresIntegrationTest {
         UUID campaign = create(cveRequest("Legacy", false, List.of()));
         assertThat(snapshot(campaign, unlinked)).isEqualTo("LEGACY_PENDING_MIGRATION|null|CREATE");
         assertThat(subjectOf(unlinked)).as("left to the maintenance job").isNull();
+        campaigns.preview(tenant, cveRequest("Legacy preview", false, List.of()));
+        enter();
+        assertThat(subjectOf(unlinked)).as("preview does not link either").isNull();
     }
 
     @Test
