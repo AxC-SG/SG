@@ -299,6 +299,34 @@ describe('FindingsPage', () => {
     expect(screen.getByRole('button', { name: 'Remove filter Owner Team: Payments' })).toBeInTheDocument();
   });
 
+  it('drops the owner group column and the support group filter once findings ownership is canonical', async () => {
+    const { listFindings, coverage } = mockFindingsWorkspace();
+    coverage.mockResolvedValue({ authorityState: 'CANONICAL', owned: 1, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });
+    listFindings.mockResolvedValue(pageOf([buildFinding({
+      ownerGroup: 'Legacy Group',
+      ownership: { displayName: 'Payments', ownerTeam: 'Payments', authority: 'CANONICAL', authorityState: 'CANONICAL',
+        ownershipStatus: 'OWNED', ownerTeamId: 'team-pay', sourceSystem: 'SERVICENOW', supportGroup: 'Support Desk' },
+    })]));
+    vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([]);
+    renderWithProviders(<FindingsPage />, { route: '/findings?queue=all-findings' });
+    expect(await screen.findByText('Owned', { selector: '.status-pill' })).toBeInTheDocument();
+    expect(screen.queryByText('Owner Group')).not.toBeInTheDocument();
+    expect(screen.queryByText('Legacy Group')).not.toBeInTheDocument();
+    // The support group stays visible as evidence, but is labelled so and offers no filter.
+    expect(screen.getByText('Support Group (evidence)')).toBeInTheDocument();
+    expect(screen.getByText('Support Desk')).toBeInTheDocument();
+    expect(screen.queryByTitle('Filter Support Group (evidence)')).not.toBeInTheDocument();
+    expect(screen.getByTitle('Filter Owner')).toBeInTheDocument();
+  });
+
+  it('keeps the owner group column and support group filter while findings ownership is legacy', async () => {
+    mockFindingsWorkspace();
+    renderWithProviders(<FindingsPage />, { route: '/findings?queue=all-findings' });
+    await screen.findByText('F-001');
+    expect(screen.getByText('Owner Group')).toBeInTheDocument();
+    expect(screen.getByTitle('Filter Support Group')).toBeInTheDocument();
+  });
+
   it('preserves repeated deep-link filters and an explicit queue in the server request', async () => {
     const { listFindings } = mockFindingsWorkspace();
     renderWithProviders(<FindingsPage />, { route: '/findings?queue=all-findings&severity=HIGH&severity=CRITICAL&status=OPEN&creationSource=MANUAL&creationSource=invalid&vulnerabilityId=CVE-2026&packageName=openssl&assetName=web-prod&assetType=HOST&assetType=CONTAINER' });
@@ -749,6 +777,56 @@ describe('FindingsPage', () => {
       workflowStatus: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Scanner misread' });
     // A false positive needs no expiry.
     expect(bulk.mock.calls[0]![0].suppressedUntil).toBeUndefined();
+  });
+
+  it('bulkAssigneeSendsPrincipalIds', async () => {
+    const { listFindings } = mockFindingsWorkspace();
+    const canonical = { objectId: 'finding-1', authorityDomain: 'CORE', authorityState: 'CANONICAL' as const, ownerTeamId: 't-1', ownerTeamName: 'Payments',
+      ownershipStatus: 'OWNED', sourceKind: 'MANUAL', resolvedAt: null, legacyOwnerLabel: null, displayName: 'Payments' };
+    listFindings.mockResolvedValue(pageOf([buildFinding({ ownership: canonical })]));
+    vi.spyOn(api, 'listOwnershipPrincipals').mockResolvedValue([{ id: 'p-7', displayName: 'Ada Active' }]);
+    const bulk = vi.spyOn(api, 'bulkUpdateFindingWorkflow').mockResolvedValue({
+      targeted: 1, updated: 1, failed: 0, message: 'Updated 1 finding', rejected: [],
+    });
+    renderWithProviders(<ActorContextState.Provider value={ACTOR}><FindingsPage /></ActorContextState.Provider>);
+
+    await screen.findByText('F-001');
+    fireEvent.click(screen.getByRole('checkbox', { name: /Select row/i }));
+    fireEvent.click(screen.getByTitle(/More actions/i));
+    fireEvent.click(screen.getByRole('button', { name: /^Assign to…$/ }));
+    const dialog = await screen.findByRole('dialog', { name: /Assign 1 Finding/ });
+    // A canonical selection has no free-text group field; the assignee is picked by name.
+    expect(within(dialog).queryByLabelText('Assignment Group')).not.toBeInTheDocument();
+    await within(dialog).findByRole('option', { name: 'Ada Active' });
+    fireEvent.change(within(dialog).getByLabelText('Assignee'), { target: { value: 'p-7' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Assign' }));
+
+    await waitFor(() => expect(bulk).toHaveBeenCalledTimes(1));
+    expect(bulk.mock.calls[0]![0]).toMatchObject({ assigneePrincipalId: 'p-7' });
+    expect(bulk.mock.calls[0]![0].assignedTo).toBeUndefined();
+  });
+
+  it('keeps the free-text assignment group while every selected finding is legacy, and reports refused rows', async () => {
+    const { listFindings } = mockFindingsWorkspace();
+    listFindings.mockResolvedValue(pageOf([buildFinding()]));
+    vi.spyOn(api, 'listOwnershipPrincipals').mockResolvedValue([]);
+    const bulk = vi.spyOn(api, 'bulkUpdateFindingWorkflow').mockResolvedValue({
+      targeted: 1, updated: 0, failed: 1, message: 'done',
+      rejected: [{ findingId: 'finding-1', status: 409, reason: 'OWNER_GROUP_CANONICAL' }],
+    });
+    renderWithProviders(<ActorContextState.Provider value={ACTOR}><FindingsPage /></ActorContextState.Provider>);
+
+    await screen.findByText('F-001');
+    fireEvent.click(screen.getByRole('checkbox', { name: /Select row/i }));
+    fireEvent.click(screen.getByTitle(/More actions/i));
+    fireEvent.click(screen.getByRole('button', { name: /^Assign to…$/ }));
+    const dialog = await screen.findByRole('dialog', { name: /Assign 1 Finding/ });
+    fireEvent.change(within(dialog).getByLabelText('Assignment Group'), { target: { value: 'Security Operations' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Assign' }));
+
+    await waitFor(() => expect(bulk).toHaveBeenCalledTimes(1));
+    expect(bulk.mock.calls[0]![0]).toMatchObject({ assignedTo: 'Security Operations' });
+    expect(await screen.findByText(/1 finding was not updated/i)).toBeInTheDocument();
   });
 
   it('explains a bulk exception the tenant policy only allows as a request', async () => {

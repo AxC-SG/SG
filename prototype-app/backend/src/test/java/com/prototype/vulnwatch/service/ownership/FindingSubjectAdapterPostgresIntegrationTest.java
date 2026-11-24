@@ -42,6 +42,7 @@ class FindingSubjectAdapterPostgresIntegrationTest {
     @Autowired private FindingSubjectAdapterRegistry registry;
     @Autowired private OwnershipSubjectService subjects;
     @Autowired private InventorySubjectAdapter inventory;
+    @Autowired private AiSubjectAdapter aiSubjects;
     @Autowired private OwnershipClaimService claims;
     @Autowired private TeamNamespaceService teams;
     @Autowired private TenantService tenantService;
@@ -262,6 +263,255 @@ class FindingSubjectAdapterPostgresIntegrationTest {
         jdbc.update("UPDATE inventory_components SET component_status = 'ACTIVE', retired_at = NULL WHERE id = ?", quiet);
         subjects.registerOccurrences(100);
         assertThat(jdbc.queryForObject("SELECT generation FROM ownership_subject WHERE id = ?", Integer.class, occurrenceOf(quiet))).isEqualTo(2);
+    }
+
+
+    // ----- Ownership Release 3 E2: AI findings -------------------------------------------------------------------
+
+    @Test
+    void aiPostureLinksToArtifactSubject() {
+        authority("AI_GRID", "DARK");
+        enter();
+        UUID artifact = aiArtifact("agent-a");
+        registerAi();
+        claims.recordClaim(serviceNow(artifactSubject(artifact), payments, "ai-1"));
+        UUID finding = aiFinding("AI_POSTURE");
+        subjectRow(finding, "ARTIFACT", artifact, "PRIMARY");
+
+        FindingSubjectAdapterRegistry.Selection selection = registry.select(finding);
+        assertThat(selection.outcome()).isEqualTo(Outcome.CANONICAL_SUBJECT);
+        assertThat(selection.adapter()).isEqualTo("ai-v1");
+        assertThat(selection.subjectId()).isEqualTo(artifactSubject(artifact));
+        assertThat(registry.subjectForFinding(finding)).contains(artifactSubject(artifact));
+        assertThat(ownerOf(subjectOf(finding))).isEqualTo(payments);
+    }
+
+    @Test
+    void aiPostureSystemPolicyLinksToSystemSubject() {
+        authority("AI_GRID", "DARK");
+        enter();
+        UUID system = aiSystem("sys-posture");
+        registerAi();
+        UUID finding = aiFinding("AI_POSTURE");
+        subjectRow(finding, "SYSTEM", system, "PRIMARY");
+
+        assertThat(registry.linkFindings(List.of(finding))).isEqualTo(1);
+        assertThat(subjectOf(finding)).isEqualTo(systemSubject(system));
+    }
+
+    @Test
+    void aiExposureLinksToAffectedSystem() {
+        authority("AI_GRID", "DARK");
+        enter();
+        UUID system = aiSystem("sys-exposure");
+        UUID entry = aiArtifact("entry");
+        UUID root = aiArtifact("root");
+        registerAi();
+        UUID finding = aiFinding("AI_EXPOSURE");
+        subjectRow(finding, "EXPOSURE_PATH", UUID.randomUUID(), "PRIMARY");
+        subjectRow(finding, "AI_SYSTEM", system, "AFFECTED");
+        subjectRow(finding, "ARTIFACT", entry, "ENTRY_POINT");
+        subjectRow(finding, "ARTIFACT", root, "ROOT_CAUSE");
+
+        assertThat(registry.select(finding).subjectId()).isEqualTo(systemSubject(system));
+        assertThat(registry.linkFindings(List.of(finding))).isEqualTo(1);
+        assertThat(subjectOf(finding)).isEqualTo(systemSubject(system));
+    }
+
+    @Test
+    void differentlyOwnedPrimaryTargetsYieldConflict() {
+        authority("AI_GRID", "DARK");
+        enter();
+        UUID first = aiArtifact("first");
+        UUID second = aiArtifact("second");
+        registerAi();
+        claims.recordClaim(serviceNow(artifactSubject(first), payments, "ai-a"));
+        claims.recordClaim(serviceNow(artifactSubject(second), identity, "ai-b"));
+        UUID finding = aiFinding("AI_POSTURE");
+        subjectRow(finding, "ARTIFACT", first, "PRIMARY");
+        subjectRow(finding, "ARTIFACT", second, "PRIMARY");
+
+        FindingSubjectAdapterRegistry.Selection selection = registry.select(finding);
+        assertThat(selection.outcome()).isEqualTo(Outcome.CONFLICT);
+        assertThat(selection.reason()).isEqualTo("MULTIPLE_PRIMARY_TARGETS");
+        assertThat(selection.subjectId()).isNull();
+        assertThat(registry.linkFindings(List.of(finding))).isZero();
+        assertThat(registry.linkAiBatch(100)).isZero();
+        assertThat(registry.subjectForFinding(finding)).isEmpty();
+        assertThat(subjectOf(finding)).isNull();
+        FindingSubjectAdapterRegistry.AiLinkBacklog backlog = registry.aiLinkBacklog();
+        assertThat(backlog.conflicts()).isEqualTo(1);
+        assertThat(backlog.unlinked()).as("a conflict is not reported as unlinked work").isZero();
+    }
+
+    @Test
+    void aFindingWithAnUnregisteredTargetStaysPendingAndConflictsOnceRegistered() {
+        authority("AI_GRID", "DARK");
+        enter();
+        UUID first = aiArtifact("first");
+        registerAi();
+        claims.recordClaim(serviceNow(artifactSubject(first), payments, "ai-a"));
+        UUID second = aiArtifact("second");
+        UUID finding = aiFinding("AI_POSTURE");
+        subjectRow(finding, "ARTIFACT", first, "PRIMARY");
+        subjectRow(finding, "ARTIFACT", second, "PRIMARY");
+
+        FindingSubjectAdapterRegistry.Selection selection = registry.select(finding);
+        assertThat(selection.outcome()).isEqualTo(Outcome.UNOWNED);
+        assertThat(selection.reason()).isEqualTo("SUBJECT_PENDING");
+        assertThat(registry.linkFindings(List.of(finding))).isZero();
+        assertThat(registry.linkAiBatch(100)).isZero();
+        assertThat(subjectOf(finding)).isNull();
+        assertThat(registry.aiLinkBacklog().unlinked()).isEqualTo(1);
+
+        registerAi();
+        claims.recordClaim(serviceNow(artifactSubject(second), identity, "ai-b"));
+        assertThat(registry.select(finding).outcome()).isEqualTo(Outcome.CONFLICT);
+        assertThat(registry.linkAiBatch(100)).isZero();
+        assertThat(subjectOf(finding)).isNull();
+    }
+
+    @Test
+    void primaryTargetsWithTheSameOwnerLinkTheFirstInStableOrder() {
+        authority("AI_GRID", "DARK");
+        enter();
+        UUID first = aiArtifact("first");
+        UUID second = aiArtifact("second");
+        registerAi();
+        claims.recordClaim(serviceNow(artifactSubject(first), payments, "ai-a"));
+        claims.recordClaim(serviceNow(artifactSubject(second), payments, "ai-b"));
+        UUID finding = aiFinding("AI_POSTURE");
+        subjectRow(finding, "ARTIFACT", first, "PRIMARY");
+        subjectRow(finding, "ARTIFACT", second, "PRIMARY");
+
+        assertThat(registry.select(finding).outcome()).isEqualTo(Outcome.CANONICAL_SUBJECT);
+        assertThat(registry.linkAiBatch(100)).isEqualTo(1);
+        assertThat(subjectOf(finding)).isEqualTo(artifactSubject(first));
+        assertThat(registry.linkAiBatch(100)).as("idempotent").isZero();
+    }
+
+    @Test
+    void pathNodesAreExplanationOnly() {
+        authority("AI_GRID", "DARK");
+        enter();
+        UUID entry = aiArtifact("entry");
+        UUID root = aiArtifact("root");
+        registerAi();
+        claims.recordClaim(serviceNow(artifactSubject(entry), payments, "ai-entry"));
+        claims.recordClaim(serviceNow(artifactSubject(root), payments, "ai-root"));
+        UUID finding = aiFinding("AI_EXPOSURE");
+        subjectRow(finding, "EXPOSURE_PATH", UUID.randomUUID(), "PRIMARY");
+        subjectRow(finding, "ARTIFACT", entry, "ENTRY_POINT");
+        subjectRow(finding, "ARTIFACT", root, "ROOT_CAUSE");
+
+        FindingSubjectAdapterRegistry.Selection selection = registry.select(finding);
+        assertThat(selection.outcome()).isEqualTo(Outcome.UNOWNED);
+        assertThat(selection.reason()).isEqualTo("NO_TARGET");
+        assertThat(registry.linkFindings(List.of(finding))).isZero();
+        assertThat(registry.linkAiBatch(100)).isZero();
+        assertThat(subjectOf(finding)).isNull();
+    }
+
+    @Test
+    void aiLinkingNoOpWhileLegacy() {
+        UUID artifact = aiArtifact("agent-a");
+        registerAi();
+        UUID finding = aiFinding("AI_POSTURE");
+        subjectRow(finding, "ARTIFACT", artifact, "PRIMARY");
+
+        FindingSubjectAdapterRegistry.Selection selection = registry.select(finding);
+        assertThat(selection.outcome()).isEqualTo(Outcome.UNOWNED);
+        assertThat(selection.reason()).isEqualTo("LEGACY_PENDING_MIGRATION");
+        assertThat(registry.subjectForFinding(finding)).isEmpty();
+        assertThat(registry.linkFindings(List.of(finding))).isZero();
+        assertThat(registry.linkAiBatch(100)).isZero();
+        assertThat(registry.aiLinkBacklog()).isEqualTo(new FindingSubjectAdapterRegistry.AiLinkBacklog(0, 0));
+        assertThat(subjectOf(finding)).isNull();
+    }
+
+    @Test
+    void aiBomVulnerabilityStaysCore() {
+        authority("AI_GRID", "DARK");
+        enter();
+        UUID artifact = aiArtifact("bom-model");
+        registerAi();
+        UUID host = host();
+        UUID finding = vulnerabilityFinding(host, null);
+        subjectRow(finding, "ARTIFACT", artifact, "PRIMARY");
+
+        FindingSubjectAdapterRegistry.Selection selection = registry.select(finding);
+        assertThat(selection.adapter()).isEqualTo("vulnerability-v1");
+        assertThat(selection.subjectId()).isEqualTo(inventory.subjectForAsset(host).orElseThrow());
+        assertThat(registry.linkAiBatch(100)).isZero();
+        assertThat(registry.linkFindings(List.of(finding))).isEqualTo(1);
+        assertThat(subjectOf(finding)).isEqualTo(inventory.subjectForAsset(host).orElseThrow());
+    }
+
+    @Test
+    void linkFindingsIncludesAiKinds() {
+        authority("AI_GRID", "DARK");
+        enter();
+        UUID artifact = aiArtifact("agent-a");
+        UUID system = aiSystem("sys-all");
+        registerAi();
+        UUID vulnerabilityFinding = vulnerabilityFinding(host(), null);
+        UUID posture = aiFinding("AI_POSTURE");
+        subjectRow(posture, "ARTIFACT", artifact, "PRIMARY");
+        UUID exposure = aiFinding("AI_EXPOSURE");
+        subjectRow(exposure, "AI_SYSTEM", system, "AFFECTED");
+
+        assertThat(registry.linkFindings(List.of(vulnerabilityFinding, posture, exposure))).isEqualTo(3);
+        assertThat(subjectOf(posture)).isEqualTo(artifactSubject(artifact));
+        assertThat(subjectOf(exposure)).isEqualTo(systemSubject(system));
+
+        authority("CORE", "LEGACY");
+        enter();
+        UUID laterPosture = aiFinding("AI_POSTURE");
+        subjectRow(laterPosture, "ARTIFACT", artifact, "PRIMARY");
+        assertThat(registry.linkFindings(List.of(laterPosture))).as("AI linking does not wait for CORE").isEqualTo(1);
+    }
+
+    // ----- AI helpers ---------------------------------------------------------------------------------------
+
+    private void registerAi() {
+        aiSubjects.registerArtifacts(1000);
+        aiSubjects.registerSystems(1000);
+    }
+
+    private UUID aiArtifact(String name) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO ai_security_artifacts (id, provider, provider_resource_id, artifact_type, native_kind, name, account_id, region,
+                    first_observed_at, last_observed_at)
+                VALUES (?, 'AWS', ?, 'AGENT', 'bedrock-agent', ?, '111111111111', 'us-east-1', now(), now())""", id, "arn:" + id, name);
+        return id;
+    }
+
+    private UUID aiSystem(String stableKey) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO ai_grid_systems (id, stable_key, name, current_revision) VALUES (?, ?, ?, 1)", id, stableKey, stableKey);
+        return id;
+    }
+
+    private UUID artifactSubject(UUID artifact) {
+        return jdbc.queryForObject("SELECT ownership_subject_id FROM ai_security_artifacts WHERE id = ?", UUID.class, artifact);
+    }
+
+    private UUID systemSubject(UUID system) {
+        return jdbc.queryForObject("SELECT ownership_subject_id FROM ai_grid_systems WHERE id = ?", UUID.class, system);
+    }
+
+    private UUID aiFinding(String kind) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO findings (id, created_at, updated_at, creation_source, display_id, matched_by, risk_score, status, finding_kind)
+                VALUES (?, now(), now(), 'AUTOMATIC', ?, 'AI_POLICY', 5.0, 'OPEN', ?)""", id, "A-" + id.toString().substring(0, 8), kind);
+        return id;
+    }
+
+    private void subjectRow(UUID finding, String type, UUID subjectId, String role) {
+        jdbc.update("INSERT INTO finding_subjects (id, finding_id, subject_type, subject_id, subject_role) VALUES (?, ?, ?, ?, ?)",
+                UUID.randomUUID(), finding, type, subjectId, role);
     }
 
     // ----- helpers ------------------------------------------------------------------------------------------

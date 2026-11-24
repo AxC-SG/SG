@@ -10,6 +10,49 @@ rollback and enablement order it defines stay in [ownership-release-2-qualificat
   provider. The numbers are real, but they are not production numbers.
 - **OPEN** means it needs a real tenant, a real key service or a deployed environment, and nothing here proves it.
 
+## AI Grid (E4)
+
+Domain `AI_GRID` is switchable per tenant. A tenant stays LEGACY until an admin starts dark qualification and accepts
+the report. Nothing here changes a tenant that has not been switched.
+
+### Gates (each must read 0)
+
+| Check | Meaning |
+| --- | --- |
+| `coreNotCanonical` | CORE is not yet CANONICAL. |
+| `unregisteredAiSubjects` | Active AI artifacts and ACTIVE AI systems with no ownership subject. |
+| `aiLinkBacklog` | AI_POSTURE and AI_EXPOSURE findings still waiting for a subject link. Findings whose targets resolve to different owners are conflicts, reported as evidence, not counted here. |
+| `recentAiProducerAnomalyHolds` | PRODUCER_ANOMALY items for `AI_GRID` seen in the last 24 hours, open or closed. |
+| generic gates | The same gates as CORE and CLOUD_BOM, including `openProducerAnomalies`. |
+
+### Evidence (reported with the hash, not gates)
+
+- `evidence.aiUnregisteredSubjects`, `evidence.aiLinkBacklogFindings`
+- `evidence.aiCompareMismatches`: active artifacts whose legacy `owner_name` differs from the effective team name
+  (alias-aware). The qualification comparison is this artifact comparison, not the asset one.
+- `evidence.linkConflictFindings` (from E2): AI findings with several targets of different owners. Reported, does not
+  block.
+
+### OPEN items (cannot be measured locally)
+
+- **AI_GRID canary tolerance for `evidence.aiCompareMismatches`: OPEN.** No number is set. The mismatch count is
+  reported and gates nothing until the canary fixes a tolerance (phase-0C §2).
+- **Live numbers: OPEN.** Backlog, mismatch and conflict counts on a real tenant are not measured yet.
+
+- **Prerequisite (RESOLVED by F1): the AI read wave.** AI lists and details, the action queue, coverage OWNER, the system
+  finding rows, the run metrics and the R2 `OWNER_AND_SLA_ROUTING` gate read the canonical team and status through
+  `OwnershipReadAdapter` when `app.ownership.read-waves.ai` includes the tenant (or `*`) and AI_GRID is CANONICAL. With the
+  wave empty, or the domain LEGACY or DARK, every reader keeps the legacy `owner_name` and `owner_group` text, so emptying
+  the wave is the rollback. Enable the wave for a tenant together with go, because once the legacy writes stop
+  `owner_name` freezes and new findings get a null `owner_group`. During the 24-hour wave observation watch the counter
+  `ownership.ai.read.legacy_label_mismatch` (tag `tenant`): it counts artifact reads whose legacy owner label differs from
+  the canonical team.
+
+### Switch
+
+DARK to CANONICAL needs the `reportHash` of a passing report. On go, the subjects holding `AI_GRID` claims are queued
+for re-resolution, so claims published while dark start counting. After go the rollback window is closed.
+
 ## Directory sources (D5)
 
 Scope: Entra ID (D3) and Okta (D4) directory sync, with ServiceNow (Release 2), on one scheduler, with metrics, alerts,
@@ -213,3 +256,19 @@ deployment only.
 5. Remove 10% or more of the scope and confirm the source pauses with a `PRODUCER_ANOMALY` item, and that Resume applies it.
 6. Revoke the secret and confirm three failures leave the source in ERROR with a code and no secret in the text.
 7. Record search p95 on the deployed database at the tenant's size, and the incremental freshness distribution for a week.
+
+## Open items across Release 3
+
+One list of everything above that stays OPEN. Each item is defined in its section; none is closed by this list.
+
+| Item | Section | Status |
+|---|---|---|
+| AI_GRID canary tolerance for `evidence.aiCompareMismatches` (no number set; reported, gates nothing) | AI Grid (E4) | OPEN |
+| AI_GRID live numbers: backlog, mismatch and conflict counts on a real tenant | AI Grid (E4) | OPEN |
+| Alerts configured in the monitoring system and exercised | Directory sources (D5), section 6 | OPEN |
+| Runbooks exercised by an operator | Directory sources (D5), section 6 | OPEN |
+| A real Entra tenant: consent, scope, group filter, delta round trips, 410 reset, throttling | Directory sources (D5), section 6 | OPEN |
+| A real Okta org: service app with private-key JWT, scopes, system log of reads, rate limits | Directory sources (D5), section 6 | OPEN |
+| Incremental freshness against live Entra and Okta (95% within schedule plus 15 minutes) | Directory sources (D5), section 6 | OPEN |
+| Search p95 on a deployed database (real tenant HMAC tokens, production instance size, concurrent load) | Directory sources (D5), section 6 | OPEN |
+| Deployed KMS tenant-key wrapper | Directory sources (D5), section 6 | OPEN |

@@ -1,3 +1,4 @@
+import { AiOwnerTeamCell, AiOwnershipStatusCell } from '../features/ai-security/AiOwnershipCells';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import React from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -142,8 +143,13 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
       { label: 'Provider ID', value: <span className="mono">{artifact.providerResourceId}</span> },
       { label: 'First observed', value: fmtDt(artifact.firstObservedAt) },
       { label: 'Last observed', value: fmtDt(artifact.lastObservedAt) },
-      { label: 'Owner', value: artifact.ownerName ?? 'Unowned' },
-      { label: 'Owner state', value: artifact.ownerState ?? 'UNOWNED' },
+      ...(artifact.ownership?.authorityState === 'CANONICAL' ? [
+        { label: 'Owner team', value: <AiOwnerTeamCell ownership={artifact.ownership} /> },
+        { label: 'Ownership status', value: <AiOwnershipStatusCell ownership={artifact.ownership} /> },
+      ] : [
+        { label: 'Owner', value: artifact.ownerName ?? 'Unowned' },
+        { label: 'Owner state', value: artifact.ownerState ?? 'UNOWNED' },
+      ]),
     ];
   }, [artifact]);
   const artifactSecondaryFields = React.useMemo<OverviewField[]>(() => {

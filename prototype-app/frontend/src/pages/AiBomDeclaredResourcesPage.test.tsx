@@ -100,4 +100,26 @@ describe('AiBomDeclaredResourcesPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry setup actions' }));
     await waitFor(() => expect(actions).toHaveBeenCalledTimes(2));
   });
+
+  it('declaredResourceShowsLinkedArtifactOwner and unlinkedDeclaredResourceShowsReason', async () => {
+    vi.spyOn(api, 'listAiBomSetupActions').mockResolvedValue([]);
+    vi.spyOn(api, 'listAiBomDeclaredResources').mockResolvedValue([
+      buildResource({ id: 'linked', name: 'linked-model', deploymentState: 'LINKED', linkedArtifactId: 'artifact-1', ownership: {
+        authorityState: 'CANONICAL', authorityDomain: 'AI_GRID', ownershipStatus: 'OWNED', ownerTeam: 'Payments' } }),
+      buildResource({ id: 'unlinked', name: 'unlinked-model', ownership: {
+        authorityState: 'CANONICAL', authorityDomain: 'AI_GRID', ownershipStatus: 'UNOWNED', reason: 'not linked to an AI artifact' } }),
+    ]);
+    renderWithProviders(<AiBomDeclaredResourcesPage />);
+    expect(await screen.findByText('linked-model')).toBeInTheDocument();
+    expect(screen.getByText('Payments')).toBeInTheDocument();
+    expect(screen.getByText('not linked to an AI artifact')).toBeInTheDocument();
+  });
+
+  it('shows no owner columns while the AI read wave is off', async () => {
+    vi.spyOn(api, 'listAiBomSetupActions').mockResolvedValue([]);
+    vi.spyOn(api, 'listAiBomDeclaredResources').mockResolvedValue([buildResource({ name: 'plain-model' })]);
+    renderWithProviders(<AiBomDeclaredResourcesPage />);
+    expect(await screen.findByText('plain-model')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Owner team' })).not.toBeInTheDocument();
+  });
 });

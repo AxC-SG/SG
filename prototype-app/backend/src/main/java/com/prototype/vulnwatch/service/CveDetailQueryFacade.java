@@ -89,6 +89,7 @@ public class CveDetailQueryFacade {
     private final CiRepository ciRepository;
     private final SoftwareInstanceRepository softwareInstanceRepository;
     private final FindingRepository findingRepository;
+    private final GovernedExportService governedExports;
 
     public CveDetailQueryFacade(
             VulnerabilityRepository vulnerabilityRepository,
@@ -115,8 +116,10 @@ public class CveDetailQueryFacade {
             AssetRepository assetRepository,
             CiRepository ciRepository,
             SoftwareInstanceRepository softwareInstanceRepository,
-            FindingRepository findingRepository
+            FindingRepository findingRepository,
+            GovernedExportService governedExports
     ) {
+        this.governedExports = governedExports;
         this.vulnerabilityRepository = vulnerabilityRepository;
         this.orgCveRecordRepository = orgCveRecordRepository;
         this.componentVulnerabilityStateRepository = componentVulnerabilityStateRepository;
@@ -264,13 +267,22 @@ public class CveDetailQueryFacade {
                 () -> orgCveRecordRepository.findByVulnerability(vulnerability)
         ).orElse(null);
 
+        // Release 3 F5: role, quota, one audit row and a watermark line, whatever the format. No person columns, one row.
+        boolean json = "json".equalsIgnoreCase(request.format);
+        GovernedExportService.Spec spec = new GovernedExportService.Spec(tenant, "cve_detail.report.exported", "cve", cveId, EXPORT_ROLES, 1,
+                false, request.reason, Map.of("cveId", cveId, "format", json ? "json" : "text"));
+        String watermark = governedExports.begin(spec);
+
         CveDetailController.ExportResponse response = new CveDetailController.ExportResponse();
         response.cveId = cveId;
         response.format = request.format;
-        response.content = generateReport(vulnerability, orgCveRecord, request.format);
+        response.content = generateReport(vulnerability, orgCveRecord, request.format, watermark);
         response.generatedAt = Instant.now();
+        governedExports.record(spec);
         return ResponseEntity.ok(response);
     }
+
+    private static final java.util.Set<String> EXPORT_ROLES = java.util.Set.of("TENANT_ADMIN", "SECURITY_ANALYST", "READ_ONLY_AUDITOR");
 
     private Tenant requestTenant() {
         return tenantService.resolveTenantUuid(requestActorService.currentActor().tenantId());
@@ -1129,10 +1141,11 @@ public class CveDetailQueryFacade {
         };
     }
 
-    private String generateReport(Vulnerability vulnerability, OrgCveRecord orgCveRecord, String format) {
+    private String generateReport(Vulnerability vulnerability, OrgCveRecord orgCveRecord, String format, String watermark) {
         if ("json".equalsIgnoreCase(format)) {
             try {
                 Map<String, Object> data = new LinkedHashMap<>();
+                data.put("watermark", watermark);
                 data.put("cveId", vulnerability.getExternalId());
                 data.put("severity", vulnerability.getSeverity());
                 data.put("cvssScore", vulnerability.getCvssScore());
@@ -1142,10 +1155,11 @@ public class CveDetailQueryFacade {
                 return "{}";
             }
         }
-        return "CVE Report: " + vulnerability.getExternalId() + "\n\n"
-                + "Severity: " + vulnerability.getSeverity() + "\n"
+        return watermark + "\n"
+                + "CVE Report: " + vulnerability.getExternalId() + "\n\n"
+                + "Severity: " + GovernedExportService.escapeCell(vulnerability.getSeverity()) + "\n"
                 + "CVSS Score: " + vulnerability.getCvssScore() + "\n"
-                + "Description: " + vulnerability.getDescriptionSnippet() + "\n";
+                + "Description: " + GovernedExportService.escapeCell(vulnerability.getDescriptionSnippet()) + "\n";
     }
 
     private String preferNonBlank(String primary, String fallback) {

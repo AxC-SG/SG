@@ -3,6 +3,7 @@ package com.prototype.vulnwatch.aisecurity.service;
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.service.TenantSchemaExecutionService;
 import java.time.Duration;
+import com.prototype.vulnwatch.aisecurity.service.AiSecurityApiService.OwnershipEnvelope;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -18,6 +19,20 @@ import org.springframework.stereotype.Service;
 public class AiExposureIntelligenceService {
     private final NamedParameterJdbcTemplate jdbc;
     private final TenantSchemaExecutionService tenantExecution;
+
+    private AiOwnershipReadService owners;
+
+    /** F1: AI Grid owner text reads the canonical team when the AI read wave is on; absent means legacy. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOwners(AiOwnershipReadService value) { this.owners = value; }
+
+    private boolean canonicalOwners() { return owners != null && owners.canonical(); }
+
+    private String ownerLabel(String alias) {
+        return owners == null ? "coalesce(" + alias + ".owner_name,'UNOWNED')" : owners.labelSql(alias, owners.canonical());
+    }
+
+    private String ownerJoin(String alias) { return owners == null ? "" : owners.join(alias, owners.canonical()); }
 
     public AiExposureIntelligenceService(NamedParameterJdbcTemplate jdbc, TenantSchemaExecutionService tenantExecution) {
         this.jdbc = jdbc;
@@ -50,25 +65,32 @@ public class AiExposureIntelligenceService {
             for (ExposurePriority exposure : prioritiesInternal()) {
                 items.add(new ActionQueueItem(exposure.id(), "VALIDATED_EXPOSURE", exposure.title(), exposure.severity(),
                         exposure.priority(), exposure.owner(), exposure.provider(), exposure.accountId(),
-                        exposure.breakpoint(), exposure.confidence(), exposure.lastObservedAt()));
+                        exposure.breakpoint(), exposure.confidence(), exposure.lastObservedAt(), exposure.ownership()));
             }
-            items.addAll(jdbc.query("""
+            Map<UUID, UUID> artifactByFinding = new java.util.HashMap<>();
+            List<ActionQueueItem> policyItems = new ArrayList<>(jdbc.query("""
                     select f.id, f.title, coalesce(f.severity_override,
                            case when f.risk_score >= 9 then 'CRITICAL' when f.risk_score >= 7 then 'HIGH'
                                 when f.risk_score >= 4 then 'MEDIUM' else 'LOW' end),
-                           coalesce(a.owner_name, 'UNOWNED'), coalesce(a.provider, 'UNKNOWN'),
-                           coalesce(a.account_id, 'UNKNOWN'), f.last_observed_at
+                           @@OWNER@@, coalesce(a.provider, 'UNKNOWN'),
+                           coalesce(a.account_id, 'UNKNOWN'), f.last_observed_at, fs.subject_id
                       from findings f
                       join finding_subjects fs on fs.finding_id = f.id and fs.subject_type = 'ARTIFACT'
                            and fs.subject_role = 'PRIMARY'
-                      left join ai_security_artifacts a on a.id = fs.subject_id
+                      left join ai_security_artifacts a on a.id = fs.subject_id@@OWNERJOIN@@
                      where f.finding_kind = 'AI_POSTURE' and f.status = 'OPEN'
-                    """, (rs, n) -> {
+                    """.replace("@@OWNER@@", ownerLabel("a"))
+                    .replace("@@OWNERJOIN@@", ownerJoin("a")), (rs, n) -> {
                 String severity = rs.getString(3);
+                artifactByFinding.put(rs.getObject(1, UUID.class), rs.getObject(8, UUID.class));
                 return new ActionQueueItem(rs.getObject(1, UUID.class), "POLICY_FINDING", rs.getString(2), severity,
                         severityPriority(severity), rs.getString(4), rs.getString(5), rs.getString(6),
-                        "Review the failed control and its evidence.", null, rs.getTimestamp(7).toInstant());
+                        "Review the failed control and its evidence.", null, rs.getTimestamp(7).toInstant(), null);
             }));
+            Map<UUID, OwnershipEnvelope> policyOwners = envelopes(new ArrayList<>(new java.util.LinkedHashSet<>(artifactByFinding.values())));
+            for (ActionQueueItem item : policyItems) {
+                items.add(item.withOwnership(policyOwners.getOrDefault(artifactByFinding.get(item.id()), LEGACY_ENVELOPE)));
+            }
             return items.stream().sorted(Comparator.comparingInt(ActionQueueItem::priority).reversed()
                     .thenComparing(ActionQueueItem::lastObservedAt, Comparator.reverseOrder())).toList();
         });
@@ -94,23 +116,40 @@ public class AiExposureIntelligenceService {
         return tenantExecution.run(tenant, this::recentActivityInternal);
     }
 
-    private List<ExposurePriority> prioritiesInternal() {
+    private List<ExposurePriority> prioritiesInternal() { return withOwnership(prioritiesRaw()); }
+
+    private List<ExposurePriority> prioritiesRaw() {
         Instant now = Instant.now();
         return jdbc.query("""
                 select p.id,p.title,p.severity,p.confidence,p.root_cause_artifact_id,p.breakpoint,p.last_observed_at,
-                       coalesce(a.owner_name,'UNOWNED'),coalesce(a.provider,'UNKNOWN'),coalesce(a.account_id,'UNKNOWN'),
+                       @@OWNER@@,coalesce(a.provider,'UNKNOWN'),coalesce(a.account_id,'UNKNOWN'),
                        coalesce(a.business_criticality,''),coalesce(a.attributes_json::text,'{}'),
                        false activity_observed
                   from ai_grid_exposure_paths p
-                  join ai_security_artifacts a on a.id=p.root_cause_artifact_id
+                  join ai_security_artifacts a on a.id=p.root_cause_artifact_id@@OWNERJOIN@@
                  where p.status='OPEN' and p.state='VALIDATED_EXPOSURE'
-                """, (rs, n) -> priority(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
+                """.replace("@@OWNER@@", ownerLabel("a"))
+                .replace("@@OWNERJOIN@@", ownerJoin("a")), (rs, n) -> priority(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                 rs.getDouble(4), rs.getObject(5, UUID.class), rs.getString(6), rs.getTimestamp(7).toInstant(),
                 rs.getString(8), rs.getString(9), rs.getString(10), rs.getString(11), rs.getString(12),
                 rs.getBoolean(13), now))
                 .stream().sorted(Comparator.comparingInt(ExposurePriority::priority).reversed()
-                        .thenComparing(ExposurePriority::lastObservedAt, Comparator.reverseOrder())).toList();
+                        .thenComparing(ExposurePriority::lastObservedAt, Comparator.reverseOrder()))
+                .toList();
     }
+
+    /** F1: the ownership envelope of each exposure's root-cause artifact, read through the adapter (legacy = pending). */
+    private List<ExposurePriority> withOwnership(List<ExposurePriority> items) {
+        Map<UUID, OwnershipEnvelope> byArtifact = envelopes(items.stream().map(ExposurePriority::rootCauseArtifactId)
+                .filter(java.util.Objects::nonNull).distinct().toList());
+        return items.stream().map(item -> item.withOwnership(byArtifact.getOrDefault(item.rootCauseArtifactId(), LEGACY_ENVELOPE))).toList();
+    }
+
+    private Map<UUID, OwnershipEnvelope> envelopes(List<UUID> artifactIds) {
+        return owners == null || artifactIds.isEmpty() ? Map.of() : owners.envelopes(artifactIds);
+    }
+
+    private static final OwnershipEnvelope LEGACY_ENVELOPE = new OwnershipEnvelope("LEGACY_PENDING_MIGRATION", "AI_GRID", null, null, null);
 
     private List<ActivityItem> recentActivityInternal() {
         List<ActivityItem> items = new ArrayList<>();
@@ -149,7 +188,7 @@ public class AiExposureIntelligenceService {
                 + activityPoints;
         return new ExposurePriority(id, title, severity, Math.min(100, total), severityPoints, confidencePoints,
                 exposurePoints, criticalityPoints, recencyPoints, activityPoints, confidence, rootCauseArtifactId, breakpoint,
-                owner, provider, accountId, lastObservedAt);
+                owner, provider, accountId, lastObservedAt, null);
     }
 
     private long count(String sql) { Long value = jdbc.queryForObject(sql, Map.of(), Long.class); return value == null ? 0 : value; }
@@ -164,10 +203,22 @@ public class AiExposureIntelligenceService {
     public record ExposurePriority(UUID id, String title, String severity, int priority, int severityPoints,
                                    int confidencePoints, int publicExposurePoints, int criticalityPoints,
                                    int recencyPoints, int activityPoints, double confidence, UUID rootCauseArtifactId, String breakpoint,
-                                   String owner, String provider, String accountId, Instant lastObservedAt) {}
+                                   String owner, String provider, String accountId, Instant lastObservedAt,
+                                   OwnershipEnvelope ownership) {
+        ExposurePriority withOwnership(OwnershipEnvelope value) {
+            return new ExposurePriority(id, title, severity, priority, severityPoints, confidencePoints, publicExposurePoints,
+                    criticalityPoints, recencyPoints, activityPoints, confidence, rootCauseArtifactId, breakpoint, owner, provider,
+                    accountId, lastObservedAt, value);
+        }
+    }
     public record ActionQueueItem(UUID id, String kind, String title, String severity, int priority, String owner,
                                   String provider, String accountId, String remediation, Double confidence,
-                                  Instant lastObservedAt) {}
+                                  Instant lastObservedAt, OwnershipEnvelope ownership) {
+        ActionQueueItem withOwnership(OwnershipEnvelope value) {
+            return new ActionQueueItem(id, kind, title, severity, priority, owner, provider, accountId, remediation, confidence,
+                    lastObservedAt, value);
+        }
+    }
     public record ControlPosture(String policyId, String selection, String evidenceReadiness, String decision,
                                  String missingEvidenceJson) {}
     public record AssetPosture(UUID artifactId, List<ControlPosture> controls, List<ExposurePriority> exposures) {}

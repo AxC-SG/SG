@@ -317,7 +317,7 @@ describe('ExposureDashboardPage', () => {
     expect(screen.getByText('17')).toBeInTheDocument();
   });
 
-  it('orders the layout as KPIs, Grid Exposure with Remediation, attention lists, software and assets, then the funnel', async () => {
+  it('orders the layout as KPIs, Grid Exposure with Remediation, attention lists, software and assets, then the funnel and the ownership metrics', async () => {
     vi.spyOn(api, 'getExposureSummary').mockResolvedValue(buildDashboard());
     vi.spyOn(api, 'getVulnRepoDashboard').mockResolvedValue(buildVulnRepoDashboard());
     vi.spyOn(api, 'getEolSummary').mockResolvedValue(buildEolSummary());
@@ -329,7 +329,7 @@ describe('ExposureDashboardPage', () => {
     const headings = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
     expect(headings).toEqual([
       'Grid Exposure', 'Remediation Progress', 'Critical CVEs Requiring Action', 'Where Attention Is Required',
-      'Most Exposed Software', 'Critical Exposed Assets', 'CVE Exposure Funnel',
+      'Most Exposed Software', 'Critical Exposed Assets', 'CVE Exposure Funnel', 'Ownership coverage', 'Exceptions by owner team',
     ]);
     const pair = container.querySelector('.exec-pair');
     expect(pair?.children).toHaveLength(2);

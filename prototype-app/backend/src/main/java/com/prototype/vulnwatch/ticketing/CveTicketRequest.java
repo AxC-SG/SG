@@ -26,11 +26,19 @@ public record CveTicketRequest(
          * True on the canonical routing path (Phase 0B §4.9): {@code assignmentGroup} was derived by the server for this
          * ticket's owner team and must be used as is; providers never fall back to a built-in default group.
          */
-        boolean routed
+        boolean routed,
+        /** The batch's owner team (Release 3 F4), set only on the routed path; null for an Unowned batch. */
+        java.util.UUID routedOwnerTeamId,
+        String routedOwnerTeamName
 ) {
     public CveTicketRequest(String cveId, String assignmentGroup, String severity, String priority, String dueDate, String assignee,
+                            String notes, String solutionInfo, List<TicketAsset> assets, boolean routed) {
+        this(cveId, assignmentGroup, severity, priority, dueDate, assignee, notes, solutionInfo, assets, routed, null, null);
+    }
+
+    public CveTicketRequest(String cveId, String assignmentGroup, String severity, String priority, String dueDate, String assignee,
                             String notes, String solutionInfo, List<TicketAsset> assets) {
-        this(cveId, assignmentGroup, severity, priority, dueDate, assignee, notes, solutionInfo, assets, false);
+        this(cveId, assignmentGroup, severity, priority, dueDate, assignee, notes, solutionInfo, assets, false, null, null);
     }
 
 

@@ -95,15 +95,7 @@ public class FindingProjectionQueryService {
                             )
                             """;
                 params.addValue("limit", safeLimit + 1);
-                List<PageRow> rows = jdbcTemplate.query("""
-                        SELECT finding_id, risk_score, due_at, updated_at
-                        FROM %s
-                        WHERE 1=1
-                        """.formatted(projectionTable) + sqlFilter.whereClause() + cursorClause + """
-                        
-                        ORDER BY risk_score DESC, coalesce(due_at, :maxDueAt) ASC, updated_at DESC, finding_id ASC
-                        LIMIT :limit
-                        """,
+                List<PageRow> rows = jdbcTemplate.query(pageQuery(projectionTable, sqlFilter, cursorClause),
                         params,
                         (rs, rowNum) -> mapPageRow(rs)
                 );
@@ -124,18 +116,44 @@ public class FindingProjectionQueryService {
         });
     }
 
+    private static String pageQuery(String projectionTable, SqlFilter sqlFilter, String cursorClause) {
+        return """
+                SELECT finding_id, risk_score, due_at, updated_at
+                FROM %s
+                WHERE 1=1
+                """.formatted(projectionTable) + sqlFilter.whereClause() + cursorClause + """
+
+                ORDER BY risk_score DESC, coalesce(due_at, :maxDueAt) ASC, updated_at DESC, finding_id ASC
+                LIMIT :limit
+                """;
+    }
+
+    /** The execution plan of the first page query for {@code filter}, for plan tests (Release 3 F2 {@code queryPlanUsesIndex}). */
+    List<String> explainFirstPage(Tenant tenant, FindingsFilter filter, int limit) {
+        String projectionTable = qualifiedTenantTable(tenant, "finding_list_projection");
+        return tenantSchemaExecutionService.run(tenant, () -> {
+            SqlFilter sqlFilter = buildSqlFilter(filter);
+            MapSqlParameterSource params = sqlFilter.params().addValue("maxDueAt", Timestamp.from(MAX_DUE_AT)).addValue("limit", limit + 1);
+            return jdbcTemplate.query("EXPLAIN " + pageQuery(projectionTable, sqlFilter, ""), params, (rs, n) -> rs.getString(1));
+        });
+    }
+
     public List<FindingListProjectionService.ProjectionRecord> loadRows(Tenant tenant, FindingsFilter filter) {
         ensureTenantProjection(tenant);
         String projectionTable = qualifiedTenantTable(tenant, "finding_list_projection");
         return tenantSchemaExecutionService.run(tenant, () -> {
             List<FindingListProjectionService.ProjectionRecord> rows = readTransactionTemplate.execute(transactionStatus -> {
                 SqlFilter sqlFilter = buildSqlFilter(filter);
+                // F2: the effective owner is joined at query time, never copied into the projection (a DELETE+INSERT
+                // refresh on workflow events would leave copied columns stale after an ownership change).
+                String ownerColumns = canonicalOwners() ? OWNER_COLUMNS_CANONICAL : OWNER_COLUMNS_LEGACY;
                 return jdbcTemplate.query("""
                         SELECT finding_id, severity, status, decision_state, creation_source, match_method,
                                vex_status, vex_freshness, vex_provider, confidence_score, vulnerability_id,
                                package_name, ecosystem, owner_group, assigned_to, incident_id, due_at,
                                asset_name, support_group, patch_available, suppressed_until, risk_score,
-                               updated_at, created_at, first_observed_at
+                               updated_at, created_at, first_observed_at,
+                        """ + ownerColumns + """
                         FROM %s
                         WHERE 1=1
                         """.formatted(projectionTable) + sqlFilter.whereClause(),
@@ -149,15 +167,31 @@ public class FindingProjectionQueryService {
 
     public List<com.prototype.vulnwatch.dto.FindingCountBucketResponse> groupCounts(Tenant tenant, FindingsFilter filter, String field) {
         ensureTenantProjection(tenant);
-        String expression = groupExpression(field);
         String table = qualifiedTenantTable(tenant, "finding_list_projection");
         return tenantSchemaExecutionService.run(tenant, () -> {
+            String expression = groupExpression(field);
             SqlFilter sql = buildSqlFilter(filter);
             return jdbcTemplate.query("SELECT " + expression + " AS group_value, COUNT(*) AS group_count FROM "
                     + table + " WHERE 1=1 " + sql.whereClause() + " GROUP BY 1 ORDER BY 2 DESC, 1 ASC",
                     sql.params(), (rs, row) -> new com.prototype.vulnwatch.dto.FindingCountBucketResponse(
                             rs.getString("group_value"), rs.getLong("group_count")));
         });
+    }
+
+    /** Owner team and status for a projection row, probed per row through the findings PK and the cache subject index. */
+    private static final String OWNER_COLUMNS_CANONICAL = """
+            (SELECT c.owner_team_id FROM findings f JOIN ownership_effective_cache c ON c.subject_id = f.ownership_subject_id
+                AND c.role = 'TECHNICAL_OWNER' WHERE f.id = finding_id) AS owner_team_id,
+            (SELECT CASE WHEN f.ownership_subject_id IS NULL THEN 'UNOWNED' ELSE c.ownership_status END
+               FROM findings f LEFT JOIN ownership_effective_cache c ON c.subject_id = f.ownership_subject_id
+                AND c.role = 'TECHNICAL_OWNER' WHERE f.id = finding_id) AS ownership_status
+            """;
+
+    private static final String OWNER_COLUMNS_LEGACY = "NULL::uuid AS owner_team_id, NULL::text AS ownership_status\n";
+
+    /** True when the findings list reads canonical ownership; the legacy owner-group and support-group filters then stop applying. */
+    private boolean canonicalOwners() {
+        return ownershipReads != null && ownershipReads.findingsCanonical();
     }
 
     private String groupExpression(String field) {
@@ -168,7 +202,11 @@ public class FindingProjectionQueryService {
             case "assetName" -> "coalesce(nullif(asset_name, ''), 'Unknown')";
             case "packageName" -> "coalesce(nullif(package_name, ''), 'Unknown')";
             case "vulnerabilityId" -> "coalesce(nullif(vulnerability_id, ''), 'Unknown')";
-            case "owner" -> "coalesce((select coalesce(nullif(trim(a.owner_team), ''), nullif(trim(a.owner_email), '')) "
+            case "owner" -> canonicalOwners()
+                    ? "coalesce((select t.name from findings f join ownership_effective_cache c on c.subject_id = f.ownership_subject_id "
+                    + "and c.role = 'TECHNICAL_OWNER' join team t on t.id = c.owner_team_id "
+                    + "where f.id = finding_list_projection.finding_id), 'Unassigned')"
+                    : "coalesce((select coalesce(nullif(trim(a.owner_team), ''), nullif(trim(a.owner_email), '')) "
                     + "from findings f left join inventory_components ic on ic.id = f.component_id "
                     + "left join assets a on a.id = coalesce(f.asset_id, ic.asset_id) "
                     + "where f.id = finding_list_projection.finding_id), 'Unassigned')";
@@ -213,7 +251,8 @@ public class FindingProjectionQueryService {
         appendEqualsIgnoreCase(where, params, "vulnerabilityId", "vulnerability_id", filter.vulnerabilityId(), true);
         appendEqualsIgnoreCase(where, params, "packageName", "package_name", filter.packageName(), false);
         appendEqualsIgnoreCase(where, params, "ecosystem", "ecosystem", filter.ecosystem(), false);
-        appendLikeIgnoreCase(where, params, "ownerGroup", "owner_group", filter.ownerGroup());
+        boolean legacyOwnerLabels = !canonicalOwners();
+        if (legacyOwnerLabels) appendLikeIgnoreCase(where, params, "ownerGroup", "owner_group", filter.ownerGroup());
         appendLikeIgnoreCase(where, params, "assignedTo", "assigned_to", filter.assignedTo());
         if (filter.unassignedOnly() != null) {
             where.append(Boolean.TRUE.equals(filter.unassignedOnly())
@@ -227,7 +266,7 @@ public class FindingProjectionQueryService {
         }
         appendDueDateBand(where, params, filter.dueDateBand());
         appendLikeIgnoreCase(where, params, "assetName", "asset_name", filter.assetName());
-        appendLikeIgnoreCase(where, params, "supportGroup", "support_group", filter.supportGroup());
+        if (legacyOwnerLabels) appendLikeIgnoreCase(where, params, "supportGroup", "support_group", filter.supportGroup());
         if (filter.patchAvailable() != null) {
             where.append(" AND patch_available = :patchAvailable");
             params.addValue("patchAvailable", filter.patchAvailable());
@@ -420,7 +459,7 @@ public class FindingProjectionQueryService {
         }
         String status = FindingFilterSpecifications.hasText(filter.ownershipStatus())
                 ? filter.ownershipStatus().trim().toUpperCase(Locale.ROOT) : null;
-        where.append(" AND finding_id IN (").append(ownershipReads.findingFilterSubquery(status)).append(") ");
+        where.append(" AND finding_id IN (").append(ownershipReads.findingFilterSubquery(filter.ownerTeamId(), status)).append(") ");
         params.addValue("ownershipTeamId", filter.ownerTeamId()).addValue("ownershipStatus", status);
     }
 
@@ -475,7 +514,9 @@ public class FindingProjectionQueryService {
                 rs.getDouble("risk_score"),
                 rs.getTimestamp("updated_at").toInstant(),
                 rs.getTimestamp("created_at").toInstant(),
-                rs.getTimestamp("first_observed_at") == null ? null : rs.getTimestamp("first_observed_at").toInstant()
+                rs.getTimestamp("first_observed_at") == null ? null : rs.getTimestamp("first_observed_at").toInstant(),
+                rs.getObject("owner_team_id", UUID.class),
+                rs.getString("ownership_status")
         );
     }
 

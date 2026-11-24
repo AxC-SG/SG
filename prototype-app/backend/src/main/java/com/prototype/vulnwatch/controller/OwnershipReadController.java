@@ -3,11 +3,13 @@ package com.prototype.vulnwatch.controller;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Consumer;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Coverage;
+import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.ExceptionsByTeam;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Summary;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -58,12 +60,29 @@ public class OwnershipReadController {
         return reads.filter(Consumer.FINDINGS, ownerTeamId, status(status), limit, after);
     }
 
+    private static final Set<String> COVERAGE_CONSUMERS = Set.of("INVENTORY", "FINDINGS", "CAMPAIGNS", "TICKETS", "AI");
+    private static final Set<String> FINDING_KINDS = Set.of("VULNERABILITY", "CRYPTO", "AI_POSTURE", "AI_EXPOSURE");
+    private static final Pattern SUBJECT_TYPE = Pattern.compile("[A-Z][A-Z_]{0,31}");
+
+    /** Coverage for INVENTORY, FINDINGS, CAMPAIGNS, TICKETS or AI, optionally segmented by subject type and finding kind. */
     @GetMapping("/coverage")
     @PreAuthorize("@ownershipAuthorization.can('VIEW_OWNERSHIP')")
-    public Coverage coverage(@RequestParam(defaultValue = "INVENTORY") String consumer) {
+    public Coverage coverage(@RequestParam(defaultValue = "INVENTORY") String consumer, @RequestParam(required = false) String subjectType,
+                             @RequestParam(required = false) String findingKind) {
         String c = consumer.toUpperCase(Locale.ROOT);
-        if (!c.equals("INVENTORY") && !c.equals("FINDINGS")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown consumer");
-        return reads.coverage(Consumer.valueOf(c));
+        if (!COVERAGE_CONSUMERS.contains(c)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown consumer");
+        String type = subjectType == null || subjectType.isBlank() ? null : subjectType.toUpperCase(Locale.ROOT);
+        if (type != null && !SUBJECT_TYPE.matcher(type).matches()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown subject type");
+        String kind = findingKind == null || findingKind.isBlank() ? null : findingKind.toUpperCase(Locale.ROOT);
+        if (kind != null && !FINDING_KINDS.contains(kind)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown finding kind");
+        return reads.coverage(Consumer.valueOf(c), type, kind);
+    }
+
+    /** Suppressed findings by current owner team and exception type (the dashboard widget). */
+    @GetMapping("/exceptions-by-team")
+    @PreAuthorize("@ownershipAuthorization.can('VIEW_OWNERSHIP')")
+    public ExceptionsByTeam exceptionsByTeam() {
+        return reads.exceptionsByTeam();
     }
 
     private static String status(String value) {

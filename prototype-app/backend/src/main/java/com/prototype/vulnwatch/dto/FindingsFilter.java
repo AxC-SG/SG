@@ -108,6 +108,20 @@ public record FindingsFilter(
     }
 
     /** True when the canonical ownership filters are set. */
+    /** True when the free-text {@code ownerGroup} or {@code supportGroup} key is set (Release 3 F3: legacy owner keys). */
+    public boolean hasLegacyOwnerLabels() {
+        return (ownerGroup != null && !ownerGroup.isBlank()) || (supportGroup != null && !supportGroup.isBlank());
+    }
+
+    /** This filter without the free-text {@code ownerGroup} and {@code supportGroup} keys; every other key is kept. */
+    public FindingsFilter withoutLegacyOwnerLabels() {
+        return new FindingsFilter(severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness,
+                vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, null, assignedTo, unassignedOnly,
+                incidentLinked, dueDateBand, assetName, null, patchAvailable, suppressedUntilBand, assetType, groupField,
+                groupValue, findingKind, affectedAiResourceId, hasAffectedAiResource, ownerTeamId, ownershipStatus,
+                exceptionType, exceptionState, suppressionRuleId, expiringWithinDays);
+    }
+
     public boolean hasOwnershipFilter() {
         return ownerTeamId != null || (ownershipStatus != null && !ownershipStatus.isBlank());
     }

@@ -891,15 +891,45 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
               {detail.ownershipCoverage && (
                 <KVRow label="Owner teams">{ownershipCoverageLabel(detail.ownershipCoverage)}</KVRow>
               )}
+              {detail.ownershipCoverage?.byTeam && detail.ownershipCoverage.byTeam.length > 0 && (
+                <KVRow label="Occurrences by team">
+                  <ul className="fd3-list" aria-label="Occurrences by owner team">
+                    {detail.ownershipCoverage.byTeam.map((team) => (
+                      <li key={team.teamId}>{team.teamName ?? 'Unknown team'}: {team.occurrences.toLocaleString()}</li>
+                    ))}
+                    {detail.ownershipCoverage.unownedOccurrences > 0 && <li>Unowned: {detail.ownershipCoverage.unownedOccurrences.toLocaleString()}</li>}
+                    {detail.ownershipCoverage.conflictOccurrences > 0 && <li>Conflict: {detail.ownershipCoverage.conflictOccurrences.toLocaleString()}</li>}
+                  </ul>
+                </KVRow>
+              )}
               <KVRow label="Vendor / Publisher">
                 <input className="sdi-table-input" value={draftVendor} onChange={(e) => setDraftVendor(e.target.value)} placeholder="Vendor or publisher name" />
               </KVRow>
-              <KVRow label="Owner">
-                <input className="sdi-table-input" value={draftMetadata.owner} onChange={(e) => setDraftMetadata({ ...draftMetadata, owner: e.target.value })} placeholder="Application owner or team" />
-              </KVRow>
-              <KVRow label="Support Group">
-                <input className="sdi-table-input" value={draftMetadata.supportGroup} onChange={(e) => setDraftMetadata({ ...draftMetadata, supportGroup: e.target.value })} placeholder="Support / resolver group" />
-              </KVRow>
+              {detail.ownershipCoverage ? (
+                <KVRow label="Recorded values">
+                  <details className="fd3-details">
+                    <summary>Observed ownership evidence</summary>
+                    <p className="panel-caption">Recorded in software metadata, not resolved from ownership. Owner teams and their occurrence counts are shown above.</p>
+                    <div className="fd3-kv-table">
+                      <KVRow label="Recorded owner">
+                        <input className="sdi-table-input" value={draftMetadata.owner} onChange={(e) => setDraftMetadata({ ...draftMetadata, owner: e.target.value })} placeholder="Application owner or team" />
+                      </KVRow>
+                      <KVRow label="Recorded support group">
+                        <input className="sdi-table-input" value={draftMetadata.supportGroup} onChange={(e) => setDraftMetadata({ ...draftMetadata, supportGroup: e.target.value })} placeholder="Support / resolver group" />
+                      </KVRow>
+                    </div>
+                  </details>
+                </KVRow>
+              ) : (
+                <>
+                  <KVRow label="Owner">
+                    <input className="sdi-table-input" value={draftMetadata.owner} onChange={(e) => setDraftMetadata({ ...draftMetadata, owner: e.target.value })} placeholder="Application owner or team" />
+                  </KVRow>
+                  <KVRow label="Support Group">
+                    <input className="sdi-table-input" value={draftMetadata.supportGroup} onChange={(e) => setDraftMetadata({ ...draftMetadata, supportGroup: e.target.value })} placeholder="Support / resolver group" />
+                  </KVRow>
+                </>
+              )}
               <KVRow label="Licensed">
                 <select className="sdi-table-input" value={draftMetadata.licensed} onChange={(e) => setDraftMetadata({ ...draftMetadata, licensed: e.target.value })}>
                   <option value="Unknown">Unknown</option>

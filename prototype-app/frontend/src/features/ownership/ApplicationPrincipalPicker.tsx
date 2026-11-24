@@ -8,10 +8,12 @@ const DEBOUNCE_MS = 250;
  * Search is by display name; no email is ever shown. A stored ID that is no longer an active member is kept visible as
  * "Unavailable member" so the owner is not silently dropped.
  */
-export function ApplicationPrincipalPicker({ value, onChange, label, clearable = true }: {
+export function ApplicationPrincipalPicker({ value, onChange, label, clearable = true, unclearableHint = 'A lead can be handed over to another member but not removed.' }: {
   value: string | null; onChange: (id: string | null) => void; label: string;
   /** False where the server cannot remove a stored value (an investigation lead can be handed over, not cleared). */
   clearable?: boolean;
+  /** The caption shown while a stored value cannot be cleared. */
+  unclearableHint?: string;
 }) {
   const uid = React.useId();
   const [text, setText] = React.useState('');
@@ -38,7 +40,7 @@ export function ApplicationPrincipalPicker({ value, onChange, label, clearable =
         )}
         {options.map((principal) => <option key={principal.id} value={principal.id}>{principal.displayName}</option>)}
       </select>
-      {!clearable && value !== null && <p className="panel-caption">A lead can be handed over to another member but not removed.</p>}
+      {!clearable && value !== null && <p className="panel-caption">{unclearableHint}</p>}
       {results.isError && <div className="notice error" role="alert">People could not be loaded.</div>}
       {results.isSuccess && options.length === 0 && <p className="panel-caption" role="status">No active members match.</p>}
     </div>

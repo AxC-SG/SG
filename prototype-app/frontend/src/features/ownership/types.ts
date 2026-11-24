@@ -113,12 +113,22 @@ export type OwnershipCoverage = {
   refreshing: number;
 };
 
+export type OwnershipCoverageConsumer = 'INVENTORY' | 'FINDINGS' | 'CAMPAIGNS' | 'TICKETS' | 'AI';
+
+export type OwnershipExceptionType = 'DEFERRED' | 'FALSE_POSITIVE' | 'ACCEPTED_RISK';
+
+/** Suppressed findings by current owner team (teamId null = no owner team) and exception type. */
+export type OwnershipExceptionsByTeam = {
+  authorityState: 'CANONICAL' | 'LEGACY_PENDING_MIGRATION';
+  rows: Array<{ teamId: string | null; teamName: string | null; exceptionType: OwnershipExceptionType; count: number }>;
+};
+
 export type OwnershipEncryptionStatus = { ready: boolean; reason: string | null };
 
 export type OwnershipAuthorityState = 'LEGACY' | 'DARK' | 'CANONICAL';
 
-/** Domains the hub can switch; AI_GRID is refused by the server. */
-export type OwnershipSwitchDomain = 'CORE' | 'CLOUD_BOM';
+/** Domains the hub can switch. */
+export type OwnershipSwitchDomain = 'CORE' | 'CLOUD_BOM' | 'AI_GRID';
 
 export type OwnershipQualification = {
   domain: string;

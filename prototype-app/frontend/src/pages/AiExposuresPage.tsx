@@ -1,3 +1,4 @@
+import { AiOwnerTeamCell } from '../features/ai-security/AiOwnershipCells';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import React from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -135,7 +136,7 @@ export function AiExposuresPage() {
           return <tr key={item.id}>
           <td><span className={`severity-badge ${item.severity.toLowerCase()}`}>{item.severity}</span><Link to={`/findings/ai/exposures/${encodeURIComponent(item.id)}`}><strong>{item.title}</strong></Link><small>{item.correlationId}</small></td>
           <td>{priority ? <><strong>{priority.priority}</strong><small>{priority.severityPoints}+{priority.confidencePoints}+{priority.publicExposurePoints}+{priority.criticalityPoints}+{priority.recencyPoints}</small></> : '—'}</td>
-          <td><span className="status-pill">{item.state.replace(/_/g, ' ')}</span></td><td>{priority?.owner ?? 'Unowned'}</td><td>{Math.round(item.confidence * 100)}%</td><td>{item.affectedSystems}</td><td>{new Date(item.lastObservedAt).toLocaleString()}</td>
+          <td><span className="status-pill">{item.state.replace(/_/g, ' ')}</span></td><td>{priority ? <AiOwnerTeamCell ownership={priority.ownership} /> : '—'}</td><td>{Math.round(item.confidence * 100)}%</td><td>{item.affectedSystems}</td><td>{new Date(item.lastObservedAt).toLocaleString()}</td>
         </tr>;
         })}</tbody></table>{items.length === 0 ? <div className="empty-state"><p>No exposure paths observed.</p></div> : null}
         {exposures.data?.nextCursor ? <button type="button" className="btn btn-secondary" onClick={() => setCursor(exposures.data?.nextCursor ?? undefined)}>Next page</button> : null}</section>}

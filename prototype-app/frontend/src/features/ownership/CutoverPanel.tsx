@@ -24,7 +24,10 @@ const CHECK_LABELS: Record<string, string> = {
   effectiveCacheBacklog: 'Effective-cache backlog',
   coreNotCanonical: 'Core ownership not yet canonical',
   unregisteredOccurrences: 'Software components without an occurrence subject',
-  findingAdapterOwnerChanges: 'Findings whose owner the adapters would change'
+  findingAdapterOwnerChanges: 'Findings whose owner the adapters would change',
+  unregisteredAiSubjects: 'AI artifacts and systems without a subject',
+  aiLinkBacklog: 'AI findings not yet linked',
+  recentAiProducerAnomalyHolds: 'AI Grid producer anomaly holds in the last 24 hours'
 };
 
 const EVIDENCE_LABELS: Record<string, string> = {
@@ -38,12 +41,17 @@ const EVIDENCE_LABELS: Record<string, string> = {
   cryptoFindingsWithoutOccurrence: 'Crypto findings without an occurrence',
   findingsWouldMoveToOccurrence: 'Findings that would move to their occurrence',
   linkBacklogOpenFindings: 'Open findings not yet linked',
-  linkBacklogOccurrences: 'Occurrences on linked assets not yet registered'
+  linkBacklogOccurrences: 'Occurrences on linked assets not yet registered',
+  linkConflictFindings: 'AI findings whose targets have different owners',
+  aiUnregisteredSubjects: 'AI artifacts and systems not registered',
+  aiLinkBacklogFindings: 'AI findings waiting to be linked',
+  aiCompareMismatches: 'AI artifacts whose legacy owner differs from the canonical team'
 };
 
 const DOMAIN_TEXT: Record<OwnershipSwitchDomain, { title: string; subject: string }> = {
   CORE: { title: 'Core ownership', subject: 'Core inventory and vulnerability findings' },
-  CLOUD_BOM: { title: 'BOM ownership', subject: 'BOM, CBOM and cloud resource ownership, including crypto findings,' }
+  CLOUD_BOM: { title: 'BOM ownership', subject: 'BOM, CBOM and cloud resource ownership, including crypto findings,' },
+  AI_GRID: { title: 'AI Grid ownership', subject: 'AI artifact and AI system ownership, including AI findings,' }
 };
 
 /** Evidence entries are reported with the hash for review; they are not gates and never block. */
@@ -57,7 +65,7 @@ function splitChecks(checks: Record<string, number>) {
 
 type Pending = { to: OwnershipAuthorityState; reportHash?: string } | null;
 
-/** Authority switch for CORE or CLOUD_BOM (plan §15.3): LEGACY→DARK, DARK→LEGACY (no-go) and DARK→CANONICAL (go, bound to the report). */
+/** Authority switch for CORE, CLOUD_BOM or AI_GRID (plan §15.3): LEGACY→DARK, DARK→LEGACY (no-go) and DARK→CANONICAL (go, bound to the report). */
 export function CutoverPanel({ domain = 'CORE' }: { domain?: OwnershipSwitchDomain }) {
   const report = useOwnershipQualificationQuery(true, domain);
   const transition = useAuthorityTransitionMutation(domain);
@@ -129,6 +137,14 @@ export function CutoverPanel({ domain = 'CORE' }: { domain?: OwnershipSwitchDoma
                   <p className="panel-caption">
                     Findings added to a campaign or routed to a ticket before they are linked are recorded as unowned. Enable the
                     campaigns and tickets read waves only when both link backlogs read 0.
+                  </p>
+                )}
+                {domain === 'AI_GRID' && (
+                  <p className="panel-caption">
+                    The tolerance for artifacts whose legacy owner differs from the canonical team is not set yet; it is decided
+                    from the canary. Review the differing count before accepting.
+                    AI lists, the action queue, coverage and R2 certification read the canonical team once the AI read wave
+                    is enabled for the tenant; until then they keep reading the legacy owner columns.
                   </p>
                 )}
                 <p className="panel-caption">If this evidence changes before you accept (for example a sync adds claims), the report hash changes and the report must be reviewed again.</p>

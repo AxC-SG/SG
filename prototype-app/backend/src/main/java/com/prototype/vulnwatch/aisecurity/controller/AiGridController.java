@@ -2,6 +2,7 @@ package com.prototype.vulnwatch.aisecurity.controller;
 
 import com.prototype.vulnwatch.aisecurity.service.AiGridApiService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridCapabilityService;
+import com.prototype.vulnwatch.aisecurity.service.AiGridOwnerAssignmentService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridPolicyPortfolioService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridManifestApprovalService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridRuntimeTelemetryReadinessService;
@@ -25,6 +26,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -43,6 +45,7 @@ public class AiGridController {
     private final AiGridPolicyPortfolioService policyPortfolio;
     private final ObjectProvider<AiGridManifestApprovalService> manifestApprovals;
     private final ObjectProvider<AiGridRuntimeTelemetryReadinessService> runtimeTelemetryReadiness;
+    private final ObjectProvider<AiGridOwnerAssignmentService> ownerAssignments;
 
     public AiGridController(WorkspaceService workspaces, RequestActorService actors,
                             AiSecurityAccessService access, AiGridApiService api,
@@ -51,7 +54,8 @@ public class AiGridController {
                             ObjectProvider<AiSecurityApiService> policyCompatibility,
                             AiGridPolicyPortfolioService policyPortfolio,
                             ObjectProvider<AiGridManifestApprovalService> manifestApprovals,
-                            ObjectProvider<AiGridRuntimeTelemetryReadinessService> runtimeTelemetryReadiness) {
+                            ObjectProvider<AiGridRuntimeTelemetryReadinessService> runtimeTelemetryReadiness,
+                            ObjectProvider<AiGridOwnerAssignmentService> ownerAssignments) {
         this.workspaces = workspaces;
         this.actors = actors;
         this.access = access;
@@ -62,6 +66,7 @@ public class AiGridController {
         this.policyPortfolio = policyPortfolio;
         this.manifestApprovals = manifestApprovals;
         this.runtimeTelemetryReadiness = runtimeTelemetryReadiness;
+        this.ownerAssignments = ownerAssignments;
     }
 
     @GetMapping("/ai-systems")
@@ -294,12 +299,17 @@ public class AiGridController {
         Tenant tenant = tenant();
         return policyCompatibility.getObject().explainPolicy(tenant, id);
     }
+    /**
+     * Legacy body {@code {ownerName, reason}}, unchanged. Once AI_GRID is CANONICAL the body is {@code {teamId, reason}}
+     * with an {@code Idempotency-Key} header and the call is a manual assignment on the artifact subject (E5).
+     */
     @PutMapping("/ai-artifacts/{id}/owner")
     @PreAuthorize("hasAnyRole('PLATFORM_OWNER','TENANT_ADMIN','SECURITY_ANALYST')")
-    public com.prototype.vulnwatch.aisecurity.service.AiGridOwnershipService.OwnerView confirmOwner(
-            @PathVariable UUID id, @RequestBody OwnerRequest request) {
+    public Object confirmOwner(@PathVariable UUID id, @RequestBody OwnerRequest request,
+                               @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         Tenant tenant = tenant();
-        return api.confirmOwner(tenant, id, request.ownerName(), actors.currentActor().userId(), request.reason());
+        return ownerAssignments.getObject().putOwner(tenant, id, request.ownerName(), request.teamId(), request.reason(),
+                idempotencyKey, actors.currentActor().userId());
     }
 
     private Tenant tenant() {
@@ -314,7 +324,7 @@ public class AiGridController {
     public record ExceptionRequest(UUID artifactId, String override, String reason) {}
     public record ExceptionRuleRequest(String conditionLogic, List<PolicyScopeConditionResponse> conditions, String override, String reason) {}
     public record ParametersUpdateRequest(Map<String, String> parameters) {}
-    public record OwnerRequest(String ownerName, String reason) {}
+    public record OwnerRequest(String ownerName, String reason, UUID teamId) {}
     public record MembershipRequest(UUID artifactId, String decision, String reason,
                                     String lineageType, List<UUID> relatedSystems) {}
     public record RevisionResponse(int revision) {}

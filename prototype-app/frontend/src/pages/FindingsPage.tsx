@@ -32,6 +32,7 @@ import {
   useFindingSummaryQuery
 } from '../features/findings/queries';
 import { useFindingsCursorPaging, useFindingsQueryContext } from '../features/findings/hooks';
+import { ApplicationPrincipalPicker } from '../features/ownership/ApplicationPrincipalPicker';
 import { useOwnershipCoverageQuery, useOwnershipTeamsQuery } from '../features/ownership/queries';
 import { findingOwnershipStatus } from '../features/ownership/resolvedOwnership';
 import { FindingsSummaryWidgets, type SourceState } from '../features/findings/components/FindingsSummaryWidgets';
@@ -239,6 +240,12 @@ export function FindingsPage() {
   const canonicalFindingOwnership = findingsOwnershipCoverage.data?.authorityState === 'CANONICAL';
   const ownerTeamsQuery = useOwnershipTeamsQuery('', 'ACTIVE', canonicalFindingOwnership);
   const ownerTeams = ownerTeamsQuery.data ?? [];
+  // Once findings ownership is canonical the free-text Owner Group is gone and Support Group is evidence only: the
+  // columns and filters follow the wave (Release 3 F2), and the server ignores both free-text filters.
+  const columns = React.useMemo(() => ALL_COLUMNS
+    .filter(c => !(canonicalFindingOwnership && c.key === 'ownerGroup'))
+    .map(c => (canonicalFindingOwnership && c.key === 'supportGroup' ? { ...c, label: 'Support Group (evidence)' } : c)),
+  [canonicalFindingOwnership]);
   // Exception filters (MVP §9.9): exception state, independent of the owner filters above.
   const [exceptionTypeFilter, setExceptionTypeFilter] = React.useState<'' | ExceptionType>('');
   const [exceptionStateFilter, setExceptionStateFilter] = React.useState<'' | ExceptionState>('');
@@ -270,6 +277,7 @@ export function FindingsPage() {
   const [ticketQueue, setTicketQueue] = React.useState<CveTicketTarget[]>([]);
   const ticketRun = React.useRef({ cves: 0, tickets: 0, failed: 0, total: 0 });
   const [assignGroupTarget, setAssignGroupTarget] = React.useState('');
+  const [assigneePrincipalId, setAssigneePrincipalId] = React.useState<string | null>(null);
   const [queueDialogMode, setQueueDialogMode] = React.useState<'create' | 'edit' | null>(null);
   const [queueDialogTarget, setQueueDialogTarget] = React.useState<FindingQueueDefinition | null>(null);
   const [queueTitle, setQueueTitle] = React.useState('');
@@ -296,7 +304,7 @@ export function FindingsPage() {
     assignedTo: colFilters.assignedTo.trim() || undefined,
     dueDateBand: dueDateBand ?? undefined,
     assetName: colFilters.asset.trim() || undefined,
-    supportGroup: colFilters.supportGroup.trim() || undefined,
+    supportGroup: !canonicalFindingOwnership && colFilters.supportGroup.trim() || undefined,
     incidentLinked: incidentLinked || colFilters.incidentId.trim().length > 0 || undefined,
     assetType: assetTypeFilter.length > 0 ? assetTypeFilter : undefined,
     ownerTeamId: canonicalFindingOwnership && ownerTeamFilter ? ownerTeamFilter : undefined,
@@ -662,7 +670,7 @@ export function FindingsPage() {
   if (colFilters.package)  activeChips.push({ key:'package', label:'Package', value: colFilters.package, onRemove:()=>setColFilter('package','') });
   if (colFilters.asset)    activeChips.push({ key:'asset', label:'Asset', value: colFilters.asset, onRemove:()=>setColFilter('asset','') });
   if (colFilters.owner)    activeChips.push({ key:'owner', label:'Owner', value: colFilters.owner, onRemove:()=>setColFilter('owner','') });
-  if (colFilters.supportGroup) activeChips.push({ key:'supportGroup', label:'Support Group', value: colFilters.supportGroup, onRemove:()=>setColFilter('supportGroup','') });
+  if (!canonicalFindingOwnership && colFilters.supportGroup) activeChips.push({ key:'supportGroup', label:'Support Group', value: colFilters.supportGroup, onRemove:()=>setColFilter('supportGroup','') });
   if (colFilters.assignedTo) activeChips.push({ key:'assignedTo', label:'Assigned', value: colFilters.assignedTo, onRemove:()=>setColFilter('assignedTo','') });
   if (colFilters.incidentId) activeChips.push({ key:'incidentId', label:'Incident ID', value: colFilters.incidentId, onRemove:()=>setColFilter('incidentId','') });
   if (colFilters.risk)     activeChips.push({ key:'risk', label:'Risk at least', value: colFilters.risk, onRemove:()=>setColFilter('risk','') });
@@ -706,15 +714,17 @@ export function FindingsPage() {
     setActionModal(null); setActionError('');
     setDeferReason(''); setDeferExpiry(''); setFpJustification(''); setDuplicateOf('');
     setAssignGroupTarget('');
+    setAssigneePrincipalId(null);
   }
   function publishActionNotice(message: string, tone: 'info' | 'success' | 'error' = 'success') {
     setActionNotice({ message, tone });
   }
   async function execAll(payload: Record<string,unknown>) {
-    await api.bulkUpdateFindingWorkflow({
+    const result = await api.bulkUpdateFindingWorkflow({
       findingIds: selectedFindings.map(f => f.id),
       workflowStatus: payload.status as FindingBulkWorkflowRequest['workflowStatus'],
       assignedTo: payload.assignedTo as string | undefined,
+      assigneePrincipalId: payload.assigneePrincipalId as string | undefined,
       dueAt: payload.dueAt as string | undefined,
       suppressionReason: payload.suppressionReason as string | undefined,
       suppressedUntil: payload.suppressedUntil as string | undefined,
@@ -728,13 +738,36 @@ export function FindingsPage() {
       backlogHealthQuery.refetch(),
     ]);
     setSelectedIds(new Set());
+    return result;
   }
   async function handleResolve()     { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'RESOLVED',actor:actor?.principal}); publishActionNotice(`Resolved ${count.toLocaleString()} finding${count === 1 ? '' : 's'}.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
   async function handleReopen()      { if (!hasSelection) return; setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'OPEN',actor:actor?.principal}); publishActionNotice(`Reopened ${count.toLocaleString()} finding${count === 1 ? '' : 's'}.`); } catch(e){publishActionNotice(`Could not reopen the selected findings: ${e instanceof Error ? e.message : String(e)}`, 'error');} finally{setActionLoading(false); setShowMoreActions(false);} }
   async function handleDefer()       { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',exceptionType:'DEFERRED',suppressionReason:deferReason||'DEFERRED',suppressedUntil:new Date(deferExpiry).toISOString(),actor:actor?.principal}); publishActionNotice(`Deferred ${count.toLocaleString()} finding${count === 1 ? '' : 's'}.`); closeModal(); } catch(e){setActionError(describeExceptionError(e));} finally{setActionLoading(false);} }
   async function handleFalsePos()    { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',exceptionType:'FALSE_POSITIVE',suppressionReason:fpJustification.trim(),actor:actor?.principal}); publishActionNotice(`Marked ${count.toLocaleString()} finding${count === 1 ? '' : 's'} as false positive.`); closeModal(); } catch(e){setActionError(describeExceptionError(e));} finally{setActionLoading(false);} }
   async function handleDuplicate()   { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',exceptionType:'FALSE_POSITIVE',suppressionReason:`Duplicate${duplicateOf?': '+duplicateOf:''}`,actor:actor?.principal}); publishActionNotice(`Marked ${count.toLocaleString()} finding${count === 1 ? '' : 's'} as duplicate.`); closeModal(); } catch(e){setActionError(describeExceptionError(e));} finally{setActionLoading(false);} }
-  async function handleAssign()      { setActionLoading(true); try { const count = selectedFindings.length; await execAll({assignedTo:assignGroupTarget,actor:actor?.principal}); publishActionNotice(`Assigned ${count.toLocaleString()} finding${count === 1 ? '' : 's'}${assignGroupTarget ? ` to ${assignGroupTarget}` : ''}.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
+  // Release 3 F8: a canonical row is assigned to an application principal. The free-text group (legacy) is only
+  // offered while every selected finding is still legacy, and the server refuses it per row for a canonical one.
+  const selectedCanonicalCount = selectedFindings.filter(f => f.ownership?.authorityState === 'CANONICAL').length;
+  const assignAllowsFreeText = selectedCanonicalCount === 0;
+  async function handleAssign() {
+    setActionLoading(true);
+    try {
+      const count = selectedFindings.length;
+      const group = assignAllowsFreeText ? assignGroupTarget.trim() : '';
+      const result = await execAll({
+        assigneePrincipalId: assigneePrincipalId ?? undefined,
+        assignedTo: group || undefined,
+        actor: actor?.principal
+      });
+      const refused = result?.rejected?.length ?? 0;
+      if (refused > 0) {
+        publishActionNotice(`${refused.toLocaleString()} finding${refused === 1 ? ' was' : 's were'} not updated: ownership for ${refused === 1 ? 'it is' : 'them is'} managed by team, not free text.`, 'error');
+      } else {
+        publishActionNotice(`Assigned ${count.toLocaleString()} finding${count === 1 ? '' : 's'}${assigneePrincipalId ? ' to the selected member' : group ? ` to ${group}` : ''}.`);
+      }
+      closeModal();
+    } catch(e){setActionError(String(e));} finally{setActionLoading(false);}
+  }
   async function handleDelete() {
     setActionLoading(true);
     try {
@@ -833,7 +866,7 @@ export function FindingsPage() {
         )}
         {(['findingId','cveId','asset','owner','supportGroup','package','assignedTo','incidentId'] as readonly string[]).includes(colKey) && (
           <input autoFocus className="fpl-col-filter-input"
-            placeholder={`Search ${ALL_COLUMNS.find(c=>c.key===colKey)?.label}…`}
+            placeholder={`Search ${columns.find(c=>c.key===colKey)?.label}…`}
             value={(colFilters as unknown as Record<string,string>)[colKey] ?? ''}
             onChange={e=>setColFilter(colKey as 'findingId'|'cveId'|'asset'|'owner'|'supportGroup'|'package'|'assignedTo'|'incidentId', e.target.value)}
           />
@@ -869,6 +902,7 @@ export function FindingsPage() {
           {colKey === 'priority' && (
             <span className="fpl-th-info" title="Scout AI-computed priority score (0\u201310) based on exploitability, SLA proximity, EOL risk, and blast radius">&#9432;</span>
           )}
+          {!(canonicalFindingOwnership && colKey === 'supportGroup') && (
           <button className="fpl-filter-btn" title={`Filter ${label}`}
             onClick={e=>{
               e.stopPropagation();
@@ -884,6 +918,7 @@ export function FindingsPage() {
               <path d="M1 2h10l-4 5v3l-2-1V7z"/>
             </svg>
           </button>
+          )}
         </div>
         {renderColFilterPopover(colKey)}
       </th>
@@ -957,7 +992,7 @@ export function FindingsPage() {
     return null;
   }
 
-  const visColDefs = ALL_COLUMNS.filter(c=>c.alwaysVisible||visibleCols.has(c.key));
+  const visColDefs = columns.filter(c=>c.alwaysVisible||visibleCols.has(c.key));
 
   // ── modal ──────────────────────────────────────────────────────────────────
   function renderModal() {
@@ -967,7 +1002,7 @@ export function FindingsPage() {
       'defer':'Defer Findings',
       'resolve':`Resolve ${n} Finding${n!==1?'s':''}`,
       'false-positive':'Mark as False Positive',
-      'assign':`Assign ${n} Finding${n!==1?'s':''} to Group`,
+      'assign':`Assign ${n} Finding${n!==1?'s':''}`,
       'duplicate':'Mark as Duplicate',
       'delete':`Delete ${n} Finding${n!==1?'s':''}`,
     };
@@ -1011,12 +1046,18 @@ export function FindingsPage() {
             )}
             {actionModal==='assign' && (
               <div className="fpl-form">
-                <p className="fpl-form-desc">Assign <strong>{n}</strong> finding{n!==1?'s':''} to an assignment group.</p>
-                <div className="fpl-form-row">
-                  <label htmlFor="fpl-assign-group">Assignment Group</label>
-                  <input id="fpl-assign-group" className="fpl-form-input" value={assignGroupTarget}
-                    onChange={e=>setAssignGroupTarget(e.target.value)} placeholder="Enter group name"/>
-                </div>
+                <p className="fpl-form-desc">Assign <strong>{n}</strong> finding{n!==1?'s':''} to a member of this workspace.</p>
+                <ApplicationPrincipalPicker label="Assignee" value={assigneePrincipalId} onChange={setAssigneePrincipalId} clearable={false}
+                  unclearableHint="Choose the member to assign." />
+                {assignAllowsFreeText ? (
+                  <div className="fpl-form-row">
+                    <label htmlFor="fpl-assign-group">Assignment Group</label>
+                    <input id="fpl-assign-group" className="fpl-form-input" value={assignGroupTarget}
+                      onChange={e=>setAssignGroupTarget(e.target.value)} placeholder="Enter group name"/>
+                  </div>
+                ) : (
+                  <p className="panel-caption">Owner teams come from ownership, so there is no free-text group for these findings.</p>
+                )}
               </div>
             )}
             {actionModal==='delete' && (
@@ -1035,7 +1076,7 @@ export function FindingsPage() {
                   style={{background:'#ef4444',color:'#fff',borderColor:'#ef4444'}}>
                   {actionLoading ? 'Deleting…' : `Delete ${n} Finding${n!==1?'s':''}`}
                 </button>
-              : <button className="btn btn-primary" disabled={actionLoading || (actionModal==='defer' && !deferExpiry) || (actionModal==='false-positive' && !fpJustification.trim())}
+              : <button className="btn btn-primary" disabled={actionLoading || (actionModal==='defer' && !deferExpiry) || (actionModal==='false-positive' && !fpJustification.trim()) || (actionModal==='assign' && !assigneePrincipalId && !(assignAllowsFreeText && assignGroupTarget.trim()))}
                   onClick={()=>{
                     if (actionModal==='defer') void handleDefer();
                     else if (actionModal==='resolve') void handleResolve();
@@ -1295,7 +1336,7 @@ export function FindingsPage() {
               <div className="fpl-colvis-popover fpl-colvis-popover--right" role="group" aria-label="Visible columns"
                 onKeyDown={e=>{ if (e.key==='Escape') { setShowColVis(false); (colVisRef.current?.querySelector('.fpl-colvis-btn') as HTMLButtonElement | null)?.focus(); } }}>
                 <div className="fpl-colvis-header"><span>VISIBLE COLUMNS</span><button className="fpl-col-filter-clear" onClick={()=>saveColVis(new Set(DEFAULT_VISIBLE))}>Reset</button></div>
-                {ALL_COLUMNS.filter(c=>!c.alwaysVisible).map(c=>(
+                {columns.filter(c=>!c.alwaysVisible).map(c=>(
                   <label key={c.key} className="fpl-colvis-item">
                     <input type="checkbox" checked={visibleCols.has(c.key)} onChange={()=>{
                       const n = new Set(visibleCols);
