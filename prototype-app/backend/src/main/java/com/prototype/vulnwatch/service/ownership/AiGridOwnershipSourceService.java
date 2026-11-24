@@ -22,7 +22,6 @@ public class AiGridOwnershipSourceService {
 
     static final String SOURCE_KIND = AiGridOwnershipProducer.SOURCE_KIND;
     static final String ANOMALY_DEDUPE_KEY = "PRODUCER_ANOMALY|" + SOURCE_KIND + "|AI_GRID";
-    static final String ANOMALY_APPROVED = CloudOwnershipSourceService.ANOMALY_APPROVED;
     private static final String RESUMED = "Resumed by an administrator";
 
     private final JdbcTemplate jdbc;
@@ -40,21 +39,32 @@ public class AiGridOwnershipSourceService {
 
     /** Called by the producer when a run tripped the anomaly gate: the source stops until an admin reviews it. */
     @Transactional
-    public void pauseForAnomaly() {
-        setKillSwitch("PAUSED", "ANOMALY AI_GRID", AiGridOwnershipProducer.ACTOR);
+    public void pauseForAnomaly(String runDigest) {
+        setKillSwitch("PAUSED", "ANOMALY AI_GRID " + runDigest, AiGridOwnershipProducer.ACTOR);
         resolution.enqueueSubjectsOfSource(SOURCE_KIND);
         audit.record("ownership.ai_grid_producer.anomaly_paused", "ownership_source", SOURCE_KIND,
                 OwnershipEvents.json(Map.of("source", SOURCE_KIND)));
     }
 
-    /** True once after an admin approved an anomaly; the approval is consumed by the run that reads it. */
+    /**
+     * True once after an admin approved the held run, when this run proposes the same changes ({@code runDigest}). Any
+     * approval is consumed by the run that reads it; one bound to a different run is discarded and the run is judged again.
+     */
     @Transactional
-    public boolean consumeAnomalyApproval() {
+    public boolean consumeAnomalyApproval(String runDigest) {
         UUID tenant = requireTenant();
-        return TenantContext.runAsPlatform(() -> jdbc.update("""
-                UPDATE platform.ownership_kill_switches SET reason = ?, updated_at = now()
-                 WHERE source_kind = ? AND tenant_id = ? AND state = 'ACTIVE' AND reason = ?
-                """, RESUMED, SOURCE_KIND, tenant, ANOMALY_APPROVED)) > 0;
+        return TenantContext.runAsPlatform(() -> {
+            int matched = jdbc.update("""
+                    UPDATE platform.ownership_kill_switches SET reason = ?, updated_at = now()
+                     WHERE source_kind = ? AND tenant_id = ? AND state = 'ACTIVE' AND reason = ?
+                    """, RESUMED, SOURCE_KIND, tenant, AnomalyApprovalBinding.approvedReason(runDigest));
+            if (matched > 0) return true;
+            jdbc.update("""
+                    UPDATE platform.ownership_kill_switches SET reason = ?, updated_at = now()
+                     WHERE source_kind = ? AND tenant_id = ? AND state = 'ACTIVE' AND starts_with(reason, ?)
+                    """, RESUMED, SOURCE_KIND, tenant, AnomalyApprovalBinding.APPROVED);
+            return false;
+        });
     }
 
     /**
@@ -68,21 +78,23 @@ public class AiGridOwnershipSourceService {
         reviews.close(id, state, note, actor);
         if (item.isEmpty()) return;
         boolean approved = "RESOLVED".equals(state);
-        boolean wasPaused = isPaused();
+        String heldReason = pausedReason();
+        boolean wasPaused = heldReason != null;
         if (wasPaused) {
-            setKillSwitch("ACTIVE", approved ? ANOMALY_APPROVED : RESUMED, actor);
+            setKillSwitch("ACTIVE", approved ? AnomalyApprovalBinding.approvedReason(AnomalyApprovalBinding.digestOf(heldReason)) : RESUMED, actor);
             resolution.enqueueSubjectsOfSource(SOURCE_KIND);
         }
         audit.record("ownership.ai_grid_producer.anomaly_reviewed", "ownership_source", SOURCE_KIND,
                 OwnershipEvents.json(Map.of("source", SOURCE_KIND, "anomalyApproved", approved && wasPaused)));
     }
 
-    private boolean isPaused() {
+    /** The reason of this tenant's anomaly pause, or null when the source is not paused for an anomaly. */
+    private String pausedReason() {
         UUID tenant = requireTenant();
         List<String> reasons = TenantContext.runAsPlatform(() -> jdbc.queryForList("""
                 SELECT reason FROM platform.ownership_kill_switches WHERE source_kind = ? AND tenant_id = ? AND state = 'PAUSED'
                 """, String.class, SOURCE_KIND, tenant));
-        return reasons.stream().anyMatch(r -> r != null && r.startsWith("ANOMALY"));
+        return reasons.stream().filter(r -> r != null && r.startsWith("ANOMALY")).findFirst().orElse(null);
     }
 
     private void setKillSwitch(String state, String reason, String actor) {
