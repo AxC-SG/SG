@@ -67,6 +67,8 @@ class CveNotificationPostgresIntegrationTest {
         tenant = newTenant();
         authority(tenant, "CORE", "CANONICAL");
         enter(tenant);
+        // The governed export checks the caller's role itself (Release 3 F5), as the controller does.
+        analyst();
         vulnerability = vulnerability();
     }
 

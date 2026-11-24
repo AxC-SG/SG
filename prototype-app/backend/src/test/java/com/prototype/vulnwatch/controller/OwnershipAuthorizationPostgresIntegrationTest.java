@@ -86,6 +86,8 @@ class OwnershipAuthorizationPostgresIntegrationTest {
                         Map.of("newPersonDisplayName", "Person")),
                 new Endpoint(Action.IMPORT_DIRECTORY, "GET", "/api/directory/imports/templates/users", null),
                 new Endpoint(Action.VIEW_OWNERSHIP, "GET", "/api/ownership/teams", null),
+                new Endpoint(Action.VIEW_OWNERSHIP, "GET", "/api/ownership/exceptions-by-team", null),
+                new Endpoint(Action.VIEW_OWNERSHIP, "GET", "/api/ownership/coverage?consumer=AI", null),
                 new Endpoint(Action.WRITE_TEAMS, "POST", "/api/ownership/teams", Map.of("name", "Team " + UUID.randomUUID())),
                 new Endpoint(Action.VIEW_OWNERSHIP, "GET", "/api/ownership/review-items", null),
                 new Endpoint(Action.RESOLVE_REVIEW, "PATCH", "/api/ownership/review-items/" + missing, Map.of("state", "DISMISSED")),

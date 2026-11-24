@@ -736,3 +736,43 @@ export function CveTicketRoutingDialog(props: { target: CveTicketTarget; open: b
 ### 5.4 Schema impact and open items
 
 No schema change: the per-finding audit row already records the override reason. No open items.
+
+## 6. Dashboards and governed exports (Task F5)
+
+### 6.1 Anchors and rulings
+
+- The CVE report export is `CveDetailController` `POST /{cveId}/export`. **There is no findings CSV endpoint**, so no
+  findings export is governed in Release 3. Any export added later must use `GovernedExportService`.
+- "PII columns" means a person name, email or employee ID. An export that carries an owner carries both
+  `currentOwnerTeam` and `ownerTeamAtDecision` as separate fields. The CVE report and the C3 notification export carry
+  no person column and no decision owner, so they carry neither.
+
+### 6.2 Governed export
+
+`GovernedExportService` (`begin(spec)` then `record(spec)`, or `export(spec, body)` for text):
+
+- **Role:** the caller must hold one of `spec.allowedRoles`, else 403. The controller's `@PreAuthorize` stays.
+- **Reason:** required (422 `REASON_REQUIRED`) when the export has PII columns; at most 300 characters.
+- **Quota:** `TenantQuotaService.assertCanExportRows(tenant, rows)` before any evidence or audit write.
+- **Audit:** exactly one `audit_events` row per export, written after the export is built. The payload is references
+  and counts only plus `rowCount`, `piiColumns` and `reasonProvided`; never the reason, recipients or values (§10.2).
+- **Watermark:** `Exported by <actor> at <ts> for tenant <slug>; reason: <reason>` (`none` when no reason), one line
+  whatever the values hold. Text bodies start with it; the JSON report carries it as a `watermark` field.
+- **Escaping:** `GovernedExportService.escapeCell` flattens control characters and quotes values starting with `=`,
+  `+`, `-` or `@`.
+
+Applied to the CVE report (`cve_detail.report.exported`; TENANT_ADMIN, SECURITY_ANALYST, READ_ONLY_AUDITOR; one row;
+optional `reason` in the request) and to the C3 notification export (`cve_detail.notifications.exported`; the service
+replaces C3's own audit write, so there is still exactly one audit row; the watermark is prepended outside the hashed
+per-team block).
+
+### 6.3 Endpoints
+
+- `GET /api/ownership/coverage?consumer=&subjectType=&findingKind=` accepts INVENTORY, FINDINGS, CAMPAIGNS, TICKETS and
+  AI. `subjectType` narrows to rows whose subject has that type (an asset's own type for INVENTORY); `findingKind`
+  (default VULNERABILITY) picks the domain whose authority decides the state. 400 for an unknown value.
+- `GET /api/ownership/exceptions-by-team` (`VIEW_OWNERSHIP`): suppressed VULNERABILITY findings counted by current owner
+  team and exception type (a missing type reads as DEFERRED; no owner team is `teamId: null`). Empty rows with
+  `authorityState: LEGACY_PENDING_MIGRATION` while CORE is not canonical for the findings wave.
+
+No schema change.
