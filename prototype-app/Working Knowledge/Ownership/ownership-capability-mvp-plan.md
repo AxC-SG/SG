@@ -1,6 +1,6 @@
 # Scoutgrid Identity and Ownership MVP Execution Plan
 
-Status: implementation in progress. Release 1 and Release 2 are built and merged to main (PR #136, `877e7ff7`); Release 3 and cleanup are pending (see Implementation status and the post-merge review)  
+Status: implementation in progress. Release 1 and Release 2 are built and merged to main (PR #136, `877e7ff7`); Release 3 is built on `feat/ownership-release-3` and not release-qualified; cleanup is pending (see Implementation status and the post-merge review)  
 Audience: product, architecture, backend, frontend, security, SRE, QA and connector teams  
 Related target-state plan: `docs/ownership-capability-final-plan.md`
 
@@ -56,7 +56,9 @@ the CORE domain cutover, and resolved ownership in inventory and findings with o
 
 ### Pending: functional
 
-**Release 3: in progress (§16.6).** The gate contract is [ownership-phase-0c-contracts.md](ownership-phase-0c-contracts.md); decisions D1–D7 are approved and migration numbers are pending.
+**Release 3: built (§16.6), not release-qualified.** The gate contract is [ownership-phase-0c-contracts.md](ownership-phase-0c-contracts.md) (decisions D1–D7 approved; tenant V82–V90). Tasks T0.1 through F9 are done on `feat/ownership-release-3`, and the F7 evidence, scorecard, STRIDE review, enablement order, rollback table and runbooks are in [ownership-release-3-qualification.md](ownership-release-3-qualification.md). Every Release 3 switch is off by default and the pilot stays all-LEGACY (D1). What stays OPEN is listed there: a real Entra tenant and Okta org, the deployed KMS tenant-key wrapper, the AI_GRID canary tolerance, the AI owner filter and AI coverage service levels (a fix is on `fix/ownership-ai-cached-filter`, untested), the pinned-image visual comparison, live service levels, operator-exercised alerts and runbooks, and the penetration test.
+
+The Release 3 scope below is kept for reference.
 
 - Entra ID and Okta synchronization (initial and delta or incremental).
 - AI Grid producers and consumers on the common model: AI systems and artifacts, AI-BOM, and the posture and exposure
