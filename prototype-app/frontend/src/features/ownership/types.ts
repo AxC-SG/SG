@@ -267,3 +267,6 @@ export type AwsOrganizationsRoleTest = {
   accountId: string | null;
   accountName: string | null;
 };
+
+/** An active workspace member offered by pickers (finding assignee, investigation lead); display name only. */
+export type OwnershipPrincipal = { id: string; displayName: string };
