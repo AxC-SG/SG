@@ -32,7 +32,7 @@ public class OwnershipEvents {
                 """, UUID.randomUUID(), eventType, subjectId, assignmentId, claimId, actor, json(details));
     }
 
-    static String json(Map<String, ?> map) {
+    public static String json(Map<String, ?> map) {
         try {
             return JSON.writeValueAsString(map);
         } catch (JsonProcessingException ex) {

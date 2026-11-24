@@ -301,10 +301,10 @@ public class IdentitySourceService {
     }
 
     /** What the sync job needs from a source: decrypted connection details, the stored filters and the schedule. */
-    record SyncSetup(Connection connection, Map<String, String> filters, Duration schedule) { }
+    public record SyncSetup(Connection connection, Map<String, String> filters, Duration schedule) { }
 
     /** For the sync job only, which runs with the tenant selected and never returns these values to an API. */
-    SyncSetup syncSetup(UUID id) {
+    public SyncSetup syncSetup(UUID id) {
         UUID tenant = requireReady();
         Row source = requireServiceNow(id);
         Duration schedule;
