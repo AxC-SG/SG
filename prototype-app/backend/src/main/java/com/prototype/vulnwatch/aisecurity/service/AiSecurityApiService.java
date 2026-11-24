@@ -637,7 +637,15 @@ public class AiSecurityApiService {
      */
     private OwnershipEnvelope ownershipEnvelope(UUID artifactId) {
         if (ownershipRead == null) return null;
-        return ownershipRead.envelopes(List.of(artifactId)).get(artifactId);
+        OwnershipEnvelope envelope = ownershipRead.envelopes(List.of(artifactId)).get(artifactId);
+        if (envelope == null || envelope.originSubjectId() == null || envelope.inheritanceDepth() == null
+                || envelope.inheritanceDepth() == 0) return envelope;
+        // Inherited: name the one containing system the owner came from, so the detail can link to it.
+        List<Map<String, Object>> systems = jdbc.queryForList(
+                "select id, name, root_artifact_id from ai_grid_systems where ownership_subject_id = :subject and retired_at is null",
+                Map.of("subject", envelope.originSubjectId()));
+        return systems.size() == 1 ? envelope.withOriginSystem((UUID) systems.get(0).get("id"), (String) systems.get(0).get("name"),
+                (UUID) systems.get(0).get("root_artifact_id")) : envelope;
     }
 
     /** List rows carry the same envelope as the detail (F1); legacy rows keep their legacy fields untouched. */
@@ -660,10 +668,24 @@ public class AiSecurityApiService {
     /** Ownership envelope on the artifact detail; the list rows read ownership in the F1 read wave. */
     public record OwnershipEnvelope(String authorityState, String authorityDomain, String ownershipStatus, UUID ownerTeamId,
                                     String ownerTeam, String ownerSource, Integer inheritanceDepth, UUID originSubjectId,
-                                    String reason) {
+                                    String reason, UUID originSystemId, String originSystemName,
+                                    UUID originSystemRootArtifactId) {
+        public OwnershipEnvelope(String authorityState, String authorityDomain, String ownershipStatus, UUID ownerTeamId,
+                                 String ownerTeam, String ownerSource, Integer inheritanceDepth, UUID originSubjectId,
+                                 String reason) {
+            this(authorityState, authorityDomain, ownershipStatus, ownerTeamId, ownerTeam, ownerSource, inheritanceDepth,
+                    originSubjectId, reason, null, null, null);
+        }
+
         public OwnershipEnvelope(String authorityState, String authorityDomain, String ownershipStatus, UUID ownerTeamId,
                                  String ownerTeam) {
-            this(authorityState, authorityDomain, ownershipStatus, ownerTeamId, ownerTeam, null, null, null, null);
+            this(authorityState, authorityDomain, ownershipStatus, ownerTeamId, ownerTeam, null, null, null, null, null, null, null);
+        }
+
+        /** The AI system whose ownership subject is this envelope's origin, when the owner is inherited from one. */
+        OwnershipEnvelope withOriginSystem(UUID systemId, String systemName, UUID rootArtifactId) {
+            return new OwnershipEnvelope(authorityState, authorityDomain, ownershipStatus, ownerTeamId, ownerTeam, ownerSource,
+                    inheritanceDepth, originSubjectId, reason, systemId, systemName, rootArtifactId);
         }
     }
 

@@ -236,7 +236,10 @@ export function AiAssetDetailPage({ artifactId }: AiAssetDetailPageProps) {
       <p className="panel-caption" data-testid="ai-ownership-assignment">
         {canonicalOwnership.ownershipStatus !== 'OWNED' ? null
           : (canonicalOwnership.inheritanceDepth ?? 0) === 0 ? 'Assignment: Direct'
-            : `Assignment: Inherited (${canonicalOwnership.inheritanceDepth} level${canonicalOwnership.inheritanceDepth === 1 ? '' : 's'} up) from the containing system${artifact.systemIds.length ? ` ${artifact.systemIds.join(', ')}` : ''}`}
+            : <>Assignment: Inherited ({canonicalOwnership.inheritanceDepth} level{canonicalOwnership.inheritanceDepth === 1 ? '' : 's'} up) from the containing system{canonicalOwnership.originSystemName
+              ? <> {canonicalOwnership.originSystemRootArtifactId
+                ? <Link to={pathForInventoryAiAsset(canonicalOwnership.originSystemRootArtifactId)} data-testid="ai-ownership-origin-system">{canonicalOwnership.originSystemName}</Link>
+                : <span data-testid="ai-ownership-origin-system">{canonicalOwnership.originSystemName}</span>}</> : null}</>}
       </p>
       {canManualAssign(actor) && (
         <button type="button" className="btn btn-secondary" onClick={() => setAssigning(true)}>Assign owner</button>

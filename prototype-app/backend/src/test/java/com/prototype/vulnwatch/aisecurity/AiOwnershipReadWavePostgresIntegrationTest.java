@@ -17,6 +17,7 @@ import com.prototype.vulnwatch.service.TenantContext;
 import com.prototype.vulnwatch.service.TenantSchemaMigrationService;
 import com.prototype.vulnwatch.service.TenantService;
 import com.prototype.vulnwatch.service.ownership.AiSubjectAdapter;
+import com.prototype.vulnwatch.service.ownership.OwnershipClaimService;
 import com.prototype.vulnwatch.service.ownership.OwnershipResolutionService;
 import com.prototype.vulnwatch.service.ownership.TeamNamespaceService;
 import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
@@ -63,6 +64,7 @@ class AiOwnershipReadWavePostgresIntegrationTest {
     @Autowired private AiGridApiService gridApi;
     @Autowired private AiSubjectAdapter aiSubjects;
     @Autowired private OwnershipResolutionService resolution;
+    @Autowired private OwnershipClaimService claims;
     @Autowired private TeamNamespaceService teams;
     @Autowired private TenantKeyRegistry keys;
     @Autowired private TenantService tenantService;
@@ -114,7 +116,12 @@ class AiOwnershipReadWavePostgresIntegrationTest {
         assertThat(artifactApi.knowledgeData(tenant, null, null, null, null, null, null, 0, 50).items()).isEmpty();
 
         assertThat(intelligence.actionQueue(tenant)).singleElement()
-                .satisfies(item -> assertThat(item.owner()).as("canonical team, not the legacy owner_name").isEqualTo("Payments"));
+                .satisfies(item -> {
+                    assertThat(item.owner()).as("canonical team, not the legacy owner_name").isEqualTo("Payments");
+                    assertThat(item.ownership().authorityState()).isEqualTo("CANONICAL");
+                    assertThat(item.ownership().ownershipStatus()).isEqualTo("OWNED");
+                    assertThat(item.ownership().ownerTeamId()).isEqualTo(payments);
+                });
         assertThat(gridApi.systemFindings(tenant, seedSystem(owned))).singleElement()
                 .satisfies(f -> assertThat(f.id()).isEqualTo(finding));
     }
@@ -129,7 +136,10 @@ class AiOwnershipReadWavePostgresIntegrationTest {
         assertThat(artifactApi.artifact(tenant, legacy).ownership().authorityState()).isEqualTo("LEGACY_PENDING_MIGRATION");
         var row = artifactApi.artifactSummaries(tenant, null, null, null, null, null, null, null, null, null, 0, 50).items().get(0);
         assertThat(row.ownership().authorityState()).isEqualTo("LEGACY_PENDING_MIGRATION");
-        assertThat(intelligence.actionQueue(tenant)).singleElement().satisfies(item -> assertThat(item.owner()).isEqualTo("Legacy Co"));
+        assertThat(intelligence.actionQueue(tenant)).singleElement().satisfies(item -> {
+            assertThat(item.owner()).isEqualTo("Legacy Co");
+            assertThat(item.ownership().authorityState()).isEqualTo("LEGACY_PENDING_MIGRATION");
+        });
         assertThatThrownBy(() -> artifactApi.artifactSummaries(tenant, null, null, null, null, null, null, null, null, null, payments, null, 0, 50))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(409));
     }
@@ -210,6 +220,44 @@ class AiOwnershipReadWavePostgresIntegrationTest {
                 .extracting(AiGridCoverageService.CoverageDimension::value).containsExactlyInAnyOrder("Payments", "UNOWNED");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ai_grid_coverage_gaps WHERE status = 'OPEN' AND state = 'UNRESOLVED_OWNER' AND artifact_id = ?",
                 Integer.class, unowned)).isEqualTo(1);
+    }
+
+    @Test
+    void reconciliationReadsEffectiveStatusAndRaisesUnresolvedOwnerForConflict() {
+        // The materialized owner_name copy is stale in both directions: 'Legacy Co' is not the owner, 'UNOWNED' is not unowned.
+        UUID staleLabelUnowned = artifact("stale-unowned", "Legacy Co");
+        UUID staleLabelOwned = artifact("stale-owned", null);
+        UUID conflicted = artifact("conflicted", "Legacy Co");
+        aiSubjects.registerArtifacts(100);
+        authority("CANONICAL");
+        enter();
+        owners.putOwner(tenant, staleLabelOwned, null, payments, "assigned", "key-" + staleLabelOwned, "admin");
+        resolution.resolveSubject(subjectOf(staleLabelOwned), "test");
+        enter();
+        UUID platform = teams.createTeam("Platform", null, null, "admin").id();
+        for (UUID team : List.of(payments, platform)) {
+            claims.recordClaim(new OwnershipClaimService.ClaimRequest(subjectOf(conflicted), team, null, "SERVICENOW", "SERVICENOW", null,
+                    "cmdb:" + conflicted + ":" + team, "v1", "sn", java.time.Instant.now(), null, null, null, "sn"));
+        }
+        resolution.resolveSubject(subjectOf(conflicted), "test");
+        enter();
+        assertThat(jdbc.queryForObject("SELECT ownership_status FROM ownership_effective_assignment WHERE subject_id = ?", String.class,
+                subjectOf(conflicted))).isEqualTo("CONFLICT");
+
+        UUID run = UUID.randomUUID();
+        for (UUID a : List.of(staleLabelUnowned, staleLabelOwned, conflicted)) seedCoverageScope(run, a);
+        UUID epoch = coverage.refreshCurrent(tenant, run);
+        reconciliation.reconcileCurrent(tenant, epoch, run);
+        enter();
+
+        assertThat(openOwnerGaps(staleLabelUnowned)).as("effective UNOWNED raises the gap despite a stale label").isEqualTo(1);
+        assertThat(openOwnerGaps(conflicted)).as("CONFLICT raises UNRESOLVED_OWNER too").isEqualTo(1);
+        assertThat(openOwnerGaps(staleLabelOwned)).as("an effectively OWNED artifact raises none").isZero();
+    }
+
+    private int openOwnerGaps(UUID artifact) {
+        return jdbc.queryForObject("SELECT count(*) FROM ai_grid_coverage_gaps WHERE status = 'OPEN' AND state = 'UNRESOLVED_OWNER' AND artifact_id = ?",
+                Integer.class, artifact);
     }
 
     // ---------------------------------------------------------------------------------------------------------
