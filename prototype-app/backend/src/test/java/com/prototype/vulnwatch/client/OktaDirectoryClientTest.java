@@ -109,7 +109,12 @@ class OktaDirectoryClientTest {
         assertEquals(30_000L, thirtySeconds.retryDelayMs());
         assertEquals("RATE_LIMITED", thirtySeconds.terminalException().code());
         var capped = OktaDirectoryClient.classify(context(HttpStatus.TOO_MANY_REQUESTS, policy, "X-Rate-Limit-Reset", String.valueOf(NOW / 1000 + 3600)), "users", NOW);
-        assertEquals(60_000L, capped.retryDelayMs());
+        // A reset beyond the maximum backoff is not retried (STRIDE finding 5): the run fails and the next schedule tries again.
+        assertFalse(capped.retryable());
+        assertEquals("RATE_LIMITED", capped.terminalException().code());
+        var atTheCap = OktaDirectoryClient.classify(context(HttpStatus.TOO_MANY_REQUESTS, policy, "X-Rate-Limit-Reset", String.valueOf(NOW / 1000 + 60)), "users", NOW);
+        assertTrue(atTheCap.retryable());
+        assertEquals(60_000L, atTheCap.retryDelayMs());
         var past = OktaDirectoryClient.classify(context(HttpStatus.TOO_MANY_REQUESTS, policy, "X-Rate-Limit-Reset", String.valueOf(NOW / 1000 - 5)), "users", NOW);
         assertEquals(0L, past.retryDelayMs());
         var none = OktaDirectoryClient.classify(context(HttpStatus.TOO_MANY_REQUESTS, policy, "X-Other", "1"), "users", NOW);

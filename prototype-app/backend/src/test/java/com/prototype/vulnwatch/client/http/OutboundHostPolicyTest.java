@@ -106,6 +106,32 @@ class OutboundHostPolicyTest {
     }
 
     @Test
+    void anOktaApprovalBelongsToTheRequestsThreadAndEndsWithIt() throws Exception {
+        // STRIDE finding 4: one tenant's approved Okta host must never open the transport for another request.
+        InetAddress[] publicAddress = {address("93.184.216.34")};
+        var policy = new OutboundHostPolicy("", "", host -> publicAddress);
+        policy.validateOkta(URI.create("https://acme.okta.com/x"), "acme.okta.com");
+        assertDoesNotThrow(() -> policy.validateAny(URI.create("https://acme.okta.com/x")));
+
+        java.util.concurrent.atomic.AtomicReference<Throwable> otherThread = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread other = new Thread(() -> {
+            try {
+                policy.validateAny(URI.create("https://acme.okta.com/x"));
+            } catch (Throwable failure) {
+                otherThread.set(failure);
+            }
+        });
+        other.start();
+        other.join();
+        org.junit.jupiter.api.Assertions.assertInstanceOf(IllegalArgumentException.class, otherThread.get(),
+                "another thread's request must not reuse the approval");
+
+        policy.clearOktaApprovals();
+        assertThrows(IllegalArgumentException.class, () -> policy.validateAny(URI.create("https://acme.okta.com/x")));
+        assertThrows(IllegalArgumentException.class, () -> policy.resolveForConnection("acme.okta.com"));
+    }
+
+    @Test
     void validateOktaKeepsThePrivateAddressGuardAndOnlyApprovedHostsReachTheTransport() {
         var privatePolicy = new OutboundHostPolicy("", "", host -> new InetAddress[]{address("10.0.0.5")});
         assertThrows(IllegalArgumentException.class, () -> privatePolicy.validateOkta(URI.create("https://acme.okta.com/api/v1/users"), "acme.okta.com"));

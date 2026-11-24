@@ -47,8 +47,13 @@ public final class OutboundHostPolicy {
 
     private final Map<String, Set<String>> allowedHosts;
     private final Set<String> additionalOktaHosts;
-    /** Okta org hosts that {@link #validateOkta} approved: the only non-allowlisted hosts the transport may connect to. */
-    private final Set<String> approvedOktaHosts = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /**
+     * Okta org hosts that {@link #validateOkta} approved for the calling thread's current request: the only non-allowlisted
+     * hosts the transport may connect to on that thread. The transport is blocking, so validation, request creation and the
+     * pinned DNS resolution run on one thread; another thread, or another tenant's request, never sees the approval.
+     * Callers end the request with {@link #clearOktaApprovals}.
+     */
+    private final ThreadLocal<Set<String>> approvedOktaHosts = ThreadLocal.withInitial(HashSet::new);
     private final Function<String, InetAddress[]> resolver;
 
     public OutboundHostPolicy(String configuredAllowlist) {
@@ -141,7 +146,8 @@ public final class OutboundHostPolicy {
      * Per-request egress check for one Okta source: HTTPS on port 443, no user info, no IP literal, a host equal to the
      * source's stored org host that is itself an Okta org host ({@link #isOktaOrgHost}), and a resolution to public
      * addresses only. A paging link to any other host fails here. On success the host is approved for the transport,
-     * whose own checks (and its pinned DNS resolution) accept no other host outside the allowlists.
+     * whose own checks (and its pinned DNS resolution) accept no other host outside the allowlists. The approval belongs to the
+     * calling thread's request only (see {@link #clearOktaApprovals}).
      */
     public void validateOkta(URI uri, String configuredOrgHost) {
         String host = validateCommon(uri);
@@ -152,7 +158,12 @@ public final class OutboundHostPolicy {
             throw new IllegalArgumentException("Outbound hostname is not an Okta org host");
         }
         resolveChecked(host);
-        approvedOktaHosts.add(host);
+        approvedOktaHosts.get().add(host);
+    }
+
+    /** Ends the calling thread's Okta approvals; call in a {@code finally} after each Okta exchange. */
+    public void clearOktaApprovals() {
+        approvedOktaHosts.remove();
     }
 
     /** Validates clients that do not have a provider-specific policy at the call site. */
@@ -165,7 +176,7 @@ public final class OutboundHostPolicy {
     }
 
     private boolean isKnownHost(String host) {
-        return allowedHosts.values().stream().anyMatch(hosts -> hosts.contains(host)) || approvedOktaHosts.contains(host);
+        return allowedHosts.values().stream().anyMatch(hosts -> hosts.contains(host)) || approvedOktaHosts.get().contains(host);
     }
 
     private String validateCommon(URI uri) {

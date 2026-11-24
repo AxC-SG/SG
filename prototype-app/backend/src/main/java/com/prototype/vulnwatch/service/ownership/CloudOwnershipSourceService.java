@@ -31,7 +31,7 @@ public class CloudOwnershipSourceService {
 
     public record SettingsRequest(Boolean ownerKeyEnabled, Boolean teamKeyEnabled, Boolean accountInputEnabled) { }
 
-    static final String ANOMALY_APPROVED = "ANOMALY_APPROVED";
+    static final String ANOMALY_APPROVED = AnomalyApprovalBinding.APPROVED;
     private static final long MIN_INTERVAL_MINUTES = 15;
     private static final long MAX_INTERVAL_MINUTES = 7 * 24 * 60;
 
@@ -129,7 +129,8 @@ public class CloudOwnershipSourceService {
     public Status resume(Provider provider, String actor) {
         boolean anomaly = killSwitch(provider).map(row -> "PAUSED".equals(row.get("state"))
                 && String.valueOf(row.get("reason")).startsWith("ANOMALY")).orElse(false);
-        setKillSwitch(provider, "ACTIVE", anomaly ? ANOMALY_APPROVED : "Resumed by an administrator", actor);
+        String heldDigest = killSwitch(provider).map(row -> AnomalyApprovalBinding.digestOf(String.valueOf(row.get("reason")))).orElse(null);
+        setKillSwitch(provider, "ACTIVE", anomaly ? AnomalyApprovalBinding.approvedReason(heldDigest) : "Resumed by an administrator", actor);
         if (anomaly) {
             for (String priorityClass : List.of("CLOUD_TAG", "CLOUD_STRUCTURED")) {
                 reviews.closeOpen("PRODUCER_ANOMALY|" + provider.kind() + "|" + priorityClass, "RESOLVED", "Approved by resuming the source", actor);
@@ -143,21 +144,33 @@ public class CloudOwnershipSourceService {
 
     /** Called by the producer when a run tripped the anomaly gate (§2.8). */
     @Transactional
-    public void pauseForAnomaly(Provider provider, List<String> priorityClasses) {
-        setKillSwitch(provider, "PAUSED", "ANOMALY " + String.join(",", priorityClasses), CloudOwnershipProducer.ACTOR);
+    public void pauseForAnomaly(Provider provider, List<String> priorityClasses, String runDigest) {
+        setKillSwitch(provider, "PAUSED", "ANOMALY " + String.join(",", priorityClasses) + " " + runDigest, CloudOwnershipProducer.ACTOR);
         enqueueSubjects(provider);
         audit.record("ownership.cloud_producer.anomaly_paused", "ownership_source", provider.kind(),
                 OwnershipEvents.json(Map.of("provider", provider.kind(), "priorityClasses", priorityClasses)));
     }
 
-    /** True once after an admin approved an anomaly by resuming; the approval is consumed by the run that reads it. */
+    /**
+     * True once after an admin approved the held run by resuming, when this run proposes the same changes
+     * ({@code runDigest}). Any approval is consumed by the run that reads it; one bound to a different run is discarded
+     * and the run is judged by the gate again.
+     */
     @Transactional
-    public boolean consumeAnomalyApproval(Provider provider) {
+    public boolean consumeAnomalyApproval(Provider provider, String runDigest) {
         UUID tenant = requireTenant();
-        return TenantContext.runAsPlatform(() -> jdbc.update("""
-                UPDATE platform.ownership_kill_switches SET reason = 'Resumed by an administrator', updated_at = now()
-                 WHERE source_kind = ? AND tenant_id = ? AND state = 'ACTIVE' AND reason = ?
-                """, provider.kind(), tenant, ANOMALY_APPROVED)) > 0;
+        return TenantContext.runAsPlatform(() -> {
+            int matched = jdbc.update("""
+                    UPDATE platform.ownership_kill_switches SET reason = 'Resumed by an administrator', updated_at = now()
+                     WHERE source_kind = ? AND tenant_id = ? AND state = 'ACTIVE' AND reason = ?
+                    """, provider.kind(), tenant, AnomalyApprovalBinding.approvedReason(runDigest));
+            if (matched > 0) return true;
+            jdbc.update("""
+                    UPDATE platform.ownership_kill_switches SET reason = 'Resumed by an administrator', updated_at = now()
+                     WHERE source_kind = ? AND tenant_id = ? AND state = 'ACTIVE' AND starts_with(reason, ?)
+                    """, provider.kind(), tenant, AnomalyApprovalBinding.APPROVED);
+            return false;
+        });
     }
 
     /** §2.1: while the producer is enabled, a connector interval outside 15 minutes to 7 days is rejected. */
