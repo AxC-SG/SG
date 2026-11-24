@@ -88,7 +88,7 @@ export async function routeFixtures(context, { actorOverride = actor, onRequest,
   await context.route((url) => url.pathname.startsWith('/api/'), (route) => {
     const request = route.request();
     onRequest?.(request);
-    const cve = cveFixtureFor(request.url(), request.method(), cveState);
+    const cve = cveFixtureFor(request.url(), request.method(), cveState, request.postData());
     if (cve !== undefined) return route.fulfill(cve);
     const connect = connectFixtureFor(request.url(), request.method(), request.postData());
     if (connect !== undefined) return route.fulfill(connect);

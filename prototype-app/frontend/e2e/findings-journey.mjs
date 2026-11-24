@@ -14,6 +14,8 @@ import path from 'node:path';
 import { newContext } from './browser.mjs';
 import { unexpectedFailures } from './known-failures.mjs';
 import { actor, failOnUnexpectedApi, routeFixtures } from './fixtures.mjs';
+import { exceptionSummary, findings } from './findings-fixtures.mjs';
+import { describeViolations, dialogKeyboard, newAxeViolations } from './journey-a11y.mjs';
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((pairs, value, index, all) => {
@@ -179,6 +181,65 @@ for (const theme of themes) {
 
   check(tag('no page errors'), errors.length === 0, errors.join(' | '));
   await context.close();
+
+  // ── Release 3: mark a finding as a false positive (typed exception on SUPPRESSED) ──
+  {
+    const target = findings[0];
+    const fp = await newPage(theme, 1440);
+    // The workflow write and the exception read model answer from what this journey wrote, so the exception panel
+    // shows what the server would return after the transition.
+    let written = null;
+    const workflowPath = `/api/findings/${target.id}/workflow`;
+    const exceptionPath = `/api/findings/${target.id}/exception`;
+    await fp.context.route((url) => url.pathname === workflowPath || url.pathname === exceptionPath, (route) => {
+      const request = route.request();
+      if (new URL(request.url()).pathname === workflowPath && request.method() === 'PUT') {
+        written = JSON.parse(request.postData() ?? '{}');
+        return route.fulfill({ json: { ...target, status: written.status, exceptionType: written.exceptionType, suppressionReason: written.suppressionReason } });
+      }
+      if (new URL(request.url()).pathname === exceptionPath && written) {
+        return route.fulfill({ json: exceptionSummary({ ...target, status: 'SUPPRESSED' }, {
+          exceptionType: written.exceptionType, reason: written.suppressionReason, suppressedUntil: null, decidedBy: actor.principal, requestedBy: actor.principal,
+        }) });
+      }
+      return route.fallback();
+    });
+    const fpPage = fp.page;
+    // Direct entry uses the finding's UUID (the backend looks findings up by UUID only); the axe comparison uses the
+    // detail route the sweep baseline audits for the same page.
+    await fpPage.goto(`${base}/findings/${target.id}`, { waitUntil: 'networkidle' });
+    await fpPage.locator('.fd3-topbar').waitFor();
+    const opener = fpPage.locator('.fd3-action-btn--fp');
+    await opener.click();
+    const dialog = fpPage.getByRole('dialog', { name: 'Mark as False Positive' });
+    await dialog.waitFor();
+    const fpDialogAxe = await newAxeViolations(fpPage, { route: `/findings/${target.displayId}`, theme, width: 1440, include: '.fd3-modal' });
+    check(tag('false positive dialog has no new axe violations'), fpDialogAxe.length === 0, describeViolations(fpDialogAxe));
+    check(tag('false positive needs a justification'), await dialog.getByRole('button', { name: 'Mark False Positive' }).isDisabled());
+    const fpKeys = await dialogKeyboard(fpPage, dialog, { reach: ['Justification', 'Cancel', 'Close'], escape: { opener } });
+    check(tag('false positive dialog is keyboard reachable and closes on Escape'), fpKeys.ok, JSON.stringify(fpKeys));
+
+    await opener.click();
+    await dialog.getByLabel('Justification').fill('Package is vendored but the vulnerable JNDI lookup class is stripped at build time.');
+    await dialog.getByRole('button', { name: 'Mark False Positive' }).click();
+    await dialog.getByText('Finding marked as False Positive.').waitFor();
+    check(tag('false positive writes a typed SUPPRESSED exception'), written?.status === 'SUPPRESSED' && written.exceptionType === 'FALSE_POSITIVE'
+      && written.suppressionReason === 'Package is vendored but the vulnerable JNDI lookup class is stripped at build time.'
+      && !('suppressedUntil' in written), JSON.stringify(written));
+    await dialog.getByRole('button', { name: 'Close' }).last().click();
+    await dialog.waitFor({ state: 'detached' });
+    const panel = fpPage.locator('.fd3-panel[aria-label="Exception"]');
+    await panel.getByText('Package is vendored').waitFor();
+    const panelText = await panel.innerText();
+    check(tag('finding shows the typed false positive exception'), /Type\s*False Positive/.test(panelText) && /Reason\s*Package is vendored/.test(panelText)
+      && /No expiry\. Reopens on new evidence/.test(panelText) && !/Expires/.test(panelText), panelText);
+    check(tag('finding status reads False Positive'), (await fpPage.locator('.status-pill', { hasText: /^False Positive$/ }).count()) >= 1);
+    const fpPageAxe = await newAxeViolations(fpPage, { route: `/findings/${target.displayId}`, theme, width: 1440 });
+    check(tag('false positive finding detail has no new axe violations'), fpPageAxe.length === 0, describeViolations(fpPageAxe));
+    await shot(fpPage, tag('finding-false-positive'));
+    check(tag('no page errors on false positive journey'), fp.errors.length === 0, fp.errors.join(' | '));
+    await fp.context.close();
+  }
 
   // ── Narrow viewport overflow ───────────────────────────────────────────────
   const narrow = await newPage(theme, 390);

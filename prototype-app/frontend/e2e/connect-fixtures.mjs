@@ -336,6 +336,40 @@ const ownershipTeams = [
   { id: 'team-payments', name: 'Payments', parentTeamId: null, ticketAssignmentGroup: 'SN-PAYMENTS', status: 'ACTIVE', version: 2 },
   { id: 'team-data', name: 'Data Platform', parentTeamId: null, ticketAssignmentGroup: null, status: 'ACTIVE', version: 1 },
 ];
+const ownershipPrincipals = [
+  { id: '3f6d2a10-7c4b-4e1a-9b2d-5a8c0e1f2a01', displayName: 'Fixture Analyst' },
+  { id: '3f6d2a10-7c4b-4e1a-9b2d-5a8c0e1f2a02', displayName: 'Priya Raman' },
+];
+// Identity sources (Ownership → Sources): one enabled ServiceNow source and the tenant's manual source. Credentials are
+// write-only, so no response carries a secret; a created source starts DISABLED (Phase 0B §1.1–§1.2, Release 3 D1/D5).
+export const IDENTITY_SOURCE_IDS = { serviceNow: 'idsrc-servicenow-corp', manual: 'idsrc-manual', created: 'idsrc-entra-new' };
+export const IDENTITY_SOURCES = [
+  { id: IDENTITY_SOURCE_IDS.serviceNow, kind: 'SERVICENOW', displayName: 'Corporate ServiceNow', instanceUrl: 'https://acme-fixture.service-now.com', authType: 'BASIC',
+    hasCredentials: true, filters: { sys_user: 'active=true' }, schedule: 'PT24H', state: 'ENABLED', health: 'HEALTHY', lastSuccessAt: iso(-0.4), lastError: null, version: 3 },
+  { id: IDENTITY_SOURCE_IDS.manual, kind: 'MANUAL', displayName: 'Manual entries', instanceUrl: null, authType: null, hasCredentials: false, filters: {},
+    schedule: null, state: 'ENABLED', health: 'UNKNOWN', lastSuccessAt: null, lastError: null, version: 0 },
+];
+/** The stored view of a saved source request: non-secret settings only, plus whether a credential exists. */
+export function savedIdentitySource(request, id = IDENTITY_SOURCE_IDS.created) {
+  const entra = request.kind === 'ENTRA';
+  const okta = request.kind === 'OKTA';
+  return {
+    id, kind: request.kind, displayName: request.displayName, instanceUrl: request.instanceUrl ?? null, authType: request.authType ?? null,
+    hasCredentials: Boolean(request.clientSecret || request.secret || request.apiToken || request.privateKeyPem),
+    filters: request.filters ?? {}, schedule: request.schedule ?? null, state: 'DISABLED', health: 'UNKNOWN', lastSuccessAt: null, lastError: null,
+    version: (request.version ?? -1) + 1,
+    ...(entra ? { config: { directoryTenantId: request.directoryTenantId, clientId: request.clientId, groupIds: request.groupIds ?? [] } } : {}),
+    ...(okta ? { config: { orgUrl: request.orgUrl, clientId: request.clientId ?? undefined, authMode: request.apiToken ? 'API_TOKEN' : 'PRIVATE_KEY', groupIds: request.groupIds ?? [] } } : {}),
+  };
+}
+const identitySourceTest = (kind) => ({
+  succeeded: true, failure: null,
+  message: `Connected to ${kind === 'ENTRA' ? 'Microsoft Entra ID' : kind === 'OKTA' ? 'Okta' : 'ServiceNow'} with the stored credentials (fixture).`,
+  tables: kind === 'SERVICENOW'
+    ? [['sys_user', 1842], ['sys_user_group', 126], ['sys_user_grmember', 4310]].map(([table, rowCount]) => ({ table, outcome: 'READABLE', rowCount }))
+    : [['users', 1842], ['groups', 126]].map(([table, rowCount]) => ({ table, outcome: 'READABLE', rowCount })),
+});
+
 const ownershipRules = [
   { id: OWNERSHIP_RULE_IDS[0], name: 'Payments services', condition: ownershipCondition('AND', [['ASSET', 'tags', 'contains', 'team:payments'], ['ASSET', 'environment', '=', 'production']]),
     userGroup: 'Payments Platform', executionOrder: 1, matchedCount: 142, createdAt: iso(-45), updatedAt: iso(-6) },
@@ -573,7 +607,23 @@ export function connectFixtureFor(rawUrl, method = 'GET', body = null) {
       : { authorityState: 'LEGACY_PENDING_MIGRATION', owned: 1284, unowned: 132, conflict: 9, unlinked: 58, refreshing: 0 });
   }
   if (path === '/ownership/encryption') return ok({ ready: true, reason: null });
-  const qualification = path.match(/^\/ownership\/authority\/(CORE|CLOUD_BOM)\/qualification$/);
+  // Finding ownership is still legacy, so the exposure page's exceptions-by-team widget reports itself unavailable.
+  if (path === '/ownership/exceptions-by-team') return ok({ authorityState: 'LEGACY_PENDING_MIGRATION', rows: [] });
+  if (path === '/ownership/cloud-sources') return ok([]);
+  // Workspace members for the assignee pickers: id and display name only, never an email.
+  if (path === '/ownership/principals') return ok(ownershipPrincipals.filter((principal) => principal.displayName.toLowerCase().includes((params.get('q') ?? '').toLowerCase())));
+  const principal = path.match(/^\/ownership\/principals\/([^/]+)$/);
+  if (principal) return ownershipPrincipals.some((candidate) => candidate.id === decodeURIComponent(principal[1])) ? ok(ownershipPrincipals.find((candidate) => candidate.id === decodeURIComponent(principal[1]))) : notFound;
+  if (path === '/ownership/identity-sources') return ok(isGet ? IDENTITY_SOURCES : savedIdentitySource(json));
+  const identitySource = path.match(/^\/ownership\/identity-sources\/([^/]+)(?:\/(test))?$/);
+  if (identitySource) {
+    const id = decodeURIComponent(identitySource[1]);
+    const known = IDENTITY_SOURCES.find((source) => source.id === id);
+    if (identitySource[2] === 'test') return ok(identitySourceTest(known?.kind ?? 'ENTRA'));
+    if (method === 'PUT') return ok(savedIdentitySource(json, id));
+    return known ? ok(known) : notFound;
+  }
+  const qualification = path.match(/^\/ownership\/authority\/(CORE|CLOUD_BOM|AI_GRID)\/qualification$/);
   if (qualification && isGet) {
     return ok({ domain: qualification[1], state: 'LEGACY', passed: false, blockers: ['Domain must be DARK to qualify (is LEGACY)'], checks: {},
       comparison: { match: 0, mismatch: 0, legacyOnly: 0, canonicalOnly: 0, bothEmpty: 0 }, reportHash: 'fixture-legacy-report' });
