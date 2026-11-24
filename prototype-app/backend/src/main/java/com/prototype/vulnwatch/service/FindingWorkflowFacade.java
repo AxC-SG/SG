@@ -21,6 +21,9 @@ import com.prototype.vulnwatch.dto.FindingWorkflowUpdateRequest;
 import com.prototype.vulnwatch.repo.ComponentVulnerabilityStateRepository;
 import com.prototype.vulnwatch.repo.FindingRepository;
 import com.prototype.vulnwatch.repo.InventoryComponentRepository;
+import com.prototype.vulnwatch.service.ownership.FindingSubjectAdapterRegistry;
+import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService;
+import org.springframework.jdbc.core.JdbcTemplate;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -55,6 +58,10 @@ public class FindingWorkflowFacade {
     private final FindingUpsertService findingUpsertService;
     private TransactionTemplate writeTransactionTemplate;
     private CanonicalSuppressionMutationService suppressionMutations;
+    private OwnershipAuthorityService ownershipAuthority;
+    private FindingSubjectAdapterRegistry findingSubjects;
+    private InvestigationOwnershipRules ownershipValidation;
+    private JdbcTemplate jdbc;
 
     public FindingWorkflowFacade(
             FindingRepository findingRepository,
@@ -100,6 +107,19 @@ public class FindingWorkflowFacade {
         this.suppressionMutations = suppressionMutations;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setOwnershipCollaborators(
+            OwnershipAuthorityService ownershipAuthority,
+            FindingSubjectAdapterRegistry findingSubjects,
+            InvestigationOwnershipRules ownershipValidation,
+            JdbcTemplate jdbc
+    ) {
+        this.ownershipAuthority = ownershipAuthority;
+        this.findingSubjects = findingSubjects;
+        this.ownershipValidation = ownershipValidation;
+        this.jdbc = jdbc;
+    }
+
     public ManualFindingCreationResult createManualFindingsForVulnerability(
             Tenant tenant,
             Vulnerability vulnerability,
@@ -123,6 +143,25 @@ public class FindingWorkflowFacade {
             String severityOverride,
             Instant dueDateOverride
     ) {
+        return createManualFindingsForVulnerability(tenant, vulnerability, justification, userId, componentIds,
+                applicabilityDecisions, analystDispositions, severityOverride, dueDateOverride, null);
+    }
+
+    public ManualFindingCreationResult createManualFindingsForVulnerability(
+            Tenant tenant,
+            Vulnerability vulnerability,
+            String justification,
+            String userId,
+            Collection<UUID> componentIds,
+            Map<UUID, ApplicabilityState> applicabilityDecisions,
+            Map<UUID, AnalystDisposition> analystDispositions,
+            String severityOverride,
+            Instant dueDateOverride,
+            UUID assigneePrincipalId
+    ) {
+        if (assigneePrincipalId != null && tenant != null && tenant.getId() != null && ownershipValidation != null) {
+            ownershipValidation.requireActiveMember(tenant.getId(), assigneePrincipalId, "assigneePrincipalId");
+        }
         if (tenant == null || tenant.getId() == null) {
             return createManualFindingsForVulnerabilityInSchema(
                     tenant,
@@ -133,7 +172,8 @@ public class FindingWorkflowFacade {
                     applicabilityDecisions,
                     analystDispositions,
                     severityOverride,
-                    dueDateOverride
+                    dueDateOverride,
+                    assigneePrincipalId
             );
         }
         return tenantSchemaExecutionService.run(
@@ -147,7 +187,8 @@ public class FindingWorkflowFacade {
                         applicabilityDecisions,
                         analystDispositions,
                         severityOverride,
-                        dueDateOverride
+                        dueDateOverride,
+                        assigneePrincipalId
                 ))
         );
     }
@@ -161,7 +202,8 @@ public class FindingWorkflowFacade {
             Map<UUID, ApplicabilityState> applicabilityDecisions,
             Map<UUID, AnalystDisposition> analystDispositions,
             String severityOverride,
-            Instant dueDateOverride
+            Instant dueDateOverride,
+            UUID assigneePrincipalId
     ) {
         if (tenant == null || tenant.getId() == null || vulnerability == null || vulnerability.getId() == null) {
             return new ManualFindingCreationResult(0, 0, 0, 0);
@@ -330,7 +372,7 @@ public class FindingWorkflowFacade {
                         created.setSeverityOverride(severityOverride.toUpperCase());
                     }
                     applyManualEvidence(created, evidence);
-                    ownershipRuleService.applyOwnerGroupToFinding(created);
+                    applyLegacyOwnerGroup(created);
                     created.touch();
 
                     FindingUpsertService.UpsertResult upsertResult = findingUpsertService.upsert(created, existingFinding -> {
@@ -369,6 +411,8 @@ public class FindingWorkflowFacade {
                 }
             }
         }
+
+        linkAndAssign(createdFindings, reopenedFindings, assigneePrincipalId);
 
         for (Finding finding : createdFindings) {
             findingWorkflowService.appendEvent(
@@ -419,6 +463,23 @@ public class FindingWorkflowFacade {
             Instant dueDateOverride,
             boolean forceNew
     ) {
+        return createCveFixGroupedFinding(tenant, vulnerability, justification, userId, componentIds,
+                applicabilityDecisions, analystDispositions, severityOverride, dueDateOverride, forceNew, null);
+    }
+
+    public ManualFindingCreationResult createCveFixGroupedFinding(
+            Tenant tenant,
+            Vulnerability vulnerability,
+            String justification,
+            String userId,
+            Collection<UUID> componentIds,
+            Map<UUID, ApplicabilityState> applicabilityDecisions,
+            Map<UUID, AnalystDisposition> analystDispositions,
+            String severityOverride,
+            Instant dueDateOverride,
+            boolean forceNew,
+            UUID assigneePrincipalId
+    ) {
         return createManualFindingsForVulnerability(
                 tenant,
                 vulnerability,
@@ -428,7 +489,8 @@ public class FindingWorkflowFacade {
                 applicabilityDecisions,
                 analystDispositions,
                 severityOverride,
-                dueDateOverride
+                dueDateOverride,
+                assigneePrincipalId
         );
     }
 
@@ -590,9 +652,34 @@ public class FindingWorkflowFacade {
         }
         applyManualEvidence(finding, evidence);
         finding.setPrecedenceTrace(state.getTraceJson());
-        ownershipRuleService.applyOwnerGroupToFinding(finding);
+        applyLegacyOwnerGroup(finding);
         finding.touch();
         return finding;
+    }
+
+    /** The legacy owner-group rules stop stamping manual findings once CORE has left LEGACY; the subject owns them then. */
+    private void applyLegacyOwnerGroup(Finding finding) {
+        if (ownershipAuthority == null || ownershipAuthority.stateFor(OwnershipAuthorityService.Domain.CORE) == OwnershipAuthorityService.State.LEGACY) {
+            ownershipRuleService.applyOwnerGroupToFinding(finding);
+        }
+    }
+
+    /** Links created and reopened findings to their ownership subject, and records the requested assignee (never an owner). */
+    private void linkAndAssign(List<Finding> created, List<Finding> reopened, UUID assigneePrincipalId) {
+        List<UUID> ids = new ArrayList<>();
+        for (Finding finding : created) ids.add(finding.getId());
+        for (Finding finding : reopened) ids.add(finding.getId());
+        if (ids.isEmpty()) {
+            return;
+        }
+        if (assigneePrincipalId != null && jdbc != null) {
+            for (UUID id : ids) {
+                jdbc.update("UPDATE findings SET assignee_principal_id = ? WHERE id = ?", assigneePrincipalId, id);
+            }
+        }
+        if (findingSubjects != null) {
+            findingSubjects.linkFindings(ids);
+        }
     }
 
     private void applyManualEvidence(Finding finding, String evidence) {
