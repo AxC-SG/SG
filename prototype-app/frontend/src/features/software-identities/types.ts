@@ -128,6 +128,8 @@ export type SoftwareIdentityOwnershipCoverage = {
   unownedOccurrences: number;
   conflictOccurrences: number;
   teamIds: string[];
+  /** Occurrences grouped by current owner team (name joined at read time); absent from older responses. */
+  byTeam?: Array<{ teamId: string; teamName: string | null; occurrences: number }>;
 };
 
 export type SoftwareIdentityMetadata = {

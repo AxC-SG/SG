@@ -160,7 +160,7 @@ describe('InventoryPage', () => {
 
     // The owner column is the envelope's team; the raw support group is evidence and says so.
     expect(await screen.findByRole('cell', { name: 'Payments' })).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: 'Support Group (evidence)' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Support Group (evidence · CMDB)' })).toBeInTheDocument();
     expect(screen.queryByText('raw-owner@example.test')).not.toBeInTheDocument();
 
     // Searching a raw owner value finds nothing once the owner is resolved; the owner team filter narrows by stable ID.

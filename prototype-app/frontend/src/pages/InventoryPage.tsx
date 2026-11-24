@@ -915,7 +915,7 @@ export function InventoryPage(_: Props) {
                   <th>Environment</th>
                   <th>OS</th>
                   <th>Owner</th>
-                  <th>{anyCanonicalOwner ? 'Support Group (evidence)' : 'Support Group'}</th>
+                  <th>{anyCanonicalOwner ? 'Support Group (evidence · CMDB)' : 'Support Group'}</th>
                   <th>Software</th>
                   <th>Applicable CVEs</th>
                   <th>Open Findings</th>

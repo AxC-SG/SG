@@ -891,6 +891,17 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
               {detail.ownershipCoverage && (
                 <KVRow label="Owner teams">{ownershipCoverageLabel(detail.ownershipCoverage)}</KVRow>
               )}
+              {detail.ownershipCoverage?.byTeam && detail.ownershipCoverage.byTeam.length > 0 && (
+                <KVRow label="Occurrences by team">
+                  <ul className="fd3-list" aria-label="Occurrences by owner team">
+                    {detail.ownershipCoverage.byTeam.map((team) => (
+                      <li key={team.teamId}>{team.teamName ?? 'Unknown team'}: {team.occurrences.toLocaleString()}</li>
+                    ))}
+                    {detail.ownershipCoverage.unownedOccurrences > 0 && <li>Unowned: {detail.ownershipCoverage.unownedOccurrences.toLocaleString()}</li>}
+                    {detail.ownershipCoverage.conflictOccurrences > 0 && <li>Conflict: {detail.ownershipCoverage.conflictOccurrences.toLocaleString()}</li>}
+                  </ul>
+                </KVRow>
+              )}
               <KVRow label="Vendor / Publisher">
                 <input className="sdi-table-input" value={draftVendor} onChange={(e) => setDraftVendor(e.target.value)} placeholder="Vendor or publisher name" />
               </KVRow>
@@ -898,7 +909,7 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
                 <KVRow label="Recorded values">
                   <details className="fd3-details">
                     <summary>Observed ownership evidence</summary>
-                    <p className="panel-caption">Recorded in software metadata, not resolved from ownership. Owner teams are shown above, by occurrence.</p>
+                    <p className="panel-caption">Recorded in software metadata, not resolved from ownership. Owner teams and their occurrence counts are shown above.</p>
                     <div className="fd3-kv-table">
                       <KVRow label="Recorded owner">
                         <input className="sdi-table-input" value={draftMetadata.owner} onChange={(e) => setDraftMetadata({ ...draftMetadata, owner: e.target.value })} placeholder="Application owner or team" />

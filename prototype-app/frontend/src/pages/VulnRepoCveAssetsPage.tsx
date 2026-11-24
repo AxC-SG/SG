@@ -464,7 +464,7 @@ export function VulnRepoCveAssetsPage() {
                 <th style={TH_STYLE}>FINDING ID</th>
                 <th style={TH_STYLE}>SOFTWARE</th>
                 <th style={TH_STYLE}>FALSE POSITIVE</th>
-                <th style={TH_STYLE}>{ownerTeamFilterOn ? 'SUPPORT GROUP (EVIDENCE)' : 'SUPPORT GROUP'}</th>
+                <th style={TH_STYLE}>{ownerTeamFilterOn ? 'SUPPORT GROUP (EVIDENCE · CMDB)' : 'SUPPORT GROUP'}</th>
                 <th style={TH_STYLE}>OWNER</th>
                 <th style={TH_STYLE}>PRIORITY</th>
                 <th style={TH_STYLE}>INCIDENT ID</th>
