@@ -508,29 +508,36 @@ masked reference labeled "custom (not an owner)". Exports escape values beginnin
 **As built (Task C3):**
 
 - **Targets.** `OwnershipReadAdapter.cveNotificationTargets` reads the CVE's OPEN VULNERABILITY findings with the same
-  gate and owner read as coverage (§4.5: CAMPAIGNS wave, CORE canonical, effective cache when enabled). Recipients are
-  teams owning at least one OPEN finding. `excludedUnowned` and `excludedConflict` count OPEN findings. Findings whose
-  cache row is refreshing are not notified; they are not in the response but are in the hash. Not canonical: preview
-  and export return 409 `OWNERSHIP_NOT_CANONICAL`, and the existing client-side panel is unchanged.
+  gate as coverage (CAMPAIGNS wave, CORE canonical) but **always the live walk**: an export writes permanent evidence,
+  and the effective cache is never used for correctness-sensitive writes (V22). Recipients are teams owning at least
+  one OPEN finding. `excludedUnowned` and `excludedConflict` count OPEN findings. A component-only finding takes its
+  asset from the component and is never dropped. Not canonical: preview and export return 409
+  `OWNERSHIP_NOT_CANONICAL`, and the existing client-side panel is unchanged. The live walk's cost at very large CVEs
+  (§4.5: about 1.1 s at 100,000 distinct subjects) is not under the coverage SLO; it was not separately measured.
 - **Channel.** The team address is write-only (phase-0B §4.6), so `channel` is `"EMAIL"` when one is set and null
   otherwise. No address is returned, exported, audited or written to evidence.
 - **Custom recipients.** `preview(tenant, cveId)` has no custom-recipient input, so none appear; the masked
   "custom (not an owner)" reference waits for the UI task that adds one.
-- **Hash.** SHA-256 over stable IDs and counts: per team its ID, assets, open findings, channel presence and origin
-  assignment IDs, plus the excluded and refreshing counts. A rename does not change it; a coverage change does.
+- **Hash.** SHA-256 over stable IDs: per bucket (TEAM per team, UNOWNED, CONFLICT) its counts, an MD5 digest of its
+  sorted finding IDs and its origin assignment IDs, plus each recipient's channel presence. A rename does not change
+  it; any change to which findings are covered does, even when the counts match.
   Export recomputes it and returns 409 `NOTIFICATION_PREVIEW_CHANGED` on a mismatch, writing nothing.
 - **Investigation.** Evidence rows need an investigation (`investigation_id bigint NOT NULL`), so the export attaches
   to the CVE's most recently updated non-CLOSED investigation and returns 409 `INVESTIGATION_REQUIRED` when there is
   none. `InvestigationEvidenceService.record` takes `Long investigationId` (the sketch above says UUID).
 - **Body.** One block per team, `Group: … / Subject: … / body`, joined by `---`, with the standard-patch template
-  (the export takes no user template; the UI task can add one), due date `TBD`, and at most 500 asset names per team
-  followed by `(+N more)`. An export with no recipients returns 409 `NO_RECIPIENTS`.
+  (the export takes no user template; the UI task can add one; tokens are filled in one pass), due date `TBD`,
+  severity the highest across the CVE's source rows, and at most 500 asset names per team (one per asset, by name)
+  followed by `(+N more)`. Control characters in substituted values become spaces before the formula escape, so a name
+  cannot start a line or forge a block. At most 1,000 teams (422 `TOO_MANY_RECIPIENTS`); none is 409 `NO_RECIPIENTS`.
+  Archived teams that still own findings remain recipients (they are the owner of record). Exporting the same preview
+  again writes new evidence rows; the bound hash meets MVP §8.4 and repeats are not suppressed.
 - **Evidence and audit.** One `NOTIFY_EXPORT` row per team (team ID, sorted origin assignment IDs, open-finding count,
   SHA-256 of the team's block) and one `cve_detail.notifications.exported` audit event (CVE, investigation, preview
   hash, team IDs, evidence IDs, counts), in one transaction. `NotificationExport.evidenceId` is the first team's row;
   the audit event lists all of them.
-- **Still open:** `CAMPAIGN_LAUNCH` and `TICKET_BATCH` evidence writers (§4.3) were not added; the plan's C3 steps do
-  not include them.
+- **Not in C3 (user decision, 2026-11-24):** the `CAMPAIGN_LAUNCH` and `TICKET_BATCH` evidence writers named in §4.3
+  stay out of C3 and are not assigned to a task yet.
 
 ### 4.5 Coverage endpoint (Task C2)
 

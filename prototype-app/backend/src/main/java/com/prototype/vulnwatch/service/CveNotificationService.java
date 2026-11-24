@@ -27,12 +27,13 @@ import org.springframework.web.server.ResponseStatusException;
  * Server-side CVE notification preview and export from canonical owner teams (Release 3 C3, phase-0C §4.4).
  *
  * <p>Recipients are the teams that own at least one OPEN finding of the CVE, read through {@link OwnershipReadAdapter}
- * (CAMPAIGNS wave, CORE canonical). UNOWNED and CONFLICT findings are excluded and counted. The team's notification
+ * (CAMPAIGNS wave, CORE canonical, always the live walk). UNOWNED and CONFLICT findings are excluded and counted. The team's notification
  * address is write-only (phase-0B §4.6), so the preview reports only whether one is set ({@code channel = "EMAIL"}).
  * The export re-reads the same targets and returns 409 when its hash differs from the preview's; it writes one
  * {@code NOTIFY_EXPORT} evidence row per team and one audit event, both with IDs and counts only (MVP §10.2). The body
- * keeps the {@code NotifyGroupsPanel} draft shape with the standard-patch template, and every substituted value that
- * starts with {@code = + - @} is prefixed with a quote (MVP §10.4). Nothing is sent.
+ * keeps the {@code NotifyGroupsPanel} draft shape with the standard-patch template. Every substituted value has its
+ * control characters (CR, LF, tab) replaced by spaces, so it cannot start a new line, and is prefixed with a quote when
+ * it starts with {@code = + - @} (MVP §10.4). At most {@link #MAX_RECIPIENTS} teams are exported. Nothing is sent.
  */
 @Service
 public class CveNotificationService {
@@ -47,6 +48,10 @@ public class CveNotificationService {
 
     /** Asset names listed per team in the export body; the rest are summarized as "(+N more)". */
     static final int ASSET_NAME_CAP = 500;
+    /** Bound on teams in one export (MVP §10.4); a larger CVE returns 422. */
+    static final int MAX_RECIPIENTS = 1000;
+    private static final java.util.regex.Pattern TOKEN = java.util.regex.Pattern.compile("\\{\\{([a-z_]+)}}");
+    private static final java.util.regex.Pattern CONTROL = java.util.regex.Pattern.compile("[\\p{Cc}\\u2028\\u2029]");
 
     private static final String SUBJECT = "[Patch required] {{cve_id}} affects {{asset_count}} asset(s) – remediate by {{due_date}}";
     private static final String BODY = """
@@ -90,6 +95,9 @@ public class CveNotificationService {
         if (previewHash == null || !previewHash.equals(preview.previewHash())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "NOTIFICATION_PREVIEW_CHANGED: owner coverage changed since the preview; preview again");
         }
+        if (preview.recipients().size() > MAX_RECIPIENTS) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "TOO_MANY_RECIPIENTS: more than " + MAX_RECIPIENTS + " owner teams");
+        }
         if (preview.recipients().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "NO_RECIPIENTS: no owner team has an open finding for this CVE");
         }
@@ -101,8 +109,10 @@ public class CveNotificationService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "INVESTIGATION_REQUIRED: open an investigation for this CVE before exporting notifications");
         }
 
-        String severity = jdbc.query("SELECT severity FROM vulnerabilities WHERE external_id = ? AND severity IS NOT NULL ORDER BY severity LIMIT 1",
-                rs -> rs.next() ? rs.getString(1) : null, cveId);
+        String severity = jdbc.query("""
+                SELECT severity FROM vulnerabilities WHERE external_id = ? AND severity IS NOT NULL
+                 ORDER BY CASE upper(severity) WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END, severity
+                 LIMIT 1""", rs -> rs.next() ? rs.getString(1) : null, cveId);
         String actor = Objects.requireNonNullElse(actors.currentActor().userId(), "system");
         List<String> blocks = new ArrayList<>();
         List<UUID> evidenceIds = new ArrayList<>();
@@ -153,13 +163,11 @@ public class CveNotificationService {
         Map<UUID, CveNotificationRow> teams = new HashMap<>();
         int unowned = 0;
         int conflict = 0;
-        int refreshing = 0;
         for (CveNotificationRow row : targets.rows()) {
             switch (row.bucket()) {
                 case "TEAM" -> teams.put(row.teamId(), row);
-                case "UNOWNED" -> unowned += row.openFindings();
                 case "CONFLICT" -> conflict += row.openFindings();
-                default -> refreshing += row.openFindings(); // REFRESHING: owner not known yet, not notified
+                default -> unowned += row.openFindings();
             }
         }
 
@@ -173,7 +181,7 @@ public class CveNotificationService {
         recipients.sort(Comparator.comparing(NotificationRecipient::teamName, String.CASE_INSENSITIVE_ORDER)
                 .thenComparing(r -> r.teamId().toString()));
         List<UUID> withoutChannel = recipients.stream().filter(r -> r.channel() == null).map(NotificationRecipient::teamId).toList();
-        String hash = hash(cveId, recipients, teams, unowned, conflict, refreshing);
+        String hash = hash(cveId, recipients, targets.rows());
         return new Read(new NotificationPreview(List.copyOf(recipients), unowned, conflict, withoutChannel, hash), teams);
     }
 
@@ -192,14 +200,17 @@ public class CveNotificationService {
         return info;
     }
 
-    /** Stable IDs and counts only; a team rename does not change the hash, a coverage change does. */
-    private static String hash(String cveId, List<NotificationRecipient> recipients, Map<UUID, CveNotificationRow> teams,
-                               int unowned, int conflict, int refreshing) {
-        StringBuilder canonical = new StringBuilder("v1|").append(cveId);
-        recipients.stream().sorted(Comparator.comparing(r -> r.teamId().toString())).forEach(r -> canonical.append('|')
-                .append(r.teamId()).append(':').append(r.assets()).append(':').append(r.openFindings()).append(':')
-                .append(r.channel() != null).append(':').append(sorted(teams.get(r.teamId()).assignmentIds())));
-        canonical.append("|u=").append(unowned).append("|c=").append(conflict).append("|r=").append(refreshing);
+    /**
+     * Stable IDs only: per bucket its kind, team, counts, finding-set digest and origin assignments, plus each
+     * recipient's channel presence. A team rename does not change the hash; any change to which findings are covered does.
+     */
+    private static String hash(String cveId, List<NotificationRecipient> recipients, List<CveNotificationRow> rows) {
+        StringBuilder canonical = new StringBuilder("v2|").append(cveId);
+        rows.stream().sorted(Comparator.comparing((CveNotificationRow r) -> r.bucket()).thenComparing(r -> String.valueOf(r.teamId())))
+                .forEach(r -> canonical.append('|').append(r.bucket()).append(':').append(r.teamId()).append(':').append(r.assets())
+                        .append(':').append(r.openFindings()).append(':').append(r.findingDigest()).append(':').append(sorted(r.assignmentIds())));
+        recipients.stream().sorted(Comparator.comparing(r -> r.teamId().toString()))
+                .forEach(r -> canonical.append("|ch:").append(r.teamId()).append(':').append(r.channel() != null));
         return sha256(canonical.toString());
     }
 
@@ -217,17 +228,20 @@ public class CveNotificationService {
         return "Group: " + escape(recipient.teamName()) + "\nSubject: " + apply(SUBJECT, tokens) + "\n\n" + apply(BODY, tokens);
     }
 
+    /** One pass over the template, so a substituted value is never itself scanned for tokens. */
     private static String apply(String template, Map<String, String> tokens) {
-        String out = template;
-        for (Map.Entry<String, String> token : tokens.entrySet()) out = out.replace("{{" + token.getKey() + "}}", token.getValue());
-        return out;
+        return TOKEN.matcher(template).replaceAll(m -> java.util.regex.Matcher.quoteReplacement(tokens.getOrDefault(m.group(1), m.group())));
     }
 
-    /** MVP §10.4: a value that a spreadsheet would read as a formula is prefixed with a quote. */
+    /**
+     * MVP §10.4: control characters (C0 and C1, including CR, LF, tab and NEL, and line separators) become spaces so a value cannot start a line, and a
+     * value a spreadsheet would read as a formula is prefixed with a quote.
+     */
     static String escape(String value) {
         if (value == null || value.isEmpty()) return value;
-        char first = value.charAt(0);
-        return first == '=' || first == '+' || first == '-' || first == '@' ? "'" + value : value;
+        String flat = CONTROL.matcher(value).replaceAll(" ");
+        char first = flat.charAt(0);
+        return first == '=' || first == '+' || first == '-' || first == '@' ? "'" + flat : flat;
     }
 
     private static List<UUID> sorted(List<UUID> ids) {
