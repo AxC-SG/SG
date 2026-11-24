@@ -103,6 +103,8 @@ public class CveInvestigationAiSummaryService {
             - **External-facing:** {ext_count} — highest priority cohort
             - **End-of-life software instances:** {eol_count}
             - **OS distribution:** brief summary from assets_by_os
+            - **Owner coverage:** one line per owner_coverage bucket (team, assets, open findings); where
+              owner_coverage.status is "Pending migration", write exactly that and name no owner
 
             ### Affected Software Inventory
 
@@ -154,6 +156,16 @@ public class CveInvestigationAiSummaryService {
     private final OutboundPolicyFactory outboundPolicyFactory;
     private final ObjectMapper objectMapper;
     private final GenerativeAssistancePolicy generativeAssistancePolicy;
+
+    /** Server-side owner sources (Release 3 F4); absent in narrow unit tests, where owners read "Pending migration". */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter ownershipReads;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CveOwnershipCoverageService ownershipCoverage;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private WorkspaceService workspaceService;
+
+    static final String PENDING_MIGRATION = "Pending migration";
 
     @Value("${app.openai.base-url:https://api.openai.com/v1}")
     private String openAiBaseUrl;
@@ -263,8 +275,66 @@ public class CveInvestigationAiSummaryService {
                 + objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(structuredPayload);
     }
 
+    /**
+     * The owner of each affected asset, read server-side from the ownership adapter. A client-supplied {@code owner} is
+     * never used: it was a free-text label. Assets whose domain is not canonical, or that cannot be read, are "Pending
+     * migration".
+     */
+    private Map<String, String> serverOwners(List<Map<String, Object>> affectedAssets) {
+        Map<String, String> owners = new LinkedHashMap<>();
+        if (ownershipReads == null) return owners;
+        Map<java.util.UUID, String> byId = new LinkedHashMap<>();
+        for (Map<String, Object> asset : affectedAssets) {
+            if (asset.get("id") instanceof String id) {
+                try {
+                    byId.putIfAbsent(java.util.UUID.fromString(id.trim()), id);
+                } catch (IllegalArgumentException ignored) {
+                    // Not an asset UUID: the owner stays "Pending migration".
+                }
+            }
+        }
+        if (byId.isEmpty()) return owners;
+        try {
+            for (var summary : ownershipReads.forAssets(List.copyOf(byId.keySet()))) {
+                if (!"CANONICAL".equals(summary.authorityState())) continue;
+                String owner = "OWNED".equals(summary.ownershipStatus()) && summary.ownerTeamName() != null ? summary.ownerTeamName()
+                        : "CONFLICT".equals(summary.ownershipStatus()) ? "Conflict" : "Unowned";
+                owners.put(byId.get(summary.objectId()), owner);
+            }
+        } catch (RuntimeException ex) {
+            LOG.warn("Asset owners unavailable for the AI summary; reporting them as pending migration.");
+        }
+        return owners;
+    }
+
+    /** The C2 owner buckets for the CVE, or a "Pending migration" marker when ownership is not canonical or unreadable. */
+    private Map<String, Object> ownerCoverage(String cveId) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        try {
+            if (ownershipCoverage != null && workspaceService != null) {
+                var coverage = ownershipCoverage.coverage(workspaceService.getWorkspace(), cveId);
+                if (coverage.canonical()) {
+                    out.put("buckets", coverage.buckets().stream().map(b -> {
+                        Map<String, Object> e = new LinkedHashMap<>();
+                        e.put("bucket", b.bucket());
+                        e.put("team", b.teamName());
+                        e.put("assets", b.assets());
+                        e.put("open_findings", b.openFindings());
+                        return e;
+                    }).collect(Collectors.toList()));
+                    out.put("stale_count", coverage.staleCount());
+                    return out;
+                }
+            }
+        } catch (RuntimeException ex) {
+            LOG.warn("Owner coverage unavailable for {}; reporting it as pending migration.", LogUtil.safe(cveId));
+        }
+        out.put("status", PENDING_MIGRATION);
+        return out;
+    }
+
     @SuppressWarnings("unchecked")
-    private Map<String, Object> buildStructuredPayload(
+    Map<String, Object> buildStructuredPayload(
             String cveId,
             Map<String, Object> raw,
             CveInvestigationSummaryResponse det
@@ -325,6 +395,7 @@ public class CveInvestigationAiSummaryService {
             }
         }
 
+        Map<String, String> owners = serverOwners(affectedAssets);
         List<Map<String, Object>> externalFacingAssets = affectedAssets.stream()
                 .filter(a -> Boolean.TRUE.equals(a.get("externalFacing")))
                 .map(a -> {
@@ -332,7 +403,8 @@ public class CveInvestigationAiSummaryService {
                     entry.put("hostname", a.getOrDefault("hostname", "unknown"));
                     entry.put("ip", a.getOrDefault("ipAddress", "—"));
                     entry.put("os", a.getOrDefault("os", "—"));
-                    entry.put("owner", a.getOrDefault("owner", "—"));
+                    // Never the client's free-text owner (Release 3 F4).
+                    entry.put("owner", a.get("id") instanceof String id ? owners.getOrDefault(id, PENDING_MIGRATION) : PENDING_MIGRATION);
                     entry.put("environment", a.getOrDefault("environment", "—"));
                     return entry;
                 })
@@ -360,6 +432,7 @@ public class CveInvestigationAiSummaryService {
         assetInventory.put("assets_by_os", assetsByOs);
         assetInventory.put("matched_software", List.copyOf(swMap.values()));
         assetInventory.put("external_facing_assets", externalFacingAssets);
+        assetInventory.put("owner_coverage", ownerCoverage(cveId));
 
         // --- false_positive_results ---
         List<Map<String, Object>> fpRows = raw.get("falsePositiveRows") instanceof List<?> l
