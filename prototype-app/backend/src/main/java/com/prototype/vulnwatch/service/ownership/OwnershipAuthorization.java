@@ -19,7 +19,7 @@ public class OwnershipAuthorization {
     public enum Action {
         VIEW_OWNERSHIP, VIEW_DIRECTORY, WRITE_DIRECTORY, IMPORT_DIRECTORY, MANAGE_ENCRYPTION, CONFIGURE_IDENTITY_SOURCE,
         CONFIGURE_OWNERSHIP_PRODUCER, WRITE_TEAMS, MAP_GROUPS, MANUAL_ASSIGN, REVOKE_ASSIGNMENT, RESOLVE_REVIEW, PAUSE_SOURCE,
-        INGEST_CLAIMS, MANAGE_AUTHORITY, VIEW_IDENTITY_SOURCE
+        INGEST_CLAIMS, MANAGE_AUTHORITY, VIEW_IDENTITY_SOURCE, VIEW_PRINCIPALS
     }
 
     private static final Set<String> ADMINS = Set.of("TENANT_ADMIN", "INVENTORY_ADMIN");
@@ -28,6 +28,7 @@ public class OwnershipAuthorization {
     static final Map<Action, Set<String>> MATRIX = Map.ofEntries(
             Map.entry(Action.VIEW_OWNERSHIP, INTERACTIVE),
             Map.entry(Action.VIEW_DIRECTORY, Set.of("TENANT_ADMIN", "INVENTORY_ADMIN", "SECURITY_ANALYST")),
+            Map.entry(Action.VIEW_PRINCIPALS, Set.of("TENANT_ADMIN", "INVENTORY_ADMIN", "SECURITY_ANALYST")),
             Map.entry(Action.WRITE_DIRECTORY, Set.of("TENANT_ADMIN")),
             Map.entry(Action.IMPORT_DIRECTORY, Set.of("TENANT_ADMIN")),
             Map.entry(Action.MANAGE_ENCRYPTION, Set.of("TENANT_ADMIN")),

@@ -14,6 +14,9 @@ import org.springframework.web.server.ResponseStatusException;
 @Component
 public class InvestigationOwnershipRules {
 
+    /** The one definition of an active workspace member: an ACTIVE membership of an ACTIVE application user. */
+    public static final String ACTIVE_MEMBER_SQL = "m.status = 'ACTIVE' AND u.status = 'ACTIVE'";
+
     private final JdbcTemplate jdbc;
     private final RequestActorService actors;
 
@@ -59,7 +62,8 @@ public class InvestigationOwnershipRules {
     /** Same rule for any principal field: no membership here is 404, a known but inactive member is 400. */
     public void requireActiveMember(UUID tenantId, UUID principalId, String field) {
         List<Boolean> active = jdbc.query("""
-                SELECT (m.status = 'ACTIVE' AND u.status = 'ACTIVE')
+                SELECT (""" + ACTIVE_MEMBER_SQL + """
+                )
                   FROM platform.tenant_memberships m JOIN platform.app_users u ON u.id = m.user_id
                  WHERE m.tenant_id = ? AND m.user_id = ?
                 """, (rs, i) -> rs.getBoolean(1), tenantId, principalId);

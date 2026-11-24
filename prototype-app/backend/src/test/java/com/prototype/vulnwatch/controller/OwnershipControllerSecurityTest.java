@@ -18,7 +18,7 @@ class OwnershipControllerSecurityTest {
     @Test
     void everyOwnershipEndpointIsGuardedByTheMatrix() {
         for (Class<?> controller : List.of(DirectoryController.class, OwnershipAdminController.class, OwnershipSubjectController.class,
-                OwnershipReadController.class)) {
+                OwnershipReadController.class, OwnershipPrincipalController.class)) {
             List<Method> endpoints = Arrays.stream(controller.getDeclaredMethods()).filter(m -> m.isAnnotationPresent(GetMapping.class)
                     || m.isAnnotationPresent(PostMapping.class) || m.isAnnotationPresent(PatchMapping.class)
                     || m.isAnnotationPresent(DeleteMapping.class)).toList();
