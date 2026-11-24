@@ -71,6 +71,7 @@ public class CveDetailController {
     private final TenantEntitlementService tenantEntitlementService;
     private final com.prototype.vulnwatch.service.vulningestion.AdvisoryDeduplicationService deduplicationService;
     private final com.prototype.vulnwatch.service.CveOwnershipCoverageService ownershipCoverageService;
+    private final com.prototype.vulnwatch.service.CveNotificationService notificationService;
 
     /**
      * GET /api/cve-detail/{cveId}
@@ -91,6 +92,33 @@ public class CveDetailController {
     public ResponseEntity<com.prototype.vulnwatch.service.CveOwnershipCoverageService.CveOwnershipCoverage> getOwnershipCoverage(
             @PathVariable String cveId) {
         return ResponseEntity.ok(ownershipCoverageService.coverage(workspaceService.getWorkspace(), cveId));
+    }
+
+    /** Request body of the notification export: the hash of the preview the user saw. */
+    public record NotificationExportRequest(String previewHash) { }
+
+    /**
+     * POST /api/cve-detail/{cveId}/notifications/preview
+     * Owner-team recipients for this CVE's open findings (canonical ownership only; read-only, nothing is sent).
+     */
+    @PostMapping("/{cveId}/notifications/preview")
+    @PreAuthorize("hasAnyRole('TENANT_ADMIN','SECURITY_ANALYST')")
+    public ResponseEntity<com.prototype.vulnwatch.service.CveNotificationService.NotificationPreview> previewNotifications(
+            @PathVariable String cveId) {
+        return ResponseEntity.ok(notificationService.preview(workspaceService.getWorkspace(), cveId));
+    }
+
+    /**
+     * POST /api/cve-detail/{cveId}/notifications/export
+     * Notification drafts for the previewed teams as text; 409 when coverage changed since the preview. Writes one
+     * evidence row per team and one audit event (IDs and counts only). Nothing is sent.
+     */
+    @PostMapping("/{cveId}/notifications/export")
+    @PreAuthorize("hasAnyRole('TENANT_ADMIN','SECURITY_ANALYST')")
+    @SensitiveTenantAction("cve_detail.notifications.exported")
+    public ResponseEntity<com.prototype.vulnwatch.service.CveNotificationService.NotificationExport> exportNotifications(
+            @PathVariable String cveId, @RequestBody NotificationExportRequest request) {
+        return ResponseEntity.ok(notificationService.export(workspaceService.getWorkspace(), cveId, request == null ? null : request.previewHash()));
     }
 
     @GetMapping("/{cveId}/vex-evidence")

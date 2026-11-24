@@ -1,0 +1,244 @@
+package com.prototype.vulnwatch.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.prototype.vulnwatch.domain.Tenant;
+import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
+import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Consumer;
+import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.CveNotificationRow;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+/**
+ * Server-side CVE notification preview and export from canonical owner teams (Release 3 C3, phase-0C §4.4).
+ *
+ * <p>Recipients are the teams that own at least one OPEN finding of the CVE, read through {@link OwnershipReadAdapter}
+ * (CAMPAIGNS wave, CORE canonical). UNOWNED and CONFLICT findings are excluded and counted. The team's notification
+ * address is write-only (phase-0B §4.6), so the preview reports only whether one is set ({@code channel = "EMAIL"}).
+ * The export re-reads the same targets and returns 409 when its hash differs from the preview's; it writes one
+ * {@code NOTIFY_EXPORT} evidence row per team and one audit event, both with IDs and counts only (MVP §10.2). The body
+ * keeps the {@code NotifyGroupsPanel} draft shape with the standard-patch template, and every substituted value that
+ * starts with {@code = + - @} is prefixed with a quote (MVP §10.4). Nothing is sent.
+ */
+@Service
+public class CveNotificationService {
+
+    public record NotificationRecipient(UUID teamId, String teamName, String channel /* "EMAIL" when the team has an address, else null */,
+                                        int assets, int openFindings) { }
+
+    public record NotificationPreview(List<NotificationRecipient> recipients, int excludedUnowned, int excludedConflict,
+                                      List<UUID> teamsWithoutChannel, String previewHash) { }
+
+    public record NotificationExport(String fileName, String contentType, String body, UUID evidenceId) { }
+
+    /** Asset names listed per team in the export body; the rest are summarized as "(+N more)". */
+    static final int ASSET_NAME_CAP = 500;
+
+    private static final String SUBJECT = "[Patch required] {{cve_id}} affects {{asset_count}} asset(s) – remediate by {{due_date}}";
+    private static final String BODY = """
+            Hi {{owner_name}},
+
+            This is a routine patch notification. {{asset_count}} asset(s) managed by your team are affected by {{cve_id}} ({{severity}}).
+
+            Affected assets:
+            {{asset_list}}
+
+            Please apply available patches by {{due_date}} and confirm remediation via the security portal.
+
+            Regards,
+            Security Operations""";
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    private final JdbcTemplate jdbc;
+    private final OwnershipReadAdapter readAdapter;
+    private final InvestigationEvidenceService evidence;
+    private final AuditEventService audit;
+    private final RequestActorService actors;
+
+    public CveNotificationService(JdbcTemplate jdbc, OwnershipReadAdapter readAdapter, InvestigationEvidenceService evidence,
+                                  AuditEventService audit, RequestActorService actors) {
+        this.jdbc = jdbc;
+        this.readAdapter = readAdapter;
+        this.evidence = evidence;
+        this.audit = audit;
+        this.actors = actors;
+    }
+
+    @Transactional(readOnly = true)
+    public NotificationPreview preview(Tenant tenant, String cveId) {
+        return read(tenant, cveId).preview();
+    }
+
+    @Transactional
+    public NotificationExport export(Tenant tenant, String cveId, String previewHash) {
+        Read read = read(tenant, cveId);
+        NotificationPreview preview = read.preview();
+        if (previewHash == null || !previewHash.equals(preview.previewHash())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "NOTIFICATION_PREVIEW_CHANGED: owner coverage changed since the preview; preview again");
+        }
+        if (preview.recipients().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "NO_RECIPIENTS: no owner team has an open finding for this CVE");
+        }
+        Long investigationId = jdbc.query("""
+                SELECT i.id FROM investigations i JOIN vulnerabilities v ON v.id = i.vulnerability_id
+                 WHERE v.external_id = ? AND i.status <> 'CLOSED' ORDER BY i.updated_at DESC, i.id DESC LIMIT 1""",
+                rs -> rs.next() ? rs.getLong(1) : null, cveId);
+        if (investigationId == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "INVESTIGATION_REQUIRED: open an investigation for this CVE before exporting notifications");
+        }
+
+        String severity = jdbc.query("SELECT severity FROM vulnerabilities WHERE external_id = ? AND severity IS NOT NULL ORDER BY severity LIMIT 1",
+                rs -> rs.next() ? rs.getString(1) : null, cveId);
+        String actor = Objects.requireNonNullElse(actors.currentActor().userId(), "system");
+        List<String> blocks = new ArrayList<>();
+        List<UUID> evidenceIds = new ArrayList<>();
+        List<UUID> teamIds = new ArrayList<>();
+        int findingCount = 0;
+        for (NotificationRecipient recipient : preview.recipients()) {
+            CveNotificationRow row = read.teams().get(recipient.teamId());
+            String block = block(recipient, row, cveId, severity);
+            blocks.add(block);
+            evidenceIds.add(evidence.record("NOTIFY_EXPORT", investigationId, cveId, recipient.teamId(), sorted(row.assignmentIds()),
+                    recipient.openFindings(), sha256(block), actor));
+            teamIds.add(recipient.teamId());
+            findingCount += recipient.openFindings();
+        }
+
+        ObjectNode details = JSON.createObjectNode()
+                .put("cveId", cveId)
+                .put("investigationId", investigationId)
+                .put("previewHash", preview.previewHash())
+                .put("recipientCount", teamIds.size())
+                .put("findingCount", findingCount)
+                .put("excludedUnowned", preview.excludedUnowned())
+                .put("excludedConflict", preview.excludedConflict());
+        var teamArray = details.putArray("teamIds");
+        teamIds.forEach(id -> teamArray.add(id.toString()));
+        var evidenceArray = details.putArray("evidenceIds");
+        evidenceIds.forEach(id -> evidenceArray.add(id.toString()));
+        var withoutChannelArray = details.putArray("teamsWithoutChannel");
+        preview.teamsWithoutChannel().forEach(id -> withoutChannelArray.add(id.toString()));
+        audit.record("cve_detail.notifications.exported", "cve", cveId, details.toString());
+
+        return new NotificationExport(cveId + "-notification-drafts.txt", "text/plain", String.join("\n\n---\n\n", blocks), evidenceIds.get(0));
+    }
+
+    private record Read(NotificationPreview preview, Map<UUID, CveNotificationRow> teams) { }
+
+    private Read read(Tenant tenant, String cveId) {
+        if (tenant == null || !Objects.equals(tenant.getId(), TenantContext.getCurrentTenantId())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "CVE not found");
+        }
+        Integer known = jdbc.queryForObject("SELECT count(*) FROM vulnerabilities WHERE external_id = ?", Integer.class, cveId);
+        if (known == null || known == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "CVE not found");
+
+        OwnershipReadAdapter.CveNotificationTargets targets = readAdapter.cveNotificationTargets(Consumer.CAMPAIGNS, cveId, ASSET_NAME_CAP);
+        if (!targets.canonical()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "OWNERSHIP_NOT_CANONICAL: notifications from owner teams need canonical CORE ownership");
+        }
+        Map<UUID, CveNotificationRow> teams = new HashMap<>();
+        int unowned = 0;
+        int conflict = 0;
+        int refreshing = 0;
+        for (CveNotificationRow row : targets.rows()) {
+            switch (row.bucket()) {
+                case "TEAM" -> teams.put(row.teamId(), row);
+                case "UNOWNED" -> unowned += row.openFindings();
+                case "CONFLICT" -> conflict += row.openFindings();
+                default -> refreshing += row.openFindings(); // REFRESHING: owner not known yet, not notified
+            }
+        }
+
+        Map<UUID, TeamInfo> info = teamInfo(List.copyOf(teams.keySet()));
+        List<NotificationRecipient> recipients = new ArrayList<>();
+        for (CveNotificationRow row : teams.values()) {
+            TeamInfo team = info.get(row.teamId());
+            if (team == null) continue; // not a team of this tenant
+            recipients.add(new NotificationRecipient(row.teamId(), team.name(), team.hasChannel() ? "EMAIL" : null, row.assets(), row.openFindings()));
+        }
+        recipients.sort(Comparator.comparing(NotificationRecipient::teamName, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(r -> r.teamId().toString()));
+        List<UUID> withoutChannel = recipients.stream().filter(r -> r.channel() == null).map(NotificationRecipient::teamId).toList();
+        String hash = hash(cveId, recipients, teams, unowned, conflict, refreshing);
+        return new Read(new NotificationPreview(List.copyOf(recipients), unowned, conflict, withoutChannel, hash), teams);
+    }
+
+    private record TeamInfo(String name, boolean hasChannel) { }
+
+    private Map<UUID, TeamInfo> teamInfo(List<UUID> ids) {
+        Map<UUID, TeamInfo> info = new HashMap<>();
+        if (ids.isEmpty()) return info;
+        jdbc.query(con -> {
+            var ps = con.prepareStatement("SELECT id, name, notification_email_enc IS NOT NULL AS has_channel FROM team WHERE id = ANY (?)");
+            ps.setArray(1, con.createArrayOf("uuid", ids.toArray()));
+            return ps;
+        }, rs -> {
+            info.put(rs.getObject("id", UUID.class), new TeamInfo(rs.getString("name"), rs.getBoolean("has_channel")));
+        });
+        return info;
+    }
+
+    /** Stable IDs and counts only; a team rename does not change the hash, a coverage change does. */
+    private static String hash(String cveId, List<NotificationRecipient> recipients, Map<UUID, CveNotificationRow> teams,
+                               int unowned, int conflict, int refreshing) {
+        StringBuilder canonical = new StringBuilder("v1|").append(cveId);
+        recipients.stream().sorted(Comparator.comparing(r -> r.teamId().toString())).forEach(r -> canonical.append('|')
+                .append(r.teamId()).append(':').append(r.assets()).append(':').append(r.openFindings()).append(':')
+                .append(r.channel() != null).append(':').append(sorted(teams.get(r.teamId()).assignmentIds())));
+        canonical.append("|u=").append(unowned).append("|c=").append(conflict).append("|r=").append(refreshing);
+        return sha256(canonical.toString());
+    }
+
+    private static String block(NotificationRecipient recipient, CveNotificationRow row, String cveId, String severity) {
+        List<String> names = row.assetNames().stream().map(CveNotificationService::escape).toList();
+        String assetList = names.isEmpty() ? "(no matched assets)" : String.join("\n", names);
+        if (recipient.assets() > names.size() && !names.isEmpty()) assetList += "\n(+" + (recipient.assets() - names.size()) + " more)";
+        Map<String, String> tokens = Map.of(
+                "owner_name", escape(recipient.teamName()),
+                "asset_count", String.valueOf(recipient.assets()),
+                "asset_list", assetList,
+                "cve_id", escape(cveId),
+                "severity", escape(severity == null ? "Unknown" : severity),
+                "due_date", "TBD");
+        return "Group: " + escape(recipient.teamName()) + "\nSubject: " + apply(SUBJECT, tokens) + "\n\n" + apply(BODY, tokens);
+    }
+
+    private static String apply(String template, Map<String, String> tokens) {
+        String out = template;
+        for (Map.Entry<String, String> token : tokens.entrySet()) out = out.replace("{{" + token.getKey() + "}}", token.getValue());
+        return out;
+    }
+
+    /** MVP §10.4: a value that a spreadsheet would read as a formula is prefixed with a quote. */
+    static String escape(String value) {
+        if (value == null || value.isEmpty()) return value;
+        char first = value.charAt(0);
+        return first == '=' || first == '+' || first == '-' || first == '@' ? "'" + value : value;
+    }
+
+    private static List<UUID> sorted(List<UUID> ids) {
+        return ids.stream().sorted(Comparator.comparing(UUID::toString)).toList();
+    }
+
+    private static String sha256(String value) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}
