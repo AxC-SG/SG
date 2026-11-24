@@ -31,7 +31,7 @@ type BaseProps = {
  * Team + reason (+ optional expiry) with a preview of the impact before confirm. The endpoint is injected, so the same
  * dialog serves a subject (`/subjects/{type}/{id}`) and an occurrence (`/occurrences/{kind}/{id}`).
  */
-export function ManualAssignmentDialogBase({ isOpen, onClose, onAssigned, intro, noun, preview: previewCall, assign: assignCall, errorText = subjectErrorText, invalidate = [ownershipKeys.all] }: BaseProps) {
+function ManualAssignmentForm({ isOpen, onClose, onAssigned, intro, noun, preview: previewCall, assign: assignCall, errorText = subjectErrorText, invalidate = [ownershipKeys.all] }: BaseProps) {
   const client = useQueryClient();
   const teams = useOwnershipTeamsQuery('', 'ACTIVE', isOpen);
   const [teamId, setTeamId] = React.useState('');
@@ -57,7 +57,8 @@ export function ManualAssignmentDialogBase({ isOpen, onClose, onAssigned, intro,
   const error = assign.isError ? assign.error : run.isError ? run.error : null;
 
   return (
-    <Dialog isOpen={isOpen} title="Assign owner" onClose={onClose} busy={assign.isPending} busyMessage="Assigning the owner…">
+    <Dialog isOpen={isOpen} title="Assign owner" onClose={onClose} busy={assign.isPending} busyMessage="Assigning the owner…"
+      className="confirm-dialog confirm-dialog-content manual-assignment-dialog">
       <p>{intro}</p>
       <label>
         <span>Owner team</span>
@@ -98,6 +99,18 @@ export function ManualAssignmentDialogBase({ isOpen, onClose, onAssigned, intro,
       </div>
     </Dialog>
   );
+}
+
+export function ManualAssignmentDialogBase(props: BaseProps) {
+  // Every opening and every completed assignment starts a fresh form: new idempotency key, no stale team, reason or preview.
+  const [session, setSession] = React.useState(0);
+  const [wasOpen, setWasOpen] = React.useState(props.isOpen);
+  if (props.isOpen !== wasOpen) {
+    setWasOpen(props.isOpen);
+    if (props.isOpen) setSession((value) => value + 1);
+  }
+  const onAssigned = () => { setSession((value) => value + 1); props.onAssigned(); };
+  return <ManualAssignmentForm key={session} {...props} onAssigned={onAssigned} />;
 }
 
 /** Assigns an owner team to any ownership subject (asset, CVE investigation, AI asset...) through the subject endpoints. */
