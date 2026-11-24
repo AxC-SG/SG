@@ -26,6 +26,7 @@ import type { HostAssetSummary } from '../features/inventory/api-types';
 import { useRiskPolicyQuery } from '../features/cve-workbench/queries';
 import { computeFindingPriorityScore, riskScoreLabel } from '../lib/riskScoring';
 import { useActor } from '../features/auth/context';
+import { findingOwnershipStatus } from '../features/ownership/resolvedOwnership';
 import { ApplicationPrincipalPicker } from '../features/ownership/ApplicationPrincipalPicker';
 import { FixContextPanel } from '../features/fix-intelligence/FixContextPanel';
 
@@ -1128,22 +1129,23 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
 
             {/* 3. Asset Ownership */}
             {ownership && (canonicalOwnership ? (
-              <Panel title="Ownership evidence">
+              <Panel title="Asset Ownership">
+                <div className="fd3-kv-table">
+                  <KVRow label="Owner Team">{ownership.ownerTeam || findingOwnershipStatus(ownership).label}</KVRow>
+                  <KVRow label="Status">{findingOwnershipStatus(ownership).label}</KVRow>
+                </div>
                 <details className="fd3-details">
                   <summary>Observed ownership evidence</summary>
-                  <p className="fd3-muted">Raw values from {ownershipSource}. The resolved owner team is shown above, not these.</p>
+                  <p className="fd3-muted">Raw values from {ownershipSource}. They do not decide the owner.</p>
                   <div className="fd3-kv-table">
-                      <KVRow label="Owner">{ownership.displayName || 'Unassigned'}</KVRow>
-                      <KVRow label="Owner Team">{ownership.ownerTeam || '—'}</KVRow>
-                      <KVRow label="Owner Email">{ownership.ownerEmail || '—'}</KVRow>
-                      <KVRow label="Managed By">{ownership.managedBy || '—'}</KVRow>
-                      <KVRow label="Department">{ownership.department || '—'}</KVRow>
-                      <KVRow label="Support Group">{ownership.supportGroup || '—'}</KVRow>
-                      <KVRow label="Asset Assigned To">{ownership.assignedTo || '—'}</KVRow>
-                      <KVRow label="Source">{ownershipSource}</KVRow>
-                      <KVRow label="Authority">{ownership.authority || '—'}</KVRow>
-                      <KVRow label="Last Ownership Sync">{fmtDt(currentFinding.ownershipSyncedAt)}</KVRow>
-                    </div>
+                    <KVRow label="Owner Email">{ownership.ownerEmail || '—'}</KVRow>
+                    <KVRow label="Managed By">{ownership.managedBy || '—'}</KVRow>
+                    <KVRow label="Department">{ownership.department || '—'}</KVRow>
+                    <KVRow label="Support Group">{ownership.supportGroup || '—'}</KVRow>
+                    <KVRow label="Asset Assigned To">{ownership.assignedTo || '—'}</KVRow>
+                    <KVRow label="Source">{ownershipSource}</KVRow>
+                    <KVRow label="Last Ownership Sync">{fmtDt(currentFinding.ownershipSyncedAt)}</KVRow>
+                  </div>
                 </details>
               </Panel>
             ) : (

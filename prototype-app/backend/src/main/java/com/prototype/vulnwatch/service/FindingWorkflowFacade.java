@@ -672,9 +672,9 @@ public class FindingWorkflowFacade {
         if (ids.isEmpty()) {
             return;
         }
-        if (assigneePrincipalId != null && jdbc != null) {
+        if (assigneePrincipalId != null) {
             for (UUID id : ids) {
-                jdbc.update("UPDATE findings SET assignee_principal_id = ? WHERE id = ?", assigneePrincipalId, id);
+                findingWorkflowService.assignPrincipal(id, assigneePrincipalId);
             }
         }
         if (findingSubjects != null) {
