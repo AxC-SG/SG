@@ -195,6 +195,7 @@ public class AiGridAssessmentWorker {
                 });
             };
             transactions.executeWithoutResult(status -> { assessments.lockTenant(tenant); guard.run(); ownership.resolveRun(tenant,claim.runId()); });
+            publishOwnership(tenant,claim,guard);
             var summary=assessments.evaluateCurrent(tenant,claim.runId(),filter,guard);
             List<AiGridAssessmentService.PolicyFailure> failures=new ArrayList<>(summary.failures());
             assessedSubjects=summary.assessedSubjects(); evaluatedPolicies=summary.evaluatedPolicies();
@@ -239,6 +240,23 @@ public class AiGridAssessmentWorker {
                     List.of(new AiGridAssessmentService.PolicyFailure("FINALIZATION","ASSESSMENT_PROCESSING_ERROR",
                             "Assessment processing failed",retryable(error))));
         } finally { heartbeat.cancel(false); }
+    }
+
+    private ObjectProvider<com.prototype.vulnwatch.service.ownership.AiGridOwnershipProducer> ownershipProducer;
+    @org.springframework.beans.factory.annotation.Autowired
+    void configureOwnershipProducer(ObjectProvider<com.prototype.vulnwatch.service.ownership.AiGridOwnershipProducer> producer) { this.ownershipProducer=producer; }
+
+    /** Publishes owner-tag claims in their own lease-fenced transaction; a failure never fails the assessment. */
+    private void publishOwnership(Tenant tenant,Claim claim,Runnable guard) {
+        var producer=ownershipProducer==null ? null : ownershipProducer.getIfAvailable();
+        if (producer==null || !producer.enabled()) return;
+        try {
+            transactions.executeWithoutResult(status -> { assessments.lockTenant(tenant); guard.run(); producer.publish(claim.runId()); });
+        } catch (LeaseLostException lost) {
+            throw lost;
+        } catch (RuntimeException error) {
+            LOG.warn("AI Grid ownership publish failed for request {}",claim.id());
+        }
     }
 
     private void fenceCommit(Claim claim) {

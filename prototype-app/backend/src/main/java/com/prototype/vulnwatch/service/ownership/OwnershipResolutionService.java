@@ -64,7 +64,11 @@ public class OwnershipResolutionService {
                         -- that domain is CANONICAL. Until then they are evidence, like claims from a paused source.
                         OR (c.source_kind IN ('AWS','GCP') AND NOT EXISTS (
                                 SELECT 1 FROM platform.ownership_domain_authority d
-                                 WHERE d.tenant_id = c.tenant_id AND d.domain = 'CLOUD_BOM' AND d.state = 'CANONICAL'))) AS source_paused
+                                 WHERE d.tenant_id = c.tenant_id AND d.domain = 'CLOUD_BOM' AND d.state = 'CANONICAL'))
+                        -- Ownership Release 3 E3: AI Grid claims count only once AI_GRID is CANONICAL, the same pattern.
+                        OR (c.source_kind = 'AI_GRID' AND NOT EXISTS (
+                                SELECT 1 FROM platform.ownership_domain_authority d
+                                 WHERE d.tenant_id = c.tenant_id AND d.domain = 'AI_GRID' AND d.state = 'CANONICAL'))) AS source_paused
                   FROM ownership_claim c JOIN team t ON t.id = c.team_id
                  WHERE c.subject_id = ? AND c.role = ? AND c.status = 'ACTIVE'
                 """, (rs, row) -> new ClaimInput(rs.getObject(1, UUID.class), rs.getInt(2), rs.getObject(3, UUID.class),
