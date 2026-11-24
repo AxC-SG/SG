@@ -64,6 +64,47 @@ describe('VulnRepoCveAssetsPage', () => {
     localStorage.clear();
   });
 
+  it('cveAssetsOwnerTeamFilterWhenCanonical', async () => {
+    const canonical = (team: string, name: string) => ({ displayName: name, authorityState: 'CANONICAL', ownershipStatus: 'OWNED', ownerTeam: name,
+      ownerTeamId: team, supportGroup: 'SN-NET-OPS' });
+    const sw = (id: string, asset: string) => ({ componentId: `cmp-${id}`, assetId: `asset-${id}`, assetName: asset, assetIdentifier: `${asset}.example.com`,
+      assetType: 'HOST', ecosystem: 'npm', packageName: 'lodash', version: '4.17.15', applicabilityState: 'APPLICABLE', computedImpactState: 'IMPACTED',
+      impactState: 'IMPACTED', eligibleForFinding: true, supportGroup: 'SN-NET-OPS' });
+    vi.spyOn(cveWorkbenchApi, 'getCveDetail').mockResolvedValue(buildCveDetail({ matchedSoftware: [sw('1', 'web-prod-01'), sw('2', 'web-prod-02')] as never }));
+    const finding = (id: string, asset: string, ownership: unknown) => ({ id: `f-${id}`, displayId: `F-${id}`, assetIdentifier: `${asset}.example.com`, vulnerabilityId: CVE_ID,
+      severity: 'HIGH', status: 'OPEN', evidence: '{}', ownership });
+    vi.spyOn(api, 'listFindings').mockResolvedValue({ ...EMPTY_FINDINGS_PAGE, totalItems: 2, items: [
+      finding('1', 'web-prod-01', canonical('team-1', 'Payments')), finding('2', 'web-prod-02', canonical('team-2', 'Platform')),
+    ] } as never);
+    vi.spyOn(api, 'getOwnershipCoverage').mockResolvedValue({ authorityState: 'CANONICAL', owned: 2, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });
+    vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([
+      { id: 'team-1', name: 'Payments', parentTeamId: null, ticketAssignmentGroup: null, status: 'ACTIVE', version: 1 },
+      { id: 'team-2', name: 'Platform', parentTeamId: null, ticketAssignmentGroup: null, status: 'ACTIVE', version: 1 },
+    ] as never);
+    renderPage();
+    await screen.findByText('web-prod-01');
+
+    // The raw support group is evidence, not a filter; the owner team filter narrows by stable team ID.
+    expect(screen.queryByPlaceholderText('Filter group...')).not.toBeInTheDocument();
+    expect(screen.getByText('SUPPORT GROUP (EVIDENCE)')).toBeInTheDocument();
+    await screen.findByRole('option', { name: 'Platform' });
+    fireEvent.change(screen.getByLabelText('Filter owner team'), { target: { value: 'team-2' } });
+    await waitFor(() => expect(screen.queryByText('web-prod-01')).not.toBeInTheDocument());
+    expect(screen.getByText('web-prod-02')).toBeInTheDocument();
+  });
+
+  it('keeps the support group filter while inventory ownership is legacy', async () => {
+    vi.spyOn(cveWorkbenchApi, 'getCveDetail').mockResolvedValue(buildCveDetail({ matchedSoftware: [{ componentId: 'cmp-1', assetId: 'asset-1', assetName: 'web-prod-01',
+      assetIdentifier: 'web-prod-01.example.com', assetType: 'HOST', ecosystem: 'npm', packageName: 'lodash', version: '4.17.15', applicabilityState: 'APPLICABLE',
+      computedImpactState: 'IMPACTED', impactState: 'IMPACTED', eligibleForFinding: true, supportGroup: 'Platform Team' }] as never }));
+    vi.spyOn(api, 'listFindings').mockResolvedValue(EMPTY_FINDINGS_PAGE);
+    vi.spyOn(api, 'getOwnershipCoverage').mockResolvedValue({ authorityState: 'LEGACY_PENDING_MIGRATION', owned: 0, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });
+    renderPage();
+    await screen.findByText('web-prod-01');
+    expect(await screen.findByPlaceholderText('Filter group...')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Filter owner team')).not.toBeInTheDocument();
+  });
+
   it('creates findings with the chosen severity, due date and metadata', async () => {
     const create = vi.spyOn(cveWorkbenchApi, 'createManualFindings').mockResolvedValue({ cveId: CVE_ID, eligibleComponentCount: 1, createdCount: 1, reopenedCount: 0, alreadyOpenCount: 0, message: 'Created' });
     const ticket = vi.spyOn(cveWorkbenchApi, 'createServiceNowIncident');

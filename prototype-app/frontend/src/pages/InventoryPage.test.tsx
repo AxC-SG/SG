@@ -139,11 +139,49 @@ describe('InventoryPage', () => {
     expect(screen.queryByRole('cell', { name: 'Legacy Ops' })).not.toBeInTheDocument();
   });
 
+  it('inventoryOwnerColumnUsesEnvelope', async () => {
+    const canonical = (id: string, team: string | null, status: string) => ({
+      objectId: id, authorityDomain: 'CORE', authorityState: 'CANONICAL', ownerTeamId: team, ownerTeamName: team === 'team-1' ? 'Payments' : team === 'team-2' ? 'Platform' : null,
+      ownershipStatus: status,
+    });
+    vi.spyOn(api, 'listAssets').mockResolvedValue([
+      buildAsset({ ownerEmail: 'raw-owner@example.test', ownership: canonical('asset-1', 'team-1', 'OWNED') }),
+      buildAsset({ id: 'asset-2', name: 'web-prod-02', identifier: 'web-prod-02.example.com', ownership: canonical('asset-2', 'team-2', 'OWNED') }),
+    ]);
+    vi.spyOn(api, 'getHostAssetDetail').mockImplementation(async (id: string) => {
+      const detail = buildHostDetail();
+      return { ...detail, host: { ...detail.host, assetId: id, supportGroup: 'SN-NET-OPS', ownerEmail: 'raw-owner@example.test' } };
+    });
+    vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([
+      { id: 'team-1', name: 'Payments', parentTeamId: null, ticketAssignmentGroup: null, status: 'ACTIVE', version: 1 },
+      { id: 'team-2', name: 'Platform', parentTeamId: null, ticketAssignmentGroup: null, status: 'ACTIVE', version: 1 },
+    ] as never);
+    renderWithProviders(<InventoryPage selectedView="hosts" />);
+
+    // The owner column is the envelope's team; the raw support group is evidence and says so.
+    expect(await screen.findByRole('cell', { name: 'Payments' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Support Group (evidence)' })).toBeInTheDocument();
+    expect(screen.queryByText('raw-owner@example.test')).not.toBeInTheDocument();
+
+    // Searching a raw owner value finds nothing once the owner is resolved; the owner team filter narrows by stable ID.
+    const search = screen.getByPlaceholderText('hostname, OS, software...');
+    fireEvent.change(search, { target: { value: 'raw-owner' } });
+    await waitFor(() => expect(screen.queryByRole('cell', { name: 'Payments' })).not.toBeInTheDocument());
+    fireEvent.change(search, { target: { value: '' } });
+    await screen.findByRole('cell', { name: 'Payments' });
+    await screen.findByRole('option', { name: 'Platform' });
+    fireEvent.change(screen.getByLabelText('Owner team'), { target: { value: 'team-2' } });
+    await waitFor(() => expect(screen.queryByRole('cell', { name: 'Payments' })).not.toBeInTheDocument());
+    expect(screen.getByRole('cell', { name: 'Platform' })).toBeInTheDocument();
+  });
+
   it('keeps the legacy owner display while ownership is pending migration', async () => {
     vi.spyOn(api, 'listAssets').mockResolvedValue([buildAsset({ ownerTeam: 'Legacy Ops', ownership: null })]);
     vi.spyOn(api, 'getHostAssetDetail').mockResolvedValue(buildHostDetail());
     renderWithProviders(<InventoryPage selectedView="hosts" />);
     expect(await screen.findByRole('cell', { name: 'Legacy Ops' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Support Group' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Owner team')).not.toBeInTheDocument();
   });
 
   it('shows the empty inventory state when no hosts are returned instead of loading forever', async () => {
