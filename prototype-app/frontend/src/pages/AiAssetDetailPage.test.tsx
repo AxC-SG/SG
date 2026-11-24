@@ -1,10 +1,11 @@
-import { screen, fireEvent } from '@testing-library/react';
+import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useLocation } from 'react-router-dom';
 import { api, ApiError } from '../api/client';
 import { mockElementDimensionsForReactFlow } from '../features/ai-security/test-support';
 import type { AiSecurityArtifact, AiSecurityFinding, AiSecurityPolicy } from '../features/ai-security/types';
 import { renderWithProviders } from '../test/test-utils';
+import { ActorContextState } from '../features/auth/context';
 import { AiAssetDetailPage } from './AiAssetDetailPage';
 
 function buildArtifact(overrides: Partial<AiSecurityArtifact> = {}): AiSecurityArtifact {
@@ -278,6 +279,57 @@ describe('AiAssetDetailPage', () => {
     expect(screen.getByText('Data Platform')).toBeInTheDocument();
     expect(screen.getByText('CONFIRMED')).toBeInTheDocument();
     expect(screen.getByText('Manual confirmation')).toBeInTheDocument();
+  });
+
+  it('canonicalArtifactUsesAssignmentDialog', async () => {
+    vi.spyOn(api, 'getAiSecurityArtifact').mockResolvedValue(buildArtifact({
+      ownerName: 'Old Legacy Owner',
+      ownership: { displayName: 'Old Legacy Owner', authorityState: 'CANONICAL', authorityDomain: 'AI_GRID', ownershipStatus: 'OWNED', ownerTeam: 'Payments', ownerTeamId: 'team-1' },
+    }));
+    vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([]);
+    vi.spyOn(api, 'listAiSecurityFindings').mockResolvedValue({ items: [], page: 0, size: 200, total: 0 });
+    vi.spyOn(api, 'getAiSecurityGraph').mockResolvedValue({ nodes: [], edges: [], truncated: false });
+    vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([{ id: 'team-1', name: 'Payments', parentTeamId: null, ticketAssignmentGroup: null, status: 'ACTIVE', version: 1 }]);
+    const preview = vi.spyOn(api, 'previewSubjectManualAssignment').mockResolvedValue({ subjectId: 'subject-1', currentTeamId: null, currentStatus: 'UNOWNED', directFindings: 2, affectedFindings: 2, wouldChange: false, alreadyEffective: true, blockedByDirectClaim: false, conflict: false });
+    const assign = vi.spyOn(api, 'createSubjectManualAssignment');
+
+    renderWithProviders(
+      <ActorContextState.Provider value={{ creator: false, principal: 'a@example.test', userId: 'u-1', tenantId: 't-1', tenantName: 'Acme', roles: ['ROLE_TENANT_ADMIN'] }}>
+        <AiAssetDetailPage artifactId="artifact-1" />
+      </ActorContextState.Provider>
+    );
+    await screen.findByText('claims-triage-agent45800');
+
+    // The resolved team replaces the legacy owner fields and the free-text confirm control.
+    expect(await screen.findByRole('region', { name: 'Ownership' })).toHaveTextContent('Payments');
+    expect(screen.queryByLabelText('Accountable owner')).not.toBeInTheDocument();
+    expect(screen.queryByText('Owner state')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Assign owner' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Assign owner' });
+    fireEvent.change(await within(dialog).findByLabelText('Owner team'), { target: { value: 'team-1' } });
+    fireEvent.change(within(dialog).getByLabelText('Reason (required)'), { target: { value: 'Owned by payments' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Preview' }));
+    await waitFor(() => expect(preview).toHaveBeenCalledWith('AI_ARTIFACT', 'artifact-1', 'team-1'));
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('keeps the legacy owner controls while the domain is not canonical', async () => {
+    vi.spyOn(api, 'getAiSecurityArtifact').mockResolvedValue(buildArtifact({
+      ownership: { displayName: '', authorityState: 'LEGACY_PENDING_MIGRATION', authorityDomain: 'AI_GRID' },
+    }));
+    vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([]);
+    vi.spyOn(api, 'listAiSecurityFindings').mockResolvedValue({ items: [], page: 0, size: 200, total: 0 });
+    vi.spyOn(api, 'getAiSecurityGraph').mockResolvedValue({ nodes: [], edges: [], truncated: false });
+    renderWithProviders(
+      <ActorContextState.Provider value={{ creator: false, principal: 'a@example.test', userId: 'u-1', tenantId: 't-1', tenantName: 'Acme', roles: ['ROLE_TENANT_ADMIN'] }}>
+        <AiAssetDetailPage artifactId="artifact-1" />
+      </ActorContextState.Provider>
+    );
+    await screen.findByText('claims-triage-agent45800');
+    expect(screen.getByLabelText('Accountable owner')).toBeInTheDocument();
+    expect(screen.getByText('Owner state')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Assign owner' })).not.toBeInTheDocument();
   });
 
   it('shows a not-found state for an unknown artifact', async () => {

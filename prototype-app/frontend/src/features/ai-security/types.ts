@@ -1,3 +1,4 @@
+import type { OwnershipSummary } from '../../types/ownership';
 export type AiArtifactType = 'AI_AGENT' | 'AI_AGENT_VERSION' | 'AI_PROMPT' | 'AI_TOOL' | 'AI_COMPONENT' | 'AI_MODEL' | 'AI_GUARDRAIL' | 'MCP_GATEWAY' | 'MCP_TARGET' | 'MCP_SERVER' | 'KNOWLEDGE_BASE' | 'DATA_SOURCE' | 'DATA_STORE' | 'SEARCH_INDEX' | 'SUPPORTING_RESOURCE' | 'OTHER_AI_ARTIFACT';
 export type AiProvider = 'AWS' | 'AZURE' | 'MICROSOFT_COPILOT';
 
@@ -511,6 +512,8 @@ export type AiSecurityArtifact = {
   piiLastScannedAt: string | null;
   attachmentState: 'ROOT' | 'ATTACHED' | 'UNATTACHED_REQUIRED' | 'STANDALONE_OPTIONAL';
   systemIds: string[];
+  /** Owner model of this artifact (Release 3 E5). `CANONICAL` once AI_GRID has switched; absent on list rows. */
+  ownership?: OwnershipSummary | null;
 };
 
 export type AiArtifactSummary = {

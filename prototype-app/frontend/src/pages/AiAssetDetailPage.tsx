@@ -11,6 +11,9 @@ import { AiDependencyGraph } from '../features/ai-security/AiDependencyGraph';
 import { useActor } from '../features/auth/context';
 import { hasRole } from '../features/auth/roles';
 import { formatLabel, severityClassName } from '../features/cve-workbench/formatting';
+import { ManualAssignmentDialog } from '../features/ownership/ManualAssignmentDialog';
+import { OwnershipSummaryCard } from '../features/ownership/OwnershipSummaryCard';
+import { canManualAssign } from '../features/ownership/permissions';
 import { InventoryOverviewPanel, type OverviewField } from '../features/inventory/InventoryOverviewPanel';
 import { timeAgo } from '../lib/time';
 
@@ -87,6 +90,7 @@ export function AiAssetDetailPage({ artifactId }: AiAssetDetailPageProps) {
     || hasRole(actor, 'SECURITY_ANALYST');
   const [tab, setTab] = React.useState<AssetDetailTab>('overview');
   const [ownerDraft, setOwnerDraft] = React.useState('');
+  const [assigning, setAssigning] = React.useState(false);
 
   const artifactQuery = useQuery({
     queryKey: ['ai-security-artifact', artifactId],
@@ -133,6 +137,9 @@ export function AiAssetDetailPage({ artifactId }: AiAssetDetailPageProps) {
   });
 
   const artifact = artifactQuery.data ?? null;
+  // Once AI_GRID is canonical the owner is the resolved team, assigned through the ownership subject; the legacy
+  // free-text owner fields and the confirm control no longer apply.
+  const canonicalOwnership = artifact?.ownership?.authorityState === 'CANONICAL' ? artifact.ownership : null;
   usePageHeader(artifact ? { title: artifact.name } : null);
   const isLogicalAgent = categoryForNativeKind(artifact?.nativeKind ?? '')?.key === 'AGENTS';
   const [versionPage, setVersionPage] = React.useState(0);
@@ -196,11 +203,13 @@ export function AiAssetDetailPage({ artifactId }: AiAssetDetailPageProps) {
       { label: 'Systems', value: artifact.systemIds.length ? artifact.systemIds.join(', ') : 'None' },
       { label: 'First observed', value: formatTimestamp(artifact.firstObservedAt) },
       { label: 'Last observed', value: formatTimestamp(artifact.lastObservedAt) },
-      { label: 'Owner', value: artifact.ownerName ?? 'Unowned' },
-      { label: 'Owner state', value: artifact.ownerState ?? 'UNOWNED' },
-      { label: 'Owner source', value: artifact.ownerSource ?? 'No owner signal' },
+      ...(canonicalOwnership ? [] : [
+        { label: 'Owner', value: artifact.ownerName ?? 'Unowned' },
+        { label: 'Owner state', value: artifact.ownerState ?? 'UNOWNED' },
+        { label: 'Owner source', value: artifact.ownerSource ?? 'No owner signal' },
+      ]),
     ];
-  }, [artifact]);
+  }, [artifact, canonicalOwnership]);
 
   const overviewSecondaryFields = React.useMemo<OverviewField[]>(() => {
     if (!artifact) return [];
@@ -221,7 +230,24 @@ export function AiAssetDetailPage({ artifactId }: AiAssetDetailPageProps) {
     return fields.map(([label, value]) => ({ label, value: formatFactValue(value) }));
   }, [artifact]);
 
-  const overviewOwnerFooter = canConfirmOwner ? (
+  const overviewOwnerFooter = canonicalOwnership && artifact ? (
+    <div className="ai-security-owner-confirmation">
+      <OwnershipSummaryCard summary={canonicalOwnership} />
+      {canManualAssign(actor) && (
+        <button type="button" className="btn btn-secondary" onClick={() => setAssigning(true)}>Assign owner</button>
+      )}
+      <ManualAssignmentDialog
+        subjectType="AI_ARTIFACT"
+        subjectId={artifact.id}
+        open={assigning}
+        onClose={() => setAssigning(false)}
+        onAssigned={() => {
+          void queryClient.invalidateQueries({ queryKey: ['ai-security-artifact', artifactId] });
+          void queryClient.invalidateQueries({ queryKey: ['ai-security-artifacts'] });
+        }}
+      />
+    </div>
+  ) : canConfirmOwner ? (
     <div className="ai-security-owner-confirmation">
       <label>
         <span>Accountable owner</span>
