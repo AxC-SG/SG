@@ -556,7 +556,7 @@ public class DirectoryService {
         }
         RowChange touched = created != null ? created : identityChanged ? RowChange.UPDATED : RowChange.UNCHANGED;
         if ("AMBIGUOUS".equals(row.linkStatus())) {
-            raiseAmbiguous(ambiguousKey(row.id()), row.id(), sourceId, ambiguityReason(candidates),
+            raiseAmbiguous(ambiguousKey(row.id()), row.id(), sourceId, ambiguityReason(candidates, sourceId, row.id()),
                     candidates.stream().map(Candidate::id).toList(), null);
             return new IdentityObservation(row.id(), LinkOutcome.AMBIGUOUS, null, touched);
         }
@@ -567,13 +567,16 @@ public class DirectoryService {
             linkIdentity(row.id(), person.id());
             return new IdentityObservation(row.id(), LinkOutcome.CREATED_PERSON, person.id(), linked);
         }
-        if (candidates.size() == 1 && "ACTIVE".equals(candidates.get(0).status())) {
+        // Rule 2 links only a person this source has not already linked: a provider (Okta) may give two of its identities
+        // the same email, and the second must not take over the first one's person.
+        if (candidates.size() == 1 && "ACTIVE".equals(candidates.get(0).status())
+                && !linkedFromSource(candidates.get(0).id(), sourceId, row.id())) {
             linkIdentity(row.id(), candidates.get(0).id());
             refreshSourcePerson(tenant, candidates.get(0).id(), sourceId, observed, key, email, actor);
             return new IdentityObservation(row.id(), LinkOutcome.LINKED_BY_EMAIL, candidates.get(0).id(), linked);
         }
         jdbc.update("UPDATE external_identity SET link_status = 'AMBIGUOUS', updated_at = now() WHERE id = ?", row.id());
-        raiseAmbiguous(ambiguousKey(row.id()), row.id(), sourceId, ambiguityReason(candidates),
+        raiseAmbiguous(ambiguousKey(row.id()), row.id(), sourceId, ambiguityReason(candidates, sourceId, row.id()),
                 candidates.stream().map(Candidate::id).toList(), null);
         return new IdentityObservation(row.id(), LinkOutcome.AMBIGUOUS, null, linked);
     }
@@ -988,6 +991,9 @@ public class DirectoryService {
             target = insertUser(tenant, newPersonDisplayName, email, null, null, sourceId, actor).id();
         } else {
             if ("DELETED".equals(requireUser(userId).status())) throw bad("A deleted person cannot be linked");
+            if (linkedFromSource(userId, sourceId, identityId)) {
+                throw conflict("This person is already linked to another identity from the same source; create a new person instead");
+            }
             target = userId;
         }
         linkIdentity(identityId, target);
@@ -1004,6 +1010,20 @@ public class DirectoryService {
     private List<Candidate> candidates(byte[] emailIndex) {
         return jdbc.query("SELECT id, status FROM directory_user WHERE email_index = ? AND status <> 'DELETED' ORDER BY created_at, id LIMIT ?",
                 (rs, n) -> new Candidate(rs.getObject(1, UUID.class), rs.getString(2)), emailIndex, MAX_CANDIDATES);
+    }
+
+    private boolean linkedFromSource(UUID userId, UUID sourceId, UUID identityId) {
+        return !jdbc.queryForList("""
+                SELECT 1 FROM external_identity WHERE user_id = ? AND source_id = ? AND link_status = 'LINKED' AND id <> ? LIMIT 1
+                """, Integer.class, userId, sourceId, identityId).isEmpty();
+    }
+
+    private String ambiguityReason(List<Candidate> candidates, UUID sourceId, UUID identityId) {
+        if (candidates.size() == 1 && "ACTIVE".equals(candidates.get(0).status())
+                && linkedFromSource(candidates.get(0).id(), sourceId, identityId)) {
+            return "EMAIL_SHARED_IN_SOURCE";
+        }
+        return ambiguityReason(candidates);
     }
 
     private static String ambiguityReason(List<Candidate> candidates) {
