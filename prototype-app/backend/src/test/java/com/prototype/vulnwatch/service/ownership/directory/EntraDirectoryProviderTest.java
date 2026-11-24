@@ -16,6 +16,7 @@ import com.prototype.vulnwatch.client.http.OutboundHostPolicy;
 import com.prototype.vulnwatch.client.http.OutboundHttpClient;
 import com.prototype.vulnwatch.client.http.OutboundPolicyDefaults;
 import com.prototype.vulnwatch.client.http.OutboundPolicyFactory;
+import com.prototype.vulnwatch.service.ownership.DirectoryService;
 import com.prototype.vulnwatch.service.ownership.IdentitySourceService;
 import com.prototype.vulnwatch.service.ownership.directory.DirectoryProviderClient.Connection;
 import com.prototype.vulnwatch.service.ownership.directory.DirectoryProviderClient.ObservedGroupRow;
@@ -94,6 +95,26 @@ class EntraDirectoryProviderTest {
         assertThat(users.get(1).identity().active()).isFalse();
         assertThat(users.get(2).identity().active()).as("a missing accountEnabled is not inactive").isTrue();
         assertThat(provider.encodeCursor(page.next())).containsEntry("mode", "delta").containsEntry("done", true);
+    }
+
+    @Test
+    void aPartialDeltaRowMarksOnlyTheFieldsItCarries() {
+        graph(USERS, "{\"value\":[{\"id\":\"u1\",\"department\":\"Platform\"},{\"id\":\"u2\",\"displayName\":\"Bob\",\"mail\":null,"
+                + "\"accountEnabled\":false}],\"@odata.deltaLink\":\"" + GRAPH + "users/delta?$deltatoken=d1\"}");
+        graph(GRAPH + "groups/delta?$select=id,displayName,members", "{\"value\":[{\"id\":\"g1\",\"members@delta\":[]}],"
+                + "\"@odata.deltaLink\":\"" + GRAPH + "groups/delta?$deltatoken=d2\"}");
+        Connection connection = connect(List.of());
+        List<ObservedUserRow> users = provider.fetch(connection, "users", null, false).rows().stream().map(ObservedUserRow.class::cast).toList();
+        var partial = users.get(0).identity();
+        assertThat(partial.present()).as("only the id arrived, so no field is present").isEmpty();
+        assertThat(partial.email()).isNull();
+        var full = users.get(1).identity();
+        assertThat(full.present()).as("an explicit null mail is present: it clears the email")
+                .containsExactlyInAnyOrder(DirectoryService.IdentityField.DISPLAY_NAME, DirectoryService.IdentityField.EMAIL,
+                        DirectoryService.IdentityField.ACTIVE);
+        assertThat(full.active()).isFalse();
+        var group = ((ObservedGroupRow) provider.fetch(connection, "groups", null, false).rows().get(0)).group();
+        assertThat(group.has(DirectoryService.GroupField.DISPLAY_NAME)).as("a delta group without displayName keeps its stored name").isFalse();
     }
 
     @Test

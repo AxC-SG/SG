@@ -169,6 +169,41 @@ class EntraDirectorySyncPostgresIntegrationTest {
     }
 
     @Test
+    void aPartialDeltaRowKeepsAStoredEmailAndADisabledUserInactive() {
+        graph.user("u1", "Ada Lovelace", "ada@contoso.test", true);
+        graph.user("u2", "Bob Byte", "bob@contoso.test", true);
+        graph.group("g1", "Platform", "u1", "u2");
+        assertThat(runNow().state()).isEqualTo("APPLIED");
+
+        graph.user("u1", "Ada Lovelace", "ada@contoso.test", false);
+        makeDue();
+        assertThat(runNow().complete()).isFalse();
+        assertThat(identityStatus("u1")).isEqualTo("INACTIVE");
+        byte[] emailIndex = jdbc.queryForObject("SELECT email_index FROM external_identity WHERE source_id = ? AND user_id = ?", byte[].class, source, person("u1"));
+
+        // Graph reports a department change with only the changed property: no mail, no accountEnabled, no displayName.
+        graph.partialUser("u1");
+        graph.partialUser("u2");
+        graph.partialGroup("g1");
+        makeDue();
+        RunResult run = runNow();
+
+        assertThat(run.state()).isEqualTo("APPLIED");
+        assertThat(run.complete()).isFalse();
+        assertThat(identityStatus("u1")).as("a missing accountEnabled does not reactivate a disabled user").isEqualTo("INACTIVE");
+        assertThat(identityStatus("u2")).isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("SELECT email_index FROM external_identity WHERE source_id = ? AND user_id = ?", byte[].class, source, person("u1")))
+                .as("the stored email is kept").isEqualTo(emailIndex);
+        assertThat(jdbc.queryForObject("SELECT email_enc FROM external_identity WHERE source_id = ? AND user_id = ?", String.class, source, person("u1")))
+                .as("the stored ciphertext of the email is kept (re-encrypted, never nulled)").isNotNull();
+        assertThat(jdbc.queryForObject("SELECT email_enc FROM external_identity WHERE source_id = ? AND user_id = ?", String.class, source, person("u2")))
+                .isNotNull();
+        assertThat(directory.user(person("u1")).orElseThrow().displayName()).isEqualTo("Ada Lovelace");
+        assertThat(jdbc.queryForObject("SELECT display_name FROM external_group WHERE source_id = ?", String.class, source)).isEqualTo("Platform");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM directory_group_member WHERE source_id = ? AND status = 'ACTIVE'", Integer.class, source)).isEqualTo(2);
+    }
+
+    @Test
     void aFailedResyncDeactivatesNothingAtAll() {
         graph.pageSize = 1;
         graph.user("u1", "Ada Lovelace", "ada@contoso.test", true);
@@ -246,6 +281,7 @@ class EntraDirectorySyncPostgresIntegrationTest {
         final Map<String, Map<String, Object>> users = new LinkedHashMap<>();
         final Map<String, Map<String, Object>> groups = new LinkedHashMap<>();
         final Map<String, TreeSet<String>> members = new LinkedHashMap<>();
+        final java.util.Set<String> partialIds = new java.util.HashSet<>();
         final Map<String, Integer> removedAt = new LinkedHashMap<>();
         final Map<String, Integer> removedMemberAt = new LinkedHashMap<>();
         int version = 1;
@@ -263,6 +299,17 @@ class EntraDirectorySyncPostgresIntegrationTest {
             row.put("accountEnabled", enabled);
             row.put("version", ++version);
             users.put(id, row);
+        }
+
+        /** From now on a delta round reports this user (or group) with only the id and an unrelated property. */
+        void partialUser(String id) {
+            users.get(id).put("version", ++version);
+            partialIds.add(id);
+        }
+
+        void partialGroup(String id) {
+            groups.get(id).put("version", ++version);
+            partialIds.add(id);
         }
 
         void deleteUser(String id) {
@@ -329,6 +376,10 @@ class EntraDirectorySyncPostgresIntegrationTest {
             users.values().stream().filter(row -> (int) row.get("version") > since).forEach(row -> {
                 ObjectNode node = JSON.valueToTree(row);
                 node.remove("version");
+                if (since >= 0 && partialIds.contains(row.get("id"))) {
+                    node = JSON.createObjectNode();
+                    node.put("id", (String) row.get("id")).put("department", "Platform");
+                }
                 items.add(node);
             });
             if (since >= 0) removedAt.forEach((id, at) -> {
@@ -342,6 +393,7 @@ class EntraDirectorySyncPostgresIntegrationTest {
             groups.values().stream().filter(row -> (int) row.get("version") > since).forEach(row -> {
                 ObjectNode node = JSON.valueToTree(row);
                 node.remove("version");
+                if (since >= 0 && partialIds.contains(row.get("id"))) node.remove("displayName");
                 var delta = node.putArray("members@delta");
                 String id = (String) row.get("id");
                 members.get(id).forEach(member -> delta.add(JSON.createObjectNode().put("@odata.type", "#microsoft.graph.user").put("id", member)));
