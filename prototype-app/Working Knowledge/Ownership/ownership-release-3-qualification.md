@@ -74,7 +74,7 @@ Three alerts. Thresholds are starting points, to be tuned against the live numbe
 |---|---|---|---|
 | Repeated failure | `ownership.directory.sync.runs{outcome="FAILED"}` increases by 2 or more within 1 hour for a tenant and kind; page at 3 (the source then moves to ERROR) | Warning at 2, critical at 3 | 1, 2, 3 |
 | Cursor age above the freshness SLO | `ownership.directory.sync.cursor.age.over.slo.seconds > 0` for 10 minutes | Warning; critical at `cursor.age.seconds` above 24 hours | 1, 2, 3 |
-| Mass-deactivation anomaly | `ownership.directory.sync.runs{outcome="PARTIAL"}` increases (the run held a table and paused the source); also any open `PRODUCER_ANOMALY` review item for an identity source | Warning; critical if the review item is older than 1 day | 4 |
+| Mass-deactivation anomaly | `ownership.directory.sync.runs{outcome="PARTIAL"}` increases (the run held a table and paused the source; PARTIAL is set only by an anomaly hold, a time budget or page error gives FAILED and a stop gives CANCELLED); also any open `PRODUCER_ANOMALY` review item for an identity source | Warning; critical if the review item is older than 1 day | 4 |
 
 The anomaly rule is the one from Release 2: a table whose run proposes at least 100 changes and at least 10% of the
 source's active rows, or at least 10,000 changes, writes nothing and pauses the source.
@@ -122,8 +122,8 @@ Each is symptom, check, action. A run's error text carries a code (for example `
 |---|---|---|
 | User and group search p95 under 500 ms at 100,000 users | `scripts/perf/ownership/run_directory_benchmark.sh 100000`: see numbers below | Measured locally |
 | User and group search p95 under 500 ms at 300,000 users | `run_directory_benchmark.sh 300000`: see numbers below | Measured locally |
-| Incremental freshness: 95% of changes within the schedule plus 15 minutes | Gated fake-provider run (below); the alert fires on `cursor.age.over.slo.seconds` | Measured locally with a fake provider; live OPEN |
-| A 300,000-user baseline completes without blocking reads | Gated fake-provider run (below) with a reader searching during the load | Measured locally |
+| Incremental freshness: 95% of changes within the schedule plus 15 minutes | Gated fake-provider run (below); the alert fires on `cursor.age.over.slo.seconds` | OPEN (11k fake-provider round took 1 s; 300k and live not run) |
+| A 300,000-user baseline completes without blocking reads | Gated fake-provider run (below) with a reader searching during the load | OPEN (only the 11k run is recorded; run the 300k command below) |
 
 **Harness.** The Release 1 harness in `backend/scripts/perf/ownership/` only measured the effective-owner walk, so the
 directory queries were added to it, with the same conventions (a disposable `ownership_bench_*` database, the real V21
@@ -165,7 +165,20 @@ It loads the baseline through the real engine (anomaly gate, per-row transaction
 provider while a reader thread searches people and groups every 20 ms, then runs one incremental round over 1% changed
 people and writes `target/directory-scale-benchmark.txt`.
 
-PERF_RESULT
+**Recorded gated run (11,000 users, 1,100 groups; the only run on disk).** Fake provider, local PostgreSQL, through the real
+engine. Baseline: state APPLIED, 11,000 created, 0 rejected, 143 s, about 77 rows/s, and 2 anomaly approvals were needed
+(held tables users and groups). A reader searching people and groups every 20 ms during the load took 4,458 samples:
+p50 1.3 ms, p95 16.8 ms, max 108.6 ms, so reads stayed unblocked at this size. Incremental round (1% of people changed,
+110 updated): 1 s, so freshness is the 300 s schedule plus about 1 s against an SLO of schedule plus 900 s. This is an
+11k-user run, not the 300k baseline, and a fake provider, not a live one.
+
+To record the 300,000-user baseline, run it when the database is free (at about 77 rows/s it takes over an hour; more
+anomaly approvals may be needed than at 11k):
+
+```
+mvn -Ppostgres-it verify -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false \
+  -Dit.test=DirectoryScaleBenchmarkPostgresIntegrationTest -Ddirectory.perf=true -Ddirectory.perf.users=300000
+```
 
 ### 6. Scorecard and what stays OPEN
 
