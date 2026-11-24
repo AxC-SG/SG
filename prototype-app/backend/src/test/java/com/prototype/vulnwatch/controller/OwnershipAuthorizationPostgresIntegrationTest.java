@@ -78,6 +78,8 @@ class OwnershipAuthorizationPostgresIntegrationTest {
         String missing = UUID.randomUUID().toString();
         List<Endpoint> endpoints = List.of(
                 new Endpoint(Action.VIEW_DIRECTORY, "GET", "/api/directory/users?q=ab", null),
+                new Endpoint(Action.VIEW_PRINCIPALS, "GET", "/api/ownership/principals?q=ab", null),
+                new Endpoint(Action.VIEW_PRINCIPALS, "GET", "/api/ownership/principals/" + missing, null),
                 new Endpoint(Action.WRITE_DIRECTORY, "POST", "/api/directory/users", Map.of("displayName", "Person " + UUID.randomUUID())),
                 new Endpoint(Action.WRITE_DIRECTORY, "POST", "/api/directory/groups", Map.of("displayName", "Group " + UUID.randomUUID())),
                 new Endpoint(Action.WRITE_DIRECTORY, "POST", "/api/directory/external-identities/" + missing + "/resolve",
