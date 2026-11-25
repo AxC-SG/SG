@@ -59,3 +59,14 @@ paths = [
   '''^prototype-app/backend/src/test/java/com/prototype/vulnwatch/controller/BomIngestKeyPostgresIntegrationTest\.java$''',
   '''^prototype-app/frontend/src/features/bom-api/BomApiPanel\.test\.tsx$'''
 ]
+
+[[allowlists]]
+description = "PEM header literals around runtime-generated or placeholder keys in the Okta private-key tests"
+targetRules = ["private-key"]
+condition = "AND"
+paths = [
+  '''^prototype-app/backend/src/test/java/com/prototype/vulnwatch/client/OktaDirectoryClientTest\.java$''',
+  '''^prototype-app/backend/src/test/java/com/prototype/vulnwatch/service/ownership/IdentitySourceServiceTest\.java$'''
+]
+regexTarget = "match"
+regexes = ['''-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[^"]*"\s*\+|\\n[A-Za-z!]{1,8}\\n-----END)''']
