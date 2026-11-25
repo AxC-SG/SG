@@ -78,9 +78,4 @@ public class FindingQueueService {
     public FindingsFilter resolveEffectiveFilter(String queueRef, FindingsFilter adHocFilter) {
         return findingQueueResolutionService.resolveEffectiveFilter(queueRef, adHocFilter);
     }
-
-    @Transactional(readOnly = true)
-    public FindingQueueResolutionService.Resolution resolve(String queueRef, FindingsFilter adHocFilter) {
-        return findingQueueResolutionService.resolve(queueRef, adHocFilter);
-    }
 }

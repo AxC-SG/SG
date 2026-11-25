@@ -181,7 +181,6 @@ public class PersonalFindingQueueService {
 
     private FindingQueueDefinitionResponse toPersonalResponse(Tenant tenant, PersonalFindingQueue queue, boolean isDefault) {
         FindingsFilter filter = readFilter(queue.getFilterJson());
-        List<String> warnings = List.of();
         FindingSummaryResponse summary = findingAnalyticsService.getSummary(tenant, filter);
         return new FindingQueueDefinitionResponse(
                 queue.getId(),
@@ -194,8 +193,7 @@ public class PersonalFindingQueueService {
                 isDefault,
                 findingAnalyticsService.getMatchingCount(tenant, filter),
                 filter,
-                summary,
-                warnings
+                summary
         );
     }
 

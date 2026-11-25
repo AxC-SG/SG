@@ -24,22 +24,14 @@ public class FindingQueueResolutionService {
         this.personalFindingQueueService = personalFindingQueueService;
     }
 
-    /** The effective filter and the advisory codes the request should carry. */
-    public record Resolution(FindingsFilter filter, List<String> warnings) { }
-
-    @Transactional(readOnly = true)
-    public FindingsFilter resolveEffectiveFilter(String queueRef, FindingsFilter adHocFilter) {
-        return resolve(queueRef, adHocFilter).filter();
-    }
-
     /**
      * Resolves the queue and ad hoc filters. Free-text owner keys no longer exist on the filter, so a stored queue
      * that still carries one simply has that key ignored when it is read.
      */
     @Transactional(readOnly = true)
-    public Resolution resolve(String queueRef, FindingsFilter adHocFilter) {
+    public FindingsFilter resolveEffectiveFilter(String queueRef, FindingsFilter adHocFilter) {
         if (!FindingFilterSpecifications.hasText(queueRef)) {
-            return new Resolution(adHocFilter, List.of());
+            return adHocFilter;
         }
         FindingsFilter builtInFilter = findingQueueDefinitionService.findBuiltInFilter(queueRef).orElse(null);
         FindingsFilter queueFilter;
@@ -52,9 +44,8 @@ public class FindingQueueResolutionService {
             queueFilter = personalFindingQueueService.loadQueueFilterForCurrentUser(tenant, queueRef);
             queueTitle = personalFindingQueueService.queueTitleForCurrentUser(tenant, queueRef);
         }
-        List<String> warnings = List.of();
         validateCompatible(queueFilter, adHocFilter, queueTitle);
-        return new Resolution(merge(queueFilter, adHocFilter), warnings);
+        return merge(queueFilter, adHocFilter);
     }
 
     private void validateCompatible(FindingsFilter queueFilter, FindingsFilter adHocFilter, String queueTitle) {

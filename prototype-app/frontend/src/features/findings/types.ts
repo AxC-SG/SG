@@ -258,15 +258,11 @@ export type FindingBulkWorkflowRequest = {
   actor?: string;
 };
 
-/** A row the bulk update refused (a free-text owner-group change on a canonical finding is 409); it is left untouched. */
-export type FindingBulkRowRejection = { findingId: string; status: number; reason: string };
-
 export type FindingBulkWorkflowResponse = {
   targeted: number;
   updated: number;
   failed: number;
   message: string;
-  rejected?: FindingBulkRowRejection[];
 };
 
 export type FindingSuppressionRequestCreate = {

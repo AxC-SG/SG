@@ -45,7 +45,6 @@ class FindingQueueOwnershipPostgresIntegrationTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
-        registry.add("app.ownership.read-waves.findings", () -> "*");
         registry.add("app.ownership.effective-cache.enabled", () -> "true");
     }
 
@@ -123,10 +122,9 @@ class FindingQueueOwnershipPostgresIntegrationTest {
         stored = queueRepository.save(stored);
         String ref = "personal:" + stored.getId();
 
-        FindingQueueResolutionService.Resolution resolved = resolution.resolve(ref, null);
-        assertThat(resolved.warnings()).isEmpty();
+        FindingsFilter resolved = resolution.resolveEffectiveFilter(ref, null);
         // It does not match by free text: both findings are listed.
-        assertThat(projection.queryPage(tenant, resolved.filter(), null, 50).findingIds()).containsExactlyInAnyOrder(owned, unowned);
+        assertThat(projection.queryPage(tenant, resolved, null, 50).findingIds()).containsExactlyInAnyOrder(owned, unowned);
         assertThat(personalQueues.getQueue(tenant, ref, null).filter().ownerTeamId()).isNull();
     }
 
@@ -138,15 +136,13 @@ class FindingQueueOwnershipPostgresIntegrationTest {
         cache.expandBatch(100);
 
         FindingQueueDefinitionResponse saved = personalQueues.createQueue(tenant, request("Payments queue", filter(payments, "OWNED")));
-        assertThat(saved.warnings()).isEmpty();
         assertThat(saved.filter().ownerTeamId()).isEqualTo(payments);
-        assertThat(projection.queryPage(tenant, resolution.resolve(saved.key(), null).filter(), null, 50).findingIds()).containsExactly(owned);
+        assertThat(projection.queryPage(tenant, resolution.resolveEffectiveFilter(saved.key(), null), null, 50).findingIds()).containsExactly(owned);
 
         jdbc.update("UPDATE team SET name = 'Payments Platform' WHERE id = ?", payments);
-        FindingQueueResolutionService.Resolution after = resolution.resolve(saved.key(), null);
-        assertThat(after.warnings()).isEmpty();
-        assertThat(after.filter().ownerTeamId()).as("the queue stores the stable ID, not the name").isEqualTo(payments);
-        assertThat(projection.queryPage(tenant, after.filter(), null, 50).findingIds()).containsExactly(owned);
+        FindingsFilter after = resolution.resolveEffectiveFilter(saved.key(), null);
+        assertThat(after.ownerTeamId()).as("the queue stores the stable ID, not the name").isEqualTo(payments);
+        assertThat(projection.queryPage(tenant, after, null, 50).findingIds()).containsExactly(owned);
         assertThat(personalQueues.getQueue(tenant, saved.key(), null).matchingCount()).isEqualTo(1L);
     }
 

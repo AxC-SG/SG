@@ -741,17 +741,12 @@ export function FindingsPage() {
     try {
       const count = selectedFindings.length;
       const group = assignAllowsFreeText ? assignGroupTarget.trim() : '';
-      const result = await execAll({
+      await execAll({
         assigneePrincipalId: assigneePrincipalId ?? undefined,
         assignedTo: group || undefined,
         actor: actor?.principal
       });
-      const refused = result?.rejected?.length ?? 0;
-      if (refused > 0) {
-        publishActionNotice(`${refused.toLocaleString()} finding${refused === 1 ? ' was' : 's were'} not updated: ownership for ${refused === 1 ? 'it is' : 'them is'} managed by team, not free text.`, 'error');
-      } else {
-        publishActionNotice(`Assigned ${count.toLocaleString()} finding${count === 1 ? '' : 's'}${assigneePrincipalId ? ' to the selected member' : group ? ` to ${group}` : ''}.`);
-      }
+      publishActionNotice(`Assigned ${count.toLocaleString()} finding${count === 1 ? '' : 's'}${assigneePrincipalId ? ' to the selected member' : group ? ` to ${group}` : ''}.`);
       closeModal();
     } catch(e){setActionError(String(e));} finally{setActionLoading(false);}
   }
