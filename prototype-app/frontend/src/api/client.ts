@@ -54,13 +54,10 @@ import type {
   IdentitySourcePreview,
   IdentitySourceRequest,
   IdentitySourceSyncRequest,
-  OwnershipAuthorityState,
   OwnershipCoverage,
   OwnershipCoverageConsumer,
   OwnershipExceptionsByTeam,
   OwnershipEncryptionStatus,
-  OwnershipQualification,
-  OwnershipSwitchDomain,
   OwnershipReviewItem,
   OwnershipTeam,
   OwnershipTeamAlias,
@@ -674,7 +671,7 @@ export type AiBomDeclaredResource = {
   proposedAt: string | null;
   firstDeclaredAt: string;
   lastDeclaredAt: string;
-  /** The linked artifact's ownership, read at request time (F1); null while the AI read wave is off. */
+  /** The linked artifact's ownership, read at request time (F1). */
   ownership?: AiOwnershipEnvelope | null;
 };
 
@@ -1928,9 +1925,6 @@ export const api = {
     request<GroupTeamMapping>(`/ownership/group-mappings/${encodeURIComponent(mappingId)}/dismiss`, { method: 'POST' }),
   getOwnershipEncryption: () => request<OwnershipEncryptionStatus>('/ownership/encryption'),
   provisionOwnershipEncryption: () => request<OwnershipEncryptionStatus>('/ownership/encryption/provision', { method: 'POST' }),
-  getOwnershipQualification: (domain: OwnershipSwitchDomain) => request<OwnershipQualification>(`/ownership/authority/${domain}/qualification`),
-  transitionOwnershipAuthority: (domain: OwnershipSwitchDomain, state: OwnershipAuthorityState, reportHash?: string) =>
-    request<OwnershipQualification>(`/ownership/authority/${domain}`, { method: 'POST', body: JSON.stringify({ state, reportHash }) }),
   listCampaigns: (status?: CampaignStatus) =>
     request<CampaignSummary[]>(status ? `/campaigns?status=${encodeURIComponent(status)}` : '/campaigns'),
   getCampaign: (campaignId: string) =>

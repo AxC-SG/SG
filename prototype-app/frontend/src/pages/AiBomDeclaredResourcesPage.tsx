@@ -5,7 +5,7 @@ import { AsyncSection } from '../components/AsyncSection';
 import { InventoryShell } from '../features/inventory/InventoryShell';
 import { pathForAiBomDeclaredResourceDetail } from '../app/routes';
 import { AiOwnerTeamCell, AiOwnershipStatusCell } from '../features/ai-security/AiOwnershipCells';
-import { isCanonicalEnvelope } from '../features/ai-security/ownershipEnvelope';
+import { hasOwnershipEnvelope } from '../features/ai-security/ownershipEnvelope';
 
 const PRIORITY_ORDER: Record<string, number> = { HIGH: 0, MEDIUM: 1, LOW: 2 };
 
@@ -22,7 +22,7 @@ export function AiBomDeclaredResourcesPage() {
   const setupActions = [...(setupActionsQuery.data ?? [])].sort(
     (a, b) => (PRIORITY_ORDER[a.priority] ?? 3) - (PRIORITY_ORDER[b.priority] ?? 3));
   const resources = resourcesQuery.data ?? [];
-  const ownerShown = resources.some((resource) => isCanonicalEnvelope(resource.ownership));
+  const ownerShown = resources.some((resource) => hasOwnershipEnvelope(resource.ownership));
 
   return (
     <InventoryShell

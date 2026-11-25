@@ -8,7 +8,7 @@ function row(ownership: AiOwnershipEnvelope | null | undefined) {
   render(<table><tbody><tr><AiOwnershipCells ownership={ownership} /></tr></tbody></table>);
 }
 
-const base: AiOwnershipEnvelope = { authorityState: 'CANONICAL', authorityDomain: 'AI_GRID' };
+const base: AiOwnershipEnvelope = {};
 
 describe('AI ownership cells', () => {
   it('ownerColumnRendersEnvelopeStates: owned shows the team, status and source', () => {
@@ -31,15 +31,10 @@ describe('AI ownership cells', () => {
     expect(screen.getByText('Conflict')).toBeInTheDocument();
   });
 
-  it('renders a legacy row as Pending migration and never as Unowned', () => {
-    row({ authorityState: 'LEGACY_PENDING_MIGRATION', authorityDomain: 'AI_GRID' });
-    expect(screen.getAllByText('Pending migration')).toHaveLength(2);
-    expect(screen.queryByText('Unowned')).not.toBeInTheDocument();
-  });
 
-  it('treats a missing envelope as pending migration and labels unknown sources readably', () => {
+  it('says a missing envelope is unavailable and labels unknown sources readably', () => {
     row(undefined);
-    expect(screen.getAllByText('Pending migration').length).toBeGreaterThan(0);
+    expect(screen.getByText('Ownership unavailable')).toBeInTheDocument();
     expect(ownershipSourceLabel('SOME_NEW_KIND')).toBe('Some new kind');
     expect(ownershipSourceLabel(null)).toBe('—');
   });

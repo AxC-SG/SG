@@ -1,10 +1,10 @@
 import type { AiOwnershipEnvelope } from './types';
 import { findingOwnershipStatus } from '../ownership/resolvedOwnership';
-import { isCanonicalEnvelope, ownershipSourceLabel } from './ownershipEnvelope';
+import { hasOwnershipEnvelope, ownershipSourceLabel } from './ownershipEnvelope';
 
-/** Owner team cell. Legacy rows are never shown as Unowned; a canonical row without a team says why. */
+/** Owner team cell; a row without a team says why. */
 export function AiOwnerTeamCell({ ownership }: { ownership: AiOwnershipEnvelope | null | undefined }) {
-  if (!isCanonicalEnvelope(ownership)) return <span className="panel-caption">Pending migration</span>;
+  if (!hasOwnershipEnvelope(ownership)) return <span className="panel-caption">Ownership unavailable</span>;
   if (ownership?.ownershipStatus === 'OWNED') return <>{ownership.ownerTeam ?? 'Unknown team'}</>;
   if (ownership?.ownershipStatus === 'CONFLICT') return <>Ownership conflict</>;
   if (ownership?.ownershipStatus === 'UNOWNED') {
@@ -19,7 +19,7 @@ export function AiOwnershipStatusCell({ ownership }: { ownership: AiOwnershipEnv
 }
 
 export function AiOwnershipSourceCell({ ownership }: { ownership: AiOwnershipEnvelope | null | undefined }) {
-  return <>{isCanonicalEnvelope(ownership) && ownership?.ownershipStatus === 'OWNED' ? ownershipSourceLabel(ownership.ownerSource) : '—'}</>;
+  return <>{hasOwnershipEnvelope(ownership) && ownership.ownershipStatus === 'OWNED' ? ownershipSourceLabel(ownership.ownerSource) : '—'}</>;
 }
 
 /** Column headers matching the three cells above. */

@@ -109,9 +109,7 @@ public class OwnershipSubjectController {
 
     private static String type(String value) {
         String type = value == null ? "" : value.toUpperCase(Locale.ROOT).replace('-', '_');
-        try {
-            com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.domainFor(type);
-        } catch (IllegalArgumentException ex) {
+        if (!com.prototype.vulnwatch.service.ownership.OwnershipSubjectService.TYPES.contains(type)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Unknown subject type");
         }
         return type;

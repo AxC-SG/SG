@@ -677,8 +677,6 @@ class Release3TenantIsolationPostgresIntegrationTest {
         s.tenant = tenant;
         s.tag = "r3" + label + UUID.randomUUID().toString().substring(0, 6);
         if (!keys.readiness(tenant.getId()).ready()) keys.provision(tenant.getId());
-        authority(tenant, "CORE", "CANONICAL");
-        authority(tenant, "AI_GRID", "DARK");
         enter(tenant);
         asAdmin();
         s.teamName = "Team " + s.tag;
@@ -822,12 +820,6 @@ class Release3TenantIsolationPostgresIntegrationTest {
         }
     }
 
-    private void authority(Tenant tenant, String domain, String state) {
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, 'test', now(), 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state""", tenant.getId(), domain, state));
-    }
 
     private void asAdmin() {
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("admin", "n/a",

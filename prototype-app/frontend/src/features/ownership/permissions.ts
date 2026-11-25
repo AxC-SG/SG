@@ -30,10 +30,6 @@ export function canManageOwnershipEncryption(actor: ActorContext | null): boolea
   return hasAnyRole(actor, ['TENANT_ADMIN']);
 }
 
-export function canManageOwnershipAuthority(actor: ActorContext | null): boolean {
-  return hasAnyRole(actor, ['TENANT_ADMIN']);
-}
-
 /** VIEW_IDENTITY_SOURCE: the Sources view. */
 export function canViewIdentitySources(actor: ActorContext | null): boolean {
   return hasAnyRole(actor, ADMINS);

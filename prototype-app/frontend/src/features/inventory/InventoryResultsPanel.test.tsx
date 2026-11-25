@@ -24,8 +24,8 @@ describe('InventoryResultsPanel owner column (Phase 0B §3.7)', () => {
 
   it('shows each component occurrence owner once CLOUD_BOM ownership is canonical', () => {
     renderPanel([
-      row({ ownership: { objectId: 'ic-1', authorityDomain: 'CLOUD_BOM', authorityState: 'CANONICAL', ownershipStatus: 'OWNED', ownerTeamName: 'Payments' } }),
-      row({ id: 'ic-2', ownership: { objectId: 'ic-2', authorityDomain: 'CLOUD_BOM', authorityState: 'CANONICAL', ownershipStatus: 'UNOWNED' } })
+      row({ ownership: { objectId: 'ic-1', ownershipStatus: 'OWNED', ownerTeamName: 'Payments' } }),
+      row({ id: 'ic-2', ownership: { objectId: 'ic-2', ownershipStatus: 'UNOWNED' } })
     ]);
     expect(screen.getByRole('columnheader', { name: /Owner/ })).toBeInTheDocument();
     expect(screen.getByText('Payments')).toBeInTheDocument();

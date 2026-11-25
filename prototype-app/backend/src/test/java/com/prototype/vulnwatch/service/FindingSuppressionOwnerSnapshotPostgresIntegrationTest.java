@@ -81,13 +81,10 @@ class FindingSuppressionOwnerSnapshotPostgresIntegrationTest {
     @AfterEach
     void clear() {
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
     void requestAndDecisionEachRecordTheLiveOwner() {
-        authority("CORE", "CANONICAL");
-        authority("CLOUD_BOM", "CANONICAL");
         enter();
         UUID host = ownedHost(payments, "web-1");
         UUID subject = inventory.subjectForAsset(host).orElseThrow();
@@ -113,8 +110,6 @@ class FindingSuppressionOwnerSnapshotPostgresIntegrationTest {
 
     @Test
     void aFindingWhoseDomainIsNotCanonicalRecordsNoTeam() {
-        authority("CORE", "CANONICAL");
-        authority("CLOUD_BOM", "DARK");
         enter();
         UUID host = ownedHost(payments, "web-2");
         UUID finding = cryptoFinding(host, inventory.subjectForAsset(host).orElseThrow());
@@ -156,14 +151,6 @@ class FindingSuppressionOwnerSnapshotPostgresIntegrationTest {
         return id;
     }
 
-    private void authority(String domain, String state) {
-        boolean canonical = "CANONICAL".equals(state);
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, ?, CASE WHEN ? THEN now() END, 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state, accepted_by = EXCLUDED.accepted_by,
-                       accepted_at = EXCLUDED.accepted_at""", tenant.getId(), domain, state, canonical ? "test" : null, canonical));
-    }
 
     private void enter() {
         TenantContext.clear();

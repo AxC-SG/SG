@@ -2825,18 +2825,14 @@ function AutoFindingRulesSection({ canEdit }: { canEdit: boolean }) {
                   continue;
                 }
                 const preview = await api.previewTickets({ cveId: cve.externalId, componentIds: previewComponentIds });
-                if (preview.canonical && preview.unroutable.length > 0) {
+                if (preview.unroutable.length > 0) {
                   totalSkipped += 1;
                   cveErrors.push(`${cve.externalId}: ${preview.unroutable.length} findings need routing (conflict or no group)`);
-                } else if (preview.canonical) {
+                } else {
                   const tickets = await cveWorkbenchApi.createCveTickets(cve.externalId, {
                     ...snowPayload, componentIds: previewComponentIds, routingHash: preview.routingHash ?? undefined,
                   });
                   totalIncidents += countCreatedTickets(tickets);
-                } else {
-                  const snowRaw = await cveWorkbenchApi.createServiceNowIncident(cve.externalId, snowPayload);
-                  const snowResults = Array.isArray(snowRaw) ? snowRaw : [snowRaw];
-                  totalIncidents += snowResults.filter((incident) => incident?.status === 'created').length || snowResults.length;
                 }
               } catch (snowErr) {
                 if (ticketRoutingChangedPreview(snowErr)) {

@@ -112,8 +112,6 @@ describe('InventoryPage', () => {
         ownerTeam: 'Legacy Ops',
         ownership: {
           objectId: 'asset-1',
-          authorityDomain: 'CORE',
-          authorityState: 'CANONICAL',
           ownerTeamId: 'team-1',
           ownerTeamName: 'Payments',
           ownershipStatus: 'OWNED',
@@ -126,8 +124,6 @@ describe('InventoryPage', () => {
         ownerTeam: 'Legacy Ops',
         ownership: {
           objectId: 'asset-2',
-          authorityDomain: 'CORE',
-          authorityState: 'CANONICAL',
           ownershipStatus: 'UNOWNED',
         },
       }),
@@ -141,7 +137,7 @@ describe('InventoryPage', () => {
 
   it('inventoryOwnerColumnUsesEnvelope', async () => {
     const canonical = (id: string, team: string | null, status: string) => ({
-      objectId: id, authorityDomain: 'CORE', authorityState: 'CANONICAL', ownerTeamId: team, ownerTeamName: team === 'team-1' ? 'Payments' : team === 'team-2' ? 'Platform' : null,
+      objectId: id, ownerTeamId: team, ownerTeamName: team === 'team-1' ? 'Payments' : team === 'team-2' ? 'Platform' : null,
       ownershipStatus: status,
     });
     vi.spyOn(api, 'listAssets').mockResolvedValue([
@@ -175,14 +171,6 @@ describe('InventoryPage', () => {
     expect(screen.getByRole('cell', { name: 'Platform' })).toBeInTheDocument();
   });
 
-  it('keeps the legacy owner display while ownership is pending migration', async () => {
-    vi.spyOn(api, 'listAssets').mockResolvedValue([buildAsset({ ownerTeam: 'Legacy Ops', ownership: null })]);
-    vi.spyOn(api, 'getHostAssetDetail').mockResolvedValue(buildHostDetail());
-    renderWithProviders(<InventoryPage selectedView="hosts" />);
-    expect(await screen.findByRole('cell', { name: 'Legacy Ops' })).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: 'Support Group' })).toBeInTheDocument();
-    expect(screen.queryByLabelText('Owner team')).not.toBeInTheDocument();
-  });
 
   it('shows the empty inventory state when no hosts are returned instead of loading forever', async () => {
     vi.spyOn(api, 'listAssets').mockResolvedValue([]);

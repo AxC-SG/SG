@@ -173,10 +173,10 @@ public class CampaignAiService {
     private record RequestWindow(long minute, int count) {
     }
 
-    /** Phase 0B §4.5: team name by stable team ID when canonical, else Unowned/Conflict/Pending migration. */
+    /** Phase 0B §4.5: team name by stable team ID, else Unowned or Conflict. */
     static String ownerLabel(CampaignFindingRowResponse finding) {
         var current = finding.currentOwnership();
-        if (current == null || !"CANONICAL".equals(current.authorityState())) return "Pending migration";
+        if (current == null) return "Unowned";
         if ("OWNED".equals(current.ownershipStatus()) && current.ownerTeamName() != null) return current.ownerTeamName();
         return "CONFLICT".equals(current.ownershipStatus()) ? "Conflict" : "Unowned";
     }

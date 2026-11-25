@@ -24,7 +24,6 @@ const target: CveTicketTarget = {
 };
 
 const canonical = (overrides: Partial<TicketPreview> = {}): TicketPreview => ({
-  canonical: true,
   batches: [
     { bucket: 'TEAM', teamId: TEAM_ID.toUpperCase(), teamName: 'Payments', assignmentGroup: 'SN-PAY', routingSource: 'TEAM_MAPPING', findingIds: ['f1', 'f2'] },
     { bucket: 'UNOWNED', teamId: null, teamName: null, assignmentGroup: 'SN-DEFAULT', routingSource: 'TENANT_DEFAULT', findingIds: ['f3'] },
@@ -85,14 +84,6 @@ describe('CveTicketRoutingDialog', () => {
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith([]));
   });
 
-  it('legacyPreviewCreatesWithoutHash', async () => {
-    vi.spyOn(api, 'previewTickets').mockResolvedValue(canonical({ canonical: false, batches: [], routingHash: null }));
-    const create = vi.spyOn(cveWorkbenchApi, 'createCveTickets').mockResolvedValue([]);
-    open();
-    expect(await screen.findByText(/follows the existing behaviour/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Create ticket' }));
-    await waitFor(() => expect(create).toHaveBeenCalledWith('CVE-2026-1', { ...target.base, affectedAssets: target.base.affectedAssets.slice(0, 2), componentIds: ['c1', 'c2'] }));
-  });
 
   it('routingChangedReplacesPreviewAndBlocksCreate', async () => {
     vi.spyOn(api, 'previewTickets').mockResolvedValue(canonical());

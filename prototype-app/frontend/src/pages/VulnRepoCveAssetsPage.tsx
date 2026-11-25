@@ -1,6 +1,4 @@
 import React from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '../api/client';
 import { useNavigate, useParams } from 'react-router-dom';
 import { pathForFindingDetail, pathForVulnRepoView, pathForVulnRepoHostAsset } from '../app/routes';
 import { buildAssetRowsFromMatchedSoftware } from '../features/cve-workbench/asset-report';
@@ -18,7 +16,7 @@ import { CveTicketRoutingDialog } from '../features/findings/CveTicketRoutingDia
 import type { CveTicketTarget } from '../features/findings/useCveTicketRouting';
 import { countCreatedTickets } from '../features/findings/ticketRouting';
 import { useActor } from '../features/auth/context';
-import { useOwnershipCoverageQuery, useOwnershipTeamsQuery } from '../features/ownership/queries';
+import { useOwnershipTeamsQuery } from '../features/ownership/queries';
 
 const PRIORITY_COLORS: Record<string, { bg: string; color: string; border: string }> = {
   CRITICAL: { bg: '#9b233522', color: '#9b2335', border: '#9b233544' },
@@ -86,12 +84,9 @@ export function VulnRepoCveAssetsPage() {
   const [filterFinding, setFilterFinding] = React.useState('');
   const [filterSoftware, setFilterSoftware] = React.useState('');
   const [filterFalsePositive, setFilterFalsePositive] = React.useState('All');
-  const [filterSupportGroup, setFilterSupportGroup] = React.useState('');
   const [filterOwnerTeamId, setFilterOwnerTeamId] = React.useState('');
   // Release 3 F9: while inventory ownership is canonical the raw support group is evidence and the owner filter is a team.
-  const inventoryOwnership = useOwnershipCoverageQuery('INVENTORY');
-  const ownerTeamFilterOn = inventoryOwnership.data?.authorityState === 'CANONICAL';
-  const ownerTeams = useOwnershipTeamsQuery('', 'ACTIVE', ownerTeamFilterOn);
+  const ownerTeams = useOwnershipTeamsQuery('', 'ACTIVE', true);
   const [filterPriority, setFilterPriority] = React.useState('All');
 
   // Load investigation assets from localStorage
@@ -200,10 +195,10 @@ export function VulnRepoCveAssetsPage() {
         softwareLabel: asset.matchedSoftware.map((s) => `${s.software} ${s.version}`.trim()).join(', ') || '—',
         falsePositive: finding?.vexStatus === 'not_affected' ? 'Yes' : '—',
         supportGroup: finding?.ownership?.supportGroup ?? asset.supportGroup ?? '—',
-        owner: finding?.ownership?.authorityState === 'CANONICAL'
+        owner: finding?.ownership
           ? (finding.ownership.ownerTeam ?? (finding.ownership.ownershipStatus === 'CONFLICT' ? 'Ownership conflict' : 'Unowned'))
-          : finding?.ownership?.ownerTeam ?? finding?.ownership?.displayName ?? '—',
-        ownerTeamId: finding?.ownership?.authorityState === 'CANONICAL' ? finding.ownership.ownerTeamId : undefined,
+          : '—',
+        ownerTeamId: finding?.ownership?.ownerTeamId,
         priority: finding?.severity ?? detailQuery.data?.summary.severity ?? '—',
         incidentId: finding?.incidentId ?? '—',
       };
@@ -216,13 +211,11 @@ export function VulnRepoCveAssetsPage() {
       if (filterFinding && !(row.finding?.displayId ?? '—').toLowerCase().includes(filterFinding.toLowerCase())) return false;
       if (filterSoftware && !row.softwareLabel.toLowerCase().includes(filterSoftware.toLowerCase())) return false;
       if (filterFalsePositive !== 'All' && row.falsePositive !== filterFalsePositive) return false;
-      if (ownerTeamFilterOn) {
-        if (filterOwnerTeamId && row.ownerTeamId !== filterOwnerTeamId) return false;
-      } else if (filterSupportGroup && !(row.supportGroup).toLowerCase().includes(filterSupportGroup.toLowerCase())) return false;
+      if (filterOwnerTeamId && row.ownerTeamId !== filterOwnerTeamId) return false;
       if (filterPriority !== 'All' && row.priority.toUpperCase() !== filterPriority) return false;
       return true;
     })
-  ), [enrichedRows, filterAsset, filterFinding, filterSoftware, filterFalsePositive, filterSupportGroup, filterPriority, ownerTeamFilterOn, filterOwnerTeamId]);
+  ), [enrichedRows, filterAsset, filterFinding, filterSoftware, filterFalsePositive, filterPriority, filterOwnerTeamId]);
 
   const allSelected = filteredRows.length > 0 && filteredRows.every((r) => selectedIds.has(r.id));
 
@@ -257,21 +250,8 @@ export function VulnRepoCveAssetsPage() {
     });
   };
 
-  // Canonical routing depends only on the findings' domain, so a preview for the components known now says whether the
-  // legacy support-group choice still applies. It stays available while the preview loads or fails.
-  const previewComponentIds = (detailQuery.data?.matchedSoftware ?? [])
-    .filter((sw) => selectedIds.has(sw.assetIdentifier ?? sw.assetId ?? sw.componentId) && !!sw.componentId)
-    .map((sw) => sw.componentId);
-  const routingPreview = useQuery({
-    queryKey: ['cve-assets-routing-preview', cveId, previewComponentIds],
-    queryFn: () => api.previewTickets({ cveId: cveId!, componentIds: previewComponentIds }),
-    enabled: showConfigModal && !!cveId,
-    staleTime: 0,
-    gcTime: 0,
-  });
-  const canonicalRouting = routingPreview.data?.canonical === true;
-  // Canonical routing removes the support-group choice, so a stale selection falls back to unassigned.
-  const ownershipChoice = canonicalRouting && cfgAssignment === 'Assign by support group' ? 'Leave unassigned' : cfgAssignment;
+  // Routing comes from ownership, so there is no support-group choice; a stale selection falls back to unassigned.
+  const ownershipChoice = cfgAssignment === 'Assign by support group' ? 'Leave unassigned' : cfgAssignment;
 
   const openConfigModal = () => {
     if (selectedIds.size === 0) {
@@ -464,7 +444,7 @@ export function VulnRepoCveAssetsPage() {
                 <th style={TH_STYLE}>FINDING ID</th>
                 <th style={TH_STYLE}>SOFTWARE</th>
                 <th style={TH_STYLE}>FALSE POSITIVE</th>
-                <th style={TH_STYLE}>{ownerTeamFilterOn ? 'SUPPORT GROUP (EVIDENCE · CMDB)' : 'SUPPORT GROUP'}</th>
+                <th style={TH_STYLE}>SUPPORT GROUP (EVIDENCE · CMDB)</th>
                 <th style={TH_STYLE}>OWNER</th>
                 <th style={TH_STYLE}>PRIORITY</th>
                 <th style={TH_STYLE}>INCIDENT ID</th>
@@ -488,17 +468,12 @@ export function VulnRepoCveAssetsPage() {
                   </select>
                 </td>
                 <td style={{ padding: '4px 10px' }}>
-                  {!ownerTeamFilterOn && (
-                    <input style={INPUT_STYLE} placeholder="Filter group..." value={filterSupportGroup} onChange={(e) => setFilterSupportGroup(e.target.value)} />
-                  )}
                 </td>
                 <td style={{ padding: '4px 10px' }}>
-                  {ownerTeamFilterOn && (
-                    <select style={INPUT_STYLE} aria-label="Filter owner team" value={filterOwnerTeamId} onChange={(e) => setFilterOwnerTeamId(e.target.value)}>
-                      <option value="">Any team</option>
-                      {(ownerTeams.data ?? []).map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
-                    </select>
-                  )}
+                  <select style={INPUT_STYLE} aria-label="Filter owner team" value={filterOwnerTeamId} onChange={(e) => setFilterOwnerTeamId(e.target.value)}>
+                    <option value="">Any team</option>
+                    {(ownerTeams.data ?? []).map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+                  </select>
                 </td>
                 <td style={{ padding: '4px 10px' }}>
                   <select style={INPUT_STYLE} value={filterPriority} onChange={(e) => setFilterPriority(e.target.value)}>
@@ -678,7 +653,6 @@ export function VulnRepoCveAssetsPage() {
                 onChange={(e) => setCfgAssignment(e.target.value)}
               >
                 <option>Assign to lead analyst</option>
-                {!canonicalRouting && <option>Assign by support group</option>}
                 <option>Assign by asset owner</option>
                 <option>Leave unassigned</option>
               </select>

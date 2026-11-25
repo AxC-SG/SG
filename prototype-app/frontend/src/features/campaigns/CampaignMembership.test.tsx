@@ -18,10 +18,9 @@ function member(overrides: Partial<CampaignMember> = {}): CampaignMember {
     addedAt: '2026-11-01T00:00:00Z', addedBy: 'system', addSource: 'CREATE',
     ownerAtAdd: { teamId: 'team-1', teamName: 'Payments', status: 'OWNED', assignmentId: 'a-1' },
     currentOwnership: {
-      objectId: 'f-1', authorityDomain: 'CORE', authorityState: 'CANONICAL', ownerTeamId: 'team-2', ownerTeamName: 'Identity',
-      ownershipStatus: 'OWNED', sourceKind: 'MANUAL', resolvedAt: null, legacyOwnerLabel: null,
-    },
-    ownershipChanged: false, ownerAssignedSinceLaunch: false, campaignExceptionStatus: null,
+      objectId: 'f-1', ownerTeamId: 'team-2', ownerTeamName: 'Identity',
+      ownershipStatus: 'OWNED', sourceKind: 'MANUAL', resolvedAt: null, },
+    ownershipChanged: false, campaignExceptionStatus: null,
     ...overrides,
   };
 }
@@ -29,8 +28,7 @@ function member(overrides: Partial<CampaignMember> = {}): CampaignMember {
 afterEach(() => vi.restoreAllMocks());
 
 describe('owner labels and indicator', () => {
-  it('never reports a legacy or unrecorded owner at add as Unowned', () => {
-    expect(ownerAtAddLabel({ teamId: null, teamName: null, status: 'LEGACY_PENDING_MIGRATION', assignmentId: null })).toBe('Pending migration');
+  it('labels an unrecorded owner at add as Not recorded, never Unowned', () => {
     expect(ownerAtAddLabel({ teamId: null, teamName: null, status: null, assignmentId: null })).toBe('Not recorded');
     expect(ownerAtAddLabel({ teamId: null, teamName: null, status: 'UNOWNED', assignmentId: null })).toBe('Unowned');
     expect(ownerAtAddLabel({ teamId: null, teamName: null, status: 'CONFLICT', assignmentId: null })).toBe('Conflict');
@@ -38,13 +36,10 @@ describe('owner labels and indicator', () => {
     expect(outcomeLabel('FALSE_POSITIVE')).toBe('False positive');
   });
 
-  it('flags a change but shows a calm note when an owner was assigned since launch', () => {
-    const { rerender } = renderWithProviders(<OwnerChangeIndicator member={{ ownershipChanged: true, ownerAssignedSinceLaunch: false }} />);
+  it('flags a change and shows nothing otherwise', () => {
+    const { rerender } = renderWithProviders(<OwnerChangeIndicator member={{ ownershipChanged: true }} />);
     expect(screen.getByText('Owner changed')).toBeInTheDocument();
-    rerender(<OwnerChangeIndicator member={{ ownershipChanged: false, ownerAssignedSinceLaunch: true }} />);
-    expect(screen.getByText('Owner assigned since launch')).toBeInTheDocument();
-    expect(screen.queryByText('Owner changed')).not.toBeInTheDocument();
-    rerender(<OwnerChangeIndicator member={{ ownershipChanged: false, ownerAssignedSinceLaunch: false }} />);
+    rerender(<OwnerChangeIndicator member={{ ownershipChanged: false }} />);
     expect(screen.queryByText(/Owner/)).not.toBeInTheDocument();
   });
 });
@@ -54,11 +49,11 @@ describe('CampaignOwnerBucketsPanel', () => {
     const list = vi.spyOn(api, 'listCampaignOwnerBuckets').mockImplementation(async (_id, groupBy): Promise<OwnerBucket[]> => groupBy === 'atAdd'
       ? [{ bucket: 'NOT_RECORDED', teamId: null, teamName: null, members: 4, activeRemaining: 4, outcomes: {} }]
       : [{ bucket: 'TEAM', teamId: 't1', teamName: 'Payments', members: 6, activeRemaining: 5, outcomes: { REMEDIATED: 1 } },
-        { bucket: 'PENDING_MIGRATION', teamId: null, teamName: null, members: 2, activeRemaining: 2, outcomes: {} }]);
+        { bucket: 'CONFLICT', teamId: null, teamName: null, members: 2, activeRemaining: 2, outcomes: {} }]);
     vi.spyOn(api, 'listCampaignMembers').mockResolvedValue({ items: [], nextCursor: null });
     renderWithProviders(<CampaignOwnerMembers campaignId="c1" />);
     expect(await screen.findByText('Payments')).toBeInTheDocument();
-    expect(screen.getByText('Pending migration')).toBeInTheDocument();
+    expect(screen.getByText('Conflict')).toBeInTheDocument();
     expect(screen.queryByText('Unowned')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Owner at add' }));
     expect(await screen.findByText('Not recorded')).toBeInTheDocument();
@@ -99,13 +94,12 @@ describe('CampaignMembersPanel', () => {
   it('pages with a cursor, filters by outcome and can include hidden members', async () => {
     const list = vi.spyOn(api, 'listCampaignMembers').mockImplementation(async (_id, params) => {
       if (params?.cursor === 'next-1') return { items: [member({ findingId: 'f-2', displayId: 'F-200', title: 'Second' })], nextCursor: null };
-      return { items: [member({ ownershipChanged: true }), member({ findingId: 'f-3', displayId: 'F-300', title: 'Legacy', ownerAtAdd: { teamId: null, teamName: null, status: 'LEGACY_PENDING_MIGRATION', assignmentId: null },
-        currentOwnership: null, ownerAssignedSinceLaunch: true })], nextCursor: 'next-1' };
+      return { items: [member({ ownershipChanged: true }), member({ findingId: 'f-3', displayId: 'F-300', title: 'Not recorded', ownerAtAdd: { teamId: null, teamName: null, status: null, assignmentId: null },
+        currentOwnership: null })], nextCursor: 'next-1' };
     });
     renderWithProviders(<CampaignMembersPanel campaignId="c1" />);
     expect(await screen.findByText('F-100')).toBeInTheDocument();
     expect(screen.getByText('Owner changed')).toBeInTheDocument();
-    expect(screen.getByText('Owner assigned since launch')).toBeInTheDocument();
     expect(list).toHaveBeenCalledWith('c1', expect.objectContaining({ includeHidden: false, outcome: undefined, limit: 50 }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }));

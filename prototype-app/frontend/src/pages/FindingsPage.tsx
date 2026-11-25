@@ -33,7 +33,7 @@ import {
 } from '../features/findings/queries';
 import { useFindingsCursorPaging, useFindingsQueryContext } from '../features/findings/hooks';
 import { ApplicationPrincipalPicker } from '../features/ownership/ApplicationPrincipalPicker';
-import { useOwnershipCoverageQuery, useOwnershipTeamsQuery } from '../features/ownership/queries';
+import { useOwnershipTeamsQuery } from '../features/ownership/queries';
 import { findingOwnershipStatus } from '../features/ownership/resolvedOwnership';
 import { FindingsSummaryWidgets, type SourceState } from '../features/findings/components/FindingsSummaryWidgets';
 import { useRiskPolicyQuery } from '../features/cve-workbench/queries';
@@ -230,12 +230,10 @@ export function FindingsPage() {
   const colVisRef = React.useRef<HTMLDivElement | null>(null);
   const [groupFilter, setGroupFilter] = React.useState<{ field: string; value: string } | null>(null);
   const [unassignedOnly, setUnassignedOnly] = React.useState(false);
-  // Canonical owner filters by stable team ID (plan §9.7); offered only once findings ownership is canonical.
+  // Owner filters by stable team ID (plan §9.7).
   const [ownerTeamFilter, setOwnerTeamFilter] = React.useState('');
   const [ownershipStatusFilter, setOwnershipStatusFilter] = React.useState<'' | 'OWNED' | 'UNOWNED' | 'CONFLICT'>('');
-  const findingsOwnershipCoverage = useOwnershipCoverageQuery('FINDINGS');
-  const canonicalFindingOwnership = findingsOwnershipCoverage.data?.authorityState === 'CANONICAL';
-  const ownerTeamsQuery = useOwnershipTeamsQuery('', 'ACTIVE', canonicalFindingOwnership);
+  const ownerTeamsQuery = useOwnershipTeamsQuery('', 'ACTIVE', true);
   const ownerTeams = ownerTeamsQuery.data ?? [];
   // Support Group is read-only CMDB evidence: shown as a column, never a filter or an owner.
   const columns = ALL_COLUMNS;
@@ -269,7 +267,6 @@ export function FindingsPage() {
   // CVE ticket dialogs open one after another, one per selected CVE; the run's counts feed the closing notice.
   const [ticketQueue, setTicketQueue] = React.useState<CveTicketTarget[]>([]);
   const ticketRun = React.useRef({ cves: 0, tickets: 0, failed: 0, total: 0 });
-  const [assignGroupTarget, setAssignGroupTarget] = React.useState('');
   const [assigneePrincipalId, setAssigneePrincipalId] = React.useState<string | null>(null);
   const [queueDialogMode, setQueueDialogMode] = React.useState<'create' | 'edit' | null>(null);
   const [queueDialogTarget, setQueueDialogTarget] = React.useState<FindingQueueDefinition | null>(null);
@@ -299,15 +296,15 @@ export function FindingsPage() {
     assetName: colFilters.asset.trim() || undefined,
     incidentLinked: incidentLinked || colFilters.incidentId.trim().length > 0 || undefined,
     assetType: assetTypeFilter.length > 0 ? assetTypeFilter : undefined,
-    ownerTeamId: canonicalFindingOwnership && ownerTeamFilter ? ownerTeamFilter : undefined,
-    ownershipStatus: canonicalFindingOwnership && ownershipStatusFilter ? ownershipStatusFilter : undefined,
+    ownerTeamId: ownerTeamFilter || undefined,
+    ownershipStatus: ownershipStatusFilter || undefined,
     exceptionType: exceptionTypeFilter ? [exceptionTypeFilter] : undefined,
     exceptionState: exceptionStateFilter ? [exceptionStateFilter] : undefined,
     suppressionRuleId: suppressionRuleFilter || undefined,
     expiringSoon: expiringSoonFilter || undefined,
     expiringSoonDays: expiringSoonFilter ? DEFAULT_EXPIRING_SOON_DAYS : undefined,
   }), [colFilters, dueDateBand, assetTypeFilter, groupFilter, unassignedOnly, incidentLinked,
-    canonicalFindingOwnership, ownerTeamFilter, ownershipStatusFilter,
+    ownerTeamFilter, ownershipStatusFilter,
     exceptionTypeFilter, exceptionStateFilter, suppressionRuleFilter, expiringSoonFilter]);
 
   const availableQueues = queuesQuery.data ?? [];
@@ -663,12 +660,12 @@ export function FindingsPage() {
   if (colFilters.risk)     activeChips.push({ key:'risk', label:'Risk at least', value: colFilters.risk, onRemove:()=>setColFilter('risk','') });
   if (dueDateBand)         activeChips.push({ key:'dueDateBand', label:'SLA', value: fmt(dueDateBand), onRemove:()=>setDueDateBand(null) });
   if (assetTypeFilter.length>0) activeChips.push({ key:'assetType', label:'Asset Type', value: assetTypeFilter.map(fmt).join(', '), onRemove:()=>setAssetTypeFilter([]) });
-  if (canonicalFindingOwnership && ownerTeamFilter) activeChips.push({ key:'ownerTeam', label:'Owner Team', value: ownerTeams.find(t=>t.id===ownerTeamFilter)?.name ?? 'Selected team', onRemove:()=>setOwnerTeamFilter('') });
+  if (ownerTeamFilter) activeChips.push({ key:'ownerTeam', label:'Owner Team', value: ownerTeams.find(t=>t.id===ownerTeamFilter)?.name ?? 'Selected team', onRemove:()=>setOwnerTeamFilter('') });
   if (exceptionTypeFilter) activeChips.push({ key:'exceptionType', label:'Exception Type', value: fmt(exceptionTypeFilter), onRemove:()=>setExceptionTypeFilter('') });
   if (exceptionStateFilter) activeChips.push({ key:'exceptionState', label:'Exception State', value: fmt(exceptionStateFilter), onRemove:()=>setExceptionStateFilter('') });
   if (suppressionRuleFilter) activeChips.push({ key:'suppressionRule', label:'Suppression Rule', value: suppressionRules.find(r=>r.id===suppressionRuleFilter)?.name ?? 'Selected rule', onRemove:()=>setSuppressionRuleFilter('') });
   if (expiringSoonFilter) activeChips.push({ key:'expiringSoon', label:'Expiring', value: `Within ${DEFAULT_EXPIRING_SOON_DAYS} days`, onRemove:()=>setExpiringSoonFilter(false) });
-  if (canonicalFindingOwnership && ownershipStatusFilter) activeChips.push({ key:'ownershipStatus', label:'Ownership', value: fmt(ownershipStatusFilter), onRemove:()=>setOwnershipStatusFilter('') });
+  if (ownershipStatusFilter) activeChips.push({ key:'ownershipStatus', label:'Ownership', value: fmt(ownershipStatusFilter), onRemove:()=>setOwnershipStatusFilter('') });
 
   // ── selection ──────────────────────────────────────────────────────────────
   function toggleSelect(id: string) {
@@ -700,7 +697,6 @@ export function FindingsPage() {
   function closeModal() {
     setActionModal(null); setActionError('');
     setDeferReason(''); setDeferExpiry(''); setFpJustification(''); setDuplicateOf('');
-    setAssignGroupTarget('');
     setAssigneePrincipalId(null);
   }
   function publishActionNotice(message: string, tone: 'info' | 'success' | 'error' = 'success') {
@@ -732,21 +728,16 @@ export function FindingsPage() {
   async function handleDefer()       { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',exceptionType:'DEFERRED',suppressionReason:deferReason||'DEFERRED',suppressedUntil:new Date(deferExpiry).toISOString(),actor:actor?.principal}); publishActionNotice(`Deferred ${count.toLocaleString()} finding${count === 1 ? '' : 's'}.`); closeModal(); } catch(e){setActionError(describeExceptionError(e));} finally{setActionLoading(false);} }
   async function handleFalsePos()    { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',exceptionType:'FALSE_POSITIVE',suppressionReason:fpJustification.trim(),actor:actor?.principal}); publishActionNotice(`Marked ${count.toLocaleString()} finding${count === 1 ? '' : 's'} as false positive.`); closeModal(); } catch(e){setActionError(describeExceptionError(e));} finally{setActionLoading(false);} }
   async function handleDuplicate()   { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',exceptionType:'FALSE_POSITIVE',suppressionReason:`Duplicate${duplicateOf?': '+duplicateOf:''}`,actor:actor?.principal}); publishActionNotice(`Marked ${count.toLocaleString()} finding${count === 1 ? '' : 's'} as duplicate.`); closeModal(); } catch(e){setActionError(describeExceptionError(e));} finally{setActionLoading(false);} }
-  // Release 3 F8: a canonical row is assigned to an application principal. The free-text group (legacy) is only
-  // offered while every selected finding is still legacy, and the server refuses it per row for a canonical one.
-  const selectedCanonicalCount = selectedFindings.filter(f => f.ownership?.authorityState === 'CANONICAL').length;
-  const assignAllowsFreeText = selectedCanonicalCount === 0;
+  // Release 3 F8: findings are assigned to an application principal; owner teams come from ownership, never free text.
   async function handleAssign() {
     setActionLoading(true);
     try {
       const count = selectedFindings.length;
-      const group = assignAllowsFreeText ? assignGroupTarget.trim() : '';
       await execAll({
         assigneePrincipalId: assigneePrincipalId ?? undefined,
-        assignedTo: group || undefined,
         actor: actor?.principal
       });
-      publishActionNotice(`Assigned ${count.toLocaleString()} finding${count === 1 ? '' : 's'}${assigneePrincipalId ? ' to the selected member' : group ? ` to ${group}` : ''}.`);
+      publishActionNotice(`Assigned ${count.toLocaleString()} finding${count === 1 ? '' : 's'} to the selected member.`);
       closeModal();
     } catch(e){setActionError(String(e));} finally{setActionLoading(false);}
   }
@@ -928,8 +919,7 @@ export function FindingsPage() {
       <div>
         <div className="fpl-cell-main">{ownershipDisplayName(row)}</div>
         <div className="fpl-cell-sub">
-          {row.ownership?.authorityState === 'LEGACY_PENDING_MIGRATION' ? 'Pending migration'
-            : row.ownership?.sourceSystem ? fmt(row.ownership.sourceSystem) : 'No ownership source'}
+          {row.ownership?.sourceSystem ? fmt(row.ownership.sourceSystem) : 'No ownership source'}
         </div>
       </div>
     );
@@ -1030,15 +1020,7 @@ export function FindingsPage() {
                 <p className="fpl-form-desc">Assign <strong>{n}</strong> finding{n!==1?'s':''} to a member of this workspace.</p>
                 <ApplicationPrincipalPicker label="Assignee" value={assigneePrincipalId} onChange={setAssigneePrincipalId} clearable={false}
                   unclearableHint="Choose the member to assign." />
-                {assignAllowsFreeText ? (
-                  <div className="fpl-form-row">
-                    <label htmlFor="fpl-assign-group">Assignment Group</label>
-                    <input id="fpl-assign-group" className="fpl-form-input" value={assignGroupTarget}
-                      onChange={e=>setAssignGroupTarget(e.target.value)} placeholder="Enter group name"/>
-                  </div>
-                ) : (
-                  <p className="panel-caption">Owner teams come from ownership, so there is no free-text group for these findings.</p>
-                )}
+                <p className="panel-caption">Owner teams come from ownership, so there is no free-text group.</p>
               </div>
             )}
             {actionModal==='delete' && (
@@ -1057,7 +1039,7 @@ export function FindingsPage() {
                   style={{background:'#ef4444',color:'#fff',borderColor:'#ef4444'}}>
                   {actionLoading ? 'Deleting…' : `Delete ${n} Finding${n!==1?'s':''}`}
                 </button>
-              : <button className="btn btn-primary" disabled={actionLoading || (actionModal==='defer' && !deferExpiry) || (actionModal==='false-positive' && !fpJustification.trim()) || (actionModal==='assign' && !assigneePrincipalId && !(assignAllowsFreeText && assignGroupTarget.trim()))}
+              : <button className="btn btn-primary" disabled={actionLoading || (actionModal==='defer' && !deferExpiry) || (actionModal==='false-positive' && !fpJustification.trim()) || (actionModal==='assign' && !assigneePrincipalId)}
                   onClick={()=>{
                     if (actionModal==='defer') void handleDefer();
                     else if (actionModal==='resolve') void handleResolve();
@@ -1137,26 +1119,24 @@ export function FindingsPage() {
           <MultiGroupBy options={GROUP_OPTIONS} value={groupBy} onChange={setGroupBy}
             label="GROUP BY" placeholder="None" allowEmptyPrimary emptyPrimaryLabel="None" showSelectorsByDefault={false}/>
 
-          {canonicalFindingOwnership && (
-            <div className="fpl-owner-filters">
-              <label>
-                <span>Owner team</span>
-                <select value={ownerTeamFilter} onChange={e=>{ setOwnerTeamFilter(e.target.value); setPage(0); }} disabled={ownerTeamsQuery.isPending}>
-                  <option value="">Any team</option>
-                  {ownerTeams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
-                </select>
-              </label>
-              <label>
-                <span>Ownership</span>
-                <select value={ownershipStatusFilter} onChange={e=>{ setOwnershipStatusFilter(e.target.value as '' | 'OWNED' | 'UNOWNED' | 'CONFLICT'); setPage(0); }}>
-                  <option value="">Any status</option>
-                  <option value="OWNED">Owned</option>
-                  <option value="UNOWNED">Unowned</option>
-                  <option value="CONFLICT">Conflict</option>
-                </select>
-              </label>
-            </div>
-          )}
+          <div className="fpl-owner-filters">
+            <label>
+              <span>Owner team</span>
+              <select value={ownerTeamFilter} onChange={e=>{ setOwnerTeamFilter(e.target.value); setPage(0); }} disabled={ownerTeamsQuery.isPending}>
+                <option value="">Any team</option>
+                {ownerTeams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
+              </select>
+            </label>
+            <label>
+              <span>Ownership</span>
+              <select value={ownershipStatusFilter} onChange={e=>{ setOwnershipStatusFilter(e.target.value as '' | 'OWNED' | 'UNOWNED' | 'CONFLICT'); setPage(0); }}>
+                <option value="">Any status</option>
+                <option value="OWNED">Owned</option>
+                <option value="UNOWNED">Unowned</option>
+                <option value="CONFLICT">Conflict</option>
+              </select>
+            </label>
+          </div>
 
           <div className="fpl-owner-filters" role="group" aria-label="Exception filters">
             <label>

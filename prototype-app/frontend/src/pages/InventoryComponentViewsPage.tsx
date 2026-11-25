@@ -52,8 +52,7 @@ export function InventoryComponentViewsPage({ selectedView }: Props) {
     loading,
     refreshing,
     latestDataUpdate,
-    error,
-    errorStatus
+    error
   } = useInventoryData({
     selectedView,
     scopedAssetType,
@@ -128,13 +127,11 @@ export function InventoryComponentViewsPage({ selectedView }: Props) {
       <OwnerFilters
         value={ownerFilter}
         onChange={(next) => { setOwnerFilter(next); setComponentPage(0); }}
-        offered={rows.some((row) => row.ownership?.authorityState === 'CANONICAL')}
-        notCanonical={errorStatus === 409}
       />
 
       <InventoryResultsPanel
         selectedView={selectedView}
-        error={errorStatus === 409 ? '' : error}
+        error={error}
         loading={loading}
         rows={rows}
         componentPage={componentPage}

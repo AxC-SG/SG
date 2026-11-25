@@ -57,10 +57,6 @@ class CveOwnershipCoverageCachePostgresIntegrationTest {
         Tenant created = tenantService.createTenant(slug, slug, "ENTERPRISE", null);
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, 'CORE', 'CANONICAL', 'test', now(), 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state""", tenant.getId()));
         TenantContext.clear();
         TenantContext.setCurrentTenantId(tenant.getId());
         TenantContext.setCurrentSchemaName(tenant.getSchemaName());
@@ -79,7 +75,6 @@ class CveOwnershipCoverageCachePostgresIntegrationTest {
     @AfterEach
     void clear() {
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -189,7 +184,7 @@ class CveOwnershipCoverageCachePostgresIntegrationTest {
         System.out.println("COVERAGE_SLO cache=on shape=" + shape + " runs=" + millis + " p95Ms=" + p95);
         if (explain) {
             System.out.println("COVERAGE_EXPLAIN_BEGIN");
-            jdbc.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + OwnershipReadAdapter.coverageSql(true, true), String.class, vulnerability.getExternalId())
+            jdbc.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + OwnershipReadAdapter.coverageSql(true), String.class, vulnerability.getExternalId())
                     .forEach(System.out::println);
             System.out.println("COVERAGE_EXPLAIN_END");
         }

@@ -22,7 +22,6 @@ import com.prototype.vulnwatch.repo.ComponentVulnerabilityStateRepository;
 import com.prototype.vulnwatch.repo.FindingRepository;
 import com.prototype.vulnwatch.repo.InventoryComponentRepository;
 import com.prototype.vulnwatch.service.ownership.FindingSubjectAdapterRegistry;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -57,7 +56,6 @@ public class FindingWorkflowFacade {
     private final FindingUpsertService findingUpsertService;
     private TransactionTemplate writeTransactionTemplate;
     private CanonicalSuppressionMutationService suppressionMutations;
-    private OwnershipAuthorityService ownershipAuthority;
     private FindingSubjectAdapterRegistry findingSubjects;
     private InvestigationOwnershipRules ownershipValidation;
     private JdbcTemplate jdbc;
@@ -106,12 +104,10 @@ public class FindingWorkflowFacade {
 
     @org.springframework.beans.factory.annotation.Autowired
     public void setOwnershipCollaborators(
-            OwnershipAuthorityService ownershipAuthority,
             FindingSubjectAdapterRegistry findingSubjects,
             InvestigationOwnershipRules ownershipValidation,
             JdbcTemplate jdbc
     ) {
-        this.ownershipAuthority = ownershipAuthority;
         this.findingSubjects = findingSubjects;
         this.ownershipValidation = ownershipValidation;
         this.jdbc = jdbc;

@@ -1,28 +1,20 @@
 import type { OwnershipSummary } from '../../types/ownership';
 import { findingOwnershipStatus } from './resolvedOwnership';
 
-/**
- * Compact ownership summary for an asset, finding or CVE workbench. A row whose domain has not switched shows its legacy
- * owner under "Pending migration" and is never reported as Unowned; a canonical row shows its resolved status and team.
- */
-export function OwnershipSummaryCard({ summary, showPendingMigration = true }: { summary: OwnershipSummary; showPendingMigration?: boolean }) {
+/** Compact ownership summary for an asset, finding or CVE workbench: the resolved status and owner team. */
+export function OwnershipSummaryCard({ summary }: { summary: OwnershipSummary }) {
   const status = findingOwnershipStatus(summary);
-  const pending = summary.authorityState !== 'CANONICAL';
-  const owner = summary.ownerTeam ?? (pending ? summary.displayName : undefined);
   return (
     <section className="ownership-summary-card" aria-label="Ownership">
       <div className="panel-header">
         <h2>Ownership</h2>
-        {(!pending || showPendingMigration) && <span className={status.className}>{status.label}</span>}
+        <span className={status.className}>{status.label}</span>
       </div>
       <dl>
         <div>
-          <dt>{pending ? 'Legacy owner' : 'Owner team'}</dt>
-          <dd>{owner || (pending ? 'Not recorded' : 'No owner team')}</dd>
+          <dt>Owner team</dt>
+          <dd>{summary.ownerTeam || 'No owner team'}</dd>
         </div>
-        {pending && showPendingMigration && (
-          <div><dt>Status</dt><dd>Ownership for this record is still on the legacy model and will move to canonical teams at cutover.</dd></div>
-        )}
         {summary.assignedTo && <div><dt>Assigned to</dt><dd>{summary.assignedTo}</dd></div>}
         {summary.department && <div><dt>Department</dt><dd>{summary.department}</dd></div>}
         {summary.supportGroup && <div><dt>Support group</dt><dd>{summary.supportGroup}</dd></div>}

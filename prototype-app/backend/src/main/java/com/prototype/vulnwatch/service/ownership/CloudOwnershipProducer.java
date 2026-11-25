@@ -129,7 +129,6 @@ public class CloudOwnershipProducer {
     private final OwnershipReviewService reviews;
     private final InventorySubjectAdapter assetSubjects;
     private final OwnershipSubjectService subjects;
-    private final OwnershipAuthorityService authority;
     private final CloudOwnershipSourceService sources;
     private final TenantDataCipher cipher;
     private final ObjectMapper json;
@@ -138,7 +137,7 @@ public class CloudOwnershipProducer {
 
     public CloudOwnershipProducer(JdbcTemplate jdbc, TenantWorkRunner runner, TeamNamespaceService teams, OwnershipClaimService claims,
                                   OwnershipReviewService reviews, InventorySubjectAdapter assetSubjects, OwnershipSubjectService subjects,
-                                  OwnershipAuthorityService authority, CloudOwnershipSourceService sources, TenantDataCipher cipher,
+                                  CloudOwnershipSourceService sources, TenantDataCipher cipher,
                                   ObjectMapper json, ObjectProvider<Clock> clock,
                                   @Value("${app.ownership.cloud.producer-enabled:false}") boolean enabled) {
         this.jdbc = jdbc;
@@ -148,7 +147,6 @@ public class CloudOwnershipProducer {
         this.reviews = reviews;
         this.assetSubjects = assetSubjects;
         this.subjects = subjects;
-        this.authority = authority;
         this.sources = sources;
         this.cipher = cipher;
         this.json = json;
@@ -173,8 +171,6 @@ public class CloudOwnershipProducer {
 
     public Result publish(UUID tenantId, Run run) {
         Provider provider = run.provider();
-        boolean legacy = runner.runScoped(tenantId, () -> !authority.producersMayPublish(OwnershipAuthorityService.Domain.CLOUD_BOM));
-        if (legacy) return Result.skipped("DOMAIN_LEGACY");
         boolean paused = runner.runScoped(tenantId, () -> claims.sourcePaused(provider.kind()));
         if (paused) return Result.skipped("SOURCE_PAUSED");
         Optional<Settings> found = runner.runScoped(tenantId, () -> sources.settings(provider));

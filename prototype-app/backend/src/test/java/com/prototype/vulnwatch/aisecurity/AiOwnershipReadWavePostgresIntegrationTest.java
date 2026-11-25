@@ -90,7 +90,6 @@ class AiOwnershipReadWavePostgresIntegrationTest {
     void clear() {
         SecurityContextHolder.clearContext();
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -101,7 +100,6 @@ class AiOwnershipReadWavePostgresIntegrationTest {
         assign(owned);
 
         var envelope = artifactApi.artifact(tenant, owned).ownership();
-        assertThat(envelope.authorityState()).isEqualTo("CANONICAL");
         assertThat(envelope.ownershipStatus()).isEqualTo("OWNED");
         assertThat(envelope.ownerTeamId()).isEqualTo(payments);
         assertThat(envelope.ownerTeam()).isEqualTo("Payments");
@@ -117,7 +115,6 @@ class AiOwnershipReadWavePostgresIntegrationTest {
         assertThat(intelligence.actionQueue(tenant)).singleElement()
                 .satisfies(item -> {
                     assertThat(item.owner()).as("canonical team, not the legacy owner_name").isEqualTo("Payments");
-                    assertThat(item.ownership().authorityState()).isEqualTo("CANONICAL");
                     assertThat(item.ownership().ownershipStatus()).isEqualTo("OWNED");
                     assertThat(item.ownership().ownerTeamId()).isEqualTo(payments);
                 });
@@ -125,36 +122,7 @@ class AiOwnershipReadWavePostgresIntegrationTest {
                 .satisfies(f -> assertThat(f.id()).isEqualTo(finding));
     }
 
-    @Test
-    void waveOnButDomainLegacyReturnsPendingMigration() {
-        UUID legacy = artifact("legacy", "Legacy Co");
-        finding(legacy);
-        authority("LEGACY");
-        enter();
 
-        assertThat(artifactApi.artifact(tenant, legacy).ownership().authorityState()).isEqualTo("LEGACY_PENDING_MIGRATION");
-        var row = artifactApi.artifactSummaries(tenant, null, null, null, null, null, null, null, null, null, 0, 50).items().get(0);
-        assertThat(row.ownership().authorityState()).isEqualTo("LEGACY_PENDING_MIGRATION");
-        assertThat(intelligence.actionQueue(tenant)).singleElement().satisfies(item -> {
-            assertThat(item.owner()).isEqualTo("Legacy Co");
-            assertThat(item.ownership().authorityState()).isEqualTo("LEGACY_PENDING_MIGRATION");
-        });
-        assertThatThrownBy(() -> artifactApi.artifactSummaries(tenant, null, null, null, null, null, null, null, null, null, payments, null, 0, 50))
-                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(409));
-    }
-
-    @Test
-    void rollbackFlipRestoresPreviousShape() {
-        UUID artifact = artifact("rollback", "Legacy Co");
-        finding(artifact);
-        assign(artifact);
-        assertThat(intelligence.actionQueue(tenant)).singleElement().satisfies(item -> assertThat(item.owner()).isEqualTo("Payments"));
-
-        authority("LEGACY");
-        enter();
-        assertThat(artifactApi.artifact(tenant, artifact).ownership().authorityState()).isEqualTo("LEGACY_PENDING_MIGRATION");
-        assertThat(intelligence.actionQueue(tenant)).singleElement().satisfies(item -> assertThat(item.owner()).isEqualTo("Legacy Co"));
-    }
 
     @Test
     void aiInventoryOwnerTeamFilter() {
@@ -224,7 +192,6 @@ class AiOwnershipReadWavePostgresIntegrationTest {
         UUID staleLabelOwned = artifact("stale-owned", null);
         UUID conflicted = artifact("conflicted", "Legacy Co");
         aiSubjects.registerArtifacts(100);
-        authority("CANONICAL");
         enter();
         owners.putOwner(tenant, staleLabelOwned, null, payments, "assigned", "key-" + staleLabelOwned, "admin");
         resolution.resolveSubject(subjectOf(staleLabelOwned), "test");
@@ -268,7 +235,6 @@ class AiOwnershipReadWavePostgresIntegrationTest {
 
     private void assign(UUID artifact) {
         aiSubjects.registerArtifacts(100);
-        authority("CANONICAL");
         enter();
         owners.putOwner(tenant, artifact, null, payments, "assigned", "key-" + artifact, "admin");
         resolution.resolveSubject(subjectOf(artifact), "test");
@@ -351,14 +317,6 @@ class AiOwnershipReadWavePostgresIntegrationTest {
         return jdbc.queryForObject("SELECT ownership_subject_id FROM ai_security_artifacts WHERE id = ?", UUID.class, artifact);
     }
 
-    private void authority(String state) {
-        boolean canonical = "CANONICAL".equals(state);
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, 'AI_GRID', ?, ?, CASE WHEN ? THEN now() END, 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state, accepted_by = EXCLUDED.accepted_by,
-                       accepted_at = EXCLUDED.accepted_at""", tenant.getId(), state, canonical ? "test" : null, canonical));
-    }
 
     private void enter() {
         TenantContext.clear();

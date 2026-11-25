@@ -1208,7 +1208,7 @@ Ownership MVP Release 1 (PR #71). The [plan](ownership-capability-mvp-plan.md) Â
 | Table | Purpose |
 |---|---|
 | `platform.tenant_data_keys` | Per-tenant data-encryption keys: key version, wrapper kind (`LOCAL`, `AWS_KMS`), wrapped DEK, state (`ACTIVE`, `DECRYPT_ONLY`, `DESTROYED`). Read through `TenantKeyRegistry`; plaintext DEKs are only cached in memory. |
-| `platform.ownership_domain_authority` | Primary key `(tenant_id, domain)`. Domain `CORE`, `CLOUD_BOM` or `AI_GRID`; state `LEGACY` (default), `DARK` or `CANONICAL`. `CANONICAL` requires `accepted_by` and `accepted_at`. |
+| `platform.ownership_domain_authority` | Dropped by platform V33 (ownership has one model). It held the per-tenant, per-domain LEGACY/DARK/CANONICAL switch. |
 | `platform.ownership_kill_switches` | Per source kind (`MANUAL`, `CSV`, `SERVICENOW`, `ENTRA`, `OKTA`, `AWS`, `GCP`, `AI_GRID`), optionally per tenant: `ACTIVE` or `PAUSED`. |
 
 **Tenant V21 â€” identity and teams** (`tenant/V21__identity_and_teams.sql`): `team`, `team_alias` (one shared name/alias namespace, enforced by `TeamNamespaceService` under a tenant advisory lock with unique indexes as a backstop), `team_member`, `directory_user`, `directory_group`, `directory_group_member`, `external_identity`, `external_group`, `external_group_team_mapping`, `identity_source`, `identity_import_run` and `directory_search_token`. PII columns hold `enc:t1:` ciphertext (checked in SQL). External IDs are stored encrypted with a blind index, so uniqueness never needs plaintext. `directory_search_token` holds HMAC prefix tokens for name search.

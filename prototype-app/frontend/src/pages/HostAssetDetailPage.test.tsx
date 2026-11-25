@@ -112,8 +112,6 @@ describe('HostAssetDetailPage', () => {
       ...buildHostDetail({ ownerEmail: 'legacy-owner@example.test', supportGroup: 'SN-NET-OPS' }),
       ownership: {
         objectId: 'asset-1',
-        authorityDomain: 'CORE',
-        authorityState: 'CANONICAL',
         ownerTeamId: 'team-1',
         ownerTeamName: 'Payments',
         ownershipStatus: 'OWNED',
@@ -139,7 +137,7 @@ describe('HostAssetDetailPage', () => {
         status: 'OPEN', decisionState: 'AFFECTED', riskScore: 5, confidenceScore: 0.9, assignedTo: 'ada',
         creationSource: 'AUTOMATIC', lastObservedAt: '2024-01-01T00:00:00Z',
       }],
-      ownership: { objectId: 'asset-1', authorityDomain: 'CORE', authorityState: 'CANONICAL', ownerTeamId: 'team-1', ownerTeamName: 'Payments',
+      ownership: { objectId: 'asset-1', ownerTeamId: 'team-1', ownerTeamName: 'Payments',
         ownershipStatus: 'OWNED', sourceKind: 'SERVICENOW' },
     });
     renderWithProviders(<HostAssetDetailPage assetId="asset-1" />);

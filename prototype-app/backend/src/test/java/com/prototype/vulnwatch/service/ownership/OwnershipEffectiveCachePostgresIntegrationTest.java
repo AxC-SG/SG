@@ -6,8 +6,6 @@ import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.service.TenantContext;
 import com.prototype.vulnwatch.service.TenantSchemaMigrationService;
 import com.prototype.vulnwatch.service.TenantService;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domain;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.State;
 import com.prototype.vulnwatch.service.ownership.OwnershipClaimService.ClaimRequest;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Consumer;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Coverage;
@@ -48,7 +46,6 @@ class OwnershipEffectiveCachePostgresIntegrationTest {
     @Autowired private OwnershipClaimService claims;
     @Autowired private OwnershipMaintenanceJob maintenance;
     @Autowired private OwnershipReadAdapter reads;
-    @Autowired private OwnershipCutoverService cutover;
     @Autowired private InventorySubjectAdapter inventory;
     @Autowired private TeamNamespaceService teams;
     @Autowired private TenantService tenantService;
@@ -72,8 +69,6 @@ class OwnershipEffectiveCachePostgresIntegrationTest {
     @AfterEach
     void clear() {
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id IN (?, ?)",
-                tenant.getId(), other.getId()));
     }
 
     @Test
@@ -149,13 +144,12 @@ class OwnershipEffectiveCachePostgresIntegrationTest {
 
     @Test
     void filtersAndCoverageReadTheCacheAndReportRowsAwaitingRefresh() {
-        setCoreCanonical();
         UUID asset = asset("web-1");
         UUID subject = inventory.subjectForAsset(asset).orElseThrow();
         claims.recordClaim(serviceNow(subject, payments, "web-1"));
         drain();
         assertThat(reads.filter(Consumer.INVENTORY, payments, null, 10, null)).containsExactly(asset);
-        assertThat(reads.coverage(Consumer.INVENTORY)).isEqualTo(new Coverage("CANONICAL", 1, 0, 0, 0, 0));
+        assertThat(reads.coverage(Consumer.INVENTORY)).isEqualTo(new Coverage(1, 0, 0, 0, 0));
 
         claims.recordClaim(manual(subject, identity));
         // Detail reads are live and see the change at once.
@@ -171,28 +165,12 @@ class OwnershipEffectiveCachePostgresIntegrationTest {
         assertThat(reads.forAllAssets().get(asset).ownerTeamName()).isEqualTo("Identity");
         assertThat(reads.filter(Consumer.INVENTORY, payments, null, 10, null)).isEmpty();
         assertThat(reads.filter(Consumer.INVENTORY, identity, null, 10, null)).containsExactly(asset);
-        assertThat(reads.coverage(Consumer.INVENTORY)).isEqualTo(new Coverage("CANONICAL", 1, 0, 0, 0, 0));
+        assertThat(reads.coverage(Consumer.INVENTORY)).isEqualTo(new Coverage(1, 0, 0, 0, 0));
 
         UUID unlinked = asset("web-2");
         assertThat(reads.filter(Consumer.INVENTORY, null, "UNOWNED", 10, null)).containsExactly(unlinked);
     }
 
-    @Test
-    void qualificationIsBlockedUntilTheCacheReflectsEveryRecordedChange() {
-        asset("web-1");
-        cutover.transition(Domain.CORE, State.DARK, null, "admin");
-        enter(tenant);
-        maintenance.runForTenant(tenant);
-        enter(tenant);
-        var ready = cutover.qualify(Domain.CORE);
-        assertThat(ready.checks()).containsEntry("effectiveCacheBacklog", 0L);
-        assertThat(ready.passed()).as(String.valueOf(ready.blockers())).isTrue();
-
-        subject("APPLICATION", "late-arrival");
-        var blocked = cutover.qualify(Domain.CORE);
-        assertThat(blocked.passed()).isFalse();
-        assertThat(blocked.blockers()).anyMatch(b -> b.startsWith("effectiveCacheBacklog"));
-    }
 
     @Test
     void reconciliationRebuildsMissingRows() {
@@ -271,12 +249,6 @@ class OwnershipEffectiveCachePostgresIntegrationTest {
         return id;
     }
 
-    private void setCoreCanonical() {
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, 'CORE', 'CANONICAL', 'test', now(), 'test')""", tenant.getId()));
-        enter(tenant);
-    }
 
     private static ClaimRequest serviceNow(UUID subject, UUID team, String ci) {
         Instant now = Instant.now();

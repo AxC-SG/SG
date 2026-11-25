@@ -103,9 +103,7 @@ public class HostInventoryReadService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Host asset not found: " + assetId);
         }
         var bomEvidence = bomEvidenceReadService.summarizeForHost(tenant, assetId);
-        OwnershipReadAdapter.Summary ownership = ownershipReads.anyCanonical(OwnershipReadAdapter.Consumer.INVENTORY)
-                ? ownershipReads.forAssets(List.of(assetId)).stream().findFirst().orElse(null)
-                : null;
+        OwnershipReadAdapter.Summary ownership = ownershipReads.forAssets(List.of(assetId)).stream().findFirst().orElse(null);
 
         return new HostAssetDetailResponse(
                 summary,

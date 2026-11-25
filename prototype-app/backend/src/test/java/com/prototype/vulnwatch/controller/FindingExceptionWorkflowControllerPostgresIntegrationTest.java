@@ -82,7 +82,6 @@ class FindingExceptionWorkflowControllerPostgresIntegrationTest {
         enter();
         jdbc.update("DELETE FROM finding_exception_policy");
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -152,7 +151,6 @@ class FindingExceptionWorkflowControllerPostgresIntegrationTest {
 
     @Test
     void suppressionEventRecordsOwnerSnapshotWhenCanonical() throws Exception {
-        authority("CORE", "CANONICAL");
         UUID finding = finding(payments);
 
         put(finding, "{\"status\":\"SUPPRESSED\",\"exceptionType\":\"FALSE_POSITIVE\",\"suppressionReason\":\"x\"}")
@@ -166,7 +164,6 @@ class FindingExceptionWorkflowControllerPostgresIntegrationTest {
 
     @Test
     void ownerChangeAfterFalsePositiveKeepsExceptionAndSnapshot() throws Exception {
-        authority("CORE", "CANONICAL");
         UUID finding = finding(payments);
         String until = Instant.now().plus(30, ChronoUnit.DAYS).truncatedTo(ChronoUnit.MILLIS).toString();
         put(finding, "{\"status\":\"SUPPRESSED\",\"exceptionType\":\"FALSE_POSITIVE\",\"suppressionReason\":\"x\","
@@ -301,15 +298,6 @@ class FindingExceptionWorkflowControllerPostgresIntegrationTest {
         return id;
     }
 
-    private void authority(String domain, String state) {
-        boolean canonical = "CANONICAL".equals(state);
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, ?, CASE WHEN ? THEN now() END, 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state, accepted_by = EXCLUDED.accepted_by,
-                       accepted_at = EXCLUDED.accepted_at""", tenant.getId(), domain, state, canonical ? "test" : null, canonical));
-        enter();
-    }
 
     private static String suffix() {
         return UUID.randomUUID().toString().substring(0, 6);

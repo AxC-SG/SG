@@ -86,27 +86,14 @@ export function AiAssetDetailPage({ artifactId }: AiAssetDetailPageProps) {
       ? String((location.state as { returnTo?: string }).returnTo ?? '').trim()
       : ''
   );
-  const canConfirmOwner = hasRole(actor, 'PLATFORM_OWNER') || hasRole(actor, 'TENANT_ADMIN')
+  const canApproveBaseline = hasRole(actor, 'PLATFORM_OWNER') || hasRole(actor, 'TENANT_ADMIN')
     || hasRole(actor, 'SECURITY_ANALYST');
   const [tab, setTab] = React.useState<AssetDetailTab>('overview');
-  const [ownerDraft, setOwnerDraft] = React.useState('');
   const [assigning, setAssigning] = React.useState(false);
 
   const artifactQuery = useQuery({
     queryKey: ['ai-security-artifact', artifactId],
     queryFn: () => api.getAiSecurityArtifact(artifactId),
-  });
-  React.useEffect(
-    () => setOwnerDraft(artifactQuery.data?.ownerName ?? ''),
-    [artifactQuery.data?.id, artifactQuery.data?.ownerName],
-  );
-  const ownerMutation = useMutation({
-    mutationFn: () => api.confirmAiGridArtifactOwner(artifactId, ownerDraft, 'Confirmed from AI asset detail'),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['ai-security-artifact', artifactId] });
-      void queryClient.invalidateQueries({ queryKey: ['ai-security-artifacts'] });
-      void queryClient.invalidateQueries({ queryKey: ['ai-grid-coverage'] });
-    },
   });
   const policiesQuery = useQuery({
     queryKey: ['ai-security-policies'],
@@ -137,9 +124,8 @@ export function AiAssetDetailPage({ artifactId }: AiAssetDetailPageProps) {
   });
 
   const artifact = artifactQuery.data ?? null;
-  // Once AI_GRID is canonical the owner is the resolved team, assigned through the ownership subject; the legacy
-  // free-text owner fields and the confirm control no longer apply.
-  const canonicalOwnership = artifact?.ownership?.authorityState === 'CANONICAL' ? artifact.ownership : null;
+  // The owner is the resolved team, assigned through the ownership subject; there are no free-text owner fields.
+  const canonicalOwnership = artifact?.ownership ?? null;
   usePageHeader(artifact ? { title: artifact.name } : null);
   const isLogicalAgent = categoryForNativeKind(artifact?.nativeKind ?? '')?.key === 'AGENTS';
   const [versionPage, setVersionPage] = React.useState(0);
@@ -203,13 +189,8 @@ export function AiAssetDetailPage({ artifactId }: AiAssetDetailPageProps) {
       { label: 'Systems', value: artifact.systemIds.length ? artifact.systemIds.join(', ') : 'None' },
       { label: 'First observed', value: formatTimestamp(artifact.firstObservedAt) },
       { label: 'Last observed', value: formatTimestamp(artifact.lastObservedAt) },
-      ...(canonicalOwnership ? [] : [
-        { label: 'Owner', value: artifact.ownerName ?? 'Unowned' },
-        { label: 'Owner state', value: artifact.ownerState ?? 'UNOWNED' },
-        { label: 'Owner source', value: artifact.ownerSource ?? 'No owner signal' },
-      ]),
     ];
-  }, [artifact, canonicalOwnership]);
+  }, [artifact]);
 
   const overviewSecondaryFields = React.useMemo<OverviewField[]>(() => {
     if (!artifact) return [];
@@ -254,27 +235,6 @@ export function AiAssetDetailPage({ artifactId }: AiAssetDetailPageProps) {
           void queryClient.invalidateQueries({ queryKey: ['ai-security-artifacts'] });
         }}
       />
-    </div>
-  ) : canConfirmOwner ? (
-    <div className="ai-security-owner-confirmation">
-      <label>
-        <span>Accountable owner</span>
-        <input
-          value={ownerDraft}
-          onChange={(event) => setOwnerDraft(event.target.value)}
-          placeholder="Team or owner"
-          aria-label="Accountable owner"
-        />
-      </label>
-      <button
-        className="btn btn-secondary"
-        type="button"
-        disabled={!ownerDraft.trim() || ownerMutation.isPending}
-        onClick={() => ownerMutation.mutate()}
-      >
-        {ownerMutation.isPending ? 'Confirming…' : 'Confirm owner'}
-      </button>
-      {ownerMutation.isError && <div className="notice error">Owner could not be confirmed.</div>}
     </div>
   ) : null;
 
@@ -432,7 +392,7 @@ export function AiAssetDetailPage({ artifactId }: AiAssetDetailPageProps) {
               { label: 'Definition prompts', value: agentDefinitionBindings.prompts.length ? agentDefinitionBindings.prompts.join(', ') : 'Not observed' },
               { label: 'Definition tools', value: agentDefinitionBindings.tools.length ? agentDefinitionBindings.tools.join(', ') : 'Not observed' },
             ]} /></section>}
-            <AiBaselineSection artifactId={artifactId} canApprove={canConfirmOwner}
+            <AiBaselineSection artifactId={artifactId} canApprove={canApproveBaseline}
               component={artifact.name} version={String(artifact.attributes.version ?? artifact.attributes.modelVersion ?? 'Not observed')} />
             <section className="fd3-panel">
               <div className="fd3-panel-title">Control posture</div>

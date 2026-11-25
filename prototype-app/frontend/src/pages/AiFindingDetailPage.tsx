@@ -7,10 +7,10 @@ import { pathForAiFindings, pathForInventoryAiAsset, pathForPolicyDetail } from 
 import { useActor } from '../features/auth/context';
 import { hasRole } from '../features/auth/roles';
 import { severityClassName, formatLabel } from '../features/cve-workbench/formatting';
-import type { FindingTicketResponse } from '../features/connect/types';
 import type { Finding } from '../features/findings/types';
 import { InventoryOverviewPanel, type OverviewField } from '../features/inventory/InventoryOverviewPanel';
 import { FalsePositiveDialog } from '../features/findings/FalsePositiveDialog';
+import { FindingTicketDialog } from '../features/findings/FindingTicketDialog';
 import { ExceptionRequestDialog } from '../features/findings/ExceptionRequestDialog';
 import { ExceptionSummaryPanel } from '../features/findings/ExceptionSummaryPanel';
 import { EXCEPTION_REQUEST_REQUIRED_MESSAGE, isExceptionRequestRequired } from '../features/findings/exceptionPolicy';
@@ -64,7 +64,7 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
   const [requestOpen, setRequestOpen] = React.useState(false);
   const [fpOpen, setFpOpen] = React.useState(false);
   const [fpReason, setFpReason] = React.useState('');
-  const [incidentResult, setIncidentResult] = React.useState<FindingTicketResponse | null>(null);
+  const [ticketOpen, setTicketOpen] = React.useState(false);
   const returnTo = searchParams.get('returnTo')?.trim() || (
     typeof location.state === 'object' && location.state && 'returnTo' in location.state
       ? String((location.state as { returnTo?: string }).returnTo ?? '').trim()
@@ -106,20 +106,6 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
       void queryClient.invalidateQueries({ queryKey: ['finding-exception', findingId] });
     },
   });
-  const incidentMutation = useMutation({
-    mutationFn: () => {
-      const current = findingQuery.data;
-      if (!current) throw new Error('Finding not loaded yet');
-      // Provider-neutral: the backend routes this to ServiceNow or Jira depending on which
-      // connector the tenant has active, and names the system in its response.
-      return api.createFindingTicket(findingId, {
-        title: current.title,
-        severity: current.severity,
-        priority: current.severity,
-      });
-    },
-    onSuccess: (response) => setIncidentResult(response),
-  });
 
   const finding = findingQuery.data ?? null;
   const policy = React.useMemo(
@@ -143,13 +129,8 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
       { label: 'Provider ID', value: <span className="mono">{artifact.providerResourceId}</span> },
       { label: 'First observed', value: fmtDt(artifact.firstObservedAt) },
       { label: 'Last observed', value: fmtDt(artifact.lastObservedAt) },
-      ...(artifact.ownership?.authorityState === 'CANONICAL' ? [
-        { label: 'Owner team', value: <AiOwnerTeamCell ownership={artifact.ownership} /> },
-        { label: 'Ownership status', value: <AiOwnershipStatusCell ownership={artifact.ownership} /> },
-      ] : [
-        { label: 'Owner', value: artifact.ownerName ?? 'Unowned' },
-        { label: 'Owner state', value: artifact.ownerState ?? 'UNOWNED' },
-      ]),
+      { label: 'Owner team', value: <AiOwnerTeamCell ownership={artifact.ownership} /> },
+      { label: 'Ownership status', value: <AiOwnershipStatusCell ownership={artifact.ownership} /> },
     ];
   }, [artifact]);
   const artifactSecondaryFields = React.useMemo<OverviewField[]>(() => {
@@ -196,8 +177,7 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
           {canCreateIncident && (
             <button
               className="fd3-action-btn fd3-action-btn--incident"
-              disabled={incidentMutation.isPending}
-              onClick={() => incidentMutation.mutate()}
+              onClick={() => setTicketOpen(true)}
             >
               + Create Incident
             </button>
@@ -256,21 +236,12 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
         </div>
       </div>
 
-      {(incidentMutation.isError || incidentResult || workflowMutation.isError || falsePositiveMutation.isError) && (
+      {/* Routed by the finding's owner team: the dialog previews the routing and creates with its hash (Phase 0B §4.9). */}
+      <FindingTicketDialog findingId={findingId} isOpen={ticketOpen} onClose={() => setTicketOpen(false)}
+        onCreated={() => void queryClient.invalidateQueries({ queryKey: ['ai-security-finding', findingId] })} />
+
+      {(workflowMutation.isError || falsePositiveMutation.isError) && (
         <div className="fd3-topbar" style={{ borderTop: 'none' }}>
-          {incidentMutation.isError && (
-            <div className="notice error">Incident could not be created: {String(incidentMutation.error)}</div>
-          )}
-          {incidentResult && (
-            <div className="notice success">
-              {incidentResult.providerName} ticket {incidentResult.ticketKey} created.
-              {incidentResult.url && (
-                <> <a href={incidentResult.url} target="_blank" rel="noreferrer">
-                  Open in {incidentResult.providerName} →
-                </a></>
-              )}
-            </div>
-          )}
           {falsePositiveMutation.isError && isExceptionRequestRequired(falsePositiveMutation.error) && (
             <div className="notice" role="alert">
               {EXCEPTION_REQUEST_REQUIRED_MESSAGE}{' '}

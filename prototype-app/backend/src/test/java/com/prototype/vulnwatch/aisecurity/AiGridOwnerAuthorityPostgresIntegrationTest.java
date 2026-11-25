@@ -35,8 +35,8 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Real-PostgreSQL proof for Ownership Release 3 E5: once AI_GRID is CANONICAL the legacy AI Grid owner writers stop and
- * {@code PUT /ai-artifacts/{id}/owner} becomes a manual assignment; while LEGACY nothing changes.
+ * Real-PostgreSQL proof for Ownership Release 3 E5: the legacy AI Grid owner writers are gone and
+ * {@code PUT /ai-artifacts/{id}/owner} is a manual assignment through the common flow.
  */
 @PostgresIntegrationTest
 class AiGridOwnerAuthorityPostgresIntegrationTest {
@@ -80,7 +80,6 @@ class AiGridOwnerAuthorityPostgresIntegrationTest {
     void clear() {
         SecurityContextHolder.clearContext();
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -88,7 +87,6 @@ class AiGridOwnerAuthorityPostgresIntegrationTest {
         UUID artifact = artifact("{\"tags\":{}}");
         UUID finding = finding(artifact);
         aiSubjects.registerArtifacts(100);
-        authority("CANONICAL");
         enter();
 
         assertThatThrownBy(() -> owners.putOwner(tenant, artifact, "Payments", payments, "no key", null, "admin"))
@@ -107,9 +105,8 @@ class AiGridOwnerAuthorityPostgresIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT owner_team_id FROM ownership_effective_assignment WHERE subject_id = ?", UUID.class, subject))
                 .isEqualTo(payments);
 
-        // F1: the AI read wave is empty in this class, so the detail stays legacy even though the domain is canonical.
-        assertThat(artifactApi.artifact(tenant, artifact).ownership()).isEqualTo(
-                new AiSecurityApiService.OwnershipEnvelope("LEGACY_PENDING_MIGRATION", "AI_GRID", null, null, null));
+        // F1: the detail reads the canonical owner.
+        assertThat(artifactApi.artifact(tenant, artifact).ownership().ownerTeamId()).isEqualTo(payments);
         enter();
         owners.putOwner(tenant, artifact, null, payments, "Payments owns it", "key-1", "admin");
         assertThat(count("ownership_claim")).as("a replayed key records nothing new").isEqualTo(1);
@@ -131,7 +128,6 @@ class AiGridOwnerAuthorityPostgresIntegrationTest {
         UUID untagged = artifact("{\"tags\":{}}");
         for (UUID a : List.of(tagged, untagged)) source(a, run);
         aiSubjects.registerArtifacts(100);
-        authority("CANONICAL");
         enter();
 
         ownership.resolveRun(tenant, run);
@@ -149,21 +145,6 @@ class AiGridOwnerAuthorityPostgresIntegrationTest {
         assertThat(count("ai_grid_owner_history")).isZero();
     }
 
-    @Test
-    void waveOffReturnsLegacyEnvelope() {
-        UUID artifact = artifact("{\"tags\":{}}");
-        aiSubjects.registerArtifacts(100);
-        authority("CANONICAL");
-        enter();
-        owners.putOwner(tenant, artifact, null, payments, "assigned", "key-wave-off", "admin");
-        resolution.resolveSubject(subjectOf(artifact), "test");
-        enter();
-        assertThat(artifactApi.artifact(tenant, artifact).ownership().authorityState()).isEqualTo("LEGACY_PENDING_MIGRATION");
-        var row = artifactApi.artifactSummaries(tenant, null, null, null, null, null, null, null, null, null, 0, 50).items().get(0);
-        assertThat(row.ownership().authorityState()).isEqualTo("LEGACY_PENDING_MIGRATION");
-        assertThatThrownBy(() -> artifactApi.artifactSummaries(tenant, null, null, null, null, null, null, null, null, null, payments, null, 0, 50))
-                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(409));
-    }
 
     private UUID artifact(String attributes) {
         UUID id = UUID.randomUUID();
@@ -198,14 +179,6 @@ class AiGridOwnerAuthorityPostgresIntegrationTest {
         return jdbc.queryForObject("SELECT count(*) FROM " + tableAndWhere, Integer.class);
     }
 
-    private void authority(String state) {
-        boolean canonical = "CANONICAL".equals(state);
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, 'AI_GRID', ?, ?, CASE WHEN ? THEN now() END, 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state, accepted_by = EXCLUDED.accepted_by,
-                       accepted_at = EXCLUDED.accepted_at""", tenant.getId(), state, canonical ? "test" : null, canonical));
-    }
 
     private void enter() {
         TenantContext.clear();

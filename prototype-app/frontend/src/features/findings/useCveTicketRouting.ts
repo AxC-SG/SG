@@ -40,7 +40,7 @@ export function useCveTicketRouting(target: CveTicketTarget, choice: TicketChoic
     gcTime: 0,
   });
   // The preview in the query cache is the one the user last saw and confirmed (a 409's fresh preview is written there),
-  // so create always sends its hash. The legacy path sends no hash. The create payload's assets are exactly componentIds.
+  // so create always sends its hash. The create payload's assets are exactly componentIds.
   const create = (chosen: TicketChoice) => {
     const wanted = new Set(target.componentIds);
     const affectedAssets = target.base.affectedAssets.filter((asset) => wanted.has(asset.componentId));
@@ -52,7 +52,8 @@ export function useCveTicketRouting(target: CveTicketTarget, choice: TicketChoic
       ...target.base,
       affectedAssets,
       componentIds: target.componentIds,
-      ...(preview.data?.canonical ? { routingHash: preview.data.routingHash ?? undefined, ...chosen } : {}),
+      routingHash: preview.data?.routingHash ?? undefined,
+      ...chosen,
     });
   };
   return { preview, create };

@@ -87,7 +87,6 @@ class TicketRoutingPostgresIntegrationTest {
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
         keys.provision(tenant.getId());
-        authority("CORE", "CANONICAL");
         enter();
         payments = mappedTeam("Payments", "grp-shared");
         identity = mappedTeam("Identity", "grp-shared");
@@ -107,7 +106,6 @@ class TicketRoutingPostgresIntegrationTest {
     void clear() {
         SecurityContextHolder.clearContext();
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -147,7 +145,6 @@ class TicketRoutingPostgresIntegrationTest {
         List<UUID> all = List.of(mapped, noMapping, unowned, conflict);
 
         Preview none = ticketing.previewForFindings(tenant, all, Choice.none());
-        assertThat(none.canonical()).isTrue();
         assertThat(none.batches()).singleElement().satisfies(b -> {
             assertThat(b.routingSource()).isEqualTo(RoutingSource.TEAM_MAPPING);
             assertThat(b.assignmentGroup()).isEqualTo("grp-shared");
@@ -359,15 +356,6 @@ class TicketRoutingPostgresIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM finding_ticket_attempts", Integer.class)).isZero();
     }
 
-    @Test
-    void mixedDomainSelectionUsesLegacyPath() {
-        UUID core = finding(host(payments));
-        UUID ai = aiFinding(host(null));
-        Preview preview = ticketing.previewForFindings(tenant, List.of(core, ai), Choice.none());
-        assertThat(preview.canonical()).isFalse();
-        assertThat(preview.routingHash()).isNull();
-        assertThat(preview.batches()).isEmpty();
-    }
 
     private static Choice batchChoice(Map<String, BatchOverride> overrides) {
         return new Choice(null, null, null, overrides);
@@ -383,28 +371,6 @@ class TicketRoutingPostgresIntegrationTest {
         return id;
     }
 
-    @Test
-    void theLegacyPathKeepsTodaysBehaviourAndStillRecordsAttemptsIncludingFailures() {
-        authority("CORE", "DARK");
-        enter();
-        UUID f = finding(host(payments));
-        TicketRequest withGroup = new TicketRequest(null, null, null, null, null, "caller-group", null, null);
-        ticketing.createTicketForFinding(tenant, f, withGroup, context(null, Choice.none()));
-        assertThat(provider.findingRequests).singleElement().satisfies(r -> {
-            assertThat(r.assignmentGroup()).isEqualTo("caller-group");
-            assertThat(r.routedAssignmentGroup()).as("legacy requests are never marked routed").isNull();
-        });
-        assertThat(jdbc.queryForObject("SELECT routing_source || '|' || outcome FROM finding_ticket_attempts WHERE finding_id = ?", String.class, f))
-                .isEqualTo("LEGACY|SUCCEEDED");
-
-        UUID g = finding(host(payments));
-        provider.fail = true;
-        assertThatThrownBy(() -> ticketing.createTicketForFinding(tenant, g, TicketRequest.empty(), context(null, Choice.none())))
-                .isInstanceOf(ResponseStatusException.class);
-        assertThat(jdbc.queryForObject("SELECT outcome || '|' || error_message FROM finding_ticket_attempts WHERE finding_id = ?", String.class, g))
-                .isEqualTo("FAILED|Remote system unavailable");
-        assertThat(incident(g)).isNull();
-    }
 
     @Test
     void ticketSyncNeverReadsOwnershipSoAnOwnerChangeCannotMoveATicket() throws Exception {
@@ -487,14 +453,6 @@ class TicketRoutingPostgresIntegrationTest {
                 "servicenow-cmdb-1", Instant.now(), null, null, null, "test");
     }
 
-    private void authority(String domain, String state) {
-        boolean canonical = "CANONICAL".equals(state);
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, ?, CASE WHEN ? THEN now() END, 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state, accepted_by = EXCLUDED.accepted_by,
-                       accepted_at = EXCLUDED.accepted_at""", tenant.getId(), domain, state, canonical ? "test" : null, canonical));
-    }
 
     private void enter() {
         TenantContext.clear();

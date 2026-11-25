@@ -52,12 +52,10 @@ class AiSubjectAdapterPostgresIntegrationTest {
     @AfterEach
     void clear() {
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
     void registersArtifactAndSystemSubjects() {
-        dark();
         UUID a = artifact("agent-a");
         UUID b = artifact("model-b");
         UUID system = system("sys-checkout");
@@ -90,7 +88,6 @@ class AiSubjectAdapterPostgresIntegrationTest {
         assertThat(systemSubject(system)).isNull();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_subject WHERE subject_type IN ('AI_ARTIFACT','AI_SYSTEM')", Integer.class)).isZero();
 
-        dark();
         maintenance.runForTenant(tenant);
         enter();
         assertThat(artifactSubject(a)).isNotNull();
@@ -100,7 +97,6 @@ class AiSubjectAdapterPostgresIntegrationTest {
 
     @Test
     void membershipEdgeFollowsCurrentRevision() {
-        dark();
         UUID a = artifact("agent-a");
         UUID b = artifact("model-b");
         UUID system = system("sys-revisions");
@@ -120,7 +116,6 @@ class AiSubjectAdapterPostgresIntegrationTest {
 
     @Test
     void cyclicContainsEdgeIsSkippedAndReported() {
-        dark();
         UUID a = artifact("a");
         UUID b = artifact("b");
         UUID c = artifact("c");
@@ -145,7 +140,6 @@ class AiSubjectAdapterPostgresIntegrationTest {
 
     @Test
     void depthOverSixIsSkippedAndReported() {
-        dark();
         List<UUID> chain = new ArrayList<>();
         for (int i = 0; i < 8; i++) chain.add(artifact("chain-" + i));
         for (int i = 0; i < 7; i++) relate(chain.get(i), chain.get(i + 1), "CONTAINS_RESOURCE");
@@ -161,7 +155,6 @@ class AiSubjectAdapterPostgresIntegrationTest {
 
     @Test
     void versionOfPointsFromTheVersionToItsAgentAndContainmentBeatsMembership() {
-        dark();
         UUID agent = artifact("agent");
         UUID version = artifact("agent-v1");
         UUID system = system("sys-versions");
@@ -176,7 +169,6 @@ class AiSubjectAdapterPostgresIntegrationTest {
 
     @Test
     void idempotentOnRerun() {
-        dark();
         UUID a = artifact("a");
         UUID b = artifact("b");
         UUID system = system("sys-idem");
@@ -247,12 +239,6 @@ class AiSubjectAdapterPostgresIntegrationTest {
         return jdbc.queryForObject("SELECT ownership_subject_id FROM ai_grid_systems WHERE id = ?", UUID.class, system);
     }
 
-    private void dark() {
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, updated_by) VALUES (?, 'AI_GRID', 'DARK', 'test')""",
-                tenant.getId()));
-        enter();
-    }
 
     private void enter() {
         TenantContext.clear();

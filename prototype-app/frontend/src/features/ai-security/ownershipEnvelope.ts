@@ -1,8 +1,8 @@
 import type { AiOwnershipEnvelope } from './types';
 
-/** True when the envelope carries a resolved (canonical) owner model; legacy rows are pending migration. */
-export function isCanonicalEnvelope(ownership: AiOwnershipEnvelope | null | undefined): boolean {
-  return ownership?.authorityState === 'CANONICAL';
+/** True when the row carries an ownership envelope. */
+export function hasOwnershipEnvelope(ownership: AiOwnershipEnvelope | null | undefined): ownership is AiOwnershipEnvelope {
+  return ownership != null;
 }
 
 const SOURCE_LABELS: Record<string, string> = {

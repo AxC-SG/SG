@@ -60,10 +60,6 @@ class FindingProjectionOwnershipPostgresIntegrationTest {
         Tenant created = tenantService.createTenant(slug, slug, "ENTERPRISE", null);
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, 'CORE', 'CANONICAL', 'test', now(), 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state""", tenant.getId()));
         enter();
         Vulnerability v = new Vulnerability();
         v.setExternalId("CVE-2099-" + UUID.randomUUID().toString().substring(0, 6));
@@ -80,7 +76,6 @@ class FindingProjectionOwnershipPostgresIntegrationTest {
     @AfterEach
     void clear() {
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test

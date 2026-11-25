@@ -50,12 +50,12 @@ public class AiBomDeclaredResourceReadService {
 
     private com.prototype.vulnwatch.aisecurity.service.AiOwnershipReadService ownership;
 
-    /** F1: declared resources show their linked artifact's ownership when the AI read wave is on. */
+    /** F1: declared resources show their linked artifact's ownership. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setOwnership(com.prototype.vulnwatch.aisecurity.service.AiOwnershipReadService value) { this.ownership = value; }
 
     private List<AiBomDeclaredResourceResponse> withOwnership(List<AiBomDeclaredResourceResponse> rows) {
-        if (ownership == null || rows.isEmpty() || !ownership.canonical()) return rows;
+        if (ownership == null || rows.isEmpty()) return rows;
         var envelopes = ownership.envelopes(rows.stream().map(AiBomDeclaredResourceResponse::linkedArtifactId)
                 .filter(java.util.Objects::nonNull).distinct().toList());
         return rows.stream().map(row -> row.withOwnership(row.linkedArtifactId() == null

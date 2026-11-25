@@ -302,56 +302,26 @@ describe('AiFindingDetailPage', () => {
     expect(screen.getByRole('button', { name: 'Re-open' })).toBeInTheDocument();
   });
 
-  it('creates a ticket in the active system and shows its key on success', async () => {
-    vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding());
+  it('previews the owner routing and creates the ticket with the preview hash', async () => {
+    const getFinding = vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding());
     vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([buildPolicy()]);
+    vi.spyOn(api, 'previewTickets').mockResolvedValue({
+      batches: [{ bucket: 'UNOWNED', teamId: null, teamName: null, assignmentGroup: 'Service Desk', routingSource: 'TENANT_DEFAULT', findingIds: ['finding-1'] }],
+      unroutable: [], excluded: [], tenantDefaultGroup: 'Service Desk', routingHash: 'h-1', expiresAt: null,
+    });
     const createTicket = vi.spyOn(api, 'createFindingTicket').mockResolvedValue({
-      provider: 'servicenow',
-      providerName: 'ServiceNow',
-      ticketKey: 'INC0012345',
-      ticketId: 'sys-1',
-      url: 'https://example.service-now.com/inc/sys-1',
-      status: 'New',
-      message: 'Incident created',
-    });
+      provider: 'jira', providerName: 'Jira', ticketKey: 'SEC-1', ticketId: '1', url: null, status: 'To Do', message: 'created',
+    } as never);
 
     renderAsTenantAdmin(<AiFindingDetailPage findingId="finding-1" />);
     await screen.findByText('AIF-101B8AF0');
 
     fireEvent.click(screen.getByRole('button', { name: '+ Create Incident' }));
-    await waitFor(() => expect(createTicket).toHaveBeenCalledWith('finding-1', expect.objectContaining({
-      title: 'Azure RAI policy contains a non-blocking filter',
-      severity: 'HIGH',
-    })));
-    expect(await screen.findByText(/INC0012345/)).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog', { name: 'Create ticket' });
+    expect(await within(dialog).findByText('Service Desk')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create ticket' }));
+    await waitFor(() => expect(createTicket).toHaveBeenCalledWith('finding-1', { routingHash: 'h-1' }));
+    await waitFor(() => expect(getFinding.mock.calls.length).toBeGreaterThan(1));
   });
 
-  /**
-   * The success notice must name the system that actually holds the ticket. Hardcoding
-   * ServiceNow would mislabel every Jira ticket and send users to the wrong tool.
-   */
-  it('names Jira when Jira raised the ticket', async () => {
-    vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding());
-    vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([buildPolicy()]);
-    vi.spyOn(api, 'createFindingTicket').mockResolvedValue({
-      provider: 'jira',
-      providerName: 'Jira',
-      ticketKey: 'SEC-42',
-      ticketId: '10042',
-      url: 'https://acme.atlassian.net/browse/SEC-42',
-      status: 'Open',
-      message: 'Issue SEC-42 created successfully in Jira',
-    });
-
-    renderAsTenantAdmin(<AiFindingDetailPage findingId="finding-1" />);
-    await screen.findByText('AIF-101B8AF0');
-
-    fireEvent.click(screen.getByRole('button', { name: '+ Create Incident' }));
-
-    expect(await screen.findByText(/Jira ticket SEC-42 created/i)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Open in Jira/i })).toHaveAttribute(
-      'href',
-      'https://acme.atlassian.net/browse/SEC-42'
-    );
-  });
 });

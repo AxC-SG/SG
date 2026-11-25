@@ -11,10 +11,7 @@ import com.prototype.vulnwatch.service.TenantSchemaMigrationService;
 import com.prototype.vulnwatch.service.TenantService;
 import com.prototype.vulnwatch.service.cbom.CbomVisibilityService;
 import com.prototype.vulnwatch.service.cbom.CbomVisibilityService.InventoryFilter;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domain;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.State;
 import com.prototype.vulnwatch.service.ownership.OwnershipClaimService.ClaimRequest;
-import com.prototype.vulnwatch.service.ownership.OwnershipCutoverService.Qualification;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.OccurrenceTable;
 import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
 import com.prototype.vulnwatch.support.PostgresITSupport;
@@ -32,21 +29,19 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Real-PostgreSQL proof for the CLOUD_BOM authority switch (Phase 0B §2.6, §3.6): its gates and evidence, the
- * re-resolution of cloud claims at the go decision, and the BOM and CBOM owner filters and per-occurrence assignment
- * that become available once CLOUD_BOM is canonical (§3.7).
+ * Real-PostgreSQL proof for cloud and BOM ownership (Phase 0B §2.6, §3.7): cloud claims own subjects without any
+ * domain switch, ranked below ServiceNow, and the BOM and CBOM owner filters and per-occurrence assignment.
  */
 @PostgresIntegrationTest
-class CloudBomCutoverPostgresIntegrationTest {
+class CloudBomOwnershipPostgresIntegrationTest {
 
-    private static final LocalPostgresTestDatabase.DatabaseConfig DATABASE = LocalPostgresTestDatabase.provision("cloud_bom_cutover");
+    private static final LocalPostgresTestDatabase.DatabaseConfig DATABASE = LocalPostgresTestDatabase.provision("cloud_bom_ownership");
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
     }
 
-    @Autowired private OwnershipCutoverService cutover;
     @Autowired private OwnershipResolutionService resolution;
     @Autowired private OwnershipSubjectService subjects;
     @Autowired private OwnershipReadAdapter reads;
@@ -70,7 +65,6 @@ class CloudBomCutoverPostgresIntegrationTest {
         Tenant created = tenantService.createTenant(slug, slug, "ENTERPRISE", null);
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
-        authority("CORE", "CANONICAL");
         enter();
         payments = teams.createTeam("Payments", null, null, "admin").id();
         identity = teams.createTeam("Identity", null, null, "admin").id();
@@ -79,76 +73,27 @@ class CloudBomCutoverPostgresIntegrationTest {
     @AfterEach
     void clear() {
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
-    void theSwitchNeedsCoreCanonicalRegisteredOccurrencesAndAnApprovedHash() {
-        authority("CORE", "DARK");
-        enter();
-        cutover.transition(Domain.CLOUD_BOM, State.DARK, null, "admin");
-        enter();
-        assertThat(cutover.qualify(Domain.CLOUD_BOM).blockers()).anyMatch(b -> b.startsWith("coreNotCanonical"));
-
-        authority("CORE", "CANONICAL");
-        enter();
+    void cloudClaimsOwnSubjectsAndRankBelowServiceNow() {
         UUID host = host(payments);
-        UUID component = component(host, "lodash");
-        Qualification blocked = cutover.qualify(Domain.CLOUD_BOM);
-        assertThat(blocked.blockers()).anyMatch(b -> b.startsWith("unregisteredOccurrences must be 0"));
-
-        subjects.registerOccurrences(100);
-        // Dark evidence: a cloud-only resource that would become owned, and a tag that disagrees with a host's ServiceNow owner.
         UUID resource = asset("CLOUD_RESOURCE");
         claims.recordClaim(claim(inventory.subjectForAsset(resource).orElseThrow(), identity, "AWS", "CLOUD_TAG", "aws:" + resource));
         claims.recordClaim(claim(inventory.subjectForAsset(host).orElseThrow(), identity, "AWS", "CLOUD_TAG", "aws:" + host));
-        Qualification ready = cutover.qualify(Domain.CLOUD_BOM);
-        assertThat(ready.passed()).as(String.valueOf(ready.blockers())).isTrue();
-        assertThat(ready.checks()).containsEntry("evidence.cloudClaims", 2L).containsEntry("evidence.cloudResourcesNewlyOwned", 1L)
-                .containsEntry("evidence.hostsWhoseOwnerWouldChange", 1L).containsEntry("evidence.claimsDisagreeingWithCurrentOwner", 1L);
-        assertThat(ownerOf(resource)).as("cloud claims own nothing while CLOUD_BOM is dark").isNull();
+        resolution.drainQueue(100, "system");
 
-        assertThatThrownBy(() -> cutover.transition(Domain.CLOUD_BOM, State.CANONICAL, "stale-hash", "admin"))
-                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
-        cutover.transition(Domain.CLOUD_BOM, State.CANONICAL, ready.reportHash(), "approver");
-        enter();
-        assertThat(resolution.drainQueue(100, "system")).as("every subject with a cloud claim was queued").isGreaterThanOrEqualTo(2);
-        assertThat(ownerOf(resource)).isEqualTo(identity);
+        assertThat(ownerOf(resource)).as("a cloud claim owns a cloud-only resource").isEqualTo(identity);
         assertThat(ownerOf(host)).as("a host's ServiceNow owner outranks a cloud tag").isEqualTo(payments);
-        assertThatThrownBy(() -> cutover.transition(Domain.CLOUD_BOM, State.LEGACY, null, "admin"))
-                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getReason()).contains("rollback window is closed"));
-        assertThat(component).isNotNull();
     }
 
     @Test
-    void anAdapterThatWouldChangeAnOwnerBlocksTheSwitch() {
-        authority("CLOUD_BOM", "DARK");
-        enter();
-        UUID host = host(payments);
-        UUID component = component(host, "lodash");
-        subjects.registerOccurrences(100);
-        UUID finding = vulnerabilityFinding(host, component);
-        // A defect the report must catch: the occurrence resolves to another team than its asset.
-        claims.recordClaim(claim(occurrenceOf(component), identity, "SERVICENOW", "SERVICENOW", "occurrence-defect"));
-        assertThat(finding).isNotNull();
-        Qualification report = cutover.qualify(Domain.CLOUD_BOM);
-        assertThat(report.passed()).isFalse();
-        assertThat(report.blockers()).anyMatch(b -> b.startsWith("findingAdapterOwnerChanges"));
-    }
-
-    @Test
-    void ownerFiltersAndPerOccurrenceAssignmentNeedCanonicalCloudBomAndNeverTouchSiblings() {
+    void ownerFiltersAndPerOccurrenceAssignmentNeverTouchSiblings() {
         UUID host = host(payments);
         UUID first = component(host, "lodash");
         UUID second = component(host, "requests");
         subjects.registerOccurrences(100);
 
-        assertThatThrownBy(() -> reads.occurrenceIds(OccurrenceTable.INVENTORY_COMPONENTS, payments, null))
-                .as("legacy labels cannot be filtered by canonical team")
-                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
-
-        authority("CLOUD_BOM", "CANONICAL");
-        enter();
         assertThat(reads.occurrenceIds(OccurrenceTable.INVENTORY_COMPONENTS, payments, null)).containsExactlyInAnyOrder(first, second);
         assertThat(reads.occurrenceIds(OccurrenceTable.INVENTORY_COMPONENTS, identity, null)).isEmpty();
         assertThatThrownBy(() -> reads.occurrenceIds(OccurrenceTable.INVENTORY_COMPONENTS, null, "MAYBE"))
@@ -172,8 +117,6 @@ class CloudBomCutoverPostgresIntegrationTest {
 
     @Test
     void theCbomInventoryFiltersByOccurrenceOwner() {
-        authority("CLOUD_BOM", "CANONICAL");
-        enter();
         UUID host = host(null);
         UUID owned = cbomComponent(host, "fp-owned", true);
         UUID orphan = cbomComponent(host, "fp-orphan", false);
@@ -265,15 +208,6 @@ class CloudBomCutoverPostgresIntegrationTest {
     private ClaimRequest claim(UUID subject, UUID team, String sourceKind, String priorityClass, String ref) {
         return new ClaimRequest(subject, team, null, sourceKind, priorityClass, null, sourceKind.toLowerCase() + ":" + ref, "v1",
                 "test-1", Instant.now(), null, null, null, "test");
-    }
-
-    private void authority(String domain, String state) {
-        boolean canonical = "CANONICAL".equals(state);
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, ?, CASE WHEN ? THEN now() END, 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state, accepted_by = EXCLUDED.accepted_by,
-                       accepted_at = EXCLUDED.accepted_at""", tenant.getId(), domain, state, canonical ? "test" : null, canonical));
     }
 
     private void enter() {

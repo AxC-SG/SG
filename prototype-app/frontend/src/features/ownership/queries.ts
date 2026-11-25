@@ -9,9 +9,7 @@ import type {
   IdentitySourcePreview,
   IdentitySourceRequest,
   IdentitySourceSyncRequest,
-  OwnershipAuthorityState,
   OwnershipCoverageConsumer,
-  OwnershipSwitchDomain,
   OwnershipTeamRequest
 } from './types';
 
@@ -31,8 +29,7 @@ export const ownershipKeys = {
   identitySources: ['ownership', 'identity-sources'] as const,
   cloudSources: ['ownership', 'cloud-sources'] as const,
   awsOrganizationsRole: ['ownership', 'cloud-sources', 'aws-organizations-role'] as const,
-  mappingGroups: (q: string) => ['ownership', 'group-mappings', q] as const,
-  qualification: (domain: OwnershipSwitchDomain) => ['ownership', 'qualification', domain] as const
+  mappingGroups: (q: string) => ['ownership', 'group-mappings', q] as const
 };
 
 /** Shortest people/group search the server accepts (DirectoryService MIN_PREFIX). */
@@ -105,10 +102,6 @@ export function useOwnershipEncryptionQuery(enabled: boolean) {
   return useQuery({ queryKey: ownershipKeys.encryption, queryFn: api.getOwnershipEncryption, enabled });
 }
 
-export function useOwnershipQualificationQuery(enabled: boolean, domain: OwnershipSwitchDomain = 'CORE') {
-  return useQuery({ queryKey: ownershipKeys.qualification(domain), queryFn: () => api.getOwnershipQualification(domain), enabled });
-}
-
 function useOwnershipMutation<TArgs, TResult>(fn: (args: TArgs) => Promise<TResult>) {
   const client = useQueryClient();
   return useMutation({
@@ -168,11 +161,6 @@ export function useCloseReviewItemMutation() {
 
 export function useProvisionEncryptionMutation() {
   return useOwnershipMutation<void, Awaited<ReturnType<typeof api.provisionOwnershipEncryption>>>(() => api.provisionOwnershipEncryption());
-}
-
-export function useAuthorityTransitionMutation(domain: OwnershipSwitchDomain = 'CORE') {
-  return useOwnershipMutation(({ state, reportHash }: { state: OwnershipAuthorityState; reportHash?: string }) =>
-    api.transitionOwnershipAuthority(domain, state, reportHash));
 }
 
 export function useIdentitySourcesQuery() {

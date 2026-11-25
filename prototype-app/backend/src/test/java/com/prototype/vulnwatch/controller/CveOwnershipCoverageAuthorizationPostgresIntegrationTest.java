@@ -78,14 +78,14 @@ class CveOwnershipCoverageAuthorizationPostgresIntegrationTest {
                 .andExpect(status().isOk()).andReturn();
         com.fasterxml.jackson.databind.JsonNode body = json.readTree(result.getResponse().getContentAsString());
         assertThat(body.get("cveId").asText()).isEqualTo(cve);
-        assertThat(body.get("canonical").asBoolean()).as("no read wave is on in this IT, so the domain is pending migration").isFalse();
+        assertThat(body.has("canonical")).as("ownership has one model; there is no canonical flag").isFalse();
         assertThat(body.get("staleCount").asInt()).isZero();
         assertThat(body.get("buckets")).hasSize(1);
         com.fasterxml.jackson.databind.JsonNode bucket = body.get("buckets").get(0);
-        assertThat(bucket.get("bucket").asText()).isEqualTo("PENDING_MIGRATION");
+        assertThat(bucket.get("bucket").asText()).as("the seeded finding has no owner").isEqualTo("UNOWNED");
         assertThat(bucket.get("assets").asInt()).isEqualTo(1);
         assertThat(bucket.get("openFindings").asInt()).isEqualTo(1);
-        assertThat(bucket.path("teamId").isNull() || bucket.path("teamId").isMissingNode()).as("a pending-migration bucket has no team").isTrue();
+        assertThat(bucket.path("teamId").isNull() || bucket.path("teamId").isMissingNode()).as("an unowned bucket has no team").isTrue();
         assertThat(bucket.get("exceptionStates").isObject()).isTrue();
     }
 

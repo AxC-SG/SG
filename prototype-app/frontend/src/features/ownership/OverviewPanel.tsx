@@ -1,7 +1,6 @@
 import React from 'react';
 import { AsyncSection } from '../../components/AsyncSection';
 import { StatCard } from '../../components/StatCard';
-import { CutoverPanel } from './CutoverPanel';
 import { ownershipErrorText } from './errors';
 import { useOwnershipCoverageQuery, useOwnershipEncryptionQuery, useProvisionEncryptionMutation } from './queries';
 import type { OwnershipCoverage } from './types';
@@ -9,7 +8,7 @@ import type { OwnershipCoverage } from './types';
 function CoverageCards({ title, consumer }: { title: string; consumer: 'INVENTORY' | 'FINDINGS' }) {
   const coverage = useOwnershipCoverageQuery(consumer);
   const data: OwnershipCoverage | undefined = coverage.data;
-  const caption = data?.authorityState === 'CANONICAL' ? 'Canonical ownership' : 'Canonical model (not yet authoritative)';
+  const caption = 'Resolved ownership';
   return (
     <section className="ownership-coverage" aria-label={`${title} ownership coverage`}>
       <h3>{title}</h3>
@@ -23,12 +22,6 @@ function CoverageCards({ title, consumer }: { title: string; consumer: 'INVENTOR
       >
         {data && (
           <>
-            {data.authorityState !== 'CANONICAL' && (
-              <p className="panel-caption">
-                Ownership shown elsewhere in the product still comes from the legacy model. These counts are what the
-                canonical model resolves today, for review before cutover.
-              </p>
-            )}
             <div className="ownership-stat-grid">
               <StatCard title="Owned" value={data.owned} caption={caption} />
               <StatCard title="Unowned" value={data.unowned} tone={data.unowned > 0 ? 'warn' : 'neutral'} caption={caption} />
@@ -76,16 +69,13 @@ function EncryptionCard() {
   );
 }
 
-/** Coverage for each consumer, then the tenant-admin-only readiness and cutover controls. Each card loads on its own. */
-export function OverviewPanel({ canManageEncryption, canManageAuthority }: { canManageEncryption: boolean; canManageAuthority: boolean }) {
+/** Coverage for each consumer, then the tenant-admin-only encryption readiness. Each card loads on its own. */
+export function OverviewPanel({ canManageEncryption }: { canManageEncryption: boolean }) {
   return (
     <div className="ownership-panel">
       <CoverageCards title="Inventory (applications and hosts)" consumer="INVENTORY" />
       <CoverageCards title="Open vulnerability findings" consumer="FINDINGS" />
       {canManageEncryption && <EncryptionCard />}
-      {canManageAuthority && <CutoverPanel domain="CORE" />}
-      {canManageAuthority && <CutoverPanel domain="CLOUD_BOM" />}
-      {canManageAuthority && <CutoverPanel domain="AI_GRID" />}
     </div>
   );
 }

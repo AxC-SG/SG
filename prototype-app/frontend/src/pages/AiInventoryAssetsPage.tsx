@@ -2,7 +2,7 @@ import { shouldPollAiRuns } from '../features/ai-security/assessment';
 import { useQuery } from '@tanstack/react-query';
 import React from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { api, ApiError } from '../api/client';
+import { api } from '../api/client';
 import { AsyncSection } from '../components/AsyncSection';
 import { PageFreshnessStatus } from '../components/PageFreshnessStatus';
 import { Pager, ResultScope } from '../components/QueueControls';
@@ -14,7 +14,7 @@ import { pathForInventoryAiAsset } from '../app/routes';
 import { RUN_QUEUE_REFRESH_INTERVAL_MS } from '../lib/polling';
 import type { AiProvider } from '../features/ai-security/types';
 import { AiOwnershipCells, AiOwnershipHeaders } from '../features/ai-security/AiOwnershipCells';
-import { isCanonicalEnvelope } from '../features/ai-security/ownershipEnvelope';
+import { hasOwnershipEnvelope } from '../features/ai-security/ownershipEnvelope';
 import { OwnerFilters } from '../features/ownership/OwnerFilters';
 import { EMPTY_OWNER_FILTER, type OwnerFilterValue } from '../features/ownership/ownerFilterValue';
 
@@ -118,8 +118,7 @@ export function AiInventoryAssetsPage() {
     .sort(([, a], [, b]) => b - a)
     .map(([kind, count]) => ({ key: kind, label: stripProviderPrefix(kind), count }));
 
-  const ownerOffered = items.some((artifact) => isCanonicalEnvelope(artifact.ownership));
-  const ownerNotCanonical = artifactsQuery.error instanceof ApiError && artifactsQuery.error.status === 409;
+  const ownerOffered = items.some((artifact) => hasOwnershipEnvelope(artifact.ownership));
   // An empty page under a user-chosen filter is a filter result, not an empty AI estate.
   const hasUserFilters = Boolean(provider || severity || search || subscription || ownerFilter.ownerTeamId || ownerFilter.ownershipStatus || (nativeKind !== ALL_KIND && !isAgentsView && !isOthersView));
   const clearFilters = () => {
@@ -131,7 +130,7 @@ export function AiInventoryAssetsPage() {
     setPage(0);
   };
   const listState = artifactsQuery.isPending ? 'pending'
-    : artifactsQuery.isError && !artifactsQuery.data && !ownerNotCanonical ? 'error'
+    : artifactsQuery.isError && !artifactsQuery.data ? 'error'
       : items.length === 0 && hasUserFilters ? 'filtered-empty'
         : 'ready';
 
@@ -196,8 +195,6 @@ export function AiInventoryAssetsPage() {
       <OwnerFilters
         value={ownerFilter}
         onChange={(next) => { setOwnerFilter(next); setPage(0); }}
-        offered={ownerOffered}
-        notCanonical={ownerNotCanonical}
       />
 
       {listState !== 'ready' ? (

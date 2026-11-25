@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.security.tenantkey.TenantDataCipher;
 import com.prototype.vulnwatch.service.TenantContext;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domain;
 import com.prototype.vulnwatch.service.ownership.OwnershipClaimService.ClaimRequest;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
@@ -66,7 +65,6 @@ public class AiGridOwnershipProducer {
     private final TeamNamespaceService teams;
     private final OwnershipClaimService claims;
     private final OwnershipReviewService reviews;
-    private final OwnershipAuthorityService authority;
     private final AiGridOwnershipSourceService sources;
     private final TenantDataCipher cipher;
     private final ObjectMapper json;
@@ -74,15 +72,13 @@ public class AiGridOwnershipProducer {
     private final boolean enabled;
 
     public AiGridOwnershipProducer(JdbcTemplate jdbc, TeamNamespaceService teams, OwnershipClaimService claims,
-                                   OwnershipReviewService reviews, OwnershipAuthorityService authority,
-                                   AiGridOwnershipSourceService sources, TenantDataCipher cipher,
+                                   OwnershipReviewService reviews, AiGridOwnershipSourceService sources, TenantDataCipher cipher,
                                    ObjectMapper json, ObjectProvider<MeterRegistry> meters,
                                    @Value("${app.ownership.ai-grid.producer-enabled:false}") boolean enabled) {
         this.jdbc = jdbc;
         this.teams = teams;
         this.claims = claims;
         this.reviews = reviews;
-        this.authority = authority;
         this.sources = sources;
         this.cipher = cipher;
         this.json = json;
@@ -99,7 +95,6 @@ public class AiGridOwnershipProducer {
     public PublishResult publish(UUID runId) {
         UUID tenantId = TenantContext.getCurrentTenantId();
         if (tenantId == null) throw new IllegalStateException("AI Grid ownership publishing requires a tenant context");
-        if (!authority.producersMayPublish(Domain.AI_GRID)) return PublishResult.NONE;
         if (claims.sourcePaused(SOURCE_KIND)) return PublishResult.NONE;
 
         List<Planned> plan = new ArrayList<>();

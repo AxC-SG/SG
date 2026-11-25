@@ -66,10 +66,10 @@ class CveInvestigationAiSummaryContainmentTest {
         var unreadable = java.util.UUID.randomUUID();
         var reads = mock(com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.class);
         when(reads.forAssets(anyList())).thenReturn(List.of(
-                new com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Summary(asset, "CORE", "CANONICAL", null,
-                        java.util.UUID.randomUUID(), "Payments Platform", "OWNED", null, null, null, null, null, null, null),
-                new com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Summary(unreadable, "CORE", "LEGACY_PENDING_MIGRATION", null,
-                        null, null, null, null, null, null, null, null, null, "Legacy Label")));
+                new com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Summary(asset, null,
+                        java.util.UUID.randomUUID(), "Payments Platform", "OWNED", null, null, null, null, null, null),
+                new com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Summary(unreadable, null,
+                        null, null, "UNOWNED", null, null, null, null, null, null)));
         var direct = service(new GenerativeAssistancePolicy(new MockEnvironment().withProperty("app.environment", "test")));
         ReflectionTestUtils.setField(direct, "ownershipReads", reads);
         Map<String, Object> raw = Map.of("affectedAssets", List.of(
@@ -80,11 +80,12 @@ class CveInvestigationAiSummaryContainmentTest {
         String payload = direct.buildStructuredPayload("CVE-2026-0001", raw, summary).toString();
 
         assertFalse(payload.contains("Client Free Text"), payload);
-        assertFalse(payload.contains("Legacy Label"), payload);
         assertTrue(payload.contains("owner=Payments Platform"), payload);
-        assertTrue(payload.contains("owner=" + CveInvestigationAiSummaryService.PENDING_MIGRATION), payload);
+        assertTrue(payload.contains("owner=Unowned"), payload);
+        // An asset without an ID has no owner to read.
+        assertTrue(payload.contains("owner=" + CveInvestigationAiSummaryService.OWNER_UNAVAILABLE), payload);
         // With no coverage service the header says so, rather than inventing buckets.
-        assertTrue(payload.contains("owner_coverage={status=Pending migration}"), payload);
+        assertTrue(payload.contains("owner_coverage={status=Unavailable}"), payload);
     }
 
     private CveInvestigationAiSummaryService enabled() {

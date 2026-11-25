@@ -12,7 +12,7 @@ import { CbomSuppressionSettingsPanel } from '../features/findings/CbomSuppressi
 import { CbomRulesPanel } from '../features/cbom/CbomRulesPanel';
 import { CbomGatePoliciesPanel } from '../features/cbom/CbomGatePoliciesPanel';
 import { RUN_QUEUE_REFRESH_INTERVAL_MS } from '../lib/polling';
-import { isCanonicalOwnership, resolvedOwnerLabel } from '../features/ownership/resolvedOwnership';
+import { hasResolvedOwnership, resolvedOwnerLabel } from '../features/ownership/resolvedOwnership';
 
 // ── Constants ──────────────────────────────────────────────────────────────
 
@@ -290,7 +290,7 @@ export function BomManagementPage({
     enabled: bomType === 'CBOM' && activeCbomAssetId != null,
   });
   // Phase 0B §3.7: an owner column once CBOM ownership is canonical.
-  const cbomOwners = (cbomComponentsQuery.data ?? []).some((component) => isCanonicalOwnership(component.ownership));
+  const cbomOwners = (cbomComponentsQuery.data ?? []).some((component) => hasResolvedOwnership(component.ownership));
   const cbomFindingsQuery = useQuery({
     queryKey: ['cbom-findings', activeCbomAssetId, cbomSeverityFilter],
     queryFn: () => api.listCbomFindings(activeCbomAssetId!, cbomSeverityFilter || undefined),
@@ -926,7 +926,7 @@ export function BomManagementPage({
                         {(cbomComponentsQuery.data ?? []).map((component: CbomComponent) => (
                           <tr key={component.id}>
                             <td>{component.name}</td>
-                            {cbomOwners && <td>{isCanonicalOwnership(component.ownership) ? resolvedOwnerLabel(component.ownership) : '—'}</td>}
+                            {cbomOwners && <td>{hasResolvedOwnership(component.ownership) ? resolvedOwnerLabel(component.ownership) : '—'}</td>}
                             <td>{component.assetType}</td>
                             <td>{displayValue(component.primitive ?? component.protocolVersion)}</td>
                             <td>{displayValue(component.keySize)}</td>

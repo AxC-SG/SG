@@ -485,7 +485,7 @@ export type AiGridPolicyExecutionResult = AiAssessmentProcessing & {
 
 /** What the artifact detail sends: no legacy display name (the page supplies it from the legacy owner fields). */
 export type AiOwnershipEnvelope = Omit<OwnershipSummary, 'displayName' | 'inheritanceDepth'> & {
-  /** Where the winning claim came from (for example MANUAL, CMDB); absent on legacy rows. */
+  /** Where the winning claim came from (for example MANUAL, CMDB). */
   ownerSource?: string | null;
   /** 0 is a direct assignment, more is inherited through that many levels of containing subjects. */
   inheritanceDepth?: number | null;
@@ -545,7 +545,7 @@ export type AiArtifactSummary = {
   totalFindings: number;
   policiesFailed: number;
   policiesTotal: number;
-  /** Owner model of this row (Release 3 F1); `CANONICAL` once AI_GRID has switched and the AI read wave is on. */
+  /** The row's resolved owner (Release 3 F1). */
   ownership?: AiOwnershipEnvelope | null;
 };
 

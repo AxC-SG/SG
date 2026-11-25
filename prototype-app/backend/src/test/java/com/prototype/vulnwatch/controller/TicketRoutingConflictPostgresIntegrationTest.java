@@ -38,7 +38,7 @@ class TicketRoutingConflictPostgresIntegrationTest {
 
     @Test
     void routingChangedOnCveCreateIs409WithTheFreshPreview() throws Exception {
-        var fresh = new TicketRoutingService.Preview(true, List.of(), List.of(), List.of(), null, "fresh-hash", Instant.now());
+        var fresh = new TicketRoutingService.Preview(List.of(), List.of(), List.of(), null, "fresh-hash", Instant.now());
         when(ticketing.createTicketsForCve(any(), anyString(), any(), any()))
                 .thenThrow(new TicketRoutingService.RoutingChangedException("Ticket routing changed", fresh));
         mockMvc.perform(asPlatformOwner(authedPost("/api/cve-detail/CVE-2026-0001/ticket")).contentType("application/json")

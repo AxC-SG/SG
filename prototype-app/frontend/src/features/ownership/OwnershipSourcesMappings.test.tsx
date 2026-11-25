@@ -11,7 +11,7 @@ function actor(role: string): ActorContext {
   return { creator: false, principal: `${role.toLowerCase()}@example.test`, userId: 'u-1', tenantId: 't-1', tenantName: 'Acme', roles: [`ROLE_${role}`] };
 }
 
-const coverage: OwnershipCoverage = { authorityState: 'LEGACY_PENDING_MIGRATION', owned: 0, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 };
+const coverage: OwnershipCoverage = { owned: 0, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 };
 
 const source = (overrides: Partial<IdentitySource> = {}): IdentitySource => ({
   id: 'src-1', kind: 'SERVICENOW', displayName: 'Acme ServiceNow', instanceUrl: 'https://acme.service-now.com', authType: 'BASIC',
@@ -20,7 +20,7 @@ const source = (overrides: Partial<IdentitySource> = {}): IdentitySource => ({
 });
 
 const cloud = (overrides: Partial<CloudOwnershipSource> = {}): CloudOwnershipSource => ({
-  provider: 'AWS', deploymentEnabled: true, configured: true, domainState: 'DARK', paused: false, pauseReason: null, intervalValid: true,
+  provider: 'AWS', deploymentEnabled: true, configured: true, paused: false, pauseReason: null, intervalValid: true,
   intervalMinutes: 60, settings: { ownerKey: true, teamKey: true, accountInput: true, intervalMinutes: 60 }, accountTagsConfigured: false,
   activeClaims: 12, openAnomalies: 0, ...overrides
 });
@@ -55,10 +55,6 @@ describe('Ownership Sources and Mappings views', () => {
     vi.spyOn(api, 'getOwnershipCoverage').mockResolvedValue(coverage);
     vi.spyOn(api, 'getOwnershipEncryption').mockResolvedValue({ ready: true, reason: null });
     vi.spyOn(api, 'listCloudOwnershipSources').mockResolvedValue([]);
-    vi.spyOn(api, 'getOwnershipQualification').mockResolvedValue({
-      domain: 'CORE', state: 'LEGACY', passed: false, blockers: [], checks: {},
-      comparison: { match: 0, mismatch: 0, legacyOnly: 0, canonicalOnly: 0, bothEmpty: 0 }, reportHash: ''
-    });
   });
   afterEach(() => {
     vi.restoreAllMocks();

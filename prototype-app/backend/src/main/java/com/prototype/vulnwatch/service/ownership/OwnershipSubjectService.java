@@ -22,7 +22,7 @@ public class OwnershipSubjectService {
     public record Subject(UUID id, String subjectType, String sourceObjectId, String contextKey, int generation, String lifecycleStatus) { }
 
     public static final int MAX_HOPS = 6;
-    static final Set<String> TYPES = Set.of("APPLICATION", "HOST", "CONTAINER_IMAGE", "CLOUD_ACCOUNT", "CLOUD_RESOURCE",
+    public static final Set<String> TYPES = Set.of("APPLICATION", "HOST", "CONTAINER_IMAGE", "CLOUD_ACCOUNT", "CLOUD_RESOURCE",
             "COMPONENT_OCCURRENCE", "AI_SYSTEM", "AI_ARTIFACT");
     private static final String LOCK_SCOPE = "ownership.topology";
 

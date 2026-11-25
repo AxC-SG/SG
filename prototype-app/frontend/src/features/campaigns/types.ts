@@ -98,21 +98,18 @@ export type CampaignDeliveryAttempt = {
 /** Server read envelope for a member's current owner (`OwnershipReadAdapter.Summary`). */
 export type CampaignOwnership = {
   objectId: string;
-  authorityDomain: string | null;
-  authorityState: 'CANONICAL' | 'LEGACY_PENDING_MIGRATION' | string;
   ownerTeamId: string | null;
   ownerTeamName: string | null;
   ownershipStatus: 'OWNED' | 'UNOWNED' | 'CONFLICT' | string | null;
   sourceKind: string | null;
   resolvedAt: string | null;
-  legacyOwnerLabel: string | null;
 };
 
 /** Owner recorded when the member was added; a null status is a member added before the ledger (NOT_RECORDED). */
 export type CampaignOwnerAtAdd = {
   teamId: string | null;
   teamName: string | null;
-  status: 'OWNED' | 'UNOWNED' | 'CONFLICT' | 'LEGACY_PENDING_MIGRATION' | null;
+  status: 'OWNED' | 'UNOWNED' | 'CONFLICT' | null;
   assignmentId: string | null;
 };
 
@@ -285,7 +282,6 @@ export type CampaignMember = {
   ownerAtAdd: CampaignOwnerAtAdd;
   currentOwnership: CampaignOwnership | null;
   ownershipChanged: boolean;
-  ownerAssignedSinceLaunch: boolean;
   campaignExceptionStatus: CampaignExceptionStatus | null;
 };
 

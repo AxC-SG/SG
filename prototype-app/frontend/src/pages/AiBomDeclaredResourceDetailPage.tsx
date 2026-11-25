@@ -7,7 +7,7 @@ import { useActor } from '../features/auth/context';
 import { hasAnyRole } from '../features/auth/roles';
 import { InventoryShell } from '../features/inventory/InventoryShell';
 import { AiOwnerTeamCell, AiOwnershipStatusCell } from '../features/ai-security/AiOwnershipCells';
-import { isCanonicalEnvelope } from '../features/ai-security/ownershipEnvelope';
+import { hasOwnershipEnvelope } from '../features/ai-security/ownershipEnvelope';
 
 type AiBomDeclaredResourceDetailPageProps = {
   resourceId: string;
@@ -155,7 +155,7 @@ export function AiBomDeclaredResourceDetailPage({ resourceId }: AiBomDeclaredRes
           <KVRow label="Last declared">{fmtDt(resource.lastDeclaredAt)}</KVRow>
         </Panel>
 
-        {isCanonicalEnvelope(resource.ownership) && (
+        {hasOwnershipEnvelope(resource.ownership) && (
           <Panel title="Ownership">
             <KVRow label="Owner team"><AiOwnerTeamCell ownership={resource.ownership} /></KVRow>
             <KVRow label="Ownership status"><AiOwnershipStatusCell ownership={resource.ownership} /></KVRow>

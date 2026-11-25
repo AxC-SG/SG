@@ -66,7 +66,6 @@ import com.prototype.vulnwatch.service.CampaignLedger.MemberFilter;
 import com.prototype.vulnwatch.service.CampaignLedger.MemberRow;
 import com.prototype.vulnwatch.service.CampaignOutcomeClassifier.Outcome;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
-import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Consumer;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Summary;
 import com.prototype.vulnwatch.service.ownership.TeamNamespaceService;
 import java.nio.charset.StandardCharsets;
@@ -399,7 +398,7 @@ public class CampaignService {
         }
         Grouping grouping = grouping(groupBy);
         String bucketName = bucket == null || bucket.isBlank() ? null : bucket.strip().toUpperCase(Locale.ROOT);
-        if (bucketName != null && !Set.of("TEAM", "UNOWNED", "CONFLICT", "PENDING_MIGRATION", "NOT_RECORDED").contains(bucketName)) {
+        if (bucketName != null && !Set.of("TEAM", "UNOWNED", "CONFLICT", "NOT_RECORDED").contains(bucketName)) {
             throw badRequest("Unknown owner bucket: " + bucket);
         }
         int page = Math.max(1, Math.min(limit <= 0 ? 50 : limit, MAX_MEMBER_PAGE));
@@ -566,7 +565,7 @@ public class CampaignService {
     private Map<UUID, Summary> currentOwnership(List<UUID> findingIds) {
         Map<UUID, Summary> byId = new HashMap<>();
         for (int from = 0; from < findingIds.size(); from += OwnershipReadAdapter.MAX_IDS) {
-            ownershipReads.forFindings(Consumer.CAMPAIGNS, findingIds.subList(from, Math.min(findingIds.size(), from + OwnershipReadAdapter.MAX_IDS)))
+            ownershipReads.forFindings(findingIds.subList(from, Math.min(findingIds.size(), from + OwnershipReadAdapter.MAX_IDS)))
                     .forEach(summary -> byId.put(summary.objectId(), summary));
         }
         return byId;
@@ -574,14 +573,11 @@ public class CampaignService {
 
     private static CampaignMemberResponse toMember(MemberRow row, Summary current) {
         OwnerAtAdd atAdd = row.ownerAtAdd();
-        boolean atAddCanonical = atAdd.status() != null && !"LEGACY_PENDING_MIGRATION".equals(atAdd.status());
-        boolean nowCanonical = current != null && "CANONICAL".equals(current.authorityState());
-        boolean changed = atAddCanonical && nowCanonical && current.ownershipStatus() != null
+        boolean changed = atAdd.status() != null && current != null && current.ownershipStatus() != null
                 && (!Objects.equals(atAdd.teamId(), current.ownerTeamId()) || !Objects.equals(atAdd.status(), current.ownershipStatus()));
-        boolean assignedSince = "LEGACY_PENDING_MIGRATION".equals(atAdd.status()) && nowCanonical;
         return new CampaignMemberResponse(row.findingId(), row.displayId(), row.title(), row.findingKind(), row.severity(), row.status(),
                 row.closedReason(), row.outcome(), row.suppressedUntil(), row.dueAt(), row.assetId(), row.assetName(), row.addedAt(),
-                row.addedBy(), row.addSource(), atAdd, current, changed, assignedSince, row.campaignExceptionStatus());
+                row.addedBy(), row.addSource(), atAdd, current, changed, row.campaignExceptionStatus());
     }
 
     /** Keyset cursor over {@code (added_at, finding_id)}. */

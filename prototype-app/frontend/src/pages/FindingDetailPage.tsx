@@ -223,9 +223,6 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
 
   // ── local state ────────────────────────────────────────────────────────────
   const [currentFinding, setCurrentFinding] = React.useState<Finding | null>(finding);
-  const [assignedTo, setAssignedTo] = React.useState(finding?.assignedTo ?? '');
-  const [editingAssignee, setEditingAssignee] = React.useState(false);
-  const [assigneeSaving, setAssigneeSaving] = React.useState(false);
   const [principalError, setPrincipalError] = React.useState('');
 
   const [actionModal, setActionModal] = React.useState<ActionType | null>(null);
@@ -268,7 +265,6 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
   React.useEffect(() => {
     if (!lookedUpFinding) return;
     setCurrentFinding((current) => current ?? lookedUpFinding);
-    setAssignedTo((current) => current || (lookedUpFinding.assignedTo ?? ''));
   }, [lookedUpFinding]);
 
   const isCryptoFinding = currentFinding?.findingKind === 'CRYPTO';
@@ -388,17 +384,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
   const overdue = isOverdue(currentFinding.dueAt) && currentFinding.status === 'OPEN';
 
   // ── assignee save ──────────────────────────────────────────────────────────
-  async function saveAssignee() {
-    setAssigneeSaving(true);
-    try {
-      await updateWorkflow(currentFinding!.id, { assignedTo: assignedTo.trim() || null, actor: actor?.principal });
-      setCurrentFinding(f => f ? { ...f, assignedTo: assignedTo.trim() || undefined } : f);
-      setEditingAssignee(false);
-    } catch { /**/ }
-    finally { setAssigneeSaving(false); }
-  }
-
-  /** Release 3 F8: a canonical finding is assigned to an application principal, never to free text. */
+  /** Release 3 F8: a finding is assigned to an application principal, never to free text. */
   async function saveAssigneePrincipal(principalId: string | null) {
     if (!principalId) return;
     setPrincipalError('');
@@ -668,8 +654,6 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
   const cve = currentFinding.vulnerabilityId;
   const ownership = currentFinding.ownership;
   const ownershipSource = ownership?.sourceSystem || ownership?.sourceType || '—';
-  // Release 3 F8: decided per finding from the envelope's authority state.
-  const canonicalOwnership = ownership?.authorityState === 'CANONICAL';
 
   // Parse grouped-finding evidence
   const evidencePayload = (() => {
@@ -797,7 +781,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
           finding={currentFinding}
           canViewDetail={canMutateFinding}
           currentOwner={currentFinding.ownership
-            ? { label: currentFinding.ownership.displayName, status: currentFinding.ownership.authorityState === 'CANONICAL' ? currentFinding.ownership.ownershipStatus : null }
+            ? { label: currentFinding.ownership.displayName, status: currentFinding.ownership.ownershipStatus ?? null }
             : null}
           target={isCryptoFinding ? <span className="mono">{currentFinding.assetName || currentFinding.packageName}</span> : undefined}
           onStateChange={setExceptionState}
@@ -908,36 +892,12 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                 {currentFinding.suppressedByRuleName && currentFinding.suppressionReason && (
                   <KVRow label="Suppression Reason">{currentFinding.suppressionReason}</KVRow>
                 )}
-                {canonicalOwnership ? (
                   <KVRow label="Assignee">
                     <ApplicationPrincipalPicker label="Assignee" value={currentFinding.assigneePrincipalId ?? null}
                       onChange={(id) => void saveAssigneePrincipal(id)} clearable={false}
                       unclearableHint="An assignee can be changed to another member but not removed." />
                     {principalError && <div className="notice error" role="alert">{principalError}</div>}
                   </KVRow>
-                ) : (
-                  <>
-                    <KVRow label="Assigned To">
-                      {editingAssignee ? (
-                        <span className="fd3-assign-wrap">
-                          <input autoFocus className="fd3-assign-input"
-                            value={assignedTo} onChange={e => setAssignedTo(e.target.value)}
-                            onKeyDown={e => { if (e.key === 'Enter') void saveAssignee(); if (e.key === 'Escape') setEditingAssignee(false); }}
-                            placeholder="username or email" />
-                          <button className="fd3-assign-save" onClick={() => void saveAssignee()} disabled={assigneeSaving}>
-                            {assigneeSaving ? '…' : '✓'}
-                          </button>
-                          <button className="fd3-assign-cancel" onClick={() => { setAssignedTo(currentFinding.assignedTo ?? ''); setEditingAssignee(false); }}>✕</button>
-                        </span>
-                      ) : (
-                        <span className="fd3-assign-display" onClick={() => setEditingAssignee(true)}>
-                          {currentFinding.assignedTo || <span className="fd3-muted">Unassigned</span>}
-                          <span className="fd3-assign-edit-icon">✏</span>
-                        </span>
-                      )}
-                    </KVRow>
-                  </>
-                )}
                 {currentFinding.incidentId && (
                   <KVRow label="Incident ID">
                     <span className="mono fd3-incident-link">{currentFinding.incidentId}</span>
@@ -1094,7 +1054,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
             })()}
 
             {/* 3. Asset Ownership */}
-            {ownership && (canonicalOwnership ? (
+            {ownership && (
               <Panel title="Asset Ownership">
                 <div className="fd3-kv-table">
                   <KVRow label="Owner Team">{ownership.ownerTeam || findingOwnershipStatus(ownership).label}</KVRow>
@@ -1114,22 +1074,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                   </div>
                 </details>
               </Panel>
-            ) : (
-              <Panel title="Asset Ownership">
-                <div className="fd3-kv-table">
-                    <KVRow label="Owner">{ownership.displayName || 'Unassigned'}</KVRow>
-                    <KVRow label="Owner Team">{ownership.ownerTeam || '—'}</KVRow>
-                    <KVRow label="Owner Email">{ownership.ownerEmail || '—'}</KVRow>
-                    <KVRow label="Managed By">{ownership.managedBy || '—'}</KVRow>
-                    <KVRow label="Department">{ownership.department || '—'}</KVRow>
-                    <KVRow label="Support Group">{ownership.supportGroup || '—'}</KVRow>
-                    <KVRow label="Asset Assigned To">{ownership.assignedTo || '—'}</KVRow>
-                    <KVRow label="Source">{ownershipSource}</KVRow>
-                    <KVRow label="Authority">{ownership.authority || '—'}</KVRow>
-                    <KVRow label="Last Ownership Sync">{fmtDt(currentFinding.ownershipSyncedAt)}</KVRow>
-                  </div>
-              </Panel>
-            ))}
+            )}
 
           </div>
 

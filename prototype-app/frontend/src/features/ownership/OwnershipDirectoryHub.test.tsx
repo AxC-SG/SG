@@ -5,23 +5,18 @@ import { renderWithProviders } from '../../test/test-utils';
 import { ActorContextState } from '../auth/context';
 import type { ActorContext } from '../auth/types';
 import { OwnershipDirectoryHub } from './OwnershipDirectoryHub';
-import type { OwnershipCoverage, OwnershipQualification, OwnershipTeam } from './types';
+import type { OwnershipCoverage, OwnershipTeam } from './types';
 
 function actor(role: string): ActorContext {
   return { creator: false, principal: `${role.toLowerCase()}@example.test`, userId: 'u-1', tenantId: 't-1', tenantName: 'Acme', roles: [`ROLE_${role}`] };
 }
 
 const coverage = (overrides: Partial<OwnershipCoverage> = {}): OwnershipCoverage => ({
-  authorityState: 'LEGACY_PENDING_MIGRATION', owned: 12, unowned: 3, conflict: 1, unlinked: 4, refreshing: 0, ...overrides
+  owned: 12, unowned: 3, conflict: 1, unlinked: 4, refreshing: 0, ...overrides
 });
 
 const team = (overrides: Partial<OwnershipTeam> = {}): OwnershipTeam => ({
   id: 'team-1', name: 'Payments', parentTeamId: null, ticketAssignmentGroup: 'SN-PAY', status: 'ACTIVE', version: 3, ...overrides
-});
-
-const qualification = (overrides: Partial<OwnershipQualification> = {}): OwnershipQualification => ({
-  domain: 'CORE', state: 'DARK', passed: true, blockers: [], checks: { unlinkedAssets: 0, queuedResolutions: 0 },
-  comparison: { match: 10, mismatch: 2, legacyOnly: 1, canonicalOnly: 0, bothEmpty: 5 }, reportHash: 'abcdef0123456789', ...overrides
 });
 
 function renderHub(role: string, view?: string) {
@@ -37,7 +32,6 @@ describe('OwnershipDirectoryHub', () => {
   beforeEach(() => {
     vi.spyOn(api, 'getOwnershipCoverage').mockResolvedValue(coverage());
     vi.spyOn(api, 'getOwnershipEncryption').mockResolvedValue({ ready: true, reason: null });
-    vi.spyOn(api, 'getOwnershipQualification').mockResolvedValue(qualification({ state: 'LEGACY', passed: false }));
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -51,18 +45,16 @@ describe('OwnershipDirectoryHub', () => {
       expect(within(views).getByRole('button', { name: label })).toBeInTheDocument();
     }
     expect(within(views).queryByRole('button', { name: 'Legacy rules' })).not.toBeInTheDocument();
-    expect(await screen.findAllByText('Canonical model (not yet authoritative)')).not.toHaveLength(0);
+    expect(await screen.findAllByText('Resolved ownership')).not.toHaveLength(0);
   });
 
   it('hides directory and import views from a read-only auditor', async () => {
-    vi.mocked(api.getOwnershipCoverage).mockResolvedValue(coverage({ authorityState: 'CANONICAL' }));
     renderHub('READ_ONLY_AUDITOR');
     const views = screen.getByRole('group', { name: 'Ownership & Directory views' });
     expect(within(views).queryByRole('button', { name: 'People' })).not.toBeInTheDocument();
     expect(within(views).queryByRole('button', { name: 'Imports' })).not.toBeInTheDocument();
-    // Auditors see coverage but not tenant-admin readiness or cutover controls.
+    // Auditors see coverage but not tenant-admin readiness.
     expect(screen.queryByRole('region', { name: 'Tenant encryption' })).not.toBeInTheDocument();
-    expect(api.getOwnershipQualification).not.toHaveBeenCalled();
   });
 
   it('creates a team and archives one only after confirmation', async () => {
@@ -157,39 +149,5 @@ describe('OwnershipDirectoryHub', () => {
     await waitFor(() => expect(close).toHaveBeenCalledWith('r-1', 'RESOLVED', 'Alias added on Payments'));
   });
 
-  it('blocks the canonical switch while qualification fails and binds an accepted switch to the report hash', async () => {
-    const legacyBom = qualification({ domain: 'CLOUD_BOM', state: 'LEGACY', passed: false });
-    vi.mocked(api.getOwnershipQualification).mockImplementation(async (domain) => domain === 'CORE' ? qualification({ passed: false, blockers: ['unlinkedAssets must be 0 (is 4)'] }) : legacyBom);
-    const transition = vi.spyOn(api, 'transitionOwnershipAuthority').mockResolvedValue(qualification({ state: 'CANONICAL' }));
-    const view = renderHub('TENANT_ADMIN');
-    expect(await screen.findByText('unlinkedAssets must be 0 (is 4)')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Accept and switch to canonical' })).toBeDisabled();
-    view.unmount();
 
-    vi.mocked(api.getOwnershipQualification).mockImplementation(async (domain) => domain === 'CORE' ? qualification() : legacyBom);
-    renderHub('TENANT_ADMIN');
-    fireEvent.click(await screen.findByRole('button', { name: 'Accept and switch to canonical' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Switch core ownership to canonical?' });
-    expect(dialog).toHaveTextContent('abcdef012345');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Switch to canonical' }));
-    await waitFor(() => expect(transition).toHaveBeenCalledWith('CORE', 'CANONICAL', 'abcdef0123456789'));
-  });
-
-  it('shows the AI Grid domain with its evidence and binds the switch to the report hash', async () => {
-    const aiReport = qualification({
-      domain: 'AI_GRID', state: 'DARK', passed: true, reportHash: 'a1b2c3d4e5f60718',
-      checks: { unregisteredAiSubjects: 0, aiLinkBacklog: 0, recentAiProducerAnomalyHolds: 0, 'evidence.aiCompareMismatches': 3, 'evidence.linkConflictFindings': 1 }
-    });
-    vi.mocked(api.getOwnershipQualification).mockImplementation(async (domain) => domain === 'AI_GRID' ? aiReport : qualification({ domain, state: 'LEGACY', passed: false }));
-    const transition = vi.spyOn(api, 'transitionOwnershipAuthority').mockResolvedValue({ ...aiReport, state: 'CANONICAL' });
-    renderHub('TENANT_ADMIN');
-    const panel = await screen.findByRole('region', { name: 'AI Grid ownership cutover' });
-    expect(await within(panel).findByText('AI findings not yet linked')).toBeInTheDocument();
-    expect(within(panel).getByText('AI artifacts whose legacy owner differs from the canonical team')).toBeInTheDocument();
-    expect(within(panel).getByText('AI findings whose targets have different owners')).toBeInTheDocument();
-    fireEvent.click(within(panel).getByRole('button', { name: 'Accept and switch to canonical' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Switch ai grid ownership to canonical?' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Switch to canonical' }));
-    await waitFor(() => expect(transition).toHaveBeenCalledWith('AI_GRID', 'CANONICAL', 'a1b2c3d4e5f60718'));
-  });
 });

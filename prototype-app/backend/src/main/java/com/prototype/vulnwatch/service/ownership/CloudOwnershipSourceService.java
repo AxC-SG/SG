@@ -25,7 +25,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class CloudOwnershipSourceService {
 
-    public record Status(String provider, boolean deploymentEnabled, boolean configured, String domainState, boolean paused,
+    public record Status(String provider, boolean deploymentEnabled, boolean configured, boolean paused,
                          String pauseReason, boolean intervalValid, Integer intervalMinutes, Settings settings,
                          boolean accountTagsConfigured, long activeClaims, long openAnomalies) { }
 
@@ -38,19 +38,16 @@ public class CloudOwnershipSourceService {
     private final JdbcTemplate jdbc;
     private final OwnershipClaimService claims;
     private final OwnershipResolutionService resolution;
-    private final OwnershipAuthorityService authority;
     private final OwnershipReviewService reviews;
     private final AuditEventService audit;
     private final boolean deploymentEnabled;
 
     public CloudOwnershipSourceService(JdbcTemplate jdbc, OwnershipClaimService claims, OwnershipResolutionService resolution,
-                                       OwnershipAuthorityService authority,
                                        OwnershipReviewService reviews, AuditEventService audit,
                                        @Value("${app.ownership.cloud.producer-enabled:false}") boolean deploymentEnabled) {
         this.jdbc = jdbc;
         this.claims = claims;
         this.resolution = resolution;
-        this.authority = authority;
         this.reviews = reviews;
         this.audit = audit;
         this.deploymentEnabled = deploymentEnabled;
@@ -80,7 +77,7 @@ public class CloudOwnershipSourceService {
                 SELECT count(*) FROM ownership_review_item WHERE item_type = 'PRODUCER_ANOMALY' AND state = 'OPEN' AND source_kind = ?
                 """, Long.class, provider.kind());
         return new Status(provider.kind(), deploymentEnabled, settings.isPresent(),
-                authority.stateFor(OwnershipAuthorityService.Domain.CLOUD_BOM).name(), pause.isPresent() || platformPaused,
+                pause.isPresent() || platformPaused,
                 platformPaused ? "PLATFORM" : pause.orElse(null), interval != null && validInterval(interval), interval,
                 settings.orElse(null), accountTags, active, anomalies);
     }

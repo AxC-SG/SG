@@ -146,7 +146,7 @@ public class FindingProjectionQueryService {
                 SqlFilter sqlFilter = buildSqlFilter(filter);
                 // F2: the effective owner is joined at query time, never copied into the projection (a DELETE+INSERT
                 // refresh on workflow events would leave copied columns stale after an ownership change).
-                String ownerColumns = canonicalOwners() ? OWNER_COLUMNS_CANONICAL : OWNER_COLUMNS_LEGACY;
+                String ownerColumns = canonicalOwners() ? OWNER_COLUMNS_CANONICAL : OWNER_COLUMNS_NONE;
                 return jdbcTemplate.query("""
                         SELECT finding_id, severity, status, decision_state, creation_source, match_method,
                                vex_status, vex_freshness, vex_provider, confidence_score, vulnerability_id,
@@ -187,11 +187,11 @@ public class FindingProjectionQueryService {
                 AND c.role = 'TECHNICAL_OWNER' WHERE f.id = finding_id) AS ownership_status
             """;
 
-    private static final String OWNER_COLUMNS_LEGACY = "NULL::uuid AS owner_team_id, NULL::text AS ownership_status\n";
+    private static final String OWNER_COLUMNS_NONE = "NULL::uuid AS owner_team_id, NULL::text AS ownership_status\n";
 
-    /** True when the findings list reads canonical ownership; owner grouping and columns then come from the canonical model. */
+    /** True when the read adapter is wired (always, outside unit wiring); owner grouping and columns then read it. */
     private boolean canonicalOwners() {
-        return ownershipReads != null && ownershipReads.findingsCanonical();
+        return ownershipReads != null;
     }
 
     private String groupExpression(String field) {

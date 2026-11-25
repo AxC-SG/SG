@@ -4,11 +4,7 @@ import com.prototype.vulnwatch.dto.CampaignDtos.CampaignOwnerBucket;
 import com.prototype.vulnwatch.dto.CampaignDtos.OwnerAtAdd;
 import com.prototype.vulnwatch.service.CampaignOutcomeClassifier.Outcome;
 import com.prototype.vulnwatch.service.ownership.FindingSubjectAdapterRegistry;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domain;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.State;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
-import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Consumer;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -26,8 +22,7 @@ import org.springframework.stereotype.Component;
 /**
  * The campaign membership ledger (Phase 0B §4.2–§4.5, §4.8). The only writer of {@code campaign_findings}; every
  * insert is set-based, idempotent ({@code ON CONFLICT DO NOTHING}) and records the owner at add, read live from
- * {@code ownership_effective_assignment} in the inserting transaction and gated by domain authority (never by read
- * wave, never from the effective cache). Nothing updates or deletes a member. Every read here is SQL over the ledger;
+ * {@code ownership_effective_assignment} in the inserting transaction (never from the effective cache). Nothing updates or deletes a member. Every read here is SQL over the ledger;
  * outcomes come from {@link CampaignOutcomeClassifier#sql}.
  *
  * <p>Callers own the transaction and the tenant context.
@@ -50,15 +45,10 @@ public class CampaignLedger {
     private static final String EXCEPTED_ELIGIBLE = "'SUPPRESSED','FALSE_POSITIVE','ACCEPTED_RISK'";
 
     private final JdbcTemplate jdbc;
-    private final OwnershipAuthorityService authority;
-    private final OwnershipReadAdapter reads;
     private final FindingSubjectAdapterRegistry findingSubjects;
 
-    public CampaignLedger(JdbcTemplate jdbc, OwnershipAuthorityService authority, OwnershipReadAdapter reads,
-                          FindingSubjectAdapterRegistry findingSubjects) {
+    public CampaignLedger(JdbcTemplate jdbc, FindingSubjectAdapterRegistry findingSubjects) {
         this.jdbc = jdbc;
-        this.authority = authority;
-        this.reads = reads;
         this.findingSubjects = findingSubjects;
     }
 
@@ -97,7 +87,7 @@ public class CampaignLedger {
     public int addFindings(UUID campaignId, List<UUID> findingIds, String actor, AddSource source) {
         if (findingIds.isEmpty()) return 0;
         Snapshot snapshot = snapshot();
-        if (snapshot.canonical()) findingSubjects.linkFindings(findingIds);
+        findingSubjects.linkFindings(findingIds);
         String sql = "WITH c AS (SELECT f.id FROM findings f WHERE f.id = ANY (?::uuid[])) " + insertFrom("c", snapshot);
         return jdbc.update(sql, array(findingIds), campaignId, actor, source.name());
     }
@@ -270,9 +260,7 @@ public class CampaignLedger {
     }
 
     /**
-     * Owner buckets (§4.5) by stable team ID plus UNOWNED, CONFLICT, PENDING_MIGRATION and, for owner-at-add only,
-     * NOT_RECORDED. Current grouping reads under {@link Consumer#CAMPAIGNS}: with that read wave off every member is
-     * PENDING_MIGRATION and no ownership query runs.
+     * Owner buckets (§4.5) by stable team ID plus UNOWNED, CONFLICT and, for owner-at-add only, NOT_RECORDED.
      */
     public List<CampaignOwnerBucket> buckets(UUID campaignId, Grouping grouping) {
         Bucket b = bucket(grouping);
@@ -335,7 +323,7 @@ public class CampaignLedger {
     /**
      * Per-campaign progress of the members matching {@code findingFilter}, a trusted SQL fragment over {@code f}, for
      * example {@code f.finding_kind = 'CRYPTO'} (Phase 0B §4.8, §4.12). Counts use the shared outcome rules; owners are
-     * the current owner buckets, so with the campaigns read wave off every member is PENDING_MIGRATION.
+     * the current owner buckets.
      */
     public Map<UUID, KindProgress> progressByCampaign(String findingFilter) {
         Bucket b = bucket(Grouping.CURRENT);
@@ -424,41 +412,32 @@ public class CampaignLedger {
 
     // ------------------------------------------------------------------ SQL building
 
-    /** Owner-at-add expressions over findings {@code f}, gated by each finding kind's domain authority (§4.4). */
-    private record Snapshot(String team, String assignment, String status, String join) {
-        /** False when no domain is CANONICAL: every member records LEGACY_PENDING_MIGRATION and no subject is read. */
-        boolean canonical() { return !join.isEmpty(); }
-    }
+    /** Owner-at-add expressions over findings {@code f} (§4.4); an unlinked finding is UNOWNED. */
+    private record Snapshot(String team, String assignment, String status, String join) { }
+
+    private static final Snapshot SNAPSHOT = new Snapshot(
+            "CASE WHEN f.ownership_subject_id IS NOT NULL AND e.ownership_status = 'OWNED' THEN e.owner_team_id END",
+            "CASE WHEN f.ownership_subject_id IS NOT NULL THEN e.ownership_assignment_id END",
+            "CASE WHEN f.ownership_subject_id IS NULL THEN 'UNOWNED' ELSE COALESCE(e.ownership_status, 'UNOWNED') END",
+            " LEFT JOIN ownership_effective_assignment e ON e.subject_id = f.ownership_subject_id");
 
     /**
      * Link on demand: links the unlinked findings among {@code candidates} (a query returning {@code id}) before the
      * snapshot reads them, so a finding the maintenance job has not reached yet is not recorded as UNOWNED forever.
-     * Runs in the caller's transaction; skipped when the snapshot is LEGACY anyway.
+     * Runs in the caller's transaction.
      */
     private void linkFirst(Snapshot snapshot, String candidates, Object... args) {
-        if (!snapshot.canonical()) return;
         List<UUID> unlinked = jdbc.queryForList("SELECT c.id FROM (" + candidates + ") c JOIN findings f ON f.id = c.id"
                 + " WHERE f.ownership_subject_id IS NULL", UUID.class, args);
         findingSubjects.linkFindings(unlinked);
     }
 
     private Snapshot snapshot() {
-        Map<Domain, Boolean> canonical = new EnumMap<>(Domain.class);
-        for (Domain domain : Domain.values()) canonical.put(domain, authority.stateFor(domain) == State.CANONICAL);
-        if (!canonical.containsValue(true)) {
-            return new Snapshot("NULL::uuid", "NULL::uuid", "'LEGACY_PENDING_MIGRATION'", "");
-        }
-        String canon = canonicalKind(canonical, "f.finding_kind");
-        return new Snapshot(
-                "CASE WHEN " + canon + " AND f.ownership_subject_id IS NOT NULL AND e.ownership_status = 'OWNED' THEN e.owner_team_id END",
-                "CASE WHEN " + canon + " AND f.ownership_subject_id IS NOT NULL THEN e.ownership_assignment_id END",
-                "CASE WHEN " + canon + " THEN (CASE WHEN f.ownership_subject_id IS NULL THEN 'UNOWNED' ELSE COALESCE(e.ownership_status, 'UNOWNED') END)"
-                        + " ELSE 'LEGACY_PENDING_MIGRATION' END",
-                " LEFT JOIN ownership_effective_assignment e ON e.subject_id = f.ownership_subject_id");
+        return SNAPSHOT;
     }
 
     private static String snapshotBucket(Snapshot s) {
-        return "(CASE (" + s.status + ") WHEN 'OWNED' THEN 'TEAM' WHEN 'LEGACY_PENDING_MIGRATION' THEN 'PENDING_MIGRATION' ELSE (" + s.status + ") END)";
+        return "(CASE (" + s.status + ") WHEN 'OWNED' THEN 'TEAM' ELSE (" + s.status + ") END)";
     }
 
     /** {@code INSERT … SELECT} over a CTE {@code cte(id)}; binds campaign ID, actor and add source. */
@@ -484,26 +463,17 @@ public class CampaignLedger {
         return includeExcepted ? outcome + " IN ('OPEN'," + EXCEPTED_ELIGIBLE + ")" : f + ".status = 'OPEN'";
     }
 
-    private static String canonicalKind(Map<Domain, Boolean> canonical, String kind) {
-        return "(CASE " + kind + " WHEN 'VULNERABILITY' THEN " + canonical.get(Domain.CORE) + " WHEN 'CRYPTO' THEN "
-                + canonical.get(Domain.CLOUD_BOM) + " ELSE " + canonical.get(Domain.AI_GRID) + " END)";
-    }
-
     private record Bucket(String bucket, String team, String join) { }
 
     private Bucket bucket(Grouping grouping) {
         if (grouping == Grouping.AT_ADD) {
             return new Bucket("CASE WHEN cf.ownership_status_at_add IS NULL THEN 'NOT_RECORDED'"
                     + " WHEN cf.ownership_status_at_add = 'OWNED' THEN 'TEAM'"
-                    + " WHEN cf.ownership_status_at_add = 'LEGACY_PENDING_MIGRATION' THEN 'PENDING_MIGRATION'"
                     + " ELSE cf.ownership_status_at_add END", "cf.owner_team_id_at_add", "");
         }
-        Map<Domain, Boolean> canonical = reads.canonicalDomains(Consumer.CAMPAIGNS);
-        if (!canonical.containsValue(true)) return new Bucket("'PENDING_MIGRATION'", "NULL::uuid", "");
-        String canon = canonicalKind(canonical, "f.finding_kind");
-        return new Bucket("CASE WHEN NOT " + canon + " THEN 'PENDING_MIGRATION' WHEN f.ownership_subject_id IS NULL THEN 'UNOWNED'"
+        return new Bucket("CASE WHEN f.ownership_subject_id IS NULL THEN 'UNOWNED'"
                 + " WHEN e.ownership_status = 'OWNED' THEN 'TEAM' ELSE COALESCE(e.ownership_status, 'UNOWNED') END",
-                "CASE WHEN " + canon + " AND f.ownership_subject_id IS NOT NULL AND e.ownership_status = 'OWNED' THEN e.owner_team_id END",
+                "CASE WHEN f.ownership_subject_id IS NOT NULL AND e.ownership_status = 'OWNED' THEN e.owner_team_id END",
                 " LEFT JOIN ownership_effective_assignment e ON e.subject_id = f.ownership_subject_id");
     }
 

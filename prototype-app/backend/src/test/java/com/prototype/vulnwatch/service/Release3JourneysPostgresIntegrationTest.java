@@ -29,12 +29,8 @@ import com.prototype.vulnwatch.service.ownership.AiSubjectAdapter;
 import com.prototype.vulnwatch.service.ownership.FindingSubjectAdapterRegistry;
 import com.prototype.vulnwatch.service.ownership.FindingSubjectAdapterRegistry.Outcome;
 import com.prototype.vulnwatch.service.ownership.InventorySubjectAdapter;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domain;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.State;
 import com.prototype.vulnwatch.service.ownership.OwnershipClaimService;
 import com.prototype.vulnwatch.service.ownership.OwnershipClaimService.ClaimRequest;
-import com.prototype.vulnwatch.service.ownership.OwnershipCutoverService;
-import com.prototype.vulnwatch.service.ownership.OwnershipCutoverService.Qualification;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Consumer;
 import com.prototype.vulnwatch.service.ownership.OwnershipResolutionService;
@@ -72,8 +68,7 @@ import org.springframework.web.server.ResponseStatusException;
 /**
  * Ownership Release 3 F7: the MVP section 17.3 end-to-end journeys that no earlier test proved whole, each against real
  * PostgreSQL through the production services (journeys 14, 15 with 17, 18, 19, 21 and 22). Journeys 4, 16, 17 and 20
- * are proved elsewhere; the scorecard names those tests. The campaigns, tickets and AI read waves are on for every
- * tenant here; journey 22 empties the AI wave at runtime to prove the consumer rollback.
+ * are proved elsewhere; the scorecard names those tests.
  */
 @PostgresControllerIntegrationTest
 class Release3JourneysPostgresIntegrationTest {
@@ -95,7 +90,6 @@ class Release3JourneysPostgresIntegrationTest {
     @Autowired private OwnershipSubjectService subjects;
     @Autowired private OwnershipClaimService claims;
     @Autowired private OwnershipResolutionService resolution;
-    @Autowired private OwnershipCutoverService cutover;
     @Autowired private OwnershipReadAdapter reads;
     @Autowired private FindingSubjectAdapterRegistry findingSubjects;
     @Autowired private AiSubjectAdapter aiSubjects;
@@ -127,7 +121,6 @@ class Release3JourneysPostgresIntegrationTest {
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
         keys.provision(tenant.getId());
-        authority("CORE", "CANONICAL");
         payments = teams.createTeam("Payments", null, "grp-payments", "admin").id();
         platform = teams.createTeam("Platform", null, "grp-platform", "admin").id();
         identity = teams.createTeam("Identity", null, "grp-identity", "admin").id();
@@ -144,7 +137,6 @@ class Release3JourneysPostgresIntegrationTest {
     void clear() {
         SecurityContextHolder.clearContext();
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     // ----- journey 14 ---------------------------------------------------------------------------------------------
@@ -156,7 +148,6 @@ class Release3JourneysPostgresIntegrationTest {
      */
     @Test
     void journey14_aiFindingsResolveTheirIntendedTargetConflictOnDifferentlyOwnedPrimariesAndRuntimeIsGone() throws Exception {
-        authority("AI_GRID", "CANONICAL");
         UUID paymentsAgent = aiArtifact("payments-agent");
         UUID platformAgent = aiArtifact("platform-agent");
         UUID system = aiSystem("journey14-system");
@@ -185,7 +176,7 @@ class Release3JourneysPostgresIntegrationTest {
         Map<UUID, String> labels = aiReads.findingOwnerLabels(List.of(posture, exposure, conflicted));
         assertThat(labels).containsEntry(posture, "Payments").containsEntry(exposure, "Identity")
                 .as("differently owned primary targets read CONFLICT, not UNOWNED").containsEntry(conflicted, "CONFLICT");
-        assertThat(reads.forFindings(Consumer.AI, List.of(conflicted))).singleElement()
+        assertThat(reads.forFindings(List.of(conflicted))).singleElement()
                 .satisfies(s -> assertThat(s.ownershipStatus()).isEqualTo("CONFLICT"));
 
         // Runtime execution APIs are out of scope for this release: 410 before any tenant or entitlement work.
@@ -274,8 +265,6 @@ class Release3JourneysPostgresIntegrationTest {
      */
     @Test
     void journey18_aiAndBomExceptionWorkflowsKeepTheirCanonicalTargetsAndTypeSpecificGates() {
-        authority("CLOUD_BOM", "CANONICAL");
-        authority("AI_GRID", "CANONICAL");
 
         // AI: an exposure finding on a Payments-owned AI system.
         UUID system = aiSystem("journey18-system");
@@ -372,7 +361,6 @@ class Release3JourneysPostgresIntegrationTest {
 
         CveOwnershipCoverage result = coverage.coverage(tenant, cve);
 
-        assertThat(result.canonical()).isTrue();
         assertThat(result.buckets()).extracting(b -> b.bucket() + "|" + b.teamId() + "|" + b.openFindings())
                 .containsExactlyInAnyOrder("TEAM|" + payments + "|2", "TEAM|" + platform + "|1", "TEAM|" + identity + "|1",
                         "UNOWNED|null|1", "CONFLICT|null|1");
@@ -434,7 +422,6 @@ class Release3JourneysPostgresIntegrationTest {
         Preview tickets = ticketing.previewForCve(tenant, cve, components(paymentsOpen, paymentsFalsePositive, identityOpen, unowned, conflict),
                 Choice.none());
         enter();
-        assertThat(tickets.canonical()).isTrue();
         assertThat(tickets.batches()).filteredOn(b -> "TEAM".equals(b.bucket()))
                 .extracting(b -> b.teamId() + "|" + b.assignmentGroup() + "|" + b.findingIds().stream().sorted().toList())
                 .containsExactlyInAnyOrder(payments + "|grp-payments|" + List.of(paymentsOpen, paymentsFalsePositive).stream().sorted().toList(),
@@ -456,51 +443,36 @@ class Release3JourneysPostgresIntegrationTest {
     // ----- journey 22 ---------------------------------------------------------------------------------------------
 
     /**
-     * Journey 22 for AI_GRID: before the switch only the legacy AI owner writer is effective (producer claims are
-     * evidence); after a qualified switch only the canonical writer is; emptying the AI read wave rolls the readers back
-     * to the legacy shape without discarding a claim or an assignment, and refilling it restores the canonical read.
+     * Journey 22 for AI_GRID: the AI Grid producer's claim owns the artifact through the common flow, the legacy owner
+     * writer is refused and writes nothing, and the artifact and its finding read the canonical owner.
      */
     @Test
-    void journey22_aiGridSwitchKeepsOneWriterAndTheAiReadWaveRollsBackWithoutDiscardingClaims() {
+    void journey22_aiGridOwnershipHasOneWriter() {
         UUID run = UUID.randomUUID();
         UUID artifact = taggedArtifact("{\"tags\":{\"owner\":\"Payments\"}}", run);
         UUID finding = aiFinding("AI_POSTURE");
         subjectRow(finding, "ARTIFACT", artifact, "PRIMARY");
 
-        // DARK: the producer's claim is evidence only until the switch.
-        cutover.transition(Domain.AI_GRID, State.DARK, null, "admin");
-        enter();
         aiSubjects.registerArtifacts(100);
         UUID subject = artifactSubject(artifact);
         assertThat(aiProducer.publish(run).claims()).isEqualTo(1);
-        resolution.resolveSubject(subject, "test");
-        assertThat(assignedTeam(subject)).as("AI_GRID claims are paused before the switch").isNull();
-
-        // The qualified switch.
         findingSubjects.linkAiBatch(100);
-        Qualification ready = cutover.qualify(Domain.AI_GRID);
-        assertThat(ready.passed()).as(String.valueOf(ready.blockers())).isTrue();
-        cutover.transition(Domain.AI_GRID, State.CANONICAL, ready.reportHash(), "approver");
-        enter();
         resolution.resolveSubject(subject, "test");
-        assertThat(assignedTeam(subject)).as("the canonical writer is now effective").isEqualTo(payments);
-        int historyAfterSwitch = count("ai_grid_owner_history");
+        assertThat(assignedTeam(subject)).as("the producer's claim owns the artifact").isEqualTo(payments);
+        int historyBefore = count("ai_grid_owner_history");
 
-        // CANONICAL: the legacy writers write nothing; the legacy-shaped request is refused.
+        // The legacy writer writes nothing; the legacy-shaped request is refused.
         enter();
         assertThatThrownBy(() -> aiOwners.putOwner(tenant, artifact, "Somebody Else", null, "legacy body", null, "admin"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(400));
         enter();
         assertThat(legacyOwner(artifact)).as("no owner text is ever written").isNull();
-        assertThat(count("ai_grid_owner_history")).isEqualTo(historyAfterSwitch);
+        assertThat(count("ai_grid_owner_history")).isEqualTo(historyBefore);
 
         var canonicalRead = aiArtifacts.artifact(tenant, artifact).ownership();
         enter();
-        assertThat(canonicalRead.authorityState()).isEqualTo("CANONICAL");
         assertThat(canonicalRead.ownerTeamId()).isEqualTo(payments);
         assertThat(aiReads.findingOwnerLabels(List.of(finding))).containsEntry(finding, "Payments");
-        assertThatThrownBy(() -> cutover.transition(Domain.AI_GRID, State.LEGACY, null, "admin"))
-                .as("authority rollback is closed after acceptance").isInstanceOf(ResponseStatusException.class);
     }
 
     // ----- helpers ------------------------------------------------------------------------------------------------
@@ -703,15 +675,6 @@ class Release3JourneysPostgresIntegrationTest {
                 "servicenow-cmdb-1", Instant.now(), null, null, null, "test");
     }
 
-    private void authority(String domain, String state) {
-        boolean canonical = "CANONICAL".equals(state);
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, ?, CASE WHEN ? THEN now() END, 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state, accepted_by = EXCLUDED.accepted_by,
-                       accepted_at = EXCLUDED.accepted_at""", tenant.getId(), domain, state, canonical ? "test" : null, canonical));
-        enter();
-    }
 
     private void enter() {
         TenantContext.clear();

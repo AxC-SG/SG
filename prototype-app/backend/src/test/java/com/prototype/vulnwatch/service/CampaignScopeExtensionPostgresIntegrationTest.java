@@ -74,7 +74,6 @@ class CampaignScopeExtensionPostgresIntegrationTest {
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
         keys.provision(tenant.getId());
-        authority("CORE");
         enter();
         payments = teams.createTeam("Payments", null, null, "admin").id();
         vulnA = vulnerability("A");
@@ -95,7 +94,6 @@ class CampaignScopeExtensionPostgresIntegrationTest {
     void clear() {
         SecurityContextHolder.clearContext();
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -286,13 +284,6 @@ class CampaignScopeExtensionPostgresIntegrationTest {
         return n == null ? 0 : n;
     }
 
-    private void authority(String domain) {
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, 'CANONICAL', 'test', now(), 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = 'CANONICAL', accepted_by = 'test', accepted_at = now()""",
-                tenant.getId(), domain));
-    }
 
     private void enter() {
         TenantContext.clear();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  isCanonicalOwnership,
+  hasResolvedOwnership,
   lacksResolvedOwner,
   ownershipAssignmentKind,
   resolvedOwnerLabel,
@@ -9,8 +9,6 @@ import {
 
 const canonical = (overrides: Partial<ResolvedOwnership> = {}): ResolvedOwnership => ({
   objectId: 'a-1',
-  authorityDomain: 'CORE',
-  authorityState: 'CANONICAL',
   ownerTeamId: 't-1',
   ownerTeamName: 'Payments',
   ownershipStatus: 'OWNED',
@@ -19,18 +17,17 @@ const canonical = (overrides: Partial<ResolvedOwnership> = {}): ResolvedOwnershi
 });
 
 describe('resolved ownership helpers', () => {
-  it('treats only CANONICAL envelopes as resolved', () => {
-    expect(isCanonicalOwnership(canonical())).toBe(true);
-    expect(isCanonicalOwnership(canonical({ authorityState: 'LEGACY_PENDING_MIGRATION' }))).toBe(false);
-    expect(isCanonicalOwnership(null)).toBe(false);
-    expect(isCanonicalOwnership(undefined)).toBe(false);
+  it('treats any envelope as resolved', () => {
+    expect(hasResolvedOwnership(canonical())).toBe(true);
+    expect(hasResolvedOwnership(null)).toBe(false);
+    expect(hasResolvedOwnership(undefined)).toBe(false);
   });
 
   it('labels every resolver status without falling back to raw evidence', () => {
     expect(resolvedOwnerLabel(canonical())).toBe('Payments');
     expect(resolvedOwnerLabel(canonical({ ownershipStatus: 'UNOWNED', ownerTeamName: null }))).toBe('Unowned');
     expect(resolvedOwnerLabel(canonical({ ownershipStatus: 'CONFLICT', ownerTeamName: null }))).toBe('Ownership conflict');
-    expect(resolvedOwnerLabel(canonical({ ownershipStatus: null, ownerTeamName: null, legacyOwnerLabel: 'raw' }))).toBe(
+    expect(resolvedOwnerLabel(canonical({ ownershipStatus: null, ownerTeamName: null }))).toBe(
       'Refreshing ownership'
     );
   });

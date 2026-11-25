@@ -29,9 +29,8 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Real-PostgreSQL proof for the findings compatibility adapter (plan §15.3 step 4, §15.4): existing finding responses
- * keep their legacy asset owner until the CORE domain and the findings read wave are canonical, then report the live
- * canonical team through the ownership envelope without persisting it, while later-domain findings stay pending migration.
+ * Real-PostgreSQL proof for finding ownership reads (plan §9.7, §9.8): finding responses report the live canonical
+ * team through the ownership envelope without persisting it, and the owner filters use it.
  */
 @PostgresIntegrationTest
 class FindingOwnershipCompatibilityPostgresIntegrationTest {
@@ -69,27 +68,25 @@ class FindingOwnershipCompatibilityPostgresIntegrationTest {
     @AfterEach
     void clear() {
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
-    void responsesSwitchFromLegacyToLiveCanonicalOwnershipPerDomain() {
+    void responsesShowLiveCanonicalOwnershipAndNeverTheLegacyLabel() {
         UUID asset = asset();
         UUID vulnerabilityFinding = finding(asset, "VULNERABILITY");
         UUID aiFinding = finding(asset, "AI_POSTURE");
 
-        // Before the switch: today's values, explicitly marked as pending migration.
+        // Before any subject or claim: Unowned, never the asset's free-text owner_team.
         Map<UUID, FindingResponse> before = latest();
         assertThat(before.get(vulnerabilityFinding).ownership())
-                .containsEntry("displayName", "Legacy Ops")
-                .containsEntry("authorityState", "LEGACY_PENDING_MIGRATION");
+                .containsEntry("displayName", "Unowned")
+                .doesNotContainKey("authorityState");
 
         UUID subject = inventory.subjectForAsset(asset).orElseThrow();
         findingSubjects.subjectForFinding(vulnerabilityFinding);
-        assertThat(findingSubjects.subjectForFinding(aiFinding)).as("AI findings are not linked by adapter v1").isEmpty();
+        assertThat(findingSubjects.subjectForFinding(aiFinding)).as("an AI finding with no AI target links to nothing").isEmpty();
         claims.recordClaim(new ClaimRequest(subject, payments, null, "SERVICENOW", "SERVICENOW", null, "cmdb_ci:web-1",
                 "v1", "sn", Instant.now(), null, null, null, "sn"));
-        setCoreCanonical();
 
         Map<UUID, FindingResponse> after = latest();
         FindingResponse canonical = after.get(vulnerabilityFinding);
@@ -97,12 +94,11 @@ class FindingOwnershipCompatibilityPostgresIntegrationTest {
                 .containsEntry("displayName", "Payments")
                 .containsEntry("ownerTeamId", payments.toString())
                 .containsEntry("ownershipStatus", "OWNED")
-                .containsEntry("authorityState", "CANONICAL")
                 .containsEntry("sourceSystem", "SERVICENOW")
                 .containsEntry("supportGroup", "SN-NET-OPS");
 
         FindingResponse ai = after.get(aiFinding);
-        assertThat(ai.ownership()).containsEntry("authorityState", "LEGACY_PENDING_MIGRATION");
+        assertThat(ai.ownership()).containsEntry("displayName", "Unowned").containsEntry("ownershipStatus", "UNOWNED");
 
         // The adapter persists nothing: a rename shows up immediately.
         teams.renameTeam(payments, "Payments Platform", teams.team(payments).orElseThrow().version(), "admin");
@@ -118,19 +114,14 @@ class FindingOwnershipCompatibilityPostgresIntegrationTest {
         UUID orphanAsset = asset();
         UUID unowned = finding(orphanAsset, "VULNERABILITY");
 
-        // Legacy labels cannot be filtered by canonical team.
-        assertThat(org.assertj.core.api.Assertions.catchThrowable(() -> cursor(ownerFilter(payments, null))))
-                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(409));
-
         UUID subject = inventory.subjectForAsset(asset).orElseThrow();
         findingSubjects.subjectForFinding(owned);
         inventory.subjectForAsset(orphanAsset);
         findingSubjects.subjectForFinding(unowned);
         claims.recordClaim(new ClaimRequest(subject, payments, null, "SERVICENOW", "SERVICENOW", null, "cmdb_ci:web-1",
                 "v1", "sn", Instant.now(), null, null, null, "sn"));
-        setCoreCanonical();
 
-        assertThat(cursor(ownerFilter(payments, null))).as("the AI finding is pending migration, never team-filterable")
+        assertThat(cursor(ownerFilter(payments, null))).as("the owner filter covers VULNERABILITY findings")
                 .containsExactly(owned);
         assertThat(cursor(ownerFilter(null, "unowned"))).containsExactly(unowned);
         assertThat(cursor(ownerFilter(payments, "CONFLICT"))).isEmpty();
@@ -185,12 +176,6 @@ class FindingOwnershipCompatibilityPostgresIntegrationTest {
         return id;
     }
 
-    private void setCoreCanonical() {
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, 'CORE', 'CANONICAL', 'test', now(), 'test')""", tenant.getId()));
-        enter();
-    }
 
     private void enter() {
         TenantContext.clear();

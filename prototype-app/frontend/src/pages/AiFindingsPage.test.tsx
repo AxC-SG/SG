@@ -156,10 +156,9 @@ describe('AiFindingsPage', () => {
       accountId: '111', remediation: 'Fix', confidence: null, lastObservedAt: '2026-08-05T00:00:00Z', ownership,
     });
     vi.spyOn(api, 'listAiActionQueue').mockResolvedValue([
-      row('a', { authorityState: 'CANONICAL', authorityDomain: 'AI_GRID', ownershipStatus: 'OWNED', ownerTeam: 'Payments' }),
-      row('b', { authorityState: 'CANONICAL', authorityDomain: 'AI_GRID', ownershipStatus: 'CONFLICT' }),
-      row('c', { authorityState: 'CANONICAL', authorityDomain: 'AI_GRID', ownershipStatus: 'UNOWNED' }),
-      row('d', { authorityState: 'LEGACY_PENDING_MIGRATION', authorityDomain: 'AI_GRID' }),
+      row('a', { ownershipStatus: 'OWNED', ownerTeam: 'Payments' }),
+      row('b', { ownershipStatus: 'CONFLICT' }),
+      row('c', { ownershipStatus: 'UNOWNED' }),
     ] as never);
     renderWithProviders(<AiFindingsPage />, { route: '/findings/ai' });
 
@@ -167,7 +166,6 @@ describe('AiFindingsPage', () => {
     expect(queue).toHaveTextContent('Payments');
     expect(queue).toHaveTextContent('Ownership conflict');
     expect(queue).toHaveTextContent('No owner team');
-    expect(queue).toHaveTextContent('Pending migration');
     // The bare legacy token is never shown.
     expect(queue).not.toHaveTextContent('UNOWNED');
   });

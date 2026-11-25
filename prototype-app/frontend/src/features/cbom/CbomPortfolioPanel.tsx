@@ -79,7 +79,7 @@ export function CbomPortfolioPanel({ canManage }: { canManage: boolean }) {
               <tbody>
                 {(portfolio.data?.groups ?? []).map((group) => (
                   <tr key={group.teamId ?? `${group.ownerBucket ?? 'group'}-${group.group}`}>
-                    <td>{group.group}{group.ownerBucket === 'PENDING_MIGRATION' && <span className="panel-caption"> (pending migration)</span>}</td><td>{group.assets}</td><td>{group.components}</td><td>{group.openCritical}</td><td>{group.openHigh}</td>
+                    <td>{group.group}</td><td>{group.assets}</td><td>{group.components}</td><td>{group.openCritical}</td><td>{group.openHigh}</td>
                     <td>{group.quantumVulnerable}</td><td>{group.openCryptoFindings}</td><td>{group.overdueCryptoFindings}</td>
                     <td>{group.averagePostureScore ?? '—'}</td>
                   </tr>
