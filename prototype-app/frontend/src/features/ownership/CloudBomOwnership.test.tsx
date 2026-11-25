@@ -58,6 +58,16 @@ describe('CBOM inventory owner filters', () => {
     await waitFor(() => expect(list).toHaveBeenCalledWith(expect.objectContaining({ ownerTeamId: 'team-1', ownershipStatus: 'OWNED' }), 0, 50));
   });
 
+  it('names the selected team in its filter chip', async () => {
+    vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([team]);
+    vi.spyOn(api, 'listCbomInventory').mockResolvedValue(cbomPage);
+    renderCbom();
+    await screen.findByRole('option', { name: 'Payments' });
+    fireEvent.change(screen.getByLabelText('Owner team'), { target: { value: 'team-1' } });
+    expect(await screen.findByRole('button', { name: 'Remove filter Owner team: Payments' })).toBeInTheDocument();
+    expect(screen.queryByText('Selected team')).not.toBeInTheDocument();
+  });
+
 });
 
 describe('Assign owner on an occurrence', () => {
