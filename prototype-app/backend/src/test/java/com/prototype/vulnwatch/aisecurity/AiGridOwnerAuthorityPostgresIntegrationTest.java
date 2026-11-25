@@ -89,14 +89,14 @@ class AiGridOwnerAuthorityPostgresIntegrationTest {
         aiSubjects.registerArtifacts(100);
         enter();
 
-        assertThatThrownBy(() -> owners.putOwner(tenant, artifact, "Payments", payments, "no key", null, "admin"))
+        assertThatThrownBy(() -> owners.putOwner(tenant, artifact, payments, "no key", null, "admin"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(400));
-        assertThatThrownBy(() -> owners.putOwner(tenant, artifact, "Payments", null, "no team", "key-0", "admin"))
+        assertThatThrownBy(() -> owners.putOwner(tenant, artifact, null, "no team", "key-0", "admin"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(400));
-        assertThatThrownBy(() -> owners.putOwner(tenant, UUID.randomUUID(), "Payments", payments, "wrong id", "key-0", "admin"))
+        assertThatThrownBy(() -> owners.putOwner(tenant, UUID.randomUUID(), payments, "wrong id", "key-0", "admin"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(404));
 
-        Object result = owners.putOwner(tenant, artifact, null, payments, "Payments owns it", "key-1", "admin");
+        Object result = owners.putOwner(tenant, artifact, payments, "Payments owns it", "key-1", "admin");
         assertThat(result).isInstanceOf(Preview.class);
         UUID subject = subjectOf(artifact);
         assertThat(jdbc.queryForMap("SELECT source_kind, team_id, status FROM ownership_claim WHERE subject_id = ?", subject))
@@ -108,21 +108,24 @@ class AiGridOwnerAuthorityPostgresIntegrationTest {
         // F1: the detail reads the canonical owner.
         assertThat(artifactApi.artifact(tenant, artifact).ownership().ownerTeamId()).isEqualTo(payments);
         enter();
-        owners.putOwner(tenant, artifact, null, payments, "Payments owns it", "key-1", "admin");
+        owners.putOwner(tenant, artifact, payments, "Payments owns it", "key-1", "admin");
         assertThat(count("ownership_claim")).as("a replayed key records nothing new").isEqualTo(1);
-
-        var legacy = jdbc.queryForMap("SELECT owner_name, owner_state FROM ai_security_artifacts WHERE id = ?", artifact);
-        assertThat(legacy.get("owner_name")).isNull();
-        assertThat(legacy.get("owner_state")).isNotEqualTo("CONFIRMED");
-        assertThat(count("ai_grid_owner_history")).isZero();
-
-        // The legacy confirm path writes nothing once canonical.
-        assertThat(jdbc.queryForObject("SELECT owner_name FROM ai_security_artifacts WHERE id = ?", String.class, artifact)).isNull();
-        assertThat(count("ai_grid_owner_history")).isZero();
     }
 
     @Test
-    void canonicalRunWritesNoLegacyOwnerColumns() {
+    void legacyAiOwnerStorageIsDropped() {
+        assertThat(jdbc.queryForList("""
+                SELECT column_name FROM information_schema.columns
+                 WHERE table_schema = current_schema() AND table_name = 'ai_security_artifacts'
+                   AND column_name IN ('owner_name', 'owner_state', 'owner_source', 'owner_confidence',
+                                       'owner_confidence_method', 'owner_confidence_method_version', 'owner_updated_at')""", String.class))
+                .as("V94 drops the AI artifact owner columns").isEmpty();
+        assertThat(jdbc.queryForObject("SELECT to_regclass('ai_grid_owner_history')::text", String.class))
+                .as("V94 drops the AI Grid owner history").isNull();
+    }
+
+    @Test
+    void ownerGapsFollowTheEffectiveStatus() {
         UUID run = UUID.randomUUID();
         UUID tagged = artifact("{\"tags\":{\"owner\":\"Payments\"}}");
         UUID untagged = artifact("{\"tags\":{}}");
@@ -131,18 +134,14 @@ class AiGridOwnerAuthorityPostgresIntegrationTest {
         enter();
 
         ownership.resolveRun(tenant, run);
-        assertThat(jdbc.queryForList("SELECT owner_name FROM ai_security_artifacts WHERE owner_name IS NOT NULL OR owner_state <> 'UNOWNED'"))
-                .as("no owner column is written").isEmpty();
-        assertThat(count("ai_grid_owner_history")).isZero();
         assertThat(count("ai_grid_coverage_gaps WHERE status = 'OPEN' AND state = 'UNRESOLVED_OWNER'"))
                 .as("gaps follow the effective status, not the tags").isEqualTo(2);
 
-        owners.putOwner(tenant, tagged, null, payments, "assigned", "key-1", "admin");
+        owners.putOwner(tenant, tagged, payments, "assigned", "key-1", "admin");
         resolution.resolveSubject(subjectOf(tagged), "test");
         ownership.resolveRun(tenant, run);
         assertThat(count("ai_grid_coverage_gaps WHERE status = 'OPEN' AND state = 'UNRESOLVED_OWNER'")).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT artifact_id FROM ai_grid_coverage_gaps WHERE status = 'OPEN'", UUID.class)).isEqualTo(untagged);
-        assertThat(count("ai_grid_owner_history")).isZero();
     }
 
 

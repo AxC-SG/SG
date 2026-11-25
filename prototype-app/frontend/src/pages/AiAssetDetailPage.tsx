@@ -213,7 +213,7 @@ export function AiAssetDetailPage({ artifactId }: AiAssetDetailPageProps) {
 
   const overviewOwnerFooter = canonicalOwnership && artifact ? (
     <div className="ai-security-owner-confirmation">
-      <OwnershipSummaryCard summary={{ ...canonicalOwnership, inheritanceDepth: canonicalOwnership.inheritanceDepth == null ? undefined : String(canonicalOwnership.inheritanceDepth), displayName: artifact.ownerName ?? '' }} />
+      <OwnershipSummaryCard summary={{ ...canonicalOwnership, inheritanceDepth: canonicalOwnership.inheritanceDepth == null ? undefined : String(canonicalOwnership.inheritanceDepth), displayName: artifact.name }} />
       <p className="panel-caption" data-testid="ai-ownership-assignment">
         {canonicalOwnership.ownershipStatus !== 'OWNED' ? null
           : (canonicalOwnership.inheritanceDepth ?? 0) === 0 ? 'Assignment: Direct'

@@ -846,7 +846,6 @@ import type {
   AiGridPhase1PreviewStatus,
   AiGridPolicySelection,
   AiGridBulkPolicySelectionResult,
-  AiGridOwner,
   AiOwnershipEnvelope,
   AiGridRunMetrics,
   AiGridPolicyExecutionResult,
@@ -2081,12 +2080,6 @@ export const api = {
   dispositionAiGridExposure: (exposureId: string, disposition: string, reason: string) => request<void>(
     `/ai-exposures/${encodeURIComponent(exposureId)}/disposition`, {
       method: 'POST', body: JSON.stringify({ disposition, reason }),
-    },
-  ),
-  confirmAiGridArtifactOwner: (artifactId: string, ownerName: string, reason?: string) => request<AiGridOwner>(
-    `/ai-artifacts/${encodeURIComponent(artifactId)}/owner`, {
-      method: 'PUT',
-      body: JSON.stringify({ ownerName, reason }),
     },
   ),
   listAiSecurityArtifacts: (

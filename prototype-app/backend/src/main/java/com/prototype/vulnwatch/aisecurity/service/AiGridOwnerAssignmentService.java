@@ -10,11 +10,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * {@code PUT /ai-artifacts/{id}/owner} dispatch (Ownership Release 3, E5; phase-0C §2.4). While AI_GRID is not
- * CANONICAL the legacy confirm runs unchanged. Once it is, the call is a manual assignment on the artifact's ownership
- * subject through {@link ManualAssignmentService}, the same single writer the C5 dialog uses; it writes no AI owner
- * column and no finding {@code owner_group}. The canonical branch exists for API compatibility, so a replay must be
- * safe: it needs an {@code Idempotency-Key}, and a retried key records nothing new.
+ * {@code PUT /ai-artifacts/{id}/owner} (Ownership Release 3, E5; phase-0C §2.4): a manual assignment on the artifact's
+ * ownership subject through {@link ManualAssignmentService}, the same single writer the C5 dialog uses. A replay must
+ * be safe: it needs an {@code Idempotency-Key}, and a retried key records nothing new.
  */
 @Service
 public class AiGridOwnerAssignmentService {
@@ -31,7 +29,7 @@ public class AiGridOwnerAssignmentService {
     }
 
     /** Body {@code {teamId, reason}} plus the idempotency key; a manual assignment on the artifact subject. */
-    public Object putOwner(Tenant tenant, UUID artifactId, String ownerName, UUID teamId, String reason, String idempotencyKey,
+    public Object putOwner(Tenant tenant, UUID artifactId, UUID teamId, String reason, String idempotencyKey,
                            String actor) {
         if (!authorization.can("MANUAL_ASSIGN")) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to assign owners");
         if (teamId == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "teamId is required");

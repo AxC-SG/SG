@@ -73,9 +73,7 @@ public class AiSecurityApiService {
             """;
     private static final String ARTIFACT_SELECT_FIELDS = """
             id, provider, provider_resource_id, artifact_type, native_kind, name,
-            account_id, region, active, attributes_json::text, owner_name, owner_state,
-            owner_source, owner_confidence, owner_confidence_method,
-            owner_confidence_method_version, business_criticality, environment,
+            account_id, region, active, attributes_json::text, business_criticality, environment,
             first_observed_at, last_observed_at, pii_scan_status, pii_source,
             pii_info_types::text, pii_finding_count, pii_last_scanned_at,
             array(select distinct s.id
@@ -1813,12 +1811,6 @@ public class AiSecurityApiService {
                 rs.getBoolean("active"),
                 AiSecurityFieldContract.responseSafe(
                         metadataSanitizer.sanitize(provider, nativeKind, rawAttributes).attributes()),
-                rs.getString("owner_name"),
-                rs.getString("owner_state"),
-                rs.getString("owner_source"),
-                (Double) rs.getObject("owner_confidence"),
-                rs.getString("owner_confidence_method"),
-                rs.getString("owner_confidence_method_version"),
                 rs.getString("business_criticality"),
                 rs.getString("environment"),
                 instant(rs, "first_observed_at"),
@@ -1968,8 +1960,6 @@ public class AiSecurityApiService {
     public record ArtifactResponse(
             UUID id, String provider, String providerResourceId, String artifactType, String nativeKind,
             String name, String accountId, String region, boolean active, Map<String, Object> attributes,
-            String ownerName, String ownerState, String ownerSource, Double ownerConfidence,
-            String ownerConfidenceMethod, String ownerConfidenceMethodVersion,
             String businessCriticality, String environment,
             Instant firstObservedAt, Instant lastObservedAt,
             String piiScanStatus, String piiSource, List<String> piiInfoTypes,
@@ -1979,16 +1969,14 @@ public class AiSecurityApiService {
     ) {
         public ArtifactResponse withDeployment(AiAgentDeploymentService.Metadata value) {
             return new ArtifactResponse(id, provider, providerResourceId, artifactType, nativeKind, name,
-                    accountId, region, active, attributes, ownerName, ownerState, ownerSource, ownerConfidence,
-                    ownerConfidenceMethod, ownerConfidenceMethodVersion, businessCriticality, environment,
+                    accountId, region, active, attributes, businessCriticality, environment,
                     firstObservedAt, lastObservedAt, piiScanStatus, piiSource, piiInfoTypes, piiFindingCount,
                     piiLastScannedAt, attachmentState, systemIds, value, ownership);
         }
 
         public ArtifactResponse withOwnership(OwnershipEnvelope value) {
             return new ArtifactResponse(id, provider, providerResourceId, artifactType, nativeKind, name,
-                    accountId, region, active, attributes, ownerName, ownerState, ownerSource, ownerConfidence,
-                    ownerConfidenceMethod, ownerConfidenceMethodVersion, businessCriticality, environment,
+                    accountId, region, active, attributes, businessCriticality, environment,
                     firstObservedAt, lastObservedAt, piiScanStatus, piiSource, piiInfoTypes, piiFindingCount,
                     piiLastScannedAt, attachmentState, systemIds, deployment, value);
         }

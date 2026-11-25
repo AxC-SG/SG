@@ -22,12 +22,6 @@ function buildArtifact(overrides: Partial<AiSecurityArtifact> = {}): AiSecurityA
     attributes: { kind: 'azurebot', msaAppType: 'SingleTenant' },
     firstObservedAt: '2026-06-01T00:00:00Z',
     lastObservedAt: '2026-07-30T23:00:00Z',
-    ownerName: null,
-    ownerState: 'UNOWNED',
-    ownerSource: null,
-    ownerConfidence: null,
-    ownerConfidenceMethod: null,
-    ownerConfidenceMethodVersion: null,
     businessCriticality: null,
     environment: null,
     piiScanStatus: 'NOT_APPLICABLE',
@@ -282,7 +276,6 @@ describe('AiAssetDetailPage', () => {
 
   it('canonicalArtifactUsesAssignmentDialog', async () => {
     vi.spyOn(api, 'getAiSecurityArtifact').mockResolvedValue(buildArtifact({
-      ownerName: 'Old Legacy Owner',
       ownership: { ownershipStatus: 'OWNED', ownerTeam: 'Payments', ownerTeamId: 'team-1' },
     }));
     vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([]);

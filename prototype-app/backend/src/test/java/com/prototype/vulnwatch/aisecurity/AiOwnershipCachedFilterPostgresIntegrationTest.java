@@ -97,7 +97,7 @@ class AiOwnershipCachedFilterPostgresIntegrationTest {
         UUID unlinked = artifact("unlinked");
         enter();
 
-        owners.putOwner(tenant, owned, null, payments, "assigned", "key-" + owned, "admin");
+        owners.putOwner(tenant, owned, payments, "assigned", "key-" + owned, "admin");
         for (UUID team : List.of(payments, platform)) {
             claims.recordClaim(new OwnershipClaimService.ClaimRequest(subjectOf(conflicted), team, null, "SERVICENOW", "SERVICENOW", null,
                     "cmdb:" + conflicted + ":" + team, "v1", "sn", java.time.Instant.now(), null, null, null, "sn"));
@@ -136,8 +136,8 @@ class AiOwnershipCachedFilterPostgresIntegrationTest {
         UUID id = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO ai_security_artifacts (id, provider, provider_resource_id, artifact_type, native_kind, name, account_id, region,
-                    first_observed_at, last_observed_at, attributes_json, owner_name, owner_state)
-                VALUES (?, 'AWS', ?, 'AI_AGENT', 'AWS_BEDROCK_AGENT', ?, '111111111111', 'us-east-1', now(), now(), '{}'::jsonb, NULL, 'UNOWNED')""",
+                    first_observed_at, last_observed_at, attributes_json)
+                VALUES (?, 'AWS', ?, 'AI_AGENT', 'AWS_BEDROCK_AGENT', ?, '111111111111', 'us-east-1', now(), now(), '{}'::jsonb)""",
                 id, "arn:" + id, name + "-" + id.toString().substring(0, 6));
         return id;
     }

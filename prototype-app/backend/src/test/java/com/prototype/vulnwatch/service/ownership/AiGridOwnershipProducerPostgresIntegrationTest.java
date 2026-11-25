@@ -97,35 +97,10 @@ class AiGridOwnershipProducerPostgresIntegrationTest {
     }
 
     @Test
-    void ownershipRulesNotRepublished() {
-        UUID run = UUID.randomUUID();
-        UUID inferred = artifact("{\"tags\":{}}", run, Instant.now());
-        UUID confirmed = artifact("{\"tags\":{}}", run, Instant.now());
-        jdbc.update("UPDATE ai_security_artifacts SET owner_name = 'Payments', owner_state = 'INFERRED' WHERE id = ?", inferred);
-        jdbc.update("UPDATE ai_security_artifacts SET owner_name = 'Identity', owner_state = 'CONFIRMED' WHERE id = ?", confirmed);
-        assertThat(producer.publish(run)).isEqualTo(new PublishResult(0, 0, 0));
-        assertThat(count("ownership_claim")).isZero();
-    }
-
-    @Test
-    void legacyDomainPublishesNothing() {
-        enter();
-        UUID run = UUID.randomUUID();
-        artifact("{\"tags\":{\"owner\":\"Payments\"}}", run, Instant.now());
-        assertThat(producer.publish(run)).isEqualTo(new PublishResult(0, 0, 0));
-        assertThat(count("ownership_claim")).isZero();
-        assertThat(count("ownership_review_item")).isZero();
-    }
-
-    @Test
-    void claimsPausedUntilCanonical() {
+    void publishedClaimOwnsTheArtifactOnResolution() {
         UUID run = UUID.randomUUID();
         UUID a = artifact("{\"tags\":{\"owner\":\"Payments\"}}", run, Instant.now());
         assertThat(producer.publish(run).claims()).isEqualTo(1);
-        resolution.resolveSubject(subjectOf(a), "test");
-        assertThat(jdbc.queryForObject("SELECT team_id FROM ownership_assignment WHERE subject_id = ?", UUID.class, subjectOf(a)))
-                .as("evidence only while AI_GRID is DARK").isNull();
-
         enter();
         resolution.resolveSubject(subjectOf(a), "test");
         assertThat(jdbc.queryForObject("SELECT team_id FROM ownership_assignment WHERE subject_id = ?", UUID.class, subjectOf(a)))

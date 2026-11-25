@@ -433,16 +433,6 @@ export type AiGridPolicyRetirementStatus = {
 };
 
 
-export type AiGridOwner = {
-  artifactId: string;
-  ownerName: string;
-  ownerState: 'CONFIRMED';
-  ownerSource: string;
-  confidence: number | null;
-  confidenceMethod: string | null;
-  confidenceMethodVersion: string | null;
-};
-
 export type AiGridRunMetrics = {
   runId: string;
   provider: string | null;
@@ -511,12 +501,6 @@ export type AiSecurityArtifact = {
   region: string;
   active: boolean;
   attributes: Record<string, unknown>;
-  ownerName: string | null;
-  ownerState: 'CONFIRMED' | 'INFERRED' | 'CANDIDATE' | 'UNOWNED';
-  ownerSource: string | null;
-  ownerConfidence: number | null;
-  ownerConfidenceMethod: string | null;
-  ownerConfidenceMethodVersion: string | null;
   businessCriticality: string | null;
   environment: string | null;
   firstObservedAt: string;

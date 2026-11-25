@@ -121,6 +121,7 @@ class Release3JourneysPostgresIntegrationTest {
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
         keys.provision(tenant.getId());
+        enter();
         payments = teams.createTeam("Payments", null, "grp-payments", "admin").id();
         platform = teams.createTeam("Platform", null, "grp-platform", "admin").id();
         identity = teams.createTeam("Identity", null, "grp-identity", "admin").id();
@@ -459,15 +460,12 @@ class Release3JourneysPostgresIntegrationTest {
         findingSubjects.linkAiBatch(100);
         resolution.resolveSubject(subject, "test");
         assertThat(assignedTeam(subject)).as("the producer's claim owns the artifact").isEqualTo(payments);
-        int historyBefore = count("ai_grid_owner_history");
 
-        // The legacy writer writes nothing; the legacy-shaped request is refused.
+        // A request without a team or an idempotency key is refused.
         enter();
-        assertThatThrownBy(() -> aiOwners.putOwner(tenant, artifact, "Somebody Else", null, "legacy body", null, "admin"))
+        assertThatThrownBy(() -> aiOwners.putOwner(tenant, artifact, null, "legacy body", null, "admin"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(400));
         enter();
-        assertThat(legacyOwner(artifact)).as("no owner text is ever written").isNull();
-        assertThat(count("ai_grid_owner_history")).isEqualTo(historyBefore);
 
         var canonicalRead = aiArtifacts.artifact(tenant, artifact).ownership();
         enter();
@@ -632,10 +630,6 @@ class Release3JourneysPostgresIntegrationTest {
 
     private UUID systemSubject(UUID system) {
         return jdbc.queryForObject("SELECT ownership_subject_id FROM ai_grid_systems WHERE id = ?", UUID.class, system);
-    }
-
-    private String legacyOwner(UUID artifact) {
-        return jdbc.queryForObject("SELECT owner_name FROM ai_security_artifacts WHERE id = ?", String.class, artifact);
     }
 
     private UUID assignedTeam(UUID subject) {

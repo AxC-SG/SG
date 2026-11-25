@@ -94,8 +94,8 @@ class AiOwnershipReadWavePostgresIntegrationTest {
 
     @Test
     void waveOnCanonicalReturnsTeamId() {
-        UUID owned = artifact("owned", "Legacy Co");
-        UUID unowned = artifact("unowned", null);
+        UUID owned = artifact("owned");
+        UUID unowned = artifact("unowned");
         UUID finding = finding(owned);
         assign(owned);
 
@@ -114,7 +114,7 @@ class AiOwnershipReadWavePostgresIntegrationTest {
 
         assertThat(intelligence.actionQueue(tenant)).singleElement()
                 .satisfies(item -> {
-                    assertThat(item.owner()).as("canonical team, not the legacy owner_name").isEqualTo("Payments");
+                    assertThat(item.owner()).as("canonical team").isEqualTo("Payments");
                     assertThat(item.ownership().ownershipStatus()).isEqualTo("OWNED");
                     assertThat(item.ownership().ownerTeamId()).isEqualTo(payments);
                 });
@@ -126,8 +126,8 @@ class AiOwnershipReadWavePostgresIntegrationTest {
 
     @Test
     void aiInventoryOwnerTeamFilter() {
-        UUID owned = artifact("owned", null);
-        UUID other = artifact("other", null);
+        UUID owned = artifact("owned");
+        UUID other = artifact("other");
         assign(owned);
 
         assertThat(summaryIds(payments, null)).containsExactly(owned);
@@ -139,8 +139,8 @@ class AiOwnershipReadWavePostgresIntegrationTest {
 
     @Test
     void metricsUseCanonicalStatusWhenWaveOn() {
-        UUID owned = artifact("metric-owned", null);
-        UUID unowned = artifact("metric-unowned", null);
+        UUID owned = artifact("metric-owned");
+        UUID unowned = artifact("metric-unowned");
         UUID run = UUID.randomUUID();
         UUID ownedFinding = finding(owned);
         UUID unownedFinding = finding(unowned);
@@ -169,8 +169,8 @@ class AiOwnershipReadWavePostgresIntegrationTest {
 
     @Test
     void coverageOwnerDimensionReadsCanonicalTeam() {
-        UUID owned = artifact("coverage-owned", "Legacy Co");
-        UUID unowned = artifact("coverage-unowned", null);
+        UUID owned = artifact("coverage-owned");
+        UUID unowned = artifact("coverage-unowned");
         assign(owned);
         UUID run = UUID.randomUUID();
         seedCoverageScope(run, owned);
@@ -187,14 +187,13 @@ class AiOwnershipReadWavePostgresIntegrationTest {
 
     @Test
     void reconciliationReadsEffectiveStatusAndRaisesUnresolvedOwnerForConflict() {
-        // The materialized owner_name copy is stale in both directions: 'Legacy Co' is not the owner, 'UNOWNED' is not unowned.
-        UUID staleLabelUnowned = artifact("stale-unowned", "Legacy Co");
-        UUID staleLabelOwned = artifact("stale-owned", null);
-        UUID conflicted = artifact("conflicted", "Legacy Co");
+        UUID unownedArtifact = artifact("stale-unowned");
+        UUID ownedArtifact = artifact("stale-owned");
+        UUID conflicted = artifact("conflicted");
         aiSubjects.registerArtifacts(100);
         enter();
-        owners.putOwner(tenant, staleLabelOwned, null, payments, "assigned", "key-" + staleLabelOwned, "admin");
-        resolution.resolveSubject(subjectOf(staleLabelOwned), "test");
+        owners.putOwner(tenant, ownedArtifact, payments, "assigned", "key-" + ownedArtifact, "admin");
+        resolution.resolveSubject(subjectOf(ownedArtifact), "test");
         enter();
         UUID platform = teams.createTeam("Platform", null, null, "admin").id();
         for (UUID team : List.of(payments, platform)) {
@@ -207,14 +206,14 @@ class AiOwnershipReadWavePostgresIntegrationTest {
                 subjectOf(conflicted))).isEqualTo("CONFLICT");
 
         UUID run = UUID.randomUUID();
-        for (UUID a : List.of(staleLabelUnowned, staleLabelOwned, conflicted)) seedCoverageScope(run, a);
+        for (UUID a : List.of(unownedArtifact, ownedArtifact, conflicted)) seedCoverageScope(run, a);
         UUID epoch = coverage.refreshCurrent(tenant, run);
         reconciliation.reconcileCurrent(tenant, epoch, run);
         enter();
 
-        assertThat(openOwnerGaps(staleLabelUnowned)).as("effective UNOWNED raises the gap despite a stale label").isEqualTo(1);
+        assertThat(openOwnerGaps(unownedArtifact)).as("effective UNOWNED raises the gap").isEqualTo(1);
         assertThat(openOwnerGaps(conflicted)).as("CONFLICT raises UNRESOLVED_OWNER too").isEqualTo(1);
-        assertThat(openOwnerGaps(staleLabelOwned)).as("an effectively OWNED artifact raises none").isZero();
+        assertThat(openOwnerGaps(ownedArtifact)).as("an effectively OWNED artifact raises none").isZero();
     }
 
     private int openOwnerGaps(UUID artifact) {
@@ -236,18 +235,18 @@ class AiOwnershipReadWavePostgresIntegrationTest {
     private void assign(UUID artifact) {
         aiSubjects.registerArtifacts(100);
         enter();
-        owners.putOwner(tenant, artifact, null, payments, "assigned", "key-" + artifact, "admin");
+        owners.putOwner(tenant, artifact, payments, "assigned", "key-" + artifact, "admin");
         resolution.resolveSubject(subjectOf(artifact), "test");
         enter();
     }
 
-    private UUID artifact(String name, String legacyOwner) {
+    private UUID artifact(String name) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO ai_security_artifacts (id, provider, provider_resource_id, artifact_type, native_kind, name, account_id, region,
-                    first_observed_at, last_observed_at, attributes_json, owner_name, owner_state)
-                VALUES (?, 'AWS', ?, 'AI_AGENT', 'AWS_BEDROCK_AGENT', ?, '111111111111', 'us-east-1', now(), now(), '{}'::jsonb, ?, ?)""",
-                id, "arn:" + id, name + "-" + id.toString().substring(0, 6), legacyOwner, legacyOwner == null ? "UNOWNED" : "CONFIRMED");
+                    first_observed_at, last_observed_at, attributes_json)
+                VALUES (?, 'AWS', ?, 'AI_AGENT', 'AWS_BEDROCK_AGENT', ?, '111111111111', 'us-east-1', now(), now(), '{}'::jsonb)""",
+                id, "arn:" + id, name + "-" + id.toString().substring(0, 6));
         return id;
     }
 

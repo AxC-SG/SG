@@ -299,16 +299,13 @@ public class AiGridController {
         Tenant tenant = tenant();
         return policyCompatibility.getObject().explainPolicy(tenant, id);
     }
-    /**
-     * Legacy body {@code {ownerName, reason}}, unchanged. Once AI_GRID is CANONICAL the body is {@code {teamId, reason}}
-     * with an {@code Idempotency-Key} header and the call is a manual assignment on the artifact subject (E5).
-     */
+    /** Body {@code {teamId, reason}} with an {@code Idempotency-Key} header: a manual assignment on the artifact subject (E5). */
     @PutMapping("/ai-artifacts/{id}/owner")
     @PreAuthorize("hasAnyRole('PLATFORM_OWNER','TENANT_ADMIN','SECURITY_ANALYST')")
     public Object confirmOwner(@PathVariable UUID id, @RequestBody OwnerRequest request,
                                @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         Tenant tenant = tenant();
-        return ownerAssignments.getObject().putOwner(tenant, id, request.ownerName(), request.teamId(), request.reason(),
+        return ownerAssignments.getObject().putOwner(tenant, id, request.teamId(), request.reason(),
                 idempotencyKey, actors.currentActor().userId());
     }
 
@@ -324,7 +321,7 @@ public class AiGridController {
     public record ExceptionRequest(UUID artifactId, String override, String reason) {}
     public record ExceptionRuleRequest(String conditionLogic, List<PolicyScopeConditionResponse> conditions, String override, String reason) {}
     public record ParametersUpdateRequest(Map<String, String> parameters) {}
-    public record OwnerRequest(String ownerName, String reason, UUID teamId) {}
+    public record OwnerRequest(String reason, UUID teamId) {}
     public record MembershipRequest(UUID artifactId, String decision, String reason,
                                     String lineageType, List<UUID> relatedSystems) {}
     public record RevisionResponse(int revision) {}
