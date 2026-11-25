@@ -1,6 +1,6 @@
 # Scoutgrid Identity and Ownership MVP Execution Plan
 
-Status: implementation in progress. Release 1 and Release 2 are built and merged to main (PR #136, `877e7ff7`); Release 3 is built on `feat/ownership-release-3` and not release-qualified; the cleanup code is done on `feat/ownership-cleanup` (legacy rule engine, AI Grid legacy owner path and storage, `findings.owner_group`, the per-domain authority and cutover, and the read-wave flags removed; not release-qualified; see Implementation status)  
+Status: **implementation complete (November 25, 2026); not release-qualified.** Releases 1 and 2 are merged to main (PR #136, `877e7ff7`). Release 3 and the cleanup are on `feat/ownership-cleanup`: every functional and cleanup code item in this plan is built, and the legacy model is gone (legacy rule engine, AI Grid legacy owner path and storage, `findings.owner_group`, the per-domain authority and cutover, and the read-wave flags). What remains is release qualification and enablement, which need real systems, a deployed environment and sign-off; see [Pending: before any release](#pending-before-any-release-not-code) and the Release 3 qualification record.  
 Audience: product, architecture, backend, frontend, security, SRE, QA and connector teams  
 Related target-state plan: `docs/ownership-capability-final-plan.md`
 
@@ -20,6 +20,12 @@ No release has to preserve or migrate legacy ownership data. Test data that no l
 Migrations stay append-only. The release block above still applies to any real enablement.
 
 ## Implementation status
+
+**Implementation is complete; release qualification is not.** All code in sections 16.4 to 16.7 is built: Release 1,
+Release 2, Release 3 and the cleanup. The only open product item is the Jira component, label or team-field mapping,
+which needs a customer Jira. Everything still open is listed under [Pending: before any release](#pending-before-any-release-not-code)
+and as OPEN in [ownership-release-3-qualification.md](ownership-release-3-qualification.md); none of it can be closed
+without a real tenant, a real provider account, a deployed environment or an accountable owner's sign-off.
 
 This section records where the plan stands. It has no dates. Detail, evidence and runbooks are in
 `Working Knowledge/Ownership/ownership-release-2-qualification.md`; the field-level decisions for Release 2 are in
@@ -54,7 +60,7 @@ the CORE domain cutover, and resolved ownership in inventory and findings with o
 - Integration with main: merged through PR #136, including the reviewed fixes (cloud discovery policy injection, schema
   bounds, UTC test dates and browser fixtures).
 
-### Pending: functional
+### Built: Release 3 and cleanup (qualification open)
 
 **Release 3: built (§16.6), not release-qualified.** The gate contract is [ownership-phase-0c-contracts.md](ownership-phase-0c-contracts.md) (decisions D1–D7 approved; tenant V82–V90). Tasks T0.1 through F9 are done on `feat/ownership-release-3`, and the F7 evidence, scorecard, STRIDE review, enablement order, rollback table and runbooks are in [ownership-release-3-qualification.md](ownership-release-3-qualification.md). Every Release 3 switch is off by default and the pilot stays all-LEGACY (D1). What stays OPEN is listed there: a real Entra tenant and Okta org, the deployed KMS tenant-key wrapper, the AI_GRID canary tolerance, the AI owner filter and AI coverage service levels (a fix on `fix/ownership-ai-cached-filter` passes its ITs but was never benchmarked or merged, so the §18 Performance row stays **not passing**), CVE coverage at 300,000 and inventory coverage at 5M rows (not run), the pinned-image visual comparison, live service levels, operator-exercised alerts and runbooks, and the penetration test. The three Low STRIDE findings are fixed in code with tests written and compiled but not executed, and the full backend, frontend and browser gates were not re-run on the final tip. §18 rows that pass are those marked Automated in the qualification scorecard as of `1d20bea6`; every row above stays OPEN.
 
