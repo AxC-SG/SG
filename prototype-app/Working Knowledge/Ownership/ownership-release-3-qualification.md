@@ -197,7 +197,7 @@ and 76 s (300,000 people, 3.97 million tokens). Caveats: the service fetches eac
 harness measures server time, not the application or the network. The tokens are md5 stand-ins for the tenant HMAC.
 Both gaps are part of the OPEN deployed-database row in section 6.
 
-**Fake-provider run.** `DirectoryScaleBenchmarkPostgresIntegrationTest` is skipped unless `-Ddirectory.perf=true`:
+**Fake-provider run.** `DirectoryScaleBenchmarkPostgresIntegrationTest` runs at 500 people as a smoke test in every normal run (CI rejects skipped integration tests); pass `-Ddirectory.perf=true` for the benchmark size:
 
 ```
 mvn -Ppostgres-it verify -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false \

@@ -30,7 +30,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -38,9 +37,10 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.convention.TestBean;
 
 /**
- * Manual scale benchmark for the directory sync (Task D5, MVP §13), with a fake provider. It is gated by
- * {@code -Ddirectory.perf=true} and is skipped in every normal run. It loads a baseline of {@code directory.perf.users}
- * people (default 20,000; the qualification run uses 300,000) while a reader thread searches people and groups, then runs
+ * Scale benchmark for the directory sync (Task D5, MVP §13), with a fake provider. With {@code -Ddirectory.perf=true} it
+ * loads a baseline of {@code directory.perf.users} people (default 20,000; the qualification run uses 300,000). Without it,
+ * every normal run executes the same path at 500 people as a smoke test, because CI rejects skipped integration tests.
+ * It loads the baseline while a reader thread searches people and groups, then runs
  * one incremental round over 1% changed people. It prints, and writes to {@code target/directory-scale-benchmark.txt}:
  * baseline duration and throughput, the search latency observed during the load (p50, p95, max), and the incremental
  * duration, which is the freshness the sync adds on top of its five-minute schedule.
@@ -49,7 +49,6 @@ import org.springframework.test.context.bean.override.convention.TestBean;
  *   -Dit.test=DirectoryScaleBenchmarkPostgresIntegrationTest -Ddirectory.perf=true -Ddirectory.perf.users=300000</pre>
  */
 @PostgresIntegrationTest
-@EnabledIfSystemProperty(named = "directory.perf", matches = "true")
 class DirectoryScaleBenchmarkPostgresIntegrationTest {
 
     private static final LocalPostgresTestDatabase.DatabaseConfig DATABASE = LocalPostgresTestDatabase.provision("ownership_dir_perf");
@@ -77,7 +76,7 @@ class DirectoryScaleBenchmarkPostgresIntegrationTest {
 
     @Test
     void baselineLoadAndIncrementalFreshnessWithSearchRunningAlongside() throws Exception {
-        int users = Integer.getInteger("directory.perf.users", 20_000);
+        int users = Integer.getInteger("directory.perf.users", Boolean.getBoolean("directory.perf") ? 20_000 : 500);
         String slug = "dir-perf-" + UUID.randomUUID().toString().substring(0, 8);
         Tenant created = tenantService.createTenant(slug, slug, "ENTERPRISE", null);
         migrations.provisionNewTenant(created);
