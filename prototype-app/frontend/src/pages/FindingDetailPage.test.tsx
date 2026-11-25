@@ -652,7 +652,6 @@ describe('FindingDetailPage', () => {
     const canonical: Finding = {
       ...FINDING,
       assigneePrincipalId: 'p-0',
-      ownerGroup: 'Legacy Group',
       ownership: { displayName: 'Payments', authorityState: 'CANONICAL', ownershipStatus: 'OWNED', ownerTeam: 'Payments',
         supportGroup: 'CMDB Support', ownerEmail: 'owner@example.com' },
     };
@@ -671,7 +670,6 @@ describe('FindingDetailPage', () => {
     expect(evidence.contains(teamRow)).toBe(false);
     expect(within(teamRow).getByText('Payments')).toBeInTheDocument();
     expect(within(evidence).queryByText('Owner Team')).not.toBeInTheDocument();
-    expect(screen.queryByText('Legacy Group')).not.toBeInTheDocument();
 
     await screen.findByRole('option', { name: 'Ada Active' });
     fireEvent.change(screen.getByLabelText('Assignee'), { target: { value: 'p-1' } });
@@ -679,10 +677,10 @@ describe('FindingDetailPage', () => {
       method: 'PUT', body: expect.stringContaining('"assigneePrincipalId":"p-1"') })));
   });
 
-  it('keeps the free-text assignee and assignment group for a legacy finding', async () => {
-    renderWithFinding({ ...FINDING, ownerGroup: 'Legacy Group' }, TENANT_ADMIN);
-    expect(await screen.findByText('Assignment Group')).toBeInTheDocument();
-    expect(screen.getByText('Legacy Group')).toBeInTheDocument();
+  it('keeps the free-text assignee and no assignment group for a legacy finding', async () => {
+    renderWithFinding(FINDING, TENANT_ADMIN);
+    expect(await screen.findByText('Assigned To')).toBeInTheDocument();
+    expect(screen.queryByText('Assignment Group')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Assignee')).not.toBeInTheDocument();
   });
 });

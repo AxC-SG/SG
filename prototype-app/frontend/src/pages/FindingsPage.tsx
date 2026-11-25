@@ -53,14 +53,13 @@ const ALL_COLUMNS = [
   { key: 'asset',          label: 'Asset',          alwaysVisible: false },
   { key: 'owner',          label: 'Owner',          alwaysVisible: false },
   { key: 'ownershipStatus', label: 'Ownership Status', alwaysVisible: false },
-  { key: 'supportGroup',   label: 'Support Group',  alwaysVisible: false },
+  { key: 'supportGroup',   label: 'Support Group (evidence)',  alwaysVisible: false },
   { key: 'package',        label: 'Package',        alwaysVisible: false },
   { key: 'severity',       label: 'Severity',       alwaysVisible: false },
   { key: 'status',         label: 'Status',         alwaysVisible: false },
   { key: 'creationSource', label: 'Created By',     alwaysVisible: false },
   { key: 'risk',           label: 'Risk',           alwaysVisible: false },
   { key: 'priority',      label: 'S.AI Priority',  alwaysVisible: false },
-  { key: 'ownerGroup',     label: 'Owner Group',    alwaysVisible: false },
   { key: 'assignedTo',     label: 'Assigned To',    alwaysVisible: false },
   { key: 'dueDate',        label: 'Due Date',       alwaysVisible: false },
   { key: 'incidentId',       label: 'Incident ID',       alwaysVisible: false },
@@ -74,7 +73,7 @@ type ColKey = typeof ALL_COLUMNS[number]['key'];
 
 const DEFAULT_VISIBLE: ColKey[] = [
   'findingId', 'cveId', 'asset', 'owner', 'ownershipStatus', 'supportGroup', 'package',
-  'severity', 'status', 'creationSource', 'risk', 'priority', 'ownerGroup', 'assignedTo', 'dueDate', 'incidentId',
+  'severity', 'status', 'creationSource', 'risk', 'priority', 'assignedTo', 'dueDate', 'incidentId',
 ];
 
 const SEV_COLORS: Record<string, string> = {
@@ -115,7 +114,6 @@ export type ColFilters = {
   cveId:      string;
   asset:      string;
   owner:      string;
-  supportGroup: string;
   package:    string;
   severity:   string[];
   status:     string[];
@@ -127,7 +125,7 @@ export type ColFilters = {
 };
 
 const DEFAULT_COL_FILTERS: ColFilters = {
-  findingId: '', cveId: '', asset: '', owner: '', supportGroup: '', package: '',
+  findingId: '', cveId: '', asset: '', owner: '', package: '',
   severity: [],
   status: [],
   creationSource: [],
@@ -177,7 +175,6 @@ function applyColFilters(rows: Finding[], f: ColFilters, dueDateBand: DueDateBan
     if (f.cveId && !textValue(r.vulnerabilityId).toLowerCase().includes(f.cveId.toLowerCase())) return false;
     if (f.asset && !textValue(r.assetName).toLowerCase().includes(f.asset.toLowerCase())) return false;
     if (f.owner && !ownershipDisplayName(r).toLowerCase().includes(f.owner.toLowerCase())) return false;
-    if (f.supportGroup && !ownershipSupportGroup(r).toLowerCase().includes(f.supportGroup.toLowerCase())) return false;
     if (f.package && !textValue(r.packageName).toLowerCase().includes(f.package.toLowerCase())) return false;
     if (f.severity.length > 0 && !f.severity.includes(r.severity)) return false;
     if (f.status.length > 0 && !f.status.includes(r.status)) return false;
@@ -240,12 +237,8 @@ export function FindingsPage() {
   const canonicalFindingOwnership = findingsOwnershipCoverage.data?.authorityState === 'CANONICAL';
   const ownerTeamsQuery = useOwnershipTeamsQuery('', 'ACTIVE', canonicalFindingOwnership);
   const ownerTeams = ownerTeamsQuery.data ?? [];
-  // Once findings ownership is canonical the free-text Owner Group is gone and Support Group is evidence only: the
-  // columns and filters follow the wave (Release 3 F2), and the server ignores both free-text filters.
-  const columns = React.useMemo(() => ALL_COLUMNS
-    .filter(c => !(canonicalFindingOwnership && c.key === 'ownerGroup'))
-    .map(c => (canonicalFindingOwnership && c.key === 'supportGroup' ? { ...c, label: 'Support Group (evidence)' } : c)),
-  [canonicalFindingOwnership]);
+  // Support Group is read-only CMDB evidence: shown as a column, never a filter or an owner.
+  const columns = ALL_COLUMNS;
   // Exception filters (MVP §9.9): exception state, independent of the owner filters above.
   const [exceptionTypeFilter, setExceptionTypeFilter] = React.useState<'' | ExceptionType>('');
   const [exceptionStateFilter, setExceptionStateFilter] = React.useState<'' | ExceptionState>('');
@@ -304,7 +297,6 @@ export function FindingsPage() {
     assignedTo: colFilters.assignedTo.trim() || undefined,
     dueDateBand: dueDateBand ?? undefined,
     assetName: colFilters.asset.trim() || undefined,
-    supportGroup: !canonicalFindingOwnership && colFilters.supportGroup.trim() || undefined,
     incidentLinked: incidentLinked || colFilters.incidentId.trim().length > 0 || undefined,
     assetType: assetTypeFilter.length > 0 ? assetTypeFilter : undefined,
     ownerTeamId: canonicalFindingOwnership && ownerTeamFilter ? ownerTeamFilter : undefined,
@@ -456,13 +448,11 @@ export function FindingsPage() {
       vulnerabilityId: adHocFilters.vulnerabilityId ?? baseFilter.vulnerabilityId,
       packageName: adHocFilters.packageName ?? baseFilter.packageName,
       ecosystem: adHocFilters.ecosystem ?? baseFilter.ecosystem,
-      ownerGroup: adHocFilters.ownerGroup ?? baseFilter.ownerGroup,
       assignedTo: adHocFilters.assignedTo ?? baseFilter.assignedTo,
       unassignedOnly: adHocFilters.unassignedOnly ?? baseFilter.unassignedOnly,
       incidentLinked: adHocFilters.incidentLinked ?? baseFilter.incidentLinked,
       dueDateBand: adHocFilters.dueDateBand ?? baseFilter.dueDateBand,
       assetName: adHocFilters.assetName ?? baseFilter.assetName,
-      supportGroup: adHocFilters.supportGroup ?? baseFilter.supportGroup,
       patchAvailable: adHocFilters.patchAvailable ?? baseFilter.patchAvailable,
       suppressedUntilBand: adHocFilters.suppressedUntilBand ?? baseFilter.suppressedUntilBand,
       ownerTeamId: adHocFilters.ownerTeamId ?? baseFilter.ownerTeamId,
@@ -617,7 +607,6 @@ export function FindingsPage() {
     if (key==='cveId')    return !!colFilters.cveId;
     if (key==='asset')    return !!colFilters.asset;
     if (key==='owner')    return !!colFilters.owner;
-    if (key==='supportGroup') return !!colFilters.supportGroup;
     if (key==='package')  return !!colFilters.package;
     if (key==='risk')     return !!colFilters.risk;
     if (key==='assignedTo') return !!colFilters.assignedTo;
@@ -633,7 +622,6 @@ export function FindingsPage() {
     else if (key==='cveId')  setColFilter('cveId','');
     else if (key==='asset')  setColFilter('asset','');
     else if (key==='owner') setColFilter('owner','');
-    else if (key==='supportGroup') setColFilter('supportGroup','');
     else if (key==='package') setColFilter('package','');
     else if (key==='risk')   setColFilter('risk','');
     else if (key==='assignedTo') setColFilter('assignedTo','');
@@ -670,7 +658,6 @@ export function FindingsPage() {
   if (colFilters.package)  activeChips.push({ key:'package', label:'Package', value: colFilters.package, onRemove:()=>setColFilter('package','') });
   if (colFilters.asset)    activeChips.push({ key:'asset', label:'Asset', value: colFilters.asset, onRemove:()=>setColFilter('asset','') });
   if (colFilters.owner)    activeChips.push({ key:'owner', label:'Owner', value: colFilters.owner, onRemove:()=>setColFilter('owner','') });
-  if (!canonicalFindingOwnership && colFilters.supportGroup) activeChips.push({ key:'supportGroup', label:'Support Group', value: colFilters.supportGroup, onRemove:()=>setColFilter('supportGroup','') });
   if (colFilters.assignedTo) activeChips.push({ key:'assignedTo', label:'Assigned', value: colFilters.assignedTo, onRemove:()=>setColFilter('assignedTo','') });
   if (colFilters.incidentId) activeChips.push({ key:'incidentId', label:'Incident ID', value: colFilters.incidentId, onRemove:()=>setColFilter('incidentId','') });
   if (colFilters.risk)     activeChips.push({ key:'risk', label:'Risk at least', value: colFilters.risk, onRemove:()=>setColFilter('risk','') });
@@ -864,11 +851,11 @@ export function FindingsPage() {
             ))}
           </div>
         )}
-        {(['findingId','cveId','asset','owner','supportGroup','package','assignedTo','incidentId'] as readonly string[]).includes(colKey) && (
+        {(['findingId','cveId','asset','owner','package','assignedTo','incidentId'] as readonly string[]).includes(colKey) && (
           <input autoFocus className="fpl-col-filter-input"
             placeholder={`Search ${columns.find(c=>c.key===colKey)?.label}…`}
             value={(colFilters as unknown as Record<string,string>)[colKey] ?? ''}
-            onChange={e=>setColFilter(colKey as 'findingId'|'cveId'|'asset'|'owner'|'supportGroup'|'package'|'assignedTo'|'incidentId', e.target.value)}
+            onChange={e=>setColFilter(colKey as 'findingId'|'cveId'|'asset'|'owner'|'package'|'assignedTo'|'incidentId', e.target.value)}
           />
         )}
         {colKey==='risk' && (
@@ -902,7 +889,7 @@ export function FindingsPage() {
           {colKey === 'priority' && (
             <span className="fpl-th-info" title="Scout AI-computed priority score (0\u201310) based on exploitability, SLA proximity, EOL risk, and blast radius">&#9432;</span>
           )}
-          {!(canonicalFindingOwnership && colKey === 'supportGroup') && (
+          {colKey !== 'supportGroup' && (
           <button className="fpl-filter-btn" title={`Filter ${label}`}
             onClick={e=>{
               e.stopPropagation();
@@ -975,7 +962,6 @@ export function FindingsPage() {
         </span>
       );
     }
-    if (key==='ownerGroup') return row.ownerGroup ? <span className="fpl-assigned">{row.ownerGroup}</span> : <span className="fpl-empty">—</span>;
     if (key==='assignedTo') return row.assignedTo ? <span className="fpl-assigned">{row.assignedTo}</span> : <span className="fpl-empty">—</span>;
     if (key==='dueDate') {
       if (!row.dueAt) return <span className="fpl-empty">—</span>;

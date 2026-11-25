@@ -1241,13 +1241,11 @@ function buildFindingsSearchParams(params?: FindingsFilterModel): URLSearchParam
   if (params?.vulnerabilityId && params.vulnerabilityId.trim().length > 0) searchParams.set('vulnerabilityId', params.vulnerabilityId.trim());
   if (params?.packageName && params.packageName.trim().length > 0) searchParams.set('packageName', params.packageName.trim());
   if (params?.ecosystem && params.ecosystem.trim().length > 0) searchParams.set('ecosystem', params.ecosystem.trim());
-  if (params?.ownerGroup && params.ownerGroup.trim().length > 0) searchParams.set('ownerGroup', params.ownerGroup.trim());
   if (params?.assignedTo && params.assignedTo.trim().length > 0) searchParams.set('assignedTo', params.assignedTo.trim());
   if (params?.unassignedOnly != null) searchParams.set('unassignedOnly', String(params.unassignedOnly));
   if (params?.incidentLinked != null) searchParams.set('incidentLinked', String(params.incidentLinked));
   if (params?.dueDateBand) searchParams.set('dueDateBand', params.dueDateBand);
   if (params?.assetName && params.assetName.trim().length > 0) searchParams.set('assetName', params.assetName.trim());
-  if (params?.supportGroup && params.supportGroup.trim().length > 0) searchParams.set('supportGroup', params.supportGroup.trim());
   if (params?.patchAvailable != null) searchParams.set('patchAvailable', String(params.patchAvailable));
   if (params?.suppressedUntilBand) searchParams.set('suppressedUntilBand', params.suppressedUntilBand);
   params?.assetType?.forEach((value) => searchParams.append('assetType', value));

@@ -25,7 +25,7 @@ describe('Findings HTTP behavior contract', () => {
       queueKey: ' personal:production ', severity: ['CRITICAL', 'HIGH'], status: ['OPEN', 'RESOLVED'],
       creationSource: ['MANUAL', 'AUTOMATIC'], assetType: ['HOST', 'CONTAINER_IMAGE'],
       assetName: ' prod/payments & gateway ', packageName: ' @scope/runtime+client ',
-      supportGroup: ' Platform / EU ', assignedTo: ' analyst@example.test ',
+      assignedTo: ' analyst@example.test ',
       unassignedOnly: false, incidentLinked: true, dueDateBand: 'overdue',
       cursor: ` ${cursor} `, limit: 25,
     });
@@ -38,7 +38,7 @@ describe('Findings HTTP behavior contract', () => {
     expect(params.getAll('assetType')).toEqual(['HOST', 'CONTAINER_IMAGE']);
     expect(Object.fromEntries(params)).toMatchObject({
       queueKey: 'personal:production', assetName: 'prod/payments & gateway', packageName: '@scope/runtime+client',
-      supportGroup: 'Platform / EU', assignedTo: 'analyst@example.test', unassignedOnly: 'false',
+      assignedTo: 'analyst@example.test', unassignedOnly: 'false',
       incidentLinked: 'true', dueDateBand: 'overdue', cursor, limit: '25',
     });
   });
@@ -85,7 +85,7 @@ describe('Findings HTTP behavior contract', () => {
       title: 'Production / priority', description: 'Keep selected scope', sourceQueueKey: 'all-findings',
       displayOrder: 0, setAsDefault: false,
       filter: { severity: ['CRITICAL', 'HIGH'], status: ['OPEN'], creationSource: ['MANUAL', 'AUTOMATIC'],
-        supportGroup: 'Platform / EU', unassignedOnly: false, incidentLinked: true, dueDateBand: 'due-soon' },
+        unassignedOnly: false, incidentLinked: true, dueDateBand: 'due-soon' },
     };
     await api.createFindingQueue(payload);
     await api.updateFindingQueue('personal:priority/eu', payload);

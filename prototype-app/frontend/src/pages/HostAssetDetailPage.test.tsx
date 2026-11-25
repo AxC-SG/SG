@@ -136,7 +136,7 @@ describe('HostAssetDetailPage', () => {
       ...buildHostDetail({ ownerEmail: 'legacy-owner@example.test', supportGroup: 'SN-NET-OPS' }),
       findings: [{
         id: 'finding-1', displayId: 'F-1', vulnerabilityId: 'CVE-2022-1', packageName: 'chrome', packageVersion: '1', severity: 'HIGH',
-        status: 'OPEN', decisionState: 'AFFECTED', riskScore: 5, confidenceScore: 0.9, assignedTo: 'ada', ownerGroup: 'SN-NET-OPS',
+        status: 'OPEN', decisionState: 'AFFECTED', riskScore: 5, confidenceScore: 0.9, assignedTo: 'ada',
         creationSource: 'AUTOMATIC', lastObservedAt: '2024-01-01T00:00:00Z',
       }],
       ownership: { objectId: 'asset-1', authorityDomain: 'CORE', authorityState: 'CANONICAL', ownerTeamId: 'team-1', ownerTeamName: 'Payments',
@@ -181,7 +181,6 @@ describe('HostAssetDetailPage', () => {
           riskScore: 8.2,
           confidenceScore: 0.9,
           assignedTo: undefined,
-          ownerGroup: undefined,
           creationSource: 'AUTOMATIC',
           lastObservedAt: '2024-01-01T00:00:00Z',
         },

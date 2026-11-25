@@ -228,10 +228,6 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
   const [assigneeSaving, setAssigneeSaving] = React.useState(false);
   const [principalError, setPrincipalError] = React.useState('');
 
-  const [assignmentGroup, setAssignmentGroup] = React.useState(finding?.ownerGroup ?? '');
-  const [editingGroup, setEditingGroup] = React.useState(false);
-  const [groupSaving, setGroupSaving] = React.useState(false);
-
   const [actionModal, setActionModal] = React.useState<ActionType | null>(null);
   const [actionLoading, setActionLoading] = React.useState(false);
   const [actionError, setActionError] = React.useState('');
@@ -273,7 +269,6 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
     if (!lookedUpFinding) return;
     setCurrentFinding((current) => current ?? lookedUpFinding);
     setAssignedTo((current) => current || (lookedUpFinding.assignedTo ?? ''));
-    setAssignmentGroup((current) => current || (lookedUpFinding.ownerGroup ?? ''));
   }, [lookedUpFinding]);
 
   const isCryptoFinding = currentFinding?.findingKind === 'CRYPTO';
@@ -413,16 +408,6 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
     } catch (error) {
       setPrincipalError(error instanceof Error ? error.message : 'The assignee could not be saved.');
     }
-  }
-
-  async function saveAssignmentGroup() {
-    setGroupSaving(true);
-    try {
-      await updateWorkflow(currentFinding!.id, { ownerGroup: assignmentGroup.trim() || null, actor: actor?.principal });
-      setCurrentFinding(f => f ? { ...f, ownerGroup: assignmentGroup.trim() || undefined } : f);
-      setEditingGroup(false);
-    } catch { /**/ }
-    finally { setGroupSaving(false); }
   }
 
   // ── modal helpers ──────────────────────────────────────────────────────────
@@ -947,25 +932,6 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                       ) : (
                         <span className="fd3-assign-display" onClick={() => setEditingAssignee(true)}>
                           {currentFinding.assignedTo || <span className="fd3-muted">Unassigned</span>}
-                          <span className="fd3-assign-edit-icon">✏</span>
-                        </span>
-                      )}
-                    </KVRow>
-                    <KVRow label="Assignment Group">
-                      {editingGroup ? (
-                        <span className="fd3-assign-wrap">
-                          <input autoFocus className="fd3-assign-input"
-                            value={assignmentGroup} onChange={e => setAssignmentGroup(e.target.value)}
-                            onKeyDown={e => { if (e.key === 'Enter') void saveAssignmentGroup(); if (e.key === 'Escape') setEditingGroup(false); }}
-                            placeholder="e.g. Security Operations" />
-                          <button className="fd3-assign-save" onClick={() => void saveAssignmentGroup()} disabled={groupSaving}>
-                            {groupSaving ? '…' : '✓'}
-                          </button>
-                          <button className="fd3-assign-cancel" onClick={() => setEditingGroup(false)}>✕</button>
-                        </span>
-                      ) : (
-                        <span className="fd3-assign-display" onClick={() => setEditingGroup(true)}>
-                          {assignmentGroup || <span className="fd3-muted">—</span>}
                           <span className="fd3-assign-edit-icon">✏</span>
                         </span>
                       )}

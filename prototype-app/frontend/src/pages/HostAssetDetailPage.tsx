@@ -418,9 +418,9 @@ function buildFindingRows(findings: HostAssetDetail['findings'], returnTo: strin
         owner: {
           content: (
             <>
-              {/* A finding takes its owner from this host; once that is canonical the raw owner group is not shown. */}
+              {/* A finding takes its owner from this host; the owner is shown from the ownership envelope. */}
               <div className="fpl-cell-main">{isCanonicalOwnership(ownership) ? resolvedOwnerLabel(ownership) : finding.assignedTo ?? 'Unassigned'}</div>
-              <div className="fpl-cell-sub">{canonicalHostOwner ? (finding.assignedTo ? `Assigned to ${finding.assignedTo}` : 'Owner team') : finding.ownerGroup ?? 'No ownership source'}</div>
+              <div className="fpl-cell-sub">{canonicalHostOwner ? (finding.assignedTo ? `Assigned to ${finding.assignedTo}` : 'Owner team') : 'No ownership source'}</div>
             </>
           )
         },

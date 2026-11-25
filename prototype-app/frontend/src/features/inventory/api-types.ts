@@ -101,7 +101,6 @@ export type HostFindingRecord = {
   confidenceScore?: number;
   matchedBy?: string;
   assignedTo?: string;
-  ownerGroup?: string;
   creationSource?: 'MANUAL' | 'AUTOMATIC';
   dueAt?: string;
   firstObservedAt?: string;
