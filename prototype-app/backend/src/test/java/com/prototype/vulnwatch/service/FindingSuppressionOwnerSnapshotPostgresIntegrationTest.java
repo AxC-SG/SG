@@ -108,20 +108,6 @@ class FindingSuppressionOwnerSnapshotPostgresIntegrationTest {
         assertThat(decided.get("ownership_assignment_id_at_decision")).isNotNull();
     }
 
-    @Test
-    void aFindingWhoseDomainIsNotCanonicalRecordsNoTeam() {
-        enter();
-        UUID host = ownedHost(payments, "web-2");
-        UUID finding = cryptoFinding(host, inventory.subjectForAsset(host).orElseThrow());
-
-        UUID request = suppressions.create(finding, input()).id();
-        suppressions.decide(request, new FindingSuppressionDecisionRequest("REJECT", "not justified"));
-
-        Map<String, Object> row = snapshot(request);
-        assertThat(row).containsEntry("owner_team_id_at_request", null).containsEntry("ownership_assignment_id_at_request", null)
-                .containsEntry("owner_team_id_at_decision", null).containsEntry("ownership_assignment_id_at_decision", null);
-    }
-
     private static FindingSuppressionRequestCreate input() {
         return new FindingSuppressionRequestCreate("Vendor fix pending", "Isolated network", Instant.now().plus(30, ChronoUnit.DAYS));
     }

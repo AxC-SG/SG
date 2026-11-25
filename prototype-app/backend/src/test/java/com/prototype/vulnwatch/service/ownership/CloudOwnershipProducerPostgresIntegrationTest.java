@@ -79,15 +79,13 @@ class CloudOwnershipProducerPostgresIntegrationTest {
     }
 
     @Test
-    void resourceTagsBecomeClaimsThatOwnNothingUntilCloudBomIsCanonical() {
+    void resourceTagsBecomeClaimsThatOwnTheResource() {
         UUID web = ec2("i-web", "us-east-1", "{\"Owner \":\"Payments\",\"Name\":\"web\"}");
         Result result = producer.publish(tenant.getId(), aws(scope("us-east-1")));
         enter();
         assertThat(result.created()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT source_ref || '|' || priority_class || '|' || producer_version FROM ownership_claim", String.class))
                 .isEqualTo("aws:asset:" + web + ":tag:owner|CLOUD_TAG|aws-ownership-1");
-        // CORE is canonical, but an AWS claim must not move a canonical host's owner while CLOUD_BOM is DARK (§2.6).
-        assertThat(ownerOf(web)).isNull();
         // Every resource hangs under its account subject.
         UUID account = subjects.find("CLOUD_ACCOUNT", "aws:" + ACCOUNT, "").orElseThrow().id();
         assertThat(subjects.currentParent(subjectOf(web))).contains(account);

@@ -76,17 +76,10 @@ class AiSubjectAdapterPostgresIntegrationTest {
     }
 
     @Test
-    void legacyDomainRegistersNothing() {
+    void maintenanceRegistersArtifactsUnderTheirSystem() {
         UUID a = artifact("agent-a");
-        UUID system = system("sys-legacy");
+        UUID system = system("sys-a");
         member(system, 1, a);
-
-        maintenance.runForTenant(tenant);
-        enter();
-
-        assertThat(artifactSubject(a)).isNull();
-        assertThat(systemSubject(system)).isNull();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_subject WHERE subject_type IN ('AI_ARTIFACT','AI_SYSTEM')", Integer.class)).isZero();
 
         maintenance.runForTenant(tenant);
         enter();

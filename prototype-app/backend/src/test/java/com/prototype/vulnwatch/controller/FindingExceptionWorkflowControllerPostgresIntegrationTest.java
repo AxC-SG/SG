@@ -186,17 +186,6 @@ class FindingExceptionWorkflowControllerPostgresIntegrationTest {
     }
 
     @Test
-    void suppressionEventRecordsNullOwnerWhenLegacy() throws Exception {
-        UUID finding = finding(payments);
-
-        put(finding, "{\"status\":\"SUPPRESSED\",\"exceptionType\":\"FALSE_POSITIVE\",\"suppressionReason\":\"x\"}")
-                .andExpect(status().isOk());
-
-        enter();
-        assertThat(suppressedEvent(finding)).containsEntry("owner_team_id", null).containsEntry("ownership_assignment_id", null);
-    }
-
-    @Test
     void analystDeniedWhenPolicyRequiresRequest() throws Exception {
         UUID finding = finding(null);
         jdbc.update("INSERT INTO finding_exception_policy (tenant_id, finding_kind, severity, max_days, request_required)"

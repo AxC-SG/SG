@@ -71,17 +71,16 @@ describe('AiExposuresPage', () => {
     });
     vi.spyOn(api, 'listAiGridExposures').mockResolvedValue({ nextCursor: null, items: [exposure('e1'), exposure('e2'), exposure('e3')] });
     vi.spyOn(api, 'listAiExposurePriorities').mockResolvedValue([
-      priority('e1', { authorityState: 'CANONICAL', authorityDomain: 'AI_GRID', ownershipStatus: 'OWNED', ownerTeam: 'Payments' }),
-      priority('e2', { authorityState: 'CANONICAL', authorityDomain: 'AI_GRID', ownershipStatus: 'CONFLICT' }),
-      priority('e3', { authorityState: 'LEGACY_PENDING_MIGRATION', authorityDomain: 'AI_GRID' }),
+      priority('e1', { ownershipStatus: 'OWNED', ownerTeam: 'Payments' }),
+      priority('e2', { ownershipStatus: 'CONFLICT' }),
+      priority('e3', { ownershipStatus: 'UNOWNED' }),
     ] as never);
     renderWithProviders(<AiExposuresPage />);
 
     const table = (await screen.findByText('Exposure e1')).closest('table') as HTMLElement;
     await waitFor(() => expect(table).toHaveTextContent('Payments'));
     expect(table).toHaveTextContent('Ownership conflict');
-    expect(table).toHaveTextContent('Pending migration');
-    expect(table).not.toHaveTextContent('Unowned');
+    expect(table).toHaveTextContent('No owner team');
   });
 
   it('reports a failed exposure list with retry instead of an empty table', async () => {

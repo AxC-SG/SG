@@ -122,13 +122,9 @@ class OccurrenceRegistrationPostgresIntegrationTest {
     }
 
     @Test
-    void theMaintenanceJobRegistersOccurrencesOnlyOnceCloudBomLeavesLegacy() {
+    void theMaintenanceJobRegistersOccurrences() {
         UUID web = asset("HOST", null);
         UUID row = component(web, "npm", "lodash", "4.17.21", "pkg:npm/lodash@4.17.21", "ACTIVE");
-        maintenance.runForTenant(tenant);
-        enter();
-        assertThat(subjectOf(row)).isNull();
-
         maintenance.runForTenant(tenant);
         enter();
         assertThat(subjectOf(row)).isNotNull();

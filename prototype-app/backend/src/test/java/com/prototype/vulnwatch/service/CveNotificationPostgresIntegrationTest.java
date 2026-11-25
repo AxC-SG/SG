@@ -333,13 +333,7 @@ class CveNotificationPostgresIntegrationTest {
     }
 
     @Test
-    void legacyDomainIs409() {
-
-        assertThatThrownBy(() -> notifications.preview(tenant, vulnerability.getExternalId()))
-                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> {
-                    assertThat(ex.getStatusCode().value()).isEqualTo(409);
-                    assertThat(ex.getReason()).contains("OWNERSHIP_NOT_CANONICAL");
-                });
+    void unknownCveIs404() {
         assertThatThrownBy(() -> notifications.preview(tenant, "CVE-2099-NOSUCH"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(404));
     }

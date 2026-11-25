@@ -73,7 +73,7 @@ class OccurrenceOwnershipReadPostgresIntegrationTest {
     }
 
     @Test
-    void componentRowsCarryTheirOccurrenceOwnerOnlyOnceCloudBomIsCanonical() {
+    void componentRowsCarryTheirOccurrenceOwner() {
         UUID web = host(payments, "ci-web");
         UUID db = host(identity, "ci-db");
         UUID webRow = component(web);
@@ -81,9 +81,6 @@ class OccurrenceOwnershipReadPostgresIntegrationTest {
         UUID unlinked = component(web);
         subjects.registerOccurrences(100);
         jdbc.update("UPDATE inventory_components SET ownership_subject_id = NULL, component_status = 'RETIRED' WHERE id = ?", unlinked);
-
-        assertThat(reads.forOccurrences(OccurrenceTable.INVENTORY_COMPONENTS, List.of(webRow))).as("DARK reads nothing").isEmpty();
-        assertThat(reads.identityCoverage(software)).isEmpty();
 
         enter();
         Map<UUID, Summary> owners = reads.forOccurrences(OccurrenceTable.INVENTORY_COMPONENTS, List.of(webRow, dbRow, unlinked));
