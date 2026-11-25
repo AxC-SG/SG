@@ -94,7 +94,7 @@
   },
   "src/pages/AiAssetDetailPage.tsx": {
     "react-hooks/set-state-in-effect": {
-      "count": 2
+      "count": 1
     }
   },
   "src/pages/AiInventoryAssetsPage.tsx": {
@@ -156,7 +156,7 @@
       "count": 2
     },
     "react-hooks/set-state-in-effect": {
-      "count": 4
+      "count": 3
     }
   },
   "src/pages/ConnectPage.tsx": {
