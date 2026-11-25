@@ -188,13 +188,13 @@ public class CustomerDemoDatasetService {
                             INSERT INTO findings
                                 (id, tenant_id, asset_id, component_id, vulnerability_id, display_id,
                                  status, decision_state, creation_source, matched_by, risk_score,
-                                 confidence_score, owner_group, assigned_to, first_observed_at,
+                                 confidence_score, assigned_to, first_observed_at,
                                  last_observed_at, created_at, updated_at, due_at, evidence)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'AUTOMATIC', 'PURL', ?, 0.96, ?, ?,
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'AUTOMATIC', 'PURL', ?, 0.96, ?,
                                     ?, ?, ?, ?, ?, ?::jsonb)
                             ON CONFLICT (id) DO NOTHING
                             """, findingId, tenantId, assetId, componentId, vulnerabilityId,
-                            displayId(findingId), status, decision, risk, asset.department(), asset.ownerEmail(),
+                            displayId(findingId), status, decision, risk, asset.ownerEmail(),
                             ts(now.minus(45L - assetIndex * 3L, ChronoUnit.DAYS)),
                             ts(now.minus(assetIndex + 1L, ChronoUnit.HOURS)),
                             ts(now.minus(45L - assetIndex * 3L, ChronoUnit.DAYS)),
@@ -350,13 +350,13 @@ public class CustomerDemoDatasetService {
                             INSERT INTO findings
                                 (id, tenant_id, asset_id, component_id, vulnerability_id, display_id,
                                  status, decision_state, creation_source, matched_by, risk_score,
-                                 confidence_score, owner_group, assigned_to, first_observed_at,
+                                 confidence_score, assigned_to, first_observed_at,
                                  last_observed_at, created_at, updated_at, due_at, evidence)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'AUTOMATIC', 'PURL', ?, 0.98, ?, ?,
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'AUTOMATIC', 'PURL', ?, 0.98, ?,
                                     ?, ?, ?, ?, ?, ?::jsonb)
                             ON CONFLICT (id) DO NOTHING
                             """, findingId, tenantId, assetId, componentId, vulnerabilityIds.get(componentIndex),
-                            displayId(findingId), status, decision, risk, host.department(), host.ownerEmail(),
+                            displayId(findingId), status, decision, risk, host.ownerEmail(),
                             ts(now.minus(25L - hostIndex * 2L, ChronoUnit.DAYS)), ts(observedAt),
                             ts(now.minus(25L - hostIndex * 2L, ChronoUnit.DAYS)), ts(observedAt),
                             ts(now.plus(5L + hostIndex * 2L, ChronoUnit.DAYS)),

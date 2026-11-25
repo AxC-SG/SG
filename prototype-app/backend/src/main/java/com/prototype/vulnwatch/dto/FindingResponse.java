@@ -52,7 +52,6 @@ public record FindingResponse(
         Double findingsScore,
         UUID suppressedByRuleId,
         String suppressedByRuleName,
-        String ownerGroup,
         Integer consecutiveMisses,
         Instant autoCloseEligibleAt,
         Instant closedAt,

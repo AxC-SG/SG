@@ -123,7 +123,7 @@ class RecurringWorkflowPostgresIntegrationTest {
     @Test void workflowAndProjectionRemainInvisibleBeforeCommitAndRollbackTogether() {
         projection.refreshTenant(tenant);
         assertThrows(IllegalStateException.class, () -> scoped.run(tenant, () -> new TransactionTemplate(manager).execute(status -> {
-            workflow.updateWorkflow(finding, new FindingWorkflowUpdateRequest("RESOLVED", null, null, null, null, null, "offline-test"));
+            workflow.updateWorkflow(finding, new FindingWorkflowUpdateRequest("RESOLVED", null, null, null, null, "offline-test"));
             assertEquals("RESOLVED", projectedState());
             assertEquals("OPEN", independentProjectedState());
             throw new IllegalStateException("injected rollback");

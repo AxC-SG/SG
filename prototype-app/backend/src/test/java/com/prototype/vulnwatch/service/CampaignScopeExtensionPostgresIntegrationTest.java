@@ -200,7 +200,7 @@ class CampaignScopeExtensionPostgresIntegrationTest {
     void onlyOpenCveCampaignsCanBeExtended() {
         UUID finding = finding(vulnA, null, "OPEN", null);
         UUID byFindings = campaigns.create(tenant, new CampaignCreateRequest("By findings", null, null, List.of(finding), null, null, null, null,
-                null, null, null, null, null), "analyst").summary().id();
+                null, null, null), "analyst").summary().id();
         enter();
         assertThatThrownBy(() -> campaigns.addCves(tenant, byFindings, new CampaignAddCvesRequest(List.of(cveB)), "analyst"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
@@ -218,8 +218,7 @@ class CampaignScopeExtensionPostgresIntegrationTest {
     // ----- helpers ------------------------------------------------------------------------------------------
 
     private UUID createCampaign(List<String> cves) {
-        UUID id = campaigns.create(tenant, new CampaignCreateRequest("Scope", null, cves, null, null, null, null, false, List.of(), List.of(), null,
-                null, null), "analyst").summary().id();
+        UUID id = campaigns.create(tenant, new CampaignCreateRequest("Scope", null, cves, null, null, null, null, false, List.of(), List.of(), null), "analyst").summary().id();
         enter();
         return id;
     }

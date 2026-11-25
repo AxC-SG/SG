@@ -192,9 +192,6 @@ public class Finding {
     @Column(name = "suppressed_by_rule_name")
     private String suppressedByRuleName;
 
-    @Column(name = "owner_group", length = 255)
-    private String ownerGroup;
-
     /** Ticket identifier in the originating system (e.g. INC0010005, or a Jira key like SEC-42) */
     @Column(name = "incident_id", length = 64)
     private String incidentId;
@@ -623,8 +620,6 @@ public class Finding {
     public String getSuppressedByRuleName() { return suppressedByRuleName; }
     public void setSuppressedByRuleName(String suppressedByRuleName) { this.suppressedByRuleName = suppressedByRuleName; }
 
-    public String getOwnerGroup() { return ownerGroup; }
-    public void setOwnerGroup(String ownerGroup) { this.ownerGroup = ownerGroup; }
 
     public String getIncidentId() {
         return incidentId;

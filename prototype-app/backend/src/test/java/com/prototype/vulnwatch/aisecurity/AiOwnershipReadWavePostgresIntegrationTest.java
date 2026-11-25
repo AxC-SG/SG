@@ -179,14 +179,14 @@ class AiOwnershipReadWavePostgresIntegrationTest {
         UUID unownedFinding = finding(unowned);
         assign(owned);
 
-        // Run metrics: the first owner-routed finding is one whose artifact is effectively OWNED, with no owner_group stamp.
+        // Run metrics: the first owner-routed finding is one whose artifact is effectively OWNED.
         jdbc.update("INSERT INTO ai_grid_run_metrics (run_id) VALUES (?)", run);
         UUID assessment = assessment(run, owned);
         jdbc.update("UPDATE findings SET assessment_id = ? WHERE id = ?", assessment, ownedFinding);
         jdbc.update("UPDATE findings SET assessment_id = ? WHERE id = ?", assessment(run, unowned), unownedFinding);
         metrics.refreshUtilityMetrics(tenant, run, List.of());
         assertThat(jdbc.queryForObject("SELECT first_owner_routed_finding_at FROM ai_grid_run_metrics WHERE run_id = ?",
-                java.sql.Timestamp.class, run)).as("canonical owner counted although owner_group is null").isNotNull();
+                java.sql.Timestamp.class, run)).as("canonical owner counted").isNotNull();
 
         // R2 OWNER_AND_SLA_ROUTING gate: accepted HIGH exposure with a due date over an OWNED affected artifact.
         UUID exposureFinding = finding(owned);
@@ -198,10 +198,6 @@ class AiOwnershipReadWavePostgresIntegrationTest {
         jdbc.update("INSERT INTO ai_grid_exposure_dispositions (id, exposure_path_id, disposition, reason, actor)"
                 + " VALUES (?, ?, 'ACCEPTED', 'accepted', 'analyst')", UUID.randomUUID(), exposure);
         assertThat(gate()).contains("1/1");
-
-        authority("LEGACY");
-        enter();
-        assertThat(gate()).as("legacy: no owner_group stamp or confirmed owner_state").contains("0/1");
     }
 
     @Test

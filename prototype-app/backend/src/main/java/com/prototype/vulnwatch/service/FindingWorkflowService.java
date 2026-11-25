@@ -17,7 +17,6 @@ import com.prototype.vulnwatch.dto.FindingEventResponse;
 import com.prototype.vulnwatch.dto.FindingTimelineResponse;
 import com.prototype.vulnwatch.dto.FindingBulkWorkflowResponse.RowRejection;
 import com.prototype.vulnwatch.dto.FindingWorkflowUpdateRequest;
-import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
 import com.prototype.vulnwatch.repo.AssetRepository;
 import com.prototype.vulnwatch.repo.FindingCommentRepository;
 import com.prototype.vulnwatch.repo.FindingEventRepository;
@@ -109,14 +108,7 @@ public class FindingWorkflowService {
                 : backgroundTaskExecutionPolicy;
     }
 
-    private OwnershipReadAdapter ownershipReads;
     private InvestigationOwnershipRules ownershipRules;
-
-    /** Decides per finding whether its domain's ownership is canonical (Release 3 F8); absent in focused unit tests. */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setOwnershipReads(OwnershipReadAdapter ownershipReads) {
-        this.ownershipReads = ownershipReads;
-    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setOwnershipRules(InvestigationOwnershipRules ownershipRules) {
@@ -127,9 +119,6 @@ public class FindingWorkflowService {
     public Finding updateWorkflow(UUID findingId, FindingWorkflowUpdateRequest request) {
         Finding finding = findingRepository.findById(findingId)
                 .orElseThrow(() -> new EntityNotFoundException("Finding not found: " + findingId));
-        if (ownerGroupBlocked(finding, request)) {
-            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT, OWNER_GROUP_CANONICAL);
-        }
         requireActiveAssignee(finding, request);
         applyWorkflowUpdate(finding, request);
         finding.touch();
@@ -148,10 +137,8 @@ public class FindingWorkflowService {
     }
 
     /**
-     * One request, one assignee validation. A free-text owner-group change on a canonical finding is refused for that row
-     * with a 409 and nothing else from the request is applied to it (no half-routing); legacy rows in the same request are
-     * applied in full. Every applied row goes through {@link #applyWorkflowUpdate}, the same canonical writers as a single
-     * update.
+     * One request, one assignee validation. Every applied row goes through {@link #applyWorkflowUpdate}, the same
+     * writers as a single update; {@code rejected} stays in the contract for per-row refusals.
      */
     @Transactional
     public BulkOutcome updateWorkflowBulkOutcome(List<Finding> findings, FindingWorkflowUpdateRequest request) {
@@ -159,10 +146,6 @@ public class FindingWorkflowService {
         List<Finding> applied = new ArrayList<>();
         List<RowRejection> rejected = new ArrayList<>();
         for (Finding finding : findings) {
-            if (ownerGroupBlocked(finding, request)) {
-                rejected.add(new RowRejection(finding.getId(), 409, OWNER_GROUP_CANONICAL));
-                continue;
-            }
             applyWorkflowUpdate(finding, request);
             finding.touch();
             applied.add(finding);
@@ -186,15 +169,6 @@ public class FindingWorkflowService {
     @Transactional
     public BulkOutcome updateWorkflowBulkOutcomeByIds(List<UUID> findingIds, FindingWorkflowUpdateRequest request) {
         return updateWorkflowBulkOutcome(findingRepository.findAllById(findingIds), request);
-    }
-
-    /** Stable reason of the per-row (and single) 409 for a free-text owner group on a canonical finding. */
-    static final String OWNER_GROUP_CANONICAL =
-            "OWNER_GROUP_CANONICAL: the owner group of this finding comes from ownership; change the owner team instead";
-
-    private boolean ownerGroupBlocked(Finding finding, FindingWorkflowUpdateRequest request) {
-        if (request.ownerGroup() == null || ownershipReads == null) return false;
-        return ownershipReads.canonical(OwnershipReadAdapter.Consumer.FINDINGS, OwnershipReadAdapter.domainForFindingKind(finding.getFindingKind()));
     }
 
     private void requireActiveAssignee(Finding finding, FindingWorkflowUpdateRequest request) {
@@ -258,10 +232,6 @@ public class FindingWorkflowService {
     private void applyWorkflowUpdate(Finding finding, FindingWorkflowUpdateRequest request) {
         String actor = actor(request.actor());
         Instant now = Instant.now();
-
-        if (request.ownerGroup() != null) {
-            finding.setOwnerGroup(trimToNull(request.ownerGroup()));
-        }
 
         if (request.assigneePrincipalId() != null) {
             applyAssigneePrincipal(finding, request.assigneePrincipalId(), request.dueAt(), actor, now);

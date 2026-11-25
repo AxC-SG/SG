@@ -106,63 +106,38 @@ class FindingQueueOwnershipPostgresIntegrationTest {
     }
 
     @Test
-    void saveWithOwnerGroupRejectedWhenCanonical() {
-        assertThatThrownBy(() -> personalQueues.createQueue(tenant, request("By group", filter("Payments", null, null, null))))
-                .isInstanceOfSatisfying(ResponseStatusException.class, e -> {
-                    assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-                    assertThat(e.getReason()).contains("ownerGroup");
-                });
-        assertThatThrownBy(() -> personalQueues.createQueue(tenant, request("By support", filter(null, "Service Desk", null, null))))
-                .isInstanceOfSatisfying(ResponseStatusException.class, e -> {
-                    assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-                    assertThat(e.getReason()).contains("supportGroup");
-                });
-        // An update is held to the same rule.
-        FindingQueueDefinitionResponse ok = personalQueues.createQueue(tenant, request("By team", filter(null, null, UUID.randomUUID(), "OWNED")));
-        assertThatThrownBy(() -> personalQueues.updateQueue(tenant, ok.key(), request("By team", filter("Payments", null, null, null))))
-                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
-        assertThat(queueRepository.findAll()).extracting(PersonalFindingQueue::getTitle)
-                .as("a rejected save stores nothing").contains("By team").doesNotContain("By group", "By support");
-    }
-
-    @Test
-    void legacyKeyIgnoredWithWarning() throws Exception {
+    void storedQueueWithRemovedFreeTextOwnerKeysStillLoadsAndDoesNotFilterByThem() throws Exception {
         UUID payments = teams.createTeam("Payments", null, null, "admin").id();
-        UUID owned = finding(ownedHost(payments), "Payments Ops");
-        UUID unowned = finding(host(), "Other Group");
+        UUID owned = finding(ownedHost(payments));
+        UUID unowned = finding(host());
         cache.expandBatch(100);
 
-        // A queue stored before the cutover: seeded directly, as the save path now refuses it.
+        // A queue stored before the free-text owner keys were removed: seeded directly with the old JSON keys.
         PersonalFindingQueue stored = new PersonalFindingQueue();
         stored.setTenant(tenant);
         stored.setOwnerUser(user);
         stored.setQueueKey("legacy-owner");
         stored.setTitle("Legacy owner");
-        stored.setFilterJson(new ObjectMapper().writeValueAsString(filter("Payments Ops", "Service Desk", null, null)));
+        stored.setFilterJson("{\"ownerGroup\":\"Payments Ops\",\"supportGroup\":\"Service Desk\"}");
         stored.touch();
         stored = queueRepository.save(stored);
         String ref = "personal:" + stored.getId();
 
         FindingQueueResolutionService.Resolution resolved = resolution.resolve(ref, null);
-        assertThat(resolved.warnings()).containsExactly("LEGACY_OWNER_FILTER_IGNORED");
-        assertThat(resolved.filter().ownerGroup()).isNull();
-        assertThat(resolved.filter().supportGroup()).isNull();
-        // It does not match by free text: both findings are listed, whatever their owner_group.
+        assertThat(resolved.warnings()).isEmpty();
+        // It does not match by free text: both findings are listed.
         assertThat(projection.queryPage(tenant, resolved.filter(), null, 50).findingIds()).containsExactlyInAnyOrder(owned, unowned);
-        // The queue's own response reports the same and no longer carries the legacy keys.
-        FindingQueueDefinitionResponse response = personalQueues.getQueue(tenant, ref, null);
-        assertThat(response.warnings()).containsExactly("LEGACY_OWNER_FILTER_IGNORED");
-        assertThat(response.filter().ownerGroup()).isNull();
+        assertThat(personalQueues.getQueue(tenant, ref, null).filter().ownerTeamId()).isNull();
     }
 
     @Test
     void ownerTeamQueueSurvivesTeamRename() {
         UUID payments = teams.createTeam("Payments", null, null, "admin").id();
-        UUID owned = finding(ownedHost(payments), null);
-        finding(host(), null);
+        UUID owned = finding(ownedHost(payments));
+        finding(host());
         cache.expandBatch(100);
 
-        FindingQueueDefinitionResponse saved = personalQueues.createQueue(tenant, request("Payments queue", filter(null, null, payments, "OWNED")));
+        FindingQueueDefinitionResponse saved = personalQueues.createQueue(tenant, request("Payments queue", filter(payments, "OWNED")));
         assertThat(saved.warnings()).isEmpty();
         assertThat(saved.filter().ownerTeamId()).isEqualTo(payments);
         assertThat(projection.queryPage(tenant, resolution.resolve(saved.key(), null).filter(), null, 50).findingIds()).containsExactly(owned);
@@ -181,9 +156,9 @@ class FindingQueueOwnershipPostgresIntegrationTest {
         return new FindingQueueUpsertRequest(title, null, filter, null, null, false);
     }
 
-    private FindingsFilter filter(String ownerGroup, String supportGroup, UUID teamId, String status) {
-        return new FindingsFilter(null, null, null, null, null, null, null, null, null, null, null, null, ownerGroup, null, null, null, null,
-                null, supportGroup, null, null, null, null, null, null, null, null, teamId, status);
+    private FindingsFilter filter(UUID teamId, String status) {
+        return new FindingsFilter(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, teamId, status);
     }
 
     private UUID host() {
@@ -200,14 +175,14 @@ class FindingQueueOwnershipPostgresIntegrationTest {
         return subject;
     }
 
-    private UUID finding(UUID subject, String ownerGroup) {
+    private UUID finding(UUID subject) {
         UUID asset = jdbc.queryForObject("SELECT id FROM assets WHERE ownership_subject_id = ?", UUID.class, subject);
         UUID id = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO findings (id, tenant_id, created_at, updated_at, creation_source, display_id, matched_by, risk_score, confidence_score, status,
-                    finding_kind, asset_id, ownership_subject_id, vulnerability_id, owner_group)
-                VALUES (?, ?, now(), now(), 'AUTOMATIC', ?, 'TEST', 5.0, 1.0, 'OPEN', 'VULNERABILITY', ?, ?, ?, ?)""",
-                id, tenant.getId(), "S-" + id.toString().substring(0, 8), asset, subject, vulnerability.getId(), ownerGroup);
+                    finding_kind, asset_id, ownership_subject_id, vulnerability_id)
+                VALUES (?, ?, now(), now(), 'AUTOMATIC', ?, 'TEST', 5.0, 1.0, 'OPEN', 'VULNERABILITY', ?, ?, ?)""",
+                id, tenant.getId(), "S-" + id.toString().substring(0, 8), asset, subject, vulnerability.getId());
         return id;
     }
 

@@ -30,8 +30,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Real-PostgreSQL proof for the findings compatibility adapter (plan §15.3 step 4, §15.4): existing finding responses
- * keep their legacy owner until the CORE domain and the findings read wave are canonical, then report the live
- * canonical team through the same fields without persisting it, while later-domain findings stay pending migration.
+ * keep their legacy asset owner until the CORE domain and the findings read wave are canonical, then report the live
+ * canonical team through the ownership envelope without persisting it, while later-domain findings stay pending migration.
  */
 @PostgresIntegrationTest
 class FindingOwnershipCompatibilityPostgresIntegrationTest {
@@ -76,12 +76,11 @@ class FindingOwnershipCompatibilityPostgresIntegrationTest {
     @Test
     void responsesSwitchFromLegacyToLiveCanonicalOwnershipPerDomain() {
         UUID asset = asset();
-        UUID vulnerabilityFinding = finding(asset, "VULNERABILITY", "legacy-rule-group");
-        UUID aiFinding = finding(asset, "AI_POSTURE", "ai-grid-owner");
+        UUID vulnerabilityFinding = finding(asset, "VULNERABILITY");
+        UUID aiFinding = finding(asset, "AI_POSTURE");
 
         // Before the switch: today's values, explicitly marked as pending migration.
         Map<UUID, FindingResponse> before = latest();
-        assertThat(before.get(vulnerabilityFinding).ownerGroup()).isEqualTo("legacy-rule-group");
         assertThat(before.get(vulnerabilityFinding).ownership())
                 .containsEntry("displayName", "Legacy Ops")
                 .containsEntry("authorityState", "LEGACY_PENDING_MIGRATION");
@@ -95,7 +94,6 @@ class FindingOwnershipCompatibilityPostgresIntegrationTest {
 
         Map<UUID, FindingResponse> after = latest();
         FindingResponse canonical = after.get(vulnerabilityFinding);
-        assertThat(canonical.ownerGroup()).isEqualTo("Payments");
         assertThat(canonical.ownership())
                 .containsEntry("displayName", "Payments")
                 .containsEntry("ownerTeamId", payments.toString())
@@ -105,24 +103,21 @@ class FindingOwnershipCompatibilityPostgresIntegrationTest {
                 .containsEntry("supportGroup", "SN-NET-OPS");
 
         FindingResponse ai = after.get(aiFinding);
-        assertThat(ai.ownerGroup()).isEqualTo("ai-grid-owner");
         assertThat(ai.ownership()).containsEntry("authorityState", "LEGACY_PENDING_MIGRATION");
 
-        // The adapter persists nothing: the stored legacy column is untouched and a rename shows up immediately.
-        assertThat(jdbc.queryForObject("SELECT owner_group FROM findings WHERE id = ?", String.class, vulnerabilityFinding))
-                .isEqualTo("legacy-rule-group");
+        // The adapter persists nothing: a rename shows up immediately.
         teams.renameTeam(payments, "Payments Platform", teams.team(payments).orElseThrow().version(), "admin");
         FindingResponse detail = findings.toResponse(findings.listEntitiesByTenantAndIds(tenant, List.of(vulnerabilityFinding)).get(0));
-        assertThat(detail.ownerGroup()).isEqualTo("Payments Platform");
+        assertThat(detail.ownership()).containsEntry("displayName", "Payments Platform");
     }
 
     @Test
     void ownerTeamAndStatusFiltersUseCanonicalOwnershipOnCursorPagingOnly() {
         UUID asset = asset();
-        UUID owned = finding(asset, "VULNERABILITY", "legacy-rule-group");
-        UUID ai = finding(asset, "AI_POSTURE", "Payments");
+        UUID owned = finding(asset, "VULNERABILITY");
+        UUID ai = finding(asset, "AI_POSTURE");
         UUID orphanAsset = asset();
-        UUID unowned = finding(orphanAsset, "VULNERABILITY", null);
+        UUID unowned = finding(orphanAsset, "VULNERABILITY");
 
         // Legacy labels cannot be filtered by canonical team.
         assertThat(org.assertj.core.api.Assertions.catchThrowable(() -> cursor(ownerFilter(payments, null))))
@@ -171,14 +166,14 @@ class FindingOwnershipCompatibilityPostgresIntegrationTest {
         return id;
     }
 
-    private UUID finding(UUID asset, String kind, String ownerGroup) {
+    private UUID finding(UUID asset, String kind) {
         UUID id = UUID.randomUUID();
         UUID vulnerability = "VULNERABILITY".equals(kind) ? vulnerability() : null;
         jdbc.update("""
                 INSERT INTO findings (id, created_at, creation_source, display_id, matched_by, risk_score, confidence_score, status, updated_at,
-                                      finding_kind, asset_id, vulnerability_id, owner_group, tenant_id)
-                VALUES (?, now(), 'MANUAL', ?, 'test', 1.0, 0.9, 'OPEN', now(), ?, ?, ?, ?, ?)""",
-                id, "F-" + id.toString().substring(0, 6), kind, asset, vulnerability, ownerGroup, tenant.getId());
+                                      finding_kind, asset_id, vulnerability_id, tenant_id)
+                VALUES (?, now(), 'MANUAL', ?, 'test', 1.0, 0.9, 'OPEN', now(), ?, ?, ?, ?)""",
+                id, "F-" + id.toString().substring(0, 6), kind, asset, vulnerability, tenant.getId());
         return id;
     }
 

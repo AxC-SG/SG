@@ -423,7 +423,7 @@ public class JiraTicketingProvider implements TicketingProvider {
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("project", Map.of("key", config.projectKey()));
         // Jira has no assignment-group field (Phase 0B §4.9): the routed group is written as text. A routed ticket
-        // names it in the summary and description; the finding's free-text owner_group is not shown on that path.
+        // names it in the summary and description.
         String routedGroup = request.routedAssignmentGroup() == null || request.routedAssignmentGroup().isBlank()
                 ? null : request.routedAssignmentGroup().trim();
         fields.put("summary", finding.getDisplayId() + ": " + title + (routedGroup == null ? "" : " — " + routedGroup));
@@ -502,9 +502,6 @@ public class JiraTicketingProvider implements TicketingProvider {
         }
         if (routedGroup) {
             text.append("Assignment group: ").append(request.routedAssignmentGroup().trim()).append('\n');
-        } else if (!routedTeam && finding.getOwnerGroup() != null) {
-            // Legacy path only: a routed ticket never falls back to the free-text owner group.
-            text.append("Owner group: ").append(finding.getOwnerGroup()).append('\n');
         }
         if (dueDate != null) {
             text.append("Remediation due: ").append(dueDate).append('\n');

@@ -301,7 +301,6 @@ public class FindingController {
         FindingWorkflowUpdateRequest workflowUpdate = new FindingWorkflowUpdateRequest(
                 request.workflowStatus(),
                 request.assignedTo(),
-                request.ownerGroup(),
                 request.dueAt(),
                 request.suppressionReason(),
                 request.suppressedUntil(),
@@ -311,7 +310,7 @@ public class FindingController {
                 request.compensatingControl(),
                 request.assigneePrincipalId()
         );
-        // Release 3 F8: one assignee validation per request; canonical rows refuse a free-text owner group individually.
+        // Release 3 F8: one assignee validation per request; 
         FindingWorkflowService.BulkOutcome outcome = findingWorkflowService.updateWorkflowBulkOutcomeByIds(request.findingIds(), workflowUpdate);
         int failed = targeted - outcome.updated();
         return new FindingBulkWorkflowResponse(targeted, outcome.updated(), failed, "Bulk workflow update completed", outcome.rejected());

@@ -90,12 +90,9 @@ class CryptoRemediationPostgresIntegrationTest {
     @Test
     void campaignsFromFindingsLinkAtomicallyAndNeverWriteWorkflowOrOwnerFields() throws Exception {
         String ids = "[\"" + crypto.get(0) + "\",\"" + crypto.get(1) + "\"]";
-        // Phase 0B §4.2/§4.12: free-text assignee and owner fields are rejected; the assignee is a principal.
+        // Phase 0B §4.2/§4.12: the free-text assignee is rejected; the assignee is a principal.
         mockMvc.perform(asPlatformOwner(authedPost("/api/campaigns/from-findings")).contentType("application/json")
                 .content("{\"name\":\"Rotate weak keys\",\"findingIds\":" + ids + ",\"assignedTo\":\"alice\"}"))
-                .andExpect(status().isBadRequest());
-        mockMvc.perform(asPlatformOwner(authedPost("/api/campaigns/from-findings")).contentType("application/json")
-                .content("{\"name\":\"Rotate weak keys\",\"findingIds\":" + ids + ",\"ownerGroup\":\"Crypto\"}"))
                 .andExpect(status().isBadRequest());
         mockMvc.perform(asPlatformOwner(authedPost("/api/campaigns/from-findings")).contentType("application/json")
                 .content("{\"name\":\"Rotate weak keys\",\"findingIds\":" + ids + ",\"assigneePrincipalId\":\"" + UUID.randomUUID() + "\"}"))

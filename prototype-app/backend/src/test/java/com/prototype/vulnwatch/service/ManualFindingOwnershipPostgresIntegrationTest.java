@@ -85,11 +85,10 @@ class ManualFindingOwnershipPostgresIntegrationTest {
     }
 
     @Test
-    void canonicalDomainLinksSubjectAndLeavesOwnerGroupNull() {
+    void canonicalDomainLinksSubject() {
         authority("CORE", "CANONICAL");
         create(null);
         Map<String, Object> row = finding();
-        assertThat(row.get("owner_group")).isNull();
         assertThat(row.get("ownership_subject_id")).isEqualTo(inventory.subjectForAsset(host).orElseThrow());
     }
 
@@ -101,7 +100,6 @@ class ManualFindingOwnershipPostgresIntegrationTest {
         jdbc.update("DELETE FROM findings");
         create(null);
         Map<String, Object> row = finding();
-        assertThat(row.get("owner_group")).isNull();
         assertThat(row.get("ownership_subject_id")).isNotNull();
     }
 
@@ -131,7 +129,6 @@ class ManualFindingOwnershipPostgresIntegrationTest {
         Map<String, Object> row = finding();
         assertThat(row.get("assignee_principal_id")).isEqualTo(active);
         assertThat(row.get("ownership_subject_id")).isEqualTo(inventory.subjectForAsset(host).orElseThrow());
-        assertThat(row.get("owner_group")).isNull();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_claim", Integer.class)).isEqualTo(1);
     }
 
@@ -146,7 +143,7 @@ class ManualFindingOwnershipPostgresIntegrationTest {
 
     private Map<String, Object> finding() {
         enter();
-        return jdbc.queryForMap("SELECT owner_group, ownership_subject_id, assignee_principal_id FROM findings");
+        return jdbc.queryForMap("SELECT ownership_subject_id, assignee_principal_id FROM findings");
     }
 
     private Vulnerability vulnerability() {

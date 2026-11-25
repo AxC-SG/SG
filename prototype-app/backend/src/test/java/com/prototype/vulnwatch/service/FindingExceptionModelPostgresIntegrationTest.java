@@ -179,7 +179,7 @@ class FindingExceptionModelPostgresIntegrationTest {
         UUID deferred = insertFinding(host, "OPEN", null, null);
         UUID open = insertFinding(host, "OPEN", null, null);
         UUID campaign = campaigns.create(tenant, new CampaignCreateRequest("Exceptions", null, null,
-                List.of(falsePositive, accepted, deferred, open), null, null, null, null, null, null, null, null, null), "analyst").summary().id();
+                List.of(falsePositive, accepted, deferred, open), null, null, null, null, null, null, null), "analyst").summary().id();
         enter();
 
         suppress(falsePositive, FindingExceptionType.FALSE_POSITIVE);

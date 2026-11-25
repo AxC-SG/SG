@@ -40,7 +40,6 @@ class ServiceNowAiFindingIncidentServiceTest {
         when(finding.getTitle()).thenReturn("Weak attached guardrail");
         when(finding.getSeverityOverride()).thenReturn("HIGH");
         when(finding.getRiskScore()).thenReturn(8.0);
-        when(finding.getOwnerGroup()).thenReturn("AI Platform Team");
         when(finding.getPolicyId()).thenReturn("AWS_BEDROCK_WEAK_GUARDRAIL");
         when(finding.getReasonCode()).thenReturn("BEDROCK_GUARDRAIL_BELOW_APPROVED_STRENGTH");
         when(findings.findById(findingId)).thenReturn(Optional.of(finding));

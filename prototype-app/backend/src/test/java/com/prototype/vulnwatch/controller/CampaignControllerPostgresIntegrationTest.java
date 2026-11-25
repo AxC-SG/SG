@@ -281,11 +281,6 @@ class CampaignControllerPostgresIntegrationTest {
 
         mockMvc.perform(asAnalyst(authedPost("/api/campaigns")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"Owned\",\"cveIds\":[\"%s\"],\"ownerGroup\":\"Platform Ops\"}"
-                                .formatted(seededWorkspace.vulnerabilityId()))))
-                .andExpect(status().isBadRequest());
-        mockMvc.perform(asAnalyst(authedPost("/api/campaigns")
-                        .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"Both\",\"cveIds\":[\"%s\"],\"findingIds\":[\"%s\"]}"
                                 .formatted(seededWorkspace.vulnerabilityId(), java.util.UUID.randomUUID()))))
                 .andExpect(status().isBadRequest());

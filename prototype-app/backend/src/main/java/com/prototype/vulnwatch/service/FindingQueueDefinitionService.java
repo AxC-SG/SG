@@ -80,61 +80,61 @@ public class FindingQueueDefinitionService {
                 "all-findings",
                 "All Findings",
                 "Full findings backlog across the active tenant.",
-                new FindingsFilter(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null)
+                new FindingsFilter(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null)
         ));
         definitions.put("critical-open", new QueueDefinition(
                 "critical-open",
                 "Critical Open",
                 "Open findings currently scored at critical severity.",
-                new FindingsFilter(List.of("CRITICAL"), List.of("OPEN"), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null)
+                new FindingsFilter(List.of("CRITICAL"), List.of("OPEN"), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null)
         ));
         definitions.put("overdue", new QueueDefinition(
                 "overdue",
                 "Overdue",
                 "Open findings that are already past their due date.",
-                new FindingsFilter(null, List.of("OPEN"), null, null, null, null, null, null, null, null, null, null, null, null, null, null, "overdue", null, null, null, null)
+                new FindingsFilter(null, List.of("OPEN"), null, null, null, null, null, null, null, null, null, null, null, null, null, "overdue", null, null, null)
         ));
         definitions.put("unassigned-open", new QueueDefinition(
                 "unassigned-open",
                 "Unassigned Open",
                 "Open findings with no current assignee.",
-                new FindingsFilter(null, List.of("OPEN"), null, null, null, null, null, null, null, null, null, null, null, null, true, null, null, null, null, null, null)
+                new FindingsFilter(null, List.of("OPEN"), null, null, null, null, null, null, null, null, null, null, null, true, null, null, null, null, null)
         ));
         definitions.put("with-incidents", new QueueDefinition(
                 "with-incidents",
                 "With Incidents",
                 "Findings already linked to incident records.",
-                new FindingsFilter(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, true, null, null, null, null, null)
+                new FindingsFilter(null, null, null, null, null, null, null, null, null, null, null, null, null, null, true, null, null, null, null)
         ));
         definitions.put("incident-needed", new QueueDefinition(
                 "incident-needed",
                 "Incident Needed",
                 "Open findings that do not yet have incident tracking.",
-                new FindingsFilter(null, List.of("OPEN"), null, null, null, null, null, null, null, null, null, null, null, null, null, false, null, null, null, null, null)
+                new FindingsFilter(null, List.of("OPEN"), null, null, null, null, null, null, null, null, null, null, null, null, false, null, null, null, null)
         ));
         definitions.put("patch-available", new QueueDefinition(
                 "patch-available",
                 "Patch Available",
                 "Findings where a fix is available now.",
-                new FindingsFilter(null, List.of("OPEN"), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, true, null)
+                new FindingsFilter(null, List.of("OPEN"), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, true, null)
         ));
         definitions.put("sla-breach-risk", new QueueDefinition(
                 "sla-breach-risk",
                 "SLA Breach Risk",
                 "Open findings already overdue or due within the next seven days.",
-                new FindingsFilter(null, List.of("OPEN"), null, null, null, null, null, null, null, null, null, null, null, null, null, null, "due-soon", null, null, null, null)
+                new FindingsFilter(null, List.of("OPEN"), null, null, null, null, null, null, null, null, null, null, null, null, null, "due-soon", null, null, null)
         ));
         definitions.put("unassigned-critical", new QueueDefinition(
                 "unassigned-critical",
                 "Unassigned Critical",
                 "Critical open findings without an assignee.",
-                new FindingsFilter(List.of("CRITICAL"), List.of("OPEN"), null, null, null, null, null, null, null, null, null, null, null, null, true, null, null, null, null, null, null)
+                new FindingsFilter(List.of("CRITICAL"), List.of("OPEN"), null, null, null, null, null, null, null, null, null, null, null, true, null, null, null, null, null)
         ));
         definitions.put("deferred-expiring-soon", new QueueDefinition(
                 "deferred-expiring-soon",
                 "Deferred Expiring Soon",
                 "Suppressed findings whose deferral expires within seven days.",
-                new FindingsFilter(null, List.of("SUPPRESSED"), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, "expiring-soon")
+                new FindingsFilter(null, List.of("SUPPRESSED"), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, "expiring-soon")
         ));
         return definitions;
     }

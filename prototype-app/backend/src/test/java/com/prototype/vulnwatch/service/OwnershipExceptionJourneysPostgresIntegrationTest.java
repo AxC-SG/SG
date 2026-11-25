@@ -157,7 +157,7 @@ class OwnershipExceptionJourneysPostgresIntegrationTest {
         assertThat(ownerOf(f3)).as("an unowned finding stays unowned, no first-owner or coordinator fallback").isNull();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_assignment WHERE team_id = ?", Integer.class, coordinating)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_assignment WHERE team_id IS NOT NULL", Integer.class)).isEqualTo(assignmentsBefore);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM findings WHERE vulnerability_id = ? AND (assignee_principal_id IS NOT NULL OR owner_group IS NOT NULL)",
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM findings WHERE vulnerability_id = ? AND assignee_principal_id IS NOT NULL",
                 Integer.class, vulnerability)).as("no finding is stamped with the lead or the coordinating team").isZero();
     }
 

@@ -135,8 +135,8 @@ public class ServiceNowIncidentService {
     /**
      * As {@link #createFindingIncidentRemote(ServiceNowCmdbConfigService.ServiceNowRuntimeConfig, Finding,
      * CreateServiceNowIncidentRequest)}, with the server-routed assignment group (Phase 0B §4.9). When
-     * {@code routedAssignmentGroup} is set it is sent as is: never the finding's {@code owner_group} and never
-     * {@value #DEFAULT_ASSIGNMENT_GROUP}.
+     * {@code routedAssignmentGroup} is set it is sent as is; otherwise the tenant default
+     * {@value #DEFAULT_ASSIGNMENT_GROUP} applies.
      */
     public ServiceNowIncidentResponse createFindingIncidentRemote(
             ServiceNowCmdbConfigService.ServiceNowRuntimeConfig config,
@@ -149,7 +149,7 @@ public class ServiceNowIncidentService {
         int priority = PRIORITY_MAP.getOrDefault(priorityLabel.toUpperCase(Locale.ROOT), 3);
         String assignmentGroup = routedAssignmentGroup != null && !routedAssignmentGroup.isBlank()
                 ? routedAssignmentGroup.trim()
-                : text(finding.getOwnerGroup(), DEFAULT_ASSIGNMENT_GROUP);
+                : DEFAULT_ASSIGNMENT_GROUP;
         String dueDate = text(request.dueDate(), isoDate(finding.getDueAt()));
         String title = text(request.findingTitle(), finding.getTitle(), finding.getDisplayId());
 

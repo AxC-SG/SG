@@ -24,19 +24,8 @@ public class FindingQueueResolutionService {
         this.personalFindingQueueService = personalFindingQueueService;
     }
 
-    /** Advisory code for a stored queue whose free-text owner key is no longer applied (Release 3 F3). */
-    public static final String LEGACY_OWNER_FILTER_IGNORED = "LEGACY_OWNER_FILTER_IGNORED";
-
     /** The effective filter and the advisory codes the request should carry. */
     public record Resolution(FindingsFilter filter, List<String> warnings) { }
-
-    private com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter ownershipReads;
-
-    /** Absent in narrow unit tests, where the findings wave is off by definition. */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setOwnershipReads(com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter ownershipReads) {
-        this.ownershipReads = ownershipReads;
-    }
 
     @Transactional(readOnly = true)
     public FindingsFilter resolveEffectiveFilter(String queueRef, FindingsFilter adHocFilter) {
@@ -44,9 +33,8 @@ public class FindingQueueResolutionService {
     }
 
     /**
-     * Resolves the queue and ad hoc filters. While the findings wave is canonical a stored queue's free-text
-     * {@code ownerGroup} and {@code supportGroup} are dropped and reported as {@link #LEGACY_OWNER_FILTER_IGNORED}; they
-     * are never matched as text (F3).
+     * Resolves the queue and ad hoc filters. Free-text owner keys no longer exist on the filter, so a stored queue
+     * that still carries one simply has that key ignored when it is read.
      */
     @Transactional(readOnly = true)
     public Resolution resolve(String queueRef, FindingsFilter adHocFilter) {
@@ -65,10 +53,6 @@ public class FindingQueueResolutionService {
             queueTitle = personalFindingQueueService.queueTitleForCurrentUser(tenant, queueRef);
         }
         List<String> warnings = List.of();
-        if (queueFilter.hasLegacyOwnerLabels() && ownershipReads != null && ownershipReads.findingsCanonical()) {
-            queueFilter = queueFilter.withoutLegacyOwnerLabels();
-            warnings = List.of(LEGACY_OWNER_FILTER_IGNORED);
-        }
         validateCompatible(queueFilter, adHocFilter, queueTitle);
         return new Resolution(merge(queueFilter, adHocFilter), warnings);
     }
@@ -91,7 +75,6 @@ public class FindingQueueResolutionService {
         requireExact("vulnerabilityId", queueFilter.vulnerabilityId(), adHocFilter.vulnerabilityId(), queueTitle);
         requireExact("packageName", queueFilter.packageName(), adHocFilter.packageName(), queueTitle);
         requireExact("ecosystem", queueFilter.ecosystem(), adHocFilter.ecosystem(), queueTitle);
-        requireExact("ownerGroup", queueFilter.ownerGroup(), adHocFilter.ownerGroup(), queueTitle);
         requireExact("dueDateBand", queueFilter.dueDateBand(), adHocFilter.dueDateBand(), queueTitle);
         requireExact("suppressedUntilBand", queueFilter.suppressedUntilBand(), adHocFilter.suppressedUntilBand(), queueTitle);
         requireBoolean("incidentLinked", queueFilter.incidentLinked(), adHocFilter.incidentLinked(), queueTitle);
@@ -121,13 +104,11 @@ public class FindingQueueResolutionService {
                 coalesceText(adHocFilter.vulnerabilityId(), queueFilter.vulnerabilityId()),
                 coalesceText(adHocFilter.packageName(), queueFilter.packageName()),
                 coalesceText(adHocFilter.ecosystem(), queueFilter.ecosystem()),
-                coalesceText(adHocFilter.ownerGroup(), queueFilter.ownerGroup()),
                 coalesceText(adHocFilter.assignedTo(), queueFilter.assignedTo()),
                 adHocFilter.unassignedOnly() != null ? adHocFilter.unassignedOnly() : queueFilter.unassignedOnly(),
                 adHocFilter.incidentLinked() != null ? adHocFilter.incidentLinked() : queueFilter.incidentLinked(),
                 coalesceText(adHocFilter.dueDateBand(), queueFilter.dueDateBand()),
                 coalesceText(adHocFilter.assetName(), queueFilter.assetName()),
-                coalesceText(adHocFilter.supportGroup(), queueFilter.supportGroup()),
                 adHocFilter.patchAvailable() != null ? adHocFilter.patchAvailable() : queueFilter.patchAvailable(),
                 coalesceText(adHocFilter.suppressedUntilBand(), queueFilter.suppressedUntilBand()),
                 coalesceList(adHocFilter.assetType(), queueFilter.assetType()),

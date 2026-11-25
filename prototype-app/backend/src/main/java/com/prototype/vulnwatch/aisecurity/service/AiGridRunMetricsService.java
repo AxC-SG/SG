@@ -14,14 +14,6 @@ public class AiGridRunMetricsService {
     private final NamedParameterJdbcTemplate jdbc;
     private final AiGridCoverageService coverage;
 
-    private AiOwnershipReadService owners;
-
-    /** F1: AI Grid owner checks read the canonical status when the AI read wave is on; absent means legacy. */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setOwners(AiOwnershipReadService value) { this.owners = value; }
-
-    private boolean canonicalOwners() { return owners != null && owners.canonical(); }
-
     public AiGridRunMetricsService(NamedParameterJdbcTemplate jdbc, AiGridCoverageService coverage) {
         this.jdbc = jdbc;
         this.coverage = coverage;
@@ -138,7 +130,7 @@ public class AiGridRunMetricsService {
                 """, new MapSqlParameterSource().addValue("runId", runId)
                 .addValue("connectorId", connectorId), Boolean.class);
         // F1: canonical owner finding = the run's finding whose primary artifact has an effective OWNED owner.
-        java.time.Instant ownerFinding = jdbc.queryForObject(canonicalOwners() ? """
+        java.time.Instant ownerFinding = jdbc.queryForObject("""
                 select min(f.created_at) from findings f
                   join ai_grid_assessments a on a.id = f.assessment_id
                  where a.run_id = :runId and coalesce((select e.ownership_status from ownership_effective_assignment e
@@ -146,10 +138,6 @@ public class AiGridRunMetricsService {
                                                 join ai_security_artifacts art on art.id = fs.subject_id
                                                where fs.finding_id = f.id and fs.subject_type = 'ARTIFACT'
                                                  and fs.subject_role = 'PRIMARY' limit 1)), 'UNOWNED') = 'OWNED'
-                """ : """
-                select min(f.created_at) from findings f
-                  join ai_grid_assessments a on a.id = f.assessment_id
-                 where a.run_id = :runId and f.owner_group is not null
                 """, Map.of("runId", runId), (rs, n) -> instant(rs, 1));
         java.time.Instant exposure = jdbc.queryForObject("""
                 select min(observed_at) from ai_grid_exposure_observations

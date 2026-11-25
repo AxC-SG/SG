@@ -16,7 +16,6 @@ public record HostFindingResponse(
         Double confidenceScore,
         String matchedBy,
         String assignedTo,
-        String ownerGroup,
         String creationSource,
         Instant dueAt,
         Instant firstObservedAt,

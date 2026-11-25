@@ -167,9 +167,6 @@ class CbomEnterpriseGovernancePostgresIntegrationTest {
 
         mockMvc.perform(post("/api/bom/cbom/pqc/campaigns").header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"PQC wave 1\"}")).andExpect(status().isBadRequest());
-        // Phase 0B §4.12: a PQC campaign sets no free-text assignee or owner.
-        mockMvc.perform(post("/api/bom/cbom/pqc/campaigns").header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"name\":\"PQC wave 1\",\"dueAt\":\"2027-06-30T00:00:00Z\",\"ownerGroup\":\"pqc-team\"}")).andExpect(status().isBadRequest());
         JsonNode campaign = json(mockMvc.perform(post("/api/bom/cbom/pqc/campaigns").header("Authorization", "Bearer " + admin)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"PQC wave 1\",\"dueAt\":\"2027-06-30T00:00:00Z\"}"))
                 .andExpect(status().isCreated()).andReturn());

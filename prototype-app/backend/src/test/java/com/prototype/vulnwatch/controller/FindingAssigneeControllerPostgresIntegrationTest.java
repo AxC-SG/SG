@@ -110,24 +110,6 @@ class FindingAssigneeControllerPostgresIntegrationTest {
         assertThat(inTenant(() -> jdbc.queryForObject("SELECT assignee_principal_id FROM findings WHERE id = ?", UUID.class, finding))).isNull();
     }
 
-    @Test
-    void ownerGroupOnACanonicalFindingIs409AndBulkReportsTheRefusedRow() throws Exception {
-        String admin = login(member("TENANT_ADMIN", tenant));
-        UUID canonical = finding("VULNERABILITY");
-        UUID legacy = finding("AI_POSTURE");
-
-        mvc.perform(put("/api/findings/{id}/workflow", canonical).header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("ownerGroup", "Security Operations")))).andExpect(status().isConflict());
-
-        MvcResult result = mvc.perform(post("/api/findings/bulk-workflow").header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("findingIds", List.of(canonical, legacy), "ownerGroup", "Security Operations"))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.updated").value(1)).andExpect(jsonPath("$.failed").value(1))
-                .andExpect(jsonPath("$.rejected[0].findingId").value(canonical.toString())).andExpect(jsonPath("$.rejected[0].status").value(409)).andReturn();
-        assertThat(result.getResponse().getContentAsString()).doesNotContain("Security Operations");
-        assertThat(inTenant(() -> jdbc.queryForObject("SELECT owner_group FROM findings WHERE id = ?", String.class, canonical))).isNull();
-        assertThat(inTenant(() -> jdbc.queryForObject("SELECT owner_group FROM findings WHERE id = ?", String.class, legacy))).isEqualTo("Security Operations");
-    }
-
     private UUID finding(String kind) {
         UUID id = UUID.randomUUID();
         String external = "CVE-2099-" + UUID.randomUUID().toString().substring(0, 6);

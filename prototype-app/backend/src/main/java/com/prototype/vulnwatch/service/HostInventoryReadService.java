@@ -106,14 +106,13 @@ public class HostInventoryReadService {
         OwnershipReadAdapter.Summary ownership = ownershipReads.anyCanonical(OwnershipReadAdapter.Consumer.INVENTORY)
                 ? ownershipReads.forAssets(List.of(assetId)).stream().findFirst().orElse(null)
                 : null;
-        Map<UUID, String> canonicalOwnerGroups = canonicalOwnerGroups(findings);
 
         return new HostAssetDetailResponse(
                 summary,
                 bomEvidence,
                 aliases.stream().map(this::toAliasResponse).toList(),
                 software.stream().map(this::toSoftwareResponse).toList(),
-                findings.stream().map(finding -> toFindingResponse(finding, canonicalOwnerGroups)).toList(),
+                findings.stream().map(finding -> toFindingResponse(finding)).toList(),
                 applicableCves,
                 ownership
         );
@@ -264,23 +263,7 @@ public class HostInventoryReadService {
         );
     }
 
-    /**
-     * Live canonical team names for the host's canonical findings (ownership compatibility adapter, plan §15.3 step 4).
-     * A canonical row with no owner maps to null; legacy rows are absent and keep their stored label.
-     */
-    private Map<UUID, String> canonicalOwnerGroups(List<Finding> findings) {
-        if (findings.isEmpty() || !ownershipReads.anyCanonical(OwnershipReadAdapter.Consumer.FINDINGS)) return Map.of();
-        Map<UUID, String> names = new java.util.HashMap<>();
-        List<UUID> ids = findings.stream().map(Finding::getId).toList();
-        for (int from = 0; from < ids.size(); from += OwnershipReadAdapter.MAX_IDS) {
-            ownershipReads.forFindings(ids.subList(from, Math.min(ids.size(), from + OwnershipReadAdapter.MAX_IDS))).stream()
-                    .filter(row -> "CANONICAL".equals(row.authorityState()))
-                    .forEach(row -> names.put(row.objectId(), row.ownerTeamName()));
-        }
-        return names;
-    }
-
-    private HostFindingResponse toFindingResponse(Finding finding, Map<UUID, String> canonicalOwnerGroups) {
+    private HostFindingResponse toFindingResponse(Finding finding) {
         return new HostFindingResponse(
                 finding.getId(),
                 finding.getDisplayId(),
@@ -294,7 +277,6 @@ public class HostInventoryReadService {
                 finding.getConfidenceScore(),
                 finding.getMatchedBy(),
                 finding.getAssignedTo(),
-                canonicalOwnerGroups.containsKey(finding.getId()) ? canonicalOwnerGroups.get(finding.getId()) : finding.getOwnerGroup(),
                 finding.getCreationSource() == null ? null : finding.getCreationSource().name(),
                 finding.getDueAt(),
                 finding.getFirstObservedAt(),

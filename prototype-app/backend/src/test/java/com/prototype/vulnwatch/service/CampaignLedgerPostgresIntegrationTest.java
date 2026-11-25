@@ -402,8 +402,7 @@ class CampaignLedgerPostgresIntegrationTest {
         assertThatThrownBy(() -> create(cveRequest("No role", false, List.of(
                 new CampaignNotifyGroupRequest(null, null, "Desk", "desk@example.test", null, null, false)))))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(403));
-        CampaignCreateRequest named = new CampaignCreateRequest("Owner", null, List.of(cve), null, null, null, null, null, null, null, null,
-                new com.fasterxml.jackson.databind.node.TextNode("Platform Ops"), null);
+        CampaignCreateRequest named = new CampaignCreateRequest("Owner", null, List.of(cve), null, null, null, null, null, null, null, null);
         assertThatThrownBy(() -> campaigns.create(tenant, named, "analyst"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(400));
     }
@@ -418,11 +417,11 @@ class CampaignLedgerPostgresIntegrationTest {
 
     private CampaignCreateRequest cveRequest(String name, boolean includeExcepted, List<CampaignNotifyGroupRequest> groups) {
         return new CampaignCreateRequest(name, null, List.of(cve), null, Instant.now().plusSeconds(86_400), null, null, includeExcepted,
-                groups, List.of(), null, null, null);
+                groups, List.of(), null);
     }
 
     private CampaignCreateRequest findingsRequest(String name, List<UUID> findingIds) {
-        return new CampaignCreateRequest(name, null, null, findingIds, null, null, null, null, null, null, null, null, null);
+        return new CampaignCreateRequest(name, null, null, findingIds, null, null, null, null, null, null, null);
     }
 
     private UUID ownedHost(UUID team) {
