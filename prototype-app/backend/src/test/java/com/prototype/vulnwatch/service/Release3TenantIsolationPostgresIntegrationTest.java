@@ -111,7 +111,6 @@ class Release3TenantIsolationPostgresIntegrationTest {
         registry.add("app.security.jwt.keycloak-client-id", () -> "scout-ui");
         registry.add("app.ownership.entra.directory-enabled", () -> "true");
         registry.add("app.ownership.okta.directory-enabled", () -> "true");
-        registry.add("app.ownership.read-waves.campaigns", () -> "*");
     }
 
     @Autowired private MockMvc mvc;

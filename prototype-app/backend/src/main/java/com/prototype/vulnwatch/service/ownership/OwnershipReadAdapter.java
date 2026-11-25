@@ -5,7 +5,6 @@ import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domai
 import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.State;
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,7 +12,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,35 +43,18 @@ public class OwnershipReadAdapter {
     private final OwnershipAuthorityService authority;
     private final OwnershipEffectiveCacheService cache;
     private final FindingSubjectAdapterRegistry findingSubjects;
-    private final Map<Consumer, Set<String>> readWaves;
 
-    /**
-     * Read waves per consumer: a comma-separated tenant ID list or {@code *}, empty (off) by default. Campaigns and
-     * tickets (Phase 0B §4.10 step 4) are enabled per tenant only after CORE is CANONICAL; emptying a wave is the
-     * rollback. The AI wave ({@code app.ownership.read-waves.ai}, Release 3 F1) gates every AI Grid reader on the
-     * AI_GRID domain; it is off by default.
-     */
     public OwnershipReadAdapter(JdbcTemplate jdbc, OwnershipAuthorityService authority, OwnershipEffectiveCacheService cache,
-                                FindingSubjectAdapterRegistry findingSubjects,
-                                @Value("${app.ownership.read-waves.inventory:}") String inventory,
-                                @Value("${app.ownership.read-waves.findings:}") String findings,
-                                @Value("${app.ownership.read-waves.campaigns:}") String campaigns,
-                                @Value("${app.ownership.read-waves.tickets:}") String tickets,
-                                @Value("${app.ownership.read-waves.ai:}") String ai) {
+                                FindingSubjectAdapterRegistry findingSubjects) {
         this.jdbc = jdbc;
         this.authority = authority;
         this.cache = cache;
         this.findingSubjects = findingSubjects;
-        this.readWaves = Map.of(Consumer.INVENTORY, parse(inventory), Consumer.FINDINGS, parse(findings),
-                Consumer.CAMPAIGNS, parse(campaigns), Consumer.TICKETS, parse(tickets), Consumer.AI, parse(ai));
     }
 
-    /** True when {@code consumer} reads canonical ownership for the current tenant. */
+    /** True when {@code consumer} reads canonical ownership for the current tenant: the domain's authority is CANONICAL. */
     public boolean canonical(Consumer consumer, Domain domain) {
-        Set<String> wave = readWaves.getOrDefault(consumer, Set.of());
-        UUID tenant = TenantContext.getCurrentTenantId();
-        boolean enabled = wave.contains("*") || (tenant != null && wave.contains(tenant.toString()));
-        return enabled && authority.stateFor(domain) == State.CANONICAL;
+        return authority.stateFor(domain) == State.CANONICAL;
     }
 
     /** True when the AI consumers read canonical ownership for the current tenant: the AI wave and AI_GRID authority. */
@@ -785,11 +766,6 @@ public class OwnershipReadAdapter {
 
     private static String array(List<UUID> ids) {
         return "{" + ids.stream().map(UUID::toString).collect(Collectors.joining(",")) + "}";
-    }
-
-    private static Set<String> parse(String csv) {
-        if (csv == null || csv.isBlank()) return Set.of();
-        return Arrays.stream(csv.split(",")).map(String::strip).filter(s -> !s.isEmpty()).collect(Collectors.toUnmodifiableSet());
     }
 
     private static long num(Object value) {

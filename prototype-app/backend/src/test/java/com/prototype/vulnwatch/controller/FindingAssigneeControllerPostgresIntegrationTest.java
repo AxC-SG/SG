@@ -51,7 +51,6 @@ class FindingAssigneeControllerPostgresIntegrationTest {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
         registry.add("APP_JWT_HMAC_SECRET", () -> "finding-assignee-regression-secret-32-bytes");
         registry.add("app.security.jwt.keycloak-client-id", () -> "scout-ui");
-        registry.add("app.ownership.read-waves.findings", () -> "*");
     }
 
     @Autowired private MockMvc mvc;

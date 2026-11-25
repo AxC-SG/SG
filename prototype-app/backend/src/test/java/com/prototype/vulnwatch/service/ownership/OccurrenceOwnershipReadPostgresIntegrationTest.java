@@ -34,7 +34,6 @@ class OccurrenceOwnershipReadPostgresIntegrationTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
-        registry.add("app.ownership.read-waves.inventory", () -> "*");
     }
 
     @Autowired private OwnershipReadAdapter reads;

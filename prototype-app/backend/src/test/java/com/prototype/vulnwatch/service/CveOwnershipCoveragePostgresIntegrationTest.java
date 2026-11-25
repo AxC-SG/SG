@@ -40,7 +40,6 @@ class CveOwnershipCoveragePostgresIntegrationTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
-        registry.add("app.ownership.read-waves.campaigns", () -> "*");
     }
 
     @Autowired private CveOwnershipCoverageService coverage;

@@ -52,7 +52,6 @@ class CveNotificationAuthorizationPostgresIntegrationTest {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
         registry.add("APP_JWT_HMAC_SECRET", () -> "cve-notification-authz-regression-secret-32b");
         registry.add("app.security.jwt.keycloak-client-id", () -> "scout-ui");
-        registry.add("app.ownership.read-waves.campaigns", () -> "*");
     }
 
     @Autowired private MockMvc mvc;

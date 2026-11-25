@@ -39,11 +39,6 @@ class OwnershipDashboardsPostgresIntegrationTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
-        registry.add("app.ownership.read-waves.inventory", () -> "*");
-        registry.add("app.ownership.read-waves.findings", () -> "*");
-        registry.add("app.ownership.read-waves.campaigns", () -> "*");
-        registry.add("app.ownership.read-waves.tickets", () -> "*");
-        registry.add("app.ownership.read-waves.ai", () -> "*");
     }
 
     @Autowired private OwnershipReadAdapter reads;

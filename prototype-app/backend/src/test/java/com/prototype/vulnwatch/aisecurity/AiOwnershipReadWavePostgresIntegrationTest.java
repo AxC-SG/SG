@@ -38,7 +38,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Real-PostgreSQL proof for Ownership Release 3 F1 with {@code app.ownership.read-waves.ai=*}: the AI Grid readers
+ * Real-PostgreSQL proof for Ownership Release 3 F1: the AI Grid readers
  * (artifact lists and detail, the exposure action queue, coverage OWNER, the R2 routing gate, system findings and
  * the run metrics) read the canonical team once AI_GRID is CANONICAL, and fall back to the legacy text otherwise.
  * Wave-off behavior is proved by {@link AiGridOwnerAuthorityPostgresIntegrationTest}, which runs with the wave empty.
@@ -51,7 +51,6 @@ class AiOwnershipReadWavePostgresIntegrationTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
-        registry.add("app.ownership.read-waves.ai", () -> "*");
     }
 
     @Autowired private AiGridOwnerAssignmentService owners;

@@ -35,7 +35,6 @@ class CveOwnershipCoverageCachePostgresIntegrationTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
-        registry.add("app.ownership.read-waves.campaigns", () -> "*");
         registry.add("app.ownership.effective-cache.enabled", () -> "true");
     }
 

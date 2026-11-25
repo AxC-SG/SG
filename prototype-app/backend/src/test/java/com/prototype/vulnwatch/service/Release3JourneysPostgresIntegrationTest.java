@@ -50,7 +50,6 @@ import com.prototype.vulnwatch.ticketing.TicketingService;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -67,8 +66,6 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.util.AopTestUtils;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -86,9 +83,6 @@ class Release3JourneysPostgresIntegrationTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
-        registry.add("app.ownership.read-waves.campaigns", () -> "*");
-        registry.add("app.ownership.read-waves.tickets", () -> "*");
-        registry.add("app.ownership.read-waves.ai", () -> "*");
     }
 
     @Autowired private MockMvc mvc;
@@ -505,51 +499,11 @@ class Release3JourneysPostgresIntegrationTest {
         assertThat(canonicalRead.authorityState()).isEqualTo("CANONICAL");
         assertThat(canonicalRead.ownerTeamId()).isEqualTo(payments);
         assertThat(aiReads.findingOwnerLabels(List.of(finding))).containsEntry(finding, "Payments");
-        List<Map<String, Object>> claimsBeforeRollback = jdbc.queryForList("SELECT id, team_id, status FROM ownership_claim ORDER BY id");
-
-        // Consumer rollback: app.ownership.read-waves.ai emptied (a configuration change and restart, simulated here).
-        Map<Consumer, Set<String>> waves = readWaves();
-        try {
-            Map<Consumer, Set<String>> rolledBack = new EnumMap<>(waves);
-            rolledBack.put(Consumer.AI, Set.of());
-            setReadWaves(rolledBack);
-
-            var legacyRead = aiArtifacts.artifact(tenant, artifact).ownership();
-            enter();
-            assertThat(legacyRead).isEqualTo(new AiSecurityApiService.OwnershipEnvelope("LEGACY_PENDING_MIGRATION", "AI_GRID", null, null, null));
-            assertThat(aiReads.findingOwnerLabels(List.of(finding))).as("readers show no owner label").isEmpty();
-            assertThat(jdbc.queryForList("SELECT id, team_id, status FROM ownership_claim ORDER BY id"))
-                    .as("no canonical claim is discarded").isEqualTo(claimsBeforeRollback);
-            assertThat(assignedTeam(subject)).isEqualTo(payments);
-            // The domain switch stays in force: the legacy writer is still off while the readers are rolled back.
-            enter();
-            assertThat(legacyOwner(artifact)).as("no owner text is ever written").isNull();
-            assertThat(cutover.qualify(Domain.AI_GRID).state()).isEqualTo("CANONICAL");
-            enter();
-        } finally {
-            setReadWaves(waves);
-        }
-
-        // Refilling the wave restores the canonical read from the same claims, with no resync.
-        var restored = aiArtifacts.artifact(tenant, artifact).ownership();
-        enter();
-        assertThat(restored.authorityState()).isEqualTo("CANONICAL");
-        assertThat(restored.ownerTeamId()).isEqualTo(payments);
         assertThatThrownBy(() -> cutover.transition(Domain.AI_GRID, State.LEGACY, null, "admin"))
                 .as("authority rollback is closed after acceptance").isInstanceOf(ResponseStatusException.class);
     }
 
     // ----- helpers ------------------------------------------------------------------------------------------------
-
-    // Reflection returns Object; the field is declared Map<Consumer, Set<String>> in OwnershipReadAdapter.
-    @SuppressWarnings("unchecked")
-    private Map<Consumer, Set<String>> readWaves() {
-        return (Map<Consumer, Set<String>>) ReflectionTestUtils.getField((Object) AopTestUtils.getUltimateTargetObject(reads), "readWaves");
-    }
-
-    private void setReadWaves(Map<Consumer, Set<String>> waves) {
-        ReflectionTestUtils.setField((Object) AopTestUtils.getUltimateTargetObject(reads), "readWaves", Map.copyOf(waves));
-    }
 
     /** A direct-membership tenant administrator of the journey tenant, as the suppression services require. */
     private void tenantAdmin() {
