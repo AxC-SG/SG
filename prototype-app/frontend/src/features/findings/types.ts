@@ -63,7 +63,6 @@ export type Finding = {
   incidentId?: string;
   incidentStatus?: string;
   findingsScore?: number;
-  ownerGroup?: string;
   consecutiveMisses?: number;
   autoCloseEligibleAt?: string;
   closedAt?: string;
@@ -109,13 +108,11 @@ export type FindingsFilterModel = {
   vulnerabilityId?: string;
   packageName?: string;
   ecosystem?: string;
-  ownerGroup?: string;
   assignedTo?: string;
   unassignedOnly?: boolean;
   incidentLinked?: boolean;
   dueDateBand?: 'overdue' | 'due-soon' | 'on-track' | 'no-sla';
   assetName?: string;
-  supportGroup?: string;
   patchAvailable?: boolean;
   suppressedUntilBand?: 'expiring-soon' | 'expired';
   assetType?: string[];

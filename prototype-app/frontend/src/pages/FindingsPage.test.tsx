@@ -278,7 +278,6 @@ describe('FindingsPage', () => {
     const { listFindings, coverage } = mockFindingsWorkspace();
     coverage.mockResolvedValue({ authorityState: 'CANONICAL', owned: 1, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });
     listFindings.mockResolvedValue(pageOf([buildFinding({
-      ownerGroup: 'Payments',
       ownership: { displayName: 'Payments', ownerTeam: 'Payments', authority: 'CANONICAL', authorityState: 'CANONICAL',
         ownershipStatus: 'OWNED', ownerTeamId: 'team-pay', sourceSystem: 'SERVICENOW' },
     })]));
@@ -299,11 +298,10 @@ describe('FindingsPage', () => {
     expect(screen.getByRole('button', { name: 'Remove filter Owner Team: Payments' })).toBeInTheDocument();
   });
 
-  it('drops the owner group column and the support group filter once findings ownership is canonical', async () => {
+  it('shows the support group only as read-only evidence with no filter', async () => {
     const { listFindings, coverage } = mockFindingsWorkspace();
     coverage.mockResolvedValue({ authorityState: 'CANONICAL', owned: 1, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });
     listFindings.mockResolvedValue(pageOf([buildFinding({
-      ownerGroup: 'Legacy Group',
       ownership: { displayName: 'Payments', ownerTeam: 'Payments', authority: 'CANONICAL', authorityState: 'CANONICAL',
         ownershipStatus: 'OWNED', ownerTeamId: 'team-pay', sourceSystem: 'SERVICENOW', supportGroup: 'Support Desk' },
     })]));
@@ -311,20 +309,10 @@ describe('FindingsPage', () => {
     renderWithProviders(<FindingsPage />, { route: '/findings?queue=all-findings' });
     expect(await screen.findByText('Owned', { selector: '.status-pill' })).toBeInTheDocument();
     expect(screen.queryByText('Owner Group')).not.toBeInTheDocument();
-    expect(screen.queryByText('Legacy Group')).not.toBeInTheDocument();
-    // The support group stays visible as evidence, but is labelled so and offers no filter.
     expect(screen.getByText('Support Group (evidence)')).toBeInTheDocument();
     expect(screen.getByText('Support Desk')).toBeInTheDocument();
     expect(screen.queryByTitle('Filter Support Group (evidence)')).not.toBeInTheDocument();
     expect(screen.getByTitle('Filter Owner')).toBeInTheDocument();
-  });
-
-  it('keeps the owner group column and support group filter while findings ownership is legacy', async () => {
-    mockFindingsWorkspace();
-    renderWithProviders(<FindingsPage />, { route: '/findings?queue=all-findings' });
-    await screen.findByText('F-001');
-    expect(screen.getByText('Owner Group')).toBeInTheDocument();
-    expect(screen.getByTitle('Filter Support Group')).toBeInTheDocument();
   });
 
   it('preserves repeated deep-link filters and an explicit queue in the server request', async () => {
