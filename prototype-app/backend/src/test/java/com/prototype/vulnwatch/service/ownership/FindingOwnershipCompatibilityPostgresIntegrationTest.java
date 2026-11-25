@@ -42,7 +42,6 @@ class FindingOwnershipCompatibilityPostgresIntegrationTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
-        registry.add("app.ownership.read-waves.findings", () -> "*");
     }
 
     @Autowired private FindingQueryService findings;

@@ -37,8 +37,6 @@ class OwnershipCutoverPostgresIntegrationTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
-        registry.add("app.ownership.read-waves.inventory", () -> "*");
-        registry.add("app.ownership.read-waves.findings", () -> "*");
     }
 
     @Autowired private OwnershipCutoverService cutover;

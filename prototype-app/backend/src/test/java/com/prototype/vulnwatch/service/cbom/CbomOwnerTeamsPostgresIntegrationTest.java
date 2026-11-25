@@ -42,9 +42,6 @@ class CbomOwnerTeamsPostgresIntegrationTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
-        for (String wave : List.of("inventory", "findings", "campaigns", "tickets")) {
-            registry.add("app.ownership.read-waves." + wave, () -> "*");
-        }
     }
 
     @Autowired private CbomEnterpriseService enterprise;

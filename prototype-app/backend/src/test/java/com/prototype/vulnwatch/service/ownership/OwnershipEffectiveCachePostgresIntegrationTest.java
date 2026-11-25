@@ -41,8 +41,6 @@ class OwnershipEffectiveCachePostgresIntegrationTest {
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
         registry.add("app.ownership.effective-cache.enabled", () -> "true");
-        registry.add("app.ownership.read-waves.inventory", () -> "*");
-        registry.add("app.ownership.read-waves.findings", () -> "*");
     }
 
     @Autowired private OwnershipEffectiveCacheService cache;
