@@ -100,8 +100,12 @@ class OwnershipIdentitySourcePostgresIntegrationTest {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ObjectMapper json;
     @MockitoBean private ServiceNowDirectoryClient client;
-    /** The real Entra provider is taken out of the registry, so the fake above is the only ENTRA provider the tests see. */
-    @MockitoBean private com.prototype.vulnwatch.service.ownership.directory.EntraDirectoryProvider realEntra;
+    /**
+     * The real Entra provider is taken out of the registry, so the fake above is the only ENTRA provider the tests see.
+     * RETURNS_MOCKS makes {@code kind()} return "" (not null) while the context starts: {@code DirectorySyncScheduler}
+     * orders providers by kind in its constructor, before {@link #setUp} can stub it.
+     */
+    @MockitoBean(answers = org.mockito.Answers.RETURNS_MOCKS) private com.prototype.vulnwatch.service.ownership.directory.EntraDirectoryProvider realEntra;
     /** Allows the two test instances without DNS; any other host is rejected by the real policy. */
     @TestBean private OutboundHostPolicy hostPolicy;
 
