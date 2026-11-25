@@ -7,6 +7,7 @@ import com.prototype.vulnwatch.domain.FindingComment;
 import com.prototype.vulnwatch.domain.FindingCloseReason;
 import com.prototype.vulnwatch.domain.FindingDecisionState;
 import com.prototype.vulnwatch.domain.FindingEvent;
+import com.prototype.vulnwatch.domain.FindingExceptionType;
 import com.prototype.vulnwatch.domain.FindingStatus;
 import com.prototype.vulnwatch.domain.RiskPolicy;
 import com.prototype.vulnwatch.domain.Tenant;
@@ -52,6 +53,12 @@ public class FindingWorkflowService {
     private BackgroundTaskExecutionPolicy backgroundTaskExecutionPolicy = BackgroundTaskExecutionPolicy.allowAll();
     private TransactionTemplate writeTransactionTemplate;
     private CanonicalSuppressionMutationService suppressionMutations;
+    private FindingExceptionPolicyService exceptionPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setExceptionPolicy(FindingExceptionPolicyService exceptionPolicy) {
+        this.exceptionPolicy = exceptionPolicy;
+    }
 
     public FindingWorkflowService(
             FindingRepository findingRepository,
@@ -100,10 +107,18 @@ public class FindingWorkflowService {
                 : backgroundTaskExecutionPolicy;
     }
 
+    private InvestigationOwnershipRules ownershipRules;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOwnershipRules(InvestigationOwnershipRules ownershipRules) {
+        this.ownershipRules = ownershipRules;
+    }
+
     @Transactional
     public Finding updateWorkflow(UUID findingId, FindingWorkflowUpdateRequest request) {
         Finding finding = findingRepository.findById(findingId)
                 .orElseThrow(() -> new EntityNotFoundException("Finding not found: " + findingId));
+        requireActiveAssignee(finding, request);
         applyWorkflowUpdate(finding, request);
         finding.touch();
         audit("finding.workflow.updated", "finding", finding.getId().toString(), null);
@@ -112,26 +127,53 @@ public class FindingWorkflowService {
         return saved;
     }
 
+    /** What a bulk update did: the number of rows applied. */
+    public record BulkOutcome(int updated) { }
+
     @Transactional
     public int updateWorkflowBulk(List<Finding> findings, FindingWorkflowUpdateRequest request) {
-        int updated = 0;
+        return updateWorkflowBulkOutcome(findings, request).updated();
+    }
+
+    /**
+     * One request, one assignee validation. Every applied row goes through {@link #applyWorkflowUpdate}, the same
+     * writers as a single update.
+     */
+    @Transactional
+    public BulkOutcome updateWorkflowBulkOutcome(List<Finding> findings, FindingWorkflowUpdateRequest request) {
+        if (!findings.isEmpty()) requireActiveAssignee(findings.get(0), request);
+        List<Finding> applied = new ArrayList<>();
         for (Finding finding : findings) {
             applyWorkflowUpdate(finding, request);
             finding.touch();
-            updated += 1;
+            applied.add(finding);
+        }
+        if (!applied.isEmpty()) {
+            findingRepository.saveAll(applied);
+            findingListProjectionService.refreshTenantWithSource(applied.get(0).getTenant());
         }
         if (!findings.isEmpty()) {
-            findingRepository.saveAll(findings);
-            findingListProjectionService.refreshTenantWithSource(findings.get(0).getTenant());
             audit("finding.workflow.bulk_updated", "finding", null,
-                    "{\"updated\":" + updated + "}");
+                    "{\"updated\":" + applied.size() + "}");
         }
-        return updated;
+        return new BulkOutcome(applied.size());
     }
 
     @Transactional
     public int updateWorkflowBulkByIds(List<UUID> findingIds, FindingWorkflowUpdateRequest request) {
         return updateWorkflowBulk(findingRepository.findAllById(findingIds), request);
+    }
+
+    @Transactional
+    public BulkOutcome updateWorkflowBulkOutcomeByIds(List<UUID> findingIds, FindingWorkflowUpdateRequest request) {
+        return updateWorkflowBulkOutcome(findingRepository.findAllById(findingIds), request);
+    }
+
+    private void requireActiveAssignee(Finding finding, FindingWorkflowUpdateRequest request) {
+        if (request.assigneePrincipalId() == null || ownershipRules == null) return;
+        UUID tenantId = finding.getTenant() != null && finding.getTenant().getId() != null
+                ? finding.getTenant().getId() : TenantContext.getCurrentTenantId();
+        ownershipRules.requireActiveMember(tenantId, request.assigneePrincipalId(), "assigneePrincipalId");
     }
 
     private org.springframework.jdbc.core.JdbcTemplate membershipJdbc;
@@ -189,8 +231,8 @@ public class FindingWorkflowService {
         String actor = actor(request.actor());
         Instant now = Instant.now();
 
-        if (request.ownerGroup() != null) {
-            finding.setOwnerGroup(trimToNull(request.ownerGroup()));
+        if (request.assigneePrincipalId() != null) {
+            applyAssigneePrincipal(finding, request.assigneePrincipalId(), request.dueAt(), actor, now);
         }
 
         if (request.assignedTo() != null) {
@@ -225,8 +267,7 @@ public class FindingWorkflowService {
             FindingStatus nextStatus = FindingStatus.valueOf(request.status().trim().toUpperCase());
             FindingStatus previousStatus = finding.getStatus();
             if (nextStatus == FindingStatus.SUPPRESSED) {
-                suppressionMutations.suppress(finding, trimToNull(request.suppressionReason()), request.suppressedUntil(),
-                        null, null, SuppressionMutationSource.DIRECT_TENANT_ADMIN, actor);
+                applyDirectSuppression(finding, request, null, null, actor);
                 clearClosureMetadata(finding);
             } else {
                 finding.setStatus(nextStatus);
@@ -245,6 +286,7 @@ public class FindingWorkflowService {
             details.put("to", nextStatus.name());
             details.put("suppressionReason", finding.getSuppressionReason());
             details.put("suppressedUntil", finding.getSuppressedUntil());
+            details.put("exceptionType", finding.getExceptionType() == null ? null : finding.getExceptionType().name());
             appendEvent(
                     finding,
                     "STATUS_CHANGED",
@@ -252,9 +294,7 @@ public class FindingWorkflowService {
                     "Finding status changed",
                     details);
         } else if (request.suppressionReason() != null || request.suppressedUntil() != null) {
-            suppressionMutations.suppress(finding, trimToNull(request.suppressionReason()), request.suppressedUntil(),
-                    finding.getSuppressedByRuleId(), finding.getSuppressedByRuleName(),
-                    SuppressionMutationSource.DIRECT_TENANT_ADMIN, actor);
+            applyDirectSuppression(finding, request, finding.getSuppressedByRuleId(), finding.getSuppressedByRuleName(), actor);
             Map<String, Object> details = new LinkedHashMap<>();
             details.put("suppressionReason", finding.getSuppressionReason());
             details.put("suppressedUntil", finding.getSuppressedUntil());
@@ -264,6 +304,80 @@ public class FindingWorkflowService {
                     actor,
                     "Suppression metadata updated",
                     details);
+        }
+
+        if (request.decisionState() != null && !request.decisionState().isBlank()) {
+            FindingDecisionState previousDecision = finding.getDecisionState();
+            FindingDecisionState nextDecision = FindingDecisionState.valueOf(request.decisionState().trim().toUpperCase());
+            finding.setDecisionState(nextDecision);
+            Map<String, Object> details = new LinkedHashMap<>();
+            details.put("from", previousDecision == null ? null : previousDecision.name());
+            details.put("to", nextDecision.name());
+            appendEvent(finding, "DECISION_STATE_CHANGED", actor, "Finding decision state changed", details);
+        }
+    }
+
+    /**
+     * Release 3 F8: the manual finding assignee is an application principal (already validated as an active member). This
+     * writes only {@code findings.assignee_principal_id}; the owner team, subject and claims are not touched. The event
+     * carries stable IDs only.
+     */
+    /** The single writer of {@code findings.assignee_principal_id}; the manual-finding path calls it too. */
+    void assignPrincipal(UUID findingId, UUID principalId) {
+        if (membershipJdbc != null) {
+            membershipJdbc.update("UPDATE findings SET assignee_principal_id = ? WHERE id = ?", principalId, findingId);
+        }
+    }
+
+    private void applyAssigneePrincipal(Finding finding, UUID principalId, Instant dueAt, String actor, Instant now) {
+        UUID previous = finding.getAssigneePrincipalId();
+        if (principalId.equals(previous)) return; // unchanged: no write and no ASSIGNED event
+        assignPrincipal(finding.getId(), principalId);
+        finding.setAssigneePrincipalId(principalId);
+        finding.setAssignedBy(actor);
+        finding.setAssignedAt(now);
+        if (dueAt != null) finding.setDueAt(dueAt);
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("previousAssigneePrincipalId", previous == null ? null : previous.toString());
+        details.put("assigneePrincipalId", principalId.toString());
+        details.put("dueAt", finding.getDueAt());
+        appendEvent(finding, "ASSIGNED", actor, "Finding assignee updated", details);
+    }
+
+    /**
+     * One path for a direct SUPPRESSED update, single and bulk: validate the type and expiry against the tenant's
+     * exception policy, then let the canonical writer persist it. The type is stored on the finding; the reason is
+     * kept verbatim, never prefixed. A missing type is DEFERRED unless the finding is already suppressed.
+     */
+    private void applyDirectSuppression(Finding finding, FindingWorkflowUpdateRequest request, UUID ruleId, String ruleName,
+                                        String actor) {
+        FindingExceptionType type = parseExceptionType(request.exceptionType());
+        if (type == null) {
+            type = finding.getStatus() == FindingStatus.SUPPRESSED && finding.getExceptionType() != null
+                    ? finding.getExceptionType() : FindingExceptionType.DEFERRED;
+        }
+        if (exceptionPolicy == null) {
+            throw new IllegalStateException("The finding exception policy is not configured");
+        }
+        // An edit that does not resend the control is checked against, and keeps, the stored one.
+        String control = trimToNull(request.compensatingControl());
+        if (control == null && type == FindingExceptionType.ACCEPTED_RISK && finding.getStatus() == FindingStatus.SUPPRESSED
+                && finding.getExceptionType() == FindingExceptionType.ACCEPTED_RISK) {
+            control = finding.getCompensatingControl();
+        }
+        exceptionPolicy.check(finding, type, request.suppressedUntil(), SuppressionMutationSource.DIRECT_TENANT_ADMIN, control);
+        suppressionMutations.suppress(finding, type, trimToNull(request.suppressionReason()), request.suppressedUntil(),
+                ruleId, ruleName, SuppressionMutationSource.DIRECT_TENANT_ADMIN, actor, control);
+    }
+
+    private static FindingExceptionType parseExceptionType(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return FindingExceptionType.valueOf(value.trim().toUpperCase());
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalArgumentException("Unknown exception type");
         }
     }
 

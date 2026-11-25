@@ -44,10 +44,14 @@ public class FindingSuppressionRequest {
     @Column(nullable = false, columnDefinition = "text")
     private String reason;
 
-    @Column(name = "compensating_control", nullable = false, columnDefinition = "text")
+    @Column(name = "compensating_control", columnDefinition = "text")
     private String compensatingControl;
 
-    @Column(name = "proposed_suppressed_until", nullable = false)
+    @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
+    @Column(name = "exception_type", nullable = false, length = 24)
+    private FindingExceptionType exceptionType = FindingExceptionType.DEFERRED;
+
+    @Column(name = "proposed_suppressed_until")
     private Instant proposedSuppressedUntil;
 
     @Column(nullable = false, length = 32)
@@ -64,6 +68,24 @@ public class FindingSuppressionRequest {
 
     @Column(name = "applied_event_id")
     private UUID appliedEventId;
+
+    /** Owner snapshots (tenant V23, plan §7.3): audit attribution only, never ownership evidence. */
+    @Column(name = "owner_team_id_at_request")
+    private UUID ownerTeamIdAtRequest;
+
+    @Column(name = "ownership_assignment_id_at_request")
+    private UUID ownershipAssignmentIdAtRequest;
+
+    @Column(name = "owner_team_id_at_decision")
+    private UUID ownerTeamIdAtDecision;
+
+    @Column(name = "ownership_assignment_id_at_decision")
+    private UUID ownershipAssignmentIdAtDecision;
+
+    public FindingExceptionType getRequestedType() { return exceptionType; }
+    public void setRequestedType(FindingExceptionType exceptionType) {
+        this.exceptionType = exceptionType == null ? FindingExceptionType.DEFERRED : exceptionType;
+    }
 
     @Version
     @Column(nullable = false)
@@ -106,6 +128,14 @@ public class FindingSuppressionRequest {
     public void setDecisionReason(String decisionReason) { this.decisionReason = decisionReason; }
     public UUID getAppliedEventId() { return appliedEventId; }
     public void setAppliedEventId(UUID appliedEventId) { this.appliedEventId = appliedEventId; }
+    public UUID getOwnerTeamIdAtRequest() { return ownerTeamIdAtRequest; }
+    public void setOwnerTeamIdAtRequest(UUID ownerTeamIdAtRequest) { this.ownerTeamIdAtRequest = ownerTeamIdAtRequest; }
+    public UUID getOwnershipAssignmentIdAtRequest() { return ownershipAssignmentIdAtRequest; }
+    public void setOwnershipAssignmentIdAtRequest(UUID id) { this.ownershipAssignmentIdAtRequest = id; }
+    public UUID getOwnerTeamIdAtDecision() { return ownerTeamIdAtDecision; }
+    public void setOwnerTeamIdAtDecision(UUID ownerTeamIdAtDecision) { this.ownerTeamIdAtDecision = ownerTeamIdAtDecision; }
+    public UUID getOwnershipAssignmentIdAtDecision() { return ownershipAssignmentIdAtDecision; }
+    public void setOwnershipAssignmentIdAtDecision(UUID id) { this.ownershipAssignmentIdAtDecision = id; }
     public long getVersion() { return version; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }

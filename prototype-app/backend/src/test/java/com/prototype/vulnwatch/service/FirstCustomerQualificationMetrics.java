@@ -45,7 +45,7 @@ final class FirstCustomerQualificationMetrics implements AutoCloseable {
             throw new IllegalStateException("Use an explicit disposable PostgreSQL 16 loopback port");
         }
         if (resume) {
-            return new DatabaseConfig(admin.replaceFirst("/postgres$", "/vulnwatch_it_" + key),
+            return new DatabaseConfig(admin.replaceFirst("/postgres$", "/" + LocalPostgresTestDatabase.databaseName(key)),
                     System.getProperty("postgres.test.username", System.getProperty("user.name")),
                     System.getProperty("postgres.test.password", ""));
         }

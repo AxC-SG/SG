@@ -16,10 +16,11 @@ public record HostFindingResponse(
         Double confidenceScore,
         String matchedBy,
         String assignedTo,
-        String ownerGroup,
         String creationSource,
         Instant dueAt,
         Instant firstObservedAt,
-        Instant lastObservedAt
+        Instant lastObservedAt,
+        /** DEFERRED, FALSE_POSITIVE or ACCEPTED_RISK on a SUPPRESSED finding; null otherwise. */
+        String exceptionType
 ) {
 }

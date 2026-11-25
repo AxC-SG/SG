@@ -24,7 +24,6 @@ const NAMES: Record<CloudOwnershipSource['provider'], { name: string; key: strin
 function stateOf(source: CloudOwnershipSource): { label: string; tone: string; detail?: string } {
   if (!source.configured) return { label: 'Not configured', tone: 'status-unknown', detail: 'Configure the connector on the Connect page.' };
   if (!source.deploymentEnabled) return { label: 'Off', tone: 'status-unknown', detail: 'Cloud ownership is not enabled for this deployment.' };
-  if (source.domainState === 'LEGACY') return { label: 'Not started', tone: 'status-unknown', detail: 'Cloud ownership is still legacy for this workspace.' };
   if (source.paused) {
     const anomaly = source.pauseReason?.startsWith('ANOMALY');
     return {
@@ -34,7 +33,6 @@ function stateOf(source: CloudOwnershipSource): { label: string; tone: string; d
     };
   }
   if (!source.intervalValid) return { label: 'Interval out of range', tone: 'status-warning', detail: 'The connector interval must be between 15 minutes and 7 days.' };
-  if (source.domainState === 'DARK') return { label: 'Collecting (dark)', tone: 'status-success', detail: 'Claims are recorded but do not change owners yet.' };
   return { label: 'Publishing', tone: 'status-success' };
 }
 

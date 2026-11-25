@@ -3,8 +3,10 @@ package com.prototype.vulnwatch.service;
 import com.prototype.vulnwatch.domain.CbomTenantSettings;
 import com.prototype.vulnwatch.domain.Finding;
 import com.prototype.vulnwatch.domain.FindingEvent;
+import com.prototype.vulnwatch.domain.FindingExceptionType;
 import com.prototype.vulnwatch.domain.FindingSuppressionRequest;
 import com.prototype.vulnwatch.domain.FindingStatus;
+import com.prototype.vulnwatch.dto.CampaignDtos.OwnerAtAdd;
 import com.prototype.vulnwatch.dto.FindingSuppressionDecisionRequest;
 import com.prototype.vulnwatch.dto.FindingSuppressionRequestCreate;
 import com.prototype.vulnwatch.dto.FindingSuppressionResponse;
@@ -26,46 +28,48 @@ public class FindingSuppressionRequestService {
     private final FindingRepository findingRepository;
     private final FindingSuppressionRequestRepository requestRepository;
     private final CbomTenantSettingsRepository settingsRepository;
-    private final CryptoSuppressionPolicyGuard policyGuard;
+    private final FindingExceptionPolicyService exceptionPolicy;
     private final CanonicalSuppressionMutationService mutationService;
     private final RequestActorService actorService;
     private final AuditEventService auditEventService;
     private final TenantWorkRunner tenantWorkRunner;
     private final TenantMembershipRepository membershipRepository;
+    private final CampaignLedger ownerSnapshots;
 
     public FindingSuppressionRequestService(
             FindingRepository findingRepository,
             FindingSuppressionRequestRepository requestRepository,
             CbomTenantSettingsRepository settingsRepository,
-            CryptoSuppressionPolicyGuard policyGuard,
+            FindingExceptionPolicyService exceptionPolicy,
             CanonicalSuppressionMutationService mutationService,
             RequestActorService actorService,
             AuditEventService auditEventService,
             TenantWorkRunner tenantWorkRunner,
-            TenantMembershipRepository membershipRepository
+            TenantMembershipRepository membershipRepository,
+            CampaignLedger ownerSnapshots
     ) {
         this.findingRepository = findingRepository;
         this.requestRepository = requestRepository;
         this.settingsRepository = settingsRepository;
-        this.policyGuard = policyGuard;
+        this.exceptionPolicy = exceptionPolicy;
         this.mutationService = mutationService;
         this.actorService = actorService;
         this.auditEventService = auditEventService;
         this.tenantWorkRunner = tenantWorkRunner;
         this.membershipRepository = membershipRepository;
+        this.ownerSnapshots = ownerSnapshots;
     }
 
     @Transactional
     public FindingSuppressionResponse create(UUID findingId, FindingSuppressionRequestCreate input) {
         Finding finding = finding(findingId);
         RequestActor actor = requireDirectMember();
-        if (!policyGuard.isCrypto(finding)) {
-            throw new IllegalArgumentException("Suppression requests are only required for CRYPTO findings");
-        }
         if (requestRepository.findByFinding_IdAndStatus(findingId, "REQUESTED").isPresent()) {
             throw new IllegalStateException("An active suppression request already exists");
         }
-        policyGuard.check(finding, input.proposedSuppressedUntil(), SuppressionMutationSource.APPROVED_REQUEST);
+        FindingExceptionType type = input.exceptionType() == null ? FindingExceptionType.DEFERRED : input.exceptionType();
+        exceptionPolicy.check(finding, type, input.proposedSuppressedUntil(), SuppressionMutationSource.APPROVED_REQUEST,
+                input.compensatingControl());
         CbomTenantSettings settings = settingsRepository.findById(finding.getTenant().getId()).orElse(null);
         int deadlineDays = settings == null ? 14 : settings.getSuppressionRequestDeadlineDays();
         Instant now = Instant.now();
@@ -73,13 +77,18 @@ public class FindingSuppressionRequestService {
         request.setTenant(finding.getTenant());
         request.setFinding(finding);
         request.setFindingKind(finding.getFindingKind());
-        request.setSeverityAtRequest(policyGuard.canonicalSeverity(finding));
+        request.setSeverityAtRequest(exceptionPolicy.canonicalSeverity(finding));
         request.setRequestedBy(actor.userId());
         request.setRequestedAt(now);
         request.setDecisionDueAt(now.plus(deadlineDays, ChronoUnit.DAYS));
+        request.setRequestedType(type);
         request.setReason(input.reason().trim());
-        request.setCompensatingControl(input.compensatingControl().trim());
+        request.setCompensatingControl(input.compensatingControl() == null || input.compensatingControl().isBlank()
+                ? null : input.compensatingControl().trim());
         request.setProposedSuppressedUntil(input.proposedSuppressedUntil());
+        OwnerAtAdd owner = ownerSnapshots.ownerNow(findingId);
+        request.setOwnerTeamIdAtRequest(owner == null ? null : owner.teamId());
+        request.setOwnershipAssignmentIdAtRequest(owner == null ? null : owner.assignmentId());
         request = requestRepository.save(request);
         auditEventService.record("finding.suppression.requested", "finding", findingId.toString(),
                 "{\"requestId\":\"" + request.getId() + "\"}");
@@ -107,8 +116,7 @@ public class FindingSuppressionRequestService {
             finish(request, "EXPIRED", actor.userId(), "Decision deadline elapsed", now);
             return response(requestRepository.save(request));
         }
-        CbomTenantSettings settings = settingsRepository.findById(actor.tenantId()).orElse(null);
-        if (settings != null && settings.isRequireDistinctSuppressionApprover()
+        if (exceptionPolicy.policyFor(request.getFinding()).distinctApprover()
                 && request.getRequestedBy().equals(actor.userId())) {
             throw new CryptoSuppressionPolicyException("DISTINCT_APPROVER_REQUIRED",
                     "The requester cannot approve this tenant's suppression request");
@@ -120,11 +128,13 @@ public class FindingSuppressionRequestService {
                 finish(request, "CANCELLED", actor.userId(), "Finding was already resolved", now);
             } else {
                 enforceCriticalMakerChecker(request, actor);
-                policyGuard.check(request.getFinding(), request.getProposedSuppressedUntil(),
-                        SuppressionMutationSource.APPROVED_REQUEST);
-                FindingEvent event = mutationService.suppress(request.getFinding(), request.getReason(),
+                exceptionPolicy.check(request.getFinding(), request.getRequestedType(),
+                        request.getProposedSuppressedUntil(), SuppressionMutationSource.APPROVED_REQUEST,
+                        request.getCompensatingControl());
+                FindingEvent event = mutationService.suppress(request.getFinding(), request.getRequestedType(),
+                        request.getReason(),
                         request.getProposedSuppressedUntil(), null, null,
-                        SuppressionMutationSource.APPROVED_REQUEST, actor.userId());
+                        SuppressionMutationSource.APPROVED_REQUEST, actor.userId(), request.getCompensatingControl());
                 finish(request, "APPROVED", actor.userId(), input.reason(), now);
                 request.setAppliedEventId(event.getId());
             }
@@ -140,7 +150,8 @@ public class FindingSuppressionRequestService {
     }
 
     private void enforceCriticalMakerChecker(FindingSuppressionRequest request, RequestActor approver) {
-        String severity = policyGuard.canonicalSeverity(request.getFinding());
+        if (!exceptionPolicy.isCrypto(request.getFinding())) return;
+        String severity = exceptionPolicy.canonicalSeverity(request.getFinding());
         if (!"CRITICAL".equals(severity) && !"UNKNOWN".equals(severity)) return;
         if (request.getRequestedBy().equals(approver.userId())) {
             throw new CryptoSuppressionPolicyException("DISTINCT_APPROVER_REQUIRED",
@@ -158,8 +169,11 @@ public class FindingSuppressionRequestService {
     public void suppressDirectly(UUID findingId, FindingSuppressionRequestCreate input) {
         RequestActor actor = requireTenantAdmin();
         Finding finding = finding(findingId);
-        mutationService.suppress(finding, input.reason(), input.proposedSuppressedUntil(), null, null,
-                SuppressionMutationSource.DIRECT_TENANT_ADMIN, actor.userId());
+        FindingExceptionType type = input.exceptionType() == null ? FindingExceptionType.DEFERRED : input.exceptionType();
+        exceptionPolicy.check(finding, type, input.proposedSuppressedUntil(),
+                SuppressionMutationSource.DIRECT_TENANT_ADMIN, input.compensatingControl());
+        mutationService.suppress(finding, type, input.reason(), input.proposedSuppressedUntil(), null,
+                null, SuppressionMutationSource.DIRECT_TENANT_ADMIN, actor.userId(), input.compensatingControl());
     }
 
     @Scheduled(zone = "UTC", cron = "0 */15 * * * *")
@@ -205,7 +219,15 @@ public class FindingSuppressionRequestService {
         return actor;
     }
 
+    /**
+     * Every terminal state (approved, rejected, cancelled, expired) records the finding's live owner at that moment,
+     * as {@code CampaignException} does at request time: the same domain-gated read of the effective view, so a
+     * finding whose domain is not canonical, or that has no subject, records no team.
+     */
     private void finish(FindingSuppressionRequest request, String status, String actor, String reason, Instant now) {
+        OwnerAtAdd owner = ownerSnapshots.ownerNow(request.getFinding().getId());
+        request.setOwnerTeamIdAtDecision(owner == null ? null : owner.teamId());
+        request.setOwnershipAssignmentIdAtDecision(owner == null ? null : owner.assignmentId());
         request.setStatus(status);
         request.setDecidedBy(actor);
         request.setDecidedAt(now);
@@ -217,6 +239,7 @@ public class FindingSuppressionRequestService {
         return new FindingSuppressionResponse(value.getId(), value.getFinding().getId(), value.getFindingKind(),
                 value.getSeverityAtRequest(), value.getRequestedBy(), value.getRequestedAt(), value.getDecisionDueAt(),
                 value.getReason(), value.getCompensatingControl(), value.getProposedSuppressedUntil(), value.getStatus(),
-                value.getDecidedBy(), value.getDecidedAt(), value.getDecisionReason(), value.getAppliedEventId());
+                value.getDecidedBy(), value.getDecidedAt(), value.getDecisionReason(), value.getAppliedEventId(),
+                value.getRequestedType());
     }
 }

@@ -30,18 +30,18 @@ public class OwnershipMaintenanceJob {
     private final OwnershipClaimService claims;
     private final OwnershipResolutionService resolution;
     private final InventorySubjectAdapter inventory;
+    private final AiSubjectAdapter ai;
     private final OwnershipSubjectService subjects;
     private final FindingSubjectAdapterRegistry findings;
-    private final OwnershipAuthorityService authority;
     private final OwnershipEffectiveCacheService cache;
     private final BackgroundTaskExecutionPolicy backgroundTasks;
     private final int batchSize;
     private final int maxBatchesPerTenant;
 
     public OwnershipMaintenanceJob(TenantService tenants, TenantWorkRunner runner, OwnershipClaimService claims,
-                                   OwnershipResolutionService resolution, InventorySubjectAdapter inventory, OwnershipSubjectService subjects,
+                                   OwnershipResolutionService resolution, InventorySubjectAdapter inventory, AiSubjectAdapter ai, OwnershipSubjectService subjects,
                                    FindingSubjectAdapterRegistry findings,
-                                   OwnershipAuthorityService authority, OwnershipEffectiveCacheService cache,
+                                   OwnershipEffectiveCacheService cache,
                                    BackgroundTaskExecutionPolicy backgroundTasks,
                                    @Value("${app.ownership.maintenance.batch-size:500}") int batchSize,
                                    @Value("${app.ownership.maintenance.max-batches-per-tenant:20}") int maxBatchesPerTenant) {
@@ -50,9 +50,9 @@ public class OwnershipMaintenanceJob {
         this.claims = claims;
         this.resolution = resolution;
         this.inventory = inventory;
+        this.ai = ai;
         this.subjects = subjects;
         this.findings = findings;
-        this.authority = authority;
         this.cache = cache;
         this.backgroundTasks = backgroundTasks;
         this.batchSize = batchSize;
@@ -73,30 +73,24 @@ public class OwnershipMaintenanceJob {
     }
 
     /**
-     * One tenant's pass: expiry first, so queued subjects resolve against current claim states; then, once the CORE
-     * domain has left LEGACY, the populate step links unlinked assets and findings to subjects (plan §15.2); then, when
-     * the effective cache is on, it expands queued changes into invalidations and refreshes invalidated rows.
+     * One tenant's pass: expiry first, so queued subjects resolve against current claim states; then the populate step
+     * links unlinked assets, registers software, CBOM and AI subjects, and links findings to their targets (plan
+     * §15.2, Phase 0B §3.4, Release 3 E1); then, when the effective cache is on, it expands queued changes into
+     * invalidations and refreshes invalidated rows.
      */
     public void runForTenant(Tenant tenant) {
         drain(tenant, () -> claims.expireDue(batchSize));
         drain(tenant, () -> resolution.drainQueue(batchSize, "system"));
-        boolean populating = runner.runScoped(tenant,
-                () -> authority.stateFor(OwnershipAuthorityService.Domain.CORE) != OwnershipAuthorityService.State.LEGACY);
-        if (populating) {
-            drain(tenant, () -> inventory.linkAssets(batchSize));
-            drain(tenant, () -> findings.linkBatch(batchSize));
-        }
-        // Phase 0B §3.4: software occurrences register once CLOUD_BOM has left LEGACY, in batches of at most 10,000.
-        boolean occurrences = runner.runScoped(tenant,
-                () -> authority.stateFor(OwnershipAuthorityService.Domain.CLOUD_BOM) != OwnershipAuthorityService.State.LEGACY);
-        if (occurrences) {
-            drain(tenant, () -> inventory.linkAssets(batchSize));
-            drain(tenant, () -> subjects.registerOccurrences(cacheBatchSize()), cacheBatchSize());
-            drain(tenant, () -> subjects.registerCbomOccurrences(cacheBatchSize()), cacheBatchSize());
-            // §3.6: once CLOUD_BOM is CANONICAL the registry moves findings to v2 and keeps them current; a no-op before.
-            drain(tenant, () -> findings.switchBatch(cacheBatchSize()), cacheBatchSize());
-            drain(tenant, () -> subjects.retireOccurrences(batchSize));
-        }
+        drain(tenant, () -> inventory.linkAssets(batchSize));
+        // Software occurrences register in batches of at most 10,000.
+        drain(tenant, () -> subjects.registerOccurrences(cacheBatchSize()), cacheBatchSize());
+        drain(tenant, () -> subjects.registerCbomOccurrences(cacheBatchSize()), cacheBatchSize());
+        drain(tenant, () -> findings.retargetBatch(cacheBatchSize()), cacheBatchSize());
+        drain(tenant, () -> subjects.retireOccurrences(batchSize));
+        drain(tenant, () -> ai.registerArtifacts(batchSize));
+        drain(tenant, () -> ai.registerSystems(batchSize));
+        drain(tenant, () -> ai.syncEdges(batchSize));
+        drain(tenant, () -> findings.linkAiBatch(batchSize));
         if (cache.enabled()) {
             drain(tenant, () -> cache.expandBatch(cacheBatchSize()), cacheBatchSize());
             drain(tenant, () -> cache.refreshBatch(cacheBatchSize()), cacheBatchSize());

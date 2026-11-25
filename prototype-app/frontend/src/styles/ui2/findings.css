@@ -1235,7 +1235,12 @@ html[data-ui='2'] .fd3-page .crypto-ticket-attempts ul {
   padding-left: var(--dp-space-5, 20px);
 }
 
-/* Canonical owner-team / ownership-status filters (ownership MVP plan §9.7); shown once findings ownership is canonical. */
+/* The owner and exception filter groups always render, so the toolbar row wraps instead of widening a narrow page. */
+html[data-ui='2'] .fpl-root .fpl-toolbar-left {
+  flex-wrap: wrap;
+}
+
+/* Canonical owner-team / ownership-status filters (ownership MVP plan §9.7). */
 html[data-ui='2'] .fpl-root .fpl-owner-filters {
   display: flex;
   flex-wrap: wrap;

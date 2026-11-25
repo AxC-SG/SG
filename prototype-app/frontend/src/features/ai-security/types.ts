@@ -1,3 +1,4 @@
+import type { OwnershipSummary } from '../../types/ownership';
 export type AiArtifactType = 'AI_AGENT' | 'AI_AGENT_VERSION' | 'AI_PROMPT' | 'AI_TOOL' | 'AI_COMPONENT' | 'AI_MODEL' | 'AI_GUARDRAIL' | 'MCP_GATEWAY' | 'MCP_TARGET' | 'MCP_SERVER' | 'KNOWLEDGE_BASE' | 'DATA_SOURCE' | 'DATA_STORE' | 'SEARCH_INDEX' | 'SUPPORTING_RESOURCE' | 'OTHER_AI_ARTIFACT';
 export type AiProvider = 'AWS' | 'AZURE' | 'MICROSOFT_COPILOT';
 
@@ -432,16 +433,6 @@ export type AiGridPolicyRetirementStatus = {
 };
 
 
-export type AiGridOwner = {
-  artifactId: string;
-  ownerName: string;
-  ownerState: 'CONFIRMED';
-  ownerSource: string;
-  confidence: number | null;
-  confidenceMethod: string | null;
-  confidenceMethodVersion: string | null;
-};
-
 export type AiGridRunMetrics = {
   runId: string;
   provider: string | null;
@@ -482,6 +473,22 @@ export type AiGridPolicyExecutionResult = AiAssessmentProcessing & {
   evaluatedPolicies: number;
 };
 
+/** What the artifact detail sends: no legacy display name (the page supplies it from the legacy owner fields). */
+export type AiOwnershipEnvelope = Omit<OwnershipSummary, 'displayName' | 'inheritanceDepth'> & {
+  /** Where the winning claim came from (for example MANUAL, CMDB). */
+  ownerSource?: string | null;
+  /** 0 is a direct assignment, more is inherited through that many levels of containing subjects. */
+  inheritanceDepth?: number | null;
+  /** Why an unowned record has no team, for example a declared AI-BOM resource that is not linked to an artifact. */
+  reason?: string | null;
+  /** The ownership subject the winning assignment sits on. */
+  originSubjectId?: string | null;
+  /** The containing AI system the owner was inherited from (artifact detail only), and its root artifact for linking. */
+  originSystemId?: string | null;
+  originSystemName?: string | null;
+  originSystemRootArtifactId?: string | null;
+};
+
 export type AiSecurityArtifact = {
   deployment?: AiAgentDeployment | null;
   id: string;
@@ -494,12 +501,6 @@ export type AiSecurityArtifact = {
   region: string;
   active: boolean;
   attributes: Record<string, unknown>;
-  ownerName: string | null;
-  ownerState: 'CONFIRMED' | 'INFERRED' | 'CANDIDATE' | 'UNOWNED';
-  ownerSource: string | null;
-  ownerConfidence: number | null;
-  ownerConfidenceMethod: string | null;
-  ownerConfidenceMethodVersion: string | null;
   businessCriticality: string | null;
   environment: string | null;
   firstObservedAt: string;
@@ -511,6 +512,8 @@ export type AiSecurityArtifact = {
   piiLastScannedAt: string | null;
   attachmentState: 'ROOT' | 'ATTACHED' | 'UNATTACHED_REQUIRED' | 'STANDALONE_OPTIONAL';
   systemIds: string[];
+  /** Owner model of this artifact (Release 3 E5). `CANONICAL` once AI_GRID has switched; absent on list rows. */
+  ownership?: AiOwnershipEnvelope | null;
 };
 
 export type AiArtifactSummary = {
@@ -526,6 +529,8 @@ export type AiArtifactSummary = {
   totalFindings: number;
   policiesFailed: number;
   policiesTotal: number;
+  /** The row's resolved owner (Release 3 F1). */
+  ownership?: AiOwnershipEnvelope | null;
 };
 
 export type AiActivityEvidence = {
@@ -641,6 +646,10 @@ export type AiSecurityFinding = {
   lastObservedAt: string;
   resolvedAt: string | null;
   closedReason?: string | null;
+  /** On a SUPPRESSED finding; absent or null on a row with no stored type. */
+  exceptionType?: 'DEFERRED' | 'FALSE_POSITIVE' | 'ACCEPTED_RISK' | null;
+  suppressionReason?: string | null;
+  suppressedUntil?: string | null;
 };
 
 export type AiSecurityPolicy = {
@@ -1012,6 +1021,8 @@ export type AiExposurePriority = {
   criticalityPoints: number; recencyPoints: number; activityPoints: number; confidence: number;
   rootCauseArtifactId: string; breakpoint: string; owner: string; provider: string;
   accountId: string; lastObservedAt: string;
+  /** The owner as an envelope; render it, not the legacy `owner` string. */
+  ownership?: AiOwnershipEnvelope | null;
 };
 
 export type AiOverviewActivity = {
@@ -1029,6 +1040,7 @@ export type AiActionQueueItem = {
   id: string; kind: 'VALIDATED_EXPOSURE' | 'POLICY_FINDING'; title: string; severity: string;
   priority: number; owner: string; provider: string; accountId: string; remediation: string;
   confidence: number | null; lastObservedAt: string;
+  ownership?: AiOwnershipEnvelope | null;
 };
 
 export type AiAssetPosture = {

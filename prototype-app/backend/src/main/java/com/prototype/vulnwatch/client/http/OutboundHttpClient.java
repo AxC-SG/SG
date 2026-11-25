@@ -107,7 +107,28 @@ public class OutboundHttpClient {
             OutboundResponseHandler<T, R> responseHandler
     ) throws E {
         return executeAttempts(endpoint, operationName, policy, classifier,
-                () -> performExchange(endpoint, method, requestEntity, responseType, policy), responseHandler);
+                () -> performExchange(endpoint, method, policy, null,
+                        uri -> restTemplate.exchange(uri, method, requestEntity, responseType)), responseHandler);
+    }
+
+    /**
+     * Like {@link #exchange} but with a caller-supplied egress check in place of the provider's allowlist check, for hosts
+     * that are validated per source (an Okta org). The check runs before every attempt and throws
+     * {@link IllegalArgumentException} to refuse the request; the shared private-address guard still applies at connect time.
+     */
+    public <T, E extends Exception> ResponseEntity<T> exchange(
+            String endpoint,
+            HttpMethod method,
+            HttpEntity<?> requestEntity,
+            Class<T> responseType,
+            String operationName,
+            OutboundPolicy policy,
+            OutboundFailureClassifier<E> classifier,
+            java.util.function.Consumer<URI> egressCheck
+    ) throws E {
+        return executeAttempts(endpoint, operationName, policy, classifier,
+                () -> performExchange(endpoint, method, policy, egressCheck,
+                        uri -> restTemplate.exchange(uri, method, requestEntity, responseType)), response -> response);
     }
 
     /** Reads a response inside RestTemplate's connection lifetime, before buffering it. */
@@ -137,7 +158,7 @@ public class OutboundHttpClient {
             }
         });
         return executeAttempts(endpoint, operationName, policy, classifier,
-                () -> performExchange(endpoint, method, policy,
+                () -> performExchange(endpoint, method, policy, null,
                         uri -> boundedTemplate.execute(uri, method,
                                 restTemplate.httpEntityCallback(requestEntity), extractor)), response -> response);
     }
@@ -233,18 +254,8 @@ public class OutboundHttpClient {
     private <T> ResponseEntity<T> performExchange(
             String endpoint,
             HttpMethod method,
-            HttpEntity<?> requestEntity,
-            Class<T> responseType,
-            OutboundPolicy policy
-    ) {
-        return performExchange(endpoint, method, policy,
-                uri -> restTemplate.exchange(uri, method, requestEntity, responseType));
-    }
-
-    private <T> ResponseEntity<T> performExchange(
-            String endpoint,
-            HttpMethod method,
             OutboundPolicy policy,
+            java.util.function.Consumer<URI> egressCheck,
             java.util.function.Function<URI, ResponseEntity<T>> request
     ) {
         ProviderPacingState state = pacingByProvider.computeIfAbsent(policy.providerKey(), ignored -> new ProviderPacingState());
@@ -254,7 +265,8 @@ public class OutboundHttpClient {
             sleep(waitMs, policy.providerKey(), "request pacing");
             try {
                 URI uri = URI.create(endpoint);
-                hostPolicy.validate(policy.providerKey(), uri);
+                if (egressCheck == null) hostPolicy.validate(policy.providerKey(), uri);
+                else egressCheck.accept(uri);
                 return request.apply(uri);
             } finally {
                 state.lastRequestCompletedAtMs = currentTimeMillis.getAsLong();

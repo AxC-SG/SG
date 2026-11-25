@@ -70,6 +70,8 @@ public class CveDetailController {
     private final com.prototype.vulnwatch.service.InvestigationAgentService investigationAgentService;
     private final TenantEntitlementService tenantEntitlementService;
     private final com.prototype.vulnwatch.service.vulningestion.AdvisoryDeduplicationService deduplicationService;
+    private final com.prototype.vulnwatch.service.CveOwnershipCoverageService ownershipCoverageService;
+    private final com.prototype.vulnwatch.service.CveNotificationService notificationService;
 
     /**
      * GET /api/cve-detail/{cveId}
@@ -79,6 +81,44 @@ public class CveDetailController {
     public ResponseEntity<CveDetailResponse> getCveDetail(
             @PathVariable String cveId) {
         return queryFacade.getCveDetail(cveId);
+    }
+
+    /**
+     * GET /api/cve-detail/{cveId}/ownership-coverage
+     * Affected-owner coverage by team for this CVE (read-only; never links findings).
+     */
+    @GetMapping("/{cveId}/ownership-coverage")
+    @PreAuthorize("hasAnyRole('TENANT_ADMIN','SECURITY_ANALYST','READ_ONLY_AUDITOR')")
+    public ResponseEntity<com.prototype.vulnwatch.service.CveOwnershipCoverageService.CveOwnershipCoverage> getOwnershipCoverage(
+            @PathVariable String cveId) {
+        return ResponseEntity.ok(ownershipCoverageService.coverage(workspaceService.getWorkspace(), cveId));
+    }
+
+    /** Request body of the notification export: the hash of the preview the user saw. */
+    public record NotificationExportRequest(String previewHash) { }
+
+    /**
+     * POST /api/cve-detail/{cveId}/notifications/preview
+     * Owner-team recipients for this CVE's open findings (canonical ownership only; read-only, nothing is sent).
+     */
+    @PostMapping("/{cveId}/notifications/preview")
+    @PreAuthorize("hasAnyRole('TENANT_ADMIN','SECURITY_ANALYST')")
+    public ResponseEntity<com.prototype.vulnwatch.service.CveNotificationService.NotificationPreview> previewNotifications(
+            @PathVariable String cveId) {
+        return ResponseEntity.ok(notificationService.preview(workspaceService.getWorkspace(), cveId));
+    }
+
+    /**
+     * POST /api/cve-detail/{cveId}/notifications/export
+     * Notification drafts for the previewed teams as text; 409 when coverage changed since the preview. Writes one
+     * evidence row per team and one audit event (IDs and counts only). Nothing is sent.
+     */
+    @PostMapping("/{cveId}/notifications/export")
+    @PreAuthorize("hasAnyRole('TENANT_ADMIN','SECURITY_ANALYST')")
+    @SensitiveTenantAction("cve_detail.notifications.exported")
+    public ResponseEntity<com.prototype.vulnwatch.service.CveNotificationService.NotificationExport> exportNotifications(
+            @PathVariable String cveId, @RequestBody NotificationExportRequest request) {
+        return ResponseEntity.ok(notificationService.export(workspaceService.getWorkspace(), cveId, request == null ? null : request.previewHash()));
     }
 
     @GetMapping("/{cveId}/vex-evidence")
@@ -491,6 +531,10 @@ public class CveDetailController {
         public String cveId;
         public Investigation.InvestigationStatus status;
         public String assignedTo;
+        /** The investigation lead (an active workspace member); {@code assignedTo} is legacy free-text history. */
+        public UUID leadPrincipalId;
+        /** A label for the coordinating team; never an ownership source. */
+        public UUID coordinatingTeamId;
         public Investigation.InvestigationPriority priority;
         public String notes;
         public Instant createdAt;
@@ -550,6 +594,7 @@ public class CveDetailController {
         public Integer eolDaysRemaining;
         public java.time.LocalDate eolSupportEndDate;
         public String supportPhase;
+        /** Evidence only (the asset's free-text support group); nothing authoritative reads it. Ownership comes from ownership-coverage. */
         public String supportGroup;
         public UUID softwareIdentityId;
     }
@@ -610,6 +655,8 @@ public class CveDetailController {
         public String findingCreationMode;
         /** ADD_TO_EXISTING (default) or CREATE_NEW — only relevant for CVE_FIX mode */
         public String existingFindingBehavior;
+        /** Optional; must be an active member of this workspace. Records the assignee only, never the owner. */
+        public UUID assigneePrincipalId;
     }
 
     @Data
@@ -663,6 +710,7 @@ public class CveDetailController {
     @Data
     public static class ExportRequest {
         public String format; // pdf, csv, json, excel
+        public String reason; // optional; required by the governed export when person columns are included
     }
 
     @Data

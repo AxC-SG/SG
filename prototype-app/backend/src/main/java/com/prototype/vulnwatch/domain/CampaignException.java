@@ -64,6 +64,10 @@ public class CampaignException {
     @Column(name = "decision_due_at")
     private Instant decisionDueAt;
 
+    /** Optional expiry of an APPROVED exception; the expiry job moves it to EXPIRED once passed. */
+    @Column(name = "expires_at")
+    private Instant expiresAt;
+
     @Column(name = "decisioned_by", length = 255)
     private String decisionedBy;
 
@@ -158,6 +162,14 @@ public class CampaignException {
 
     public void setDecisionDueAt(Instant decisionDueAt) {
         this.decisionDueAt = decisionDueAt;
+    }
+
+    public Instant getExpiresAt() {
+        return expiresAt;
+    }
+
+    public void setExpiresAt(Instant expiresAt) {
+        this.expiresAt = expiresAt;
     }
 
     public String getDecisionedBy() {

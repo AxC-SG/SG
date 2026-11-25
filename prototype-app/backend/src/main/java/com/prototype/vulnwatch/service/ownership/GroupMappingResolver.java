@@ -55,7 +55,8 @@ public class GroupMappingResolver {
                   JOIN identity_source s ON s.id = e.source_id
                   JOIN team t ON t.id = m.team_id
                  WHERE m.state = 'ACTIVE' AND m.provenance IN ('MANUAL','CSV') AND t.status = 'ACTIVE'
-                   AND s.kind = 'SERVICENOW' AND s.scope_config ->> 'instanceUrl' = ? AND e.external_id_index = ?
+                   AND s.kind = 'SERVICENOW' /* Entra and Okta mappings never resolve a CMDB support group */
+                   AND s.scope_config ->> 'instanceUrl' = ? AND e.external_id_index = ?
                 """, UUID.class, instance, index);
         return teams.size() == 1 ? Optional.of(teams.get(0)) : Optional.empty();
     }

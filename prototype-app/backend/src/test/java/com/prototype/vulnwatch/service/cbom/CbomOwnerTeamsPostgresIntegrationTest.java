@@ -42,9 +42,6 @@ class CbomOwnerTeamsPostgresIntegrationTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
-        for (String wave : List.of("inventory", "findings", "campaigns", "tickets")) {
-            registry.add("app.ownership.read-waves." + wave, () -> "*");
-        }
     }
 
     @Autowired private CbomEnterpriseService enterprise;
@@ -69,8 +66,6 @@ class CbomOwnerTeamsPostgresIntegrationTest {
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
         keys.provision(tenant.getId());
-        authority("CORE", "CANONICAL");
-        authority("CLOUD_BOM", "CANONICAL");
         enter();
         payments = teams.createTeam("Payments", null, null, "admin").id();
         identity = teams.createTeam("Identity", null, null, "admin").id();
@@ -79,7 +74,6 @@ class CbomOwnerTeamsPostgresIntegrationTest {
     @AfterEach
     void clear() {
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -106,15 +100,10 @@ class CbomOwnerTeamsPostgresIntegrationTest {
             assertThat(owner.teamName()).isEqualTo("Payments");
             assertThat(owner.members()).isEqualTo(4);
         });
-
-        authority("CLOUD_BOM", "DARK");
-        enter();
-        assertThat(enterprise.pqcProgress().campaigns().get(0).owners()).singleElement()
-                .satisfies(owner -> assertThat(owner.bucket()).isEqualTo("PENDING_MIGRATION"));
     }
 
     @Test
-    void theQueueAndSlaShowTheOwnerTeamAndCountUnownedOnlyWhileCanonical() {
+    void theQueueAndSlaShowTheOwnerTeamAndCountUnowned() {
         UUID owned = crypto(host(payments, "Legacy Ops"), "OPEN", null, false);
         UUID unlinked = crypto(host(null, null), "OPEN", null, false);
         jdbc.update("UPDATE findings SET due_at = now() - interval '2 days'");
@@ -128,19 +117,11 @@ class CbomOwnerTeamsPostgresIntegrationTest {
             assertThat(sla.unassigned()).as("no workflow assignee").isEqualTo(1);
             assertThat(sla.unowned()).as("no owner team").isEqualTo(1);
         });
-
-        authority("CLOUD_BOM", "DARK");
-        enter();
-        var legacy = remediation.queue();
-        assertThat(legacy.slaBySeverity().get(0).unowned()).as("legacy labels cannot be counted as owners").isNull();
-        assertThat(legacy.overdue()).allSatisfy(i -> assertThat(i.ownership().authorityState()).isEqualTo("LEGACY_PENDING_MIGRATION"));
     }
 
     @Test
-    void thePortfolioGroupsByCurrentOwnerTeamIdAndKeepsLegacyRowsPendingMigration() {
-        // HOST assets are CORE (canonical); a CLOUD_RESOURCE is CLOUD_BOM, which is still dark, so it keeps its legacy label.
-        authority("CLOUD_BOM", "DARK");
-        enter();
+    void thePortfolioGroupsByCurrentOwnerTeamIdAndNeverByLegacyText() {
+        // An asset with no ownership subject is Unowned, whatever its free-text owner_team says.
         componentOn(host(payments, "Legacy Ops"));
         componentOn(host(payments, "Legacy Ops"));
         componentOn(host(identity, null));
@@ -152,7 +133,7 @@ class CbomOwnerTeamsPostgresIntegrationTest {
 
         List<PortfolioGroup> groups = enterprise.portfolio("ownerTeam").groups();
         assertThat(groups).extracting(g -> g.group() + "|" + g.ownerBucket() + "|" + g.assets())
-                .containsExactlyInAnyOrder("Payments|TEAM|2", "Identity|TEAM|1", "Unowned|UNOWNED|1", "Legacy Cloud Team|PENDING_MIGRATION|1");
+                .containsExactlyInAnyOrder("Payments|TEAM|2", "Identity|TEAM|1", "Unowned|UNOWNED|2");
         assertThat(groups).filteredOn(g -> "TEAM".equals(g.ownerBucket())).extracting(PortfolioGroup::teamId)
                 .containsExactlyInAnyOrder(payments, identity);
 
@@ -168,29 +149,14 @@ class CbomOwnerTeamsPostgresIntegrationTest {
         assertThat(enterprise.portfolio("supportGroup").groups()).allSatisfy(g -> assertThat(g.ownerBucket()).isNull());
     }
 
-    @Test
-    void thePortfolioShowsLegacyLabelsForEveryAssetWhileInventoryReadsAreNotCanonical() {
-        authority("CORE", "DARK");
-        enter();
-        componentOn(host(payments, "Legacy Ops"));
-        assertThat(enterprise.portfolio("ownerTeam").groups()).singleElement().satisfies(g -> {
-            assertThat(g.group()).isEqualTo("Legacy Ops");
-            assertThat(g.ownerBucket()).isEqualTo("PENDING_MIGRATION");
-            assertThat(g.teamId()).isNull();
-        });
-    }
 
     @Test
-    void theTicketNoteNamesTheCurrentOwnerTeamAndFallsBackToTheLegacyLabel() {
+    void theTicketNoteNamesTheCurrentOwnerTeamAndNoLegacyLabel() {
         UUID finding = crypto(host(payments, "Legacy Ops"), "OPEN", null, false);
-        jdbc.update("UPDATE findings SET owner_group = 'Legacy Ops', assigned_to = 'alice' WHERE id = ?", finding);
+        jdbc.update("UPDATE findings SET assigned_to = 'alice' WHERE id = ?", finding);
 
         String canonical = remediation.template(finding).notes();
         assertThat(canonical).contains("ScoutGrid owner team: Payments").contains("ScoutGrid assignee: alice").doesNotContain("Legacy Ops");
-
-        authority("CLOUD_BOM", "DARK");
-        enter();
-        assertThat(remediation.template(finding).notes()).contains("ScoutGrid owner team: Legacy Ops").doesNotContain("Payments");
     }
 
     // ----- helpers ------------------------------------------------------------------------------------------
@@ -229,14 +195,6 @@ class CbomOwnerTeamsPostgresIntegrationTest {
                 "servicenow-cmdb-1", Instant.now(), null, null, null, "test");
     }
 
-    private void authority(String domain, String state) {
-        boolean canonical = "CANONICAL".equals(state);
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, ?, CASE WHEN ? THEN now() END, 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state, accepted_by = EXCLUDED.accepted_by,
-                       accepted_at = EXCLUDED.accepted_at""", tenant.getId(), domain, state, canonical ? "test" : null, canonical));
-    }
 
     private void enter() {
         TenantContext.clear();

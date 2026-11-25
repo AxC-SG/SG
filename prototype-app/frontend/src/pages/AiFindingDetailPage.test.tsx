@@ -1,7 +1,7 @@
-import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api } from '../api/client';
+import { ApiError, api } from '../api/client';
 import { ActorContextState } from '../features/auth/context';
 import type { ActorContext } from '../features/auth/types';
 import type { AiSecurityArtifact, AiSecurityFinding, AiSecurityPolicy } from '../features/ai-security/types';
@@ -94,12 +94,6 @@ function buildArtifact(overrides: Partial<AiSecurityArtifact> = {}): AiSecurityA
     attributes: { kind: 'Guardrail' },
     firstObservedAt: '2026-08-04T00:00:00Z',
     lastObservedAt: '2026-08-05T00:00:00Z',
-    ownerName: null,
-    ownerState: 'UNOWNED',
-    ownerSource: null,
-    ownerConfidence: null,
-    ownerConfidenceMethod: null,
-    ownerConfidenceMethodVersion: null,
     businessCriticality: null,
     environment: null,
     piiScanStatus: 'NOT_APPLICABLE',
@@ -156,6 +150,93 @@ describe('AiFindingDetailPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(review).toHaveBeenCalledWith('finding-1', 'CONFIRMED'));
+  });
+
+  it('marks a false positive through the common workflow with an exception type', async () => {
+    vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding());
+    vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([buildPolicy()]);
+    const workflow = vi.spyOn(api, 'updateFindingWorkflow').mockResolvedValue({} as never);
+
+    renderAsTenantAdmin(<AiFindingDetailPage findingId="finding-1" />);
+    await screen.findByText('AIF-101B8AF0');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mark false positive (exception)' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Mark as False Positive' });
+    expect(within(dialog).getByRole('button', { name: 'Mark False Positive' })).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText('Justification'), { target: { value: 'Scanner misread' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mark False Positive' }));
+    await waitFor(() => expect(workflow).toHaveBeenCalledWith('finding-1', expect.objectContaining({
+      status: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Scanner misread', actor: 'admin@example.com',
+    })));
+  });
+
+  it('labels the evidence-only review and the canonical exception so they cannot be confused', async () => {
+    vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding());
+    vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([buildPolicy()]);
+    const review = vi.spyOn(api, 'reviewAiSecurityFinding').mockResolvedValue(buildFinding({ reviewDisposition: 'FALSE_POSITIVE' }));
+    const workflow = vi.spyOn(api, 'updateFindingWorkflow').mockResolvedValue({} as never);
+
+    renderAsTenantAdmin(<AiFindingDetailPage findingId="finding-1" />);
+    await screen.findByText('AIF-101B8AF0');
+
+    expect(screen.getByRole('button', { name: 'Review: false positive' })).toHaveAttribute('title', expect.stringMatching(/does not suppress/));
+    expect(screen.getByRole('button', { name: 'Mark false positive (exception)' })).toHaveAttribute('title', expect.stringMatching(/exception/));
+    fireEvent.click(screen.getByRole('button', { name: 'Review: false positive' }));
+    await waitFor(() => expect(review).toHaveBeenCalledWith('finding-1', 'FALSE_POSITIVE'));
+    expect(workflow).not.toHaveBeenCalled();
+  });
+
+  it('offers the request flow when tenant policy refuses a direct false positive', async () => {
+    vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding());
+    vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([buildPolicy()]);
+    vi.spyOn(api, 'updateFindingWorkflow').mockRejectedValue(new ApiError(
+      '[EXCEPTION_REQUEST_REQUIRED] Tenant policy requires an approved suppression request', 409,
+      { code: 'EXCEPTION_REQUEST_REQUIRED', error: 'Tenant policy requires an approved suppression request' }));
+
+    renderAsTenantAdmin(<AiFindingDetailPage findingId="finding-1" />);
+    await screen.findByText('AIF-101B8AF0');
+    fireEvent.click(screen.getByRole('button', { name: 'Mark false positive (exception)' }));
+    fireEvent.change(within(await screen.findByRole('dialog', { name: 'Mark as False Positive' })).getByLabelText('Justification'),
+      { target: { value: 'Scanner misread' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mark False Positive' }));
+
+    expect(await screen.findByText(/Tenant policy requires an approved request/)).toBeInTheDocument();
+    expect(screen.queryByText(/False positive could not be saved/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Request exception' }));
+    expect(await screen.findByRole('dialog', { name: 'Request exception' })).toBeInTheDocument();
+  });
+
+  it('labels a suppressed AI false positive by its type even for a viewer who cannot load the summary', async () => {
+    vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding({
+      status: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Scanner misread', suppressedUntil: null }));
+    vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([buildPolicy()]);
+    const summary = vi.spyOn(api, 'getFindingExceptionSummary');
+
+    renderWithProviders(<AiFindingDetailPage findingId="finding-1" />);
+
+    const panel = await screen.findByLabelText('Exception');
+    expect(within(panel).getByText('Type').nextSibling).toHaveTextContent('False Positive');
+    expect(within(panel).queryByText('Deferred')).not.toBeInTheDocument();
+    expect(within(panel).queryByText('Expires')).not.toBeInTheDocument();
+    expect(within(panel).getByText('Reopening').nextSibling).toHaveTextContent(/No expiry/);
+    expect(summary).not.toHaveBeenCalled();
+  });
+
+  it('shows the shared exception panel for a suppressed AI finding', async () => {
+    vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding({ status: 'SUPPRESSED' }));
+    vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([buildPolicy()]);
+    vi.spyOn(api, 'getFindingExceptionSummary').mockResolvedValue({
+      findingId: 'finding-1', findingKind: 'AI_POSTURE', findingStatus: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE',
+      exceptionState: 'ACTIVE', reason: 'Scanner misread', decidedBy: 'admin@example.com', decidedAt: '2026-11-02T00:00:00Z',
+      currentOwnerTeam: { id: 't1', name: 'AI Platform' }, currentOwnershipStatus: 'OWNED', ownerTeamAtDecision: { id: 't1', name: 'AI Platform' },
+    });
+
+    renderAsTenantAdmin(<AiFindingDetailPage findingId="finding-1" />);
+
+    const panel = await screen.findByLabelText('Exception');
+    expect(await within(panel).findByText(/^admin@example\.com, /)).toBeInTheDocument();
+    expect(within(panel).getByText('Current owner').nextSibling).toHaveTextContent('AI Platform');
+    expect(within(panel).getByText('Target')).toBeInTheDocument();
   });
 
   it('navigates back to the AI findings list', async () => {
@@ -215,56 +296,26 @@ describe('AiFindingDetailPage', () => {
     expect(screen.getByRole('button', { name: 'Re-open' })).toBeInTheDocument();
   });
 
-  it('creates a ticket in the active system and shows its key on success', async () => {
-    vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding());
+  it('previews the owner routing and creates the ticket with the preview hash', async () => {
+    const getFinding = vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding());
     vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([buildPolicy()]);
+    vi.spyOn(api, 'previewTickets').mockResolvedValue({
+      batches: [{ bucket: 'UNOWNED', teamId: null, teamName: null, assignmentGroup: 'Service Desk', routingSource: 'TENANT_DEFAULT', findingIds: ['finding-1'] }],
+      unroutable: [], excluded: [], tenantDefaultGroup: 'Service Desk', routingHash: 'h-1', expiresAt: null,
+    });
     const createTicket = vi.spyOn(api, 'createFindingTicket').mockResolvedValue({
-      provider: 'servicenow',
-      providerName: 'ServiceNow',
-      ticketKey: 'INC0012345',
-      ticketId: 'sys-1',
-      url: 'https://example.service-now.com/inc/sys-1',
-      status: 'New',
-      message: 'Incident created',
-    });
+      provider: 'jira', providerName: 'Jira', ticketKey: 'SEC-1', ticketId: '1', url: null, status: 'To Do', message: 'created',
+    } as never);
 
     renderAsTenantAdmin(<AiFindingDetailPage findingId="finding-1" />);
     await screen.findByText('AIF-101B8AF0');
 
     fireEvent.click(screen.getByRole('button', { name: '+ Create Incident' }));
-    await waitFor(() => expect(createTicket).toHaveBeenCalledWith('finding-1', expect.objectContaining({
-      title: 'Azure RAI policy contains a non-blocking filter',
-      severity: 'HIGH',
-    })));
-    expect(await screen.findByText(/INC0012345/)).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog', { name: 'Create ticket' });
+    expect(await within(dialog).findByText('Service Desk')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create ticket' }));
+    await waitFor(() => expect(createTicket).toHaveBeenCalledWith('finding-1', { routingHash: 'h-1' }));
+    await waitFor(() => expect(getFinding.mock.calls.length).toBeGreaterThan(1));
   });
 
-  /**
-   * The success notice must name the system that actually holds the ticket. Hardcoding
-   * ServiceNow would mislabel every Jira ticket and send users to the wrong tool.
-   */
-  it('names Jira when Jira raised the ticket', async () => {
-    vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding());
-    vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([buildPolicy()]);
-    vi.spyOn(api, 'createFindingTicket').mockResolvedValue({
-      provider: 'jira',
-      providerName: 'Jira',
-      ticketKey: 'SEC-42',
-      ticketId: '10042',
-      url: 'https://acme.atlassian.net/browse/SEC-42',
-      status: 'Open',
-      message: 'Issue SEC-42 created successfully in Jira',
-    });
-
-    renderAsTenantAdmin(<AiFindingDetailPage findingId="finding-1" />);
-    await screen.findByText('AIF-101B8AF0');
-
-    fireEvent.click(screen.getByRole('button', { name: '+ Create Incident' }));
-
-    expect(await screen.findByText(/Jira ticket SEC-42 created/i)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Open in Jira/i })).toHaveAttribute(
-      'href',
-      'https://acme.atlassian.net/browse/SEC-42'
-    );
-  });
 });

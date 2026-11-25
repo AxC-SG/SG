@@ -12,7 +12,11 @@ import { useFindingsQuery } from '../features/findings/queries';
 import type { Finding } from '../features/findings/types';
 import type { ExistingFindingBehavior, FindingCreationMode } from '../features/cve-workbench/types';
 import { ownershipAssignedTo, ownershipSupportGroup } from '../features/cve-workbench/vendor-helpers';
+import { CveTicketRoutingDialog } from '../features/findings/CveTicketRoutingDialog';
+import type { CveTicketTarget } from '../features/findings/useCveTicketRouting';
+import { countCreatedTickets } from '../features/findings/ticketRouting';
 import { useActor } from '../features/auth/context';
+import { useOwnershipTeamsQuery } from '../features/ownership/queries';
 
 const PRIORITY_COLORS: Record<string, { bg: string; color: string; border: string }> = {
   CRITICAL: { bg: '#9b233522', color: '#9b2335', border: '#9b233544' },
@@ -72,6 +76,7 @@ export function VulnRepoCveAssetsPage() {
   const [cfgTags, setCfgTags] = React.useState('');
   const [cfgAssignment, setCfgAssignment] = React.useState('Assign to lead analyst');
   const [cfgServiceNow, setCfgServiceNow] = React.useState(false);
+  const [ticketTarget, setTicketTarget] = React.useState<CveTicketTarget | null>(null);
   const [cfgNotes, setCfgNotes] = React.useState('');
   const [existingFindingBehavior, setExistingFindingBehavior] = React.useState<ExistingFindingBehavior>('ADD_TO_EXISTING');
 
@@ -79,7 +84,9 @@ export function VulnRepoCveAssetsPage() {
   const [filterFinding, setFilterFinding] = React.useState('');
   const [filterSoftware, setFilterSoftware] = React.useState('');
   const [filterFalsePositive, setFilterFalsePositive] = React.useState('All');
-  const [filterSupportGroup, setFilterSupportGroup] = React.useState('');
+  const [filterOwnerTeamId, setFilterOwnerTeamId] = React.useState('');
+  // Release 3 F9: while inventory ownership is canonical the raw support group is evidence and the owner filter is a team.
+  const ownerTeams = useOwnershipTeamsQuery('', 'ACTIVE', true);
   const [filterPriority, setFilterPriority] = React.useState('All');
 
   // Load investigation assets from localStorage
@@ -188,7 +195,10 @@ export function VulnRepoCveAssetsPage() {
         softwareLabel: asset.matchedSoftware.map((s) => `${s.software} ${s.version}`.trim()).join(', ') || '—',
         falsePositive: finding?.vexStatus === 'not_affected' ? 'Yes' : '—',
         supportGroup: finding?.ownership?.supportGroup ?? asset.supportGroup ?? '—',
-        owner: finding?.ownership?.ownerTeam ?? finding?.ownership?.displayName ?? '—',
+        owner: finding?.ownership
+          ? (finding.ownership.ownerTeam ?? (finding.ownership.ownershipStatus === 'CONFLICT' ? 'Ownership conflict' : 'Unowned'))
+          : '—',
+        ownerTeamId: finding?.ownership?.ownerTeamId,
         priority: finding?.severity ?? detailQuery.data?.summary.severity ?? '—',
         incidentId: finding?.incidentId ?? '—',
       };
@@ -201,11 +211,11 @@ export function VulnRepoCveAssetsPage() {
       if (filterFinding && !(row.finding?.displayId ?? '—').toLowerCase().includes(filterFinding.toLowerCase())) return false;
       if (filterSoftware && !row.softwareLabel.toLowerCase().includes(filterSoftware.toLowerCase())) return false;
       if (filterFalsePositive !== 'All' && row.falsePositive !== filterFalsePositive) return false;
-      if (filterSupportGroup && !(row.supportGroup).toLowerCase().includes(filterSupportGroup.toLowerCase())) return false;
+      if (filterOwnerTeamId && row.ownerTeamId !== filterOwnerTeamId) return false;
       if (filterPriority !== 'All' && row.priority.toUpperCase() !== filterPriority) return false;
       return true;
     })
-  ), [enrichedRows, filterAsset, filterFinding, filterSoftware, filterFalsePositive, filterSupportGroup, filterPriority]);
+  ), [enrichedRows, filterAsset, filterFinding, filterSoftware, filterFalsePositive, filterPriority, filterOwnerTeamId]);
 
   const allSelected = filteredRows.length > 0 && filteredRows.every((r) => selectedIds.has(r.id));
 
@@ -239,6 +249,9 @@ export function VulnRepoCveAssetsPage() {
       return next;
     });
   };
+
+  // Routing comes from ownership, so there is no support-group choice; a stale selection falls back to unassigned.
+  const ownershipChoice = cfgAssignment === 'Assign by support group' ? 'Leave unassigned' : cfgAssignment;
 
   const openConfigModal = () => {
     if (selectedIds.size === 0) {
@@ -308,7 +321,7 @@ export function VulnRepoCveAssetsPage() {
       cfgNotes.trim(),
       cfgTitle.trim() ? `Title: ${cfgTitle.trim()}` : '',
       cfgTags.trim() ? `Tags: ${cfgTags.trim()}` : '',
-      `Ownership: ${cfgAssignment}`,
+      `Ownership: ${ownershipChoice}`,
     ].filter(Boolean).join('\n');
     try {
       const result = await cveWorkbenchApi.createManualFindings(cveId, {
@@ -327,8 +340,22 @@ export function VulnRepoCveAssetsPage() {
       if (result.reopenedCount > 0) parts.push(`Reopened ${result.reopenedCount}.`);
       if (result.alreadyOpenCount > 0) parts.push(`${result.alreadyOpenCount} already open.`);
       if (cfgServiceNow && result.createdCount + result.reopenedCount > 0) {
-        try {
-          const response = await cveWorkbenchApi.createServiceNowIncident(cveId, {
+        const affectedAssets = (detailQuery.data?.matchedSoftware ?? []).filter((sw) => seenComponentIds.has(sw.componentId)).map((sw) => ({
+          componentId: sw.componentId,
+          assetName: sw.assetName,
+          assetIdentifier: sw.assetIdentifier,
+          assetType: sw.assetType,
+          packageName: sw.packageName,
+          packageVersion: sw.version ?? undefined,
+          // Legacy routing only: with canonical routing the dialog's preview decides the group.
+          assignmentGroup: ownershipChoice === 'Assign by support group' ? ownershipSupportGroup(sw) : undefined,
+          assignedTo: ownershipChoice === 'Assign by asset owner' ? ownershipAssignedTo(sw) : undefined,
+        }));
+        // The routing dialog previews and confirms these exact components before any ticket is created.
+        setTicketTarget({
+          cveId,
+          componentIds: affectedAssets.map((asset) => asset.componentId),
+          base: {
             findingTitle: cfgTitle.trim() || cveId,
             severity: cfgPriority.toUpperCase(),
             priority: cfgPriority.toUpperCase(),
@@ -339,26 +366,10 @@ export function VulnRepoCveAssetsPage() {
             taskSlaDueDate: cfgDueDate || undefined,
             notes: justification,
             solutionInfo: detailQuery.data?.fixes?.map((fix) => fix.summary).join('\n'),
-            assignedTo: cfgAssignment === 'Assign to lead analyst' ? persistedRunbookState?.leadAnalyst || actor?.userId || undefined : undefined,
-            affectedAssets: (detailQuery.data?.matchedSoftware ?? []).filter((sw) => seenComponentIds.has(sw.componentId)).map((sw) => ({
-              componentId: sw.componentId,
-              assetName: sw.assetName,
-              assetIdentifier: sw.assetIdentifier,
-              assetType: sw.assetType,
-              packageName: sw.packageName,
-              packageVersion: sw.version ?? undefined,
-              assignmentGroup: cfgAssignment === 'Assign by support group' ? ownershipSupportGroup(sw) : undefined,
-              assignedTo: cfgAssignment === 'Assign by asset owner' ? ownershipAssignedTo(sw) : undefined,
-            })),
-          });
-          const incidents = Array.isArray(response) ? response : [response];
-          parts.push(...incidents.map((incident) => incident.status === 'error'
-            ? `ServiceNow ticket failed: ${incident.message}`
-            : `ServiceNow incident ${incident.incidentNumber} created.`));
-          await findingsQuery.refetch();
-        } catch (error) {
-          parts.push(`ServiceNow ticket failed: ${error instanceof Error ? error.message : String(error)}`);
-        }
+            assignedTo: ownershipChoice === 'Assign to lead analyst' ? persistedRunbookState?.leadAnalyst || actor?.userId || undefined : undefined,
+            affectedAssets,
+          },
+        });
       }
       setCreateMsg(parts.length > 0 ? parts.join(' ') : 'No eligible components found for the selected assets.');
     } catch (error) {
@@ -433,7 +444,7 @@ export function VulnRepoCveAssetsPage() {
                 <th style={TH_STYLE}>FINDING ID</th>
                 <th style={TH_STYLE}>SOFTWARE</th>
                 <th style={TH_STYLE}>FALSE POSITIVE</th>
-                <th style={TH_STYLE}>SUPPORT GROUP</th>
+                <th style={TH_STYLE}>SUPPORT GROUP (EVIDENCE · CMDB)</th>
                 <th style={TH_STYLE}>OWNER</th>
                 <th style={TH_STYLE}>PRIORITY</th>
                 <th style={TH_STYLE}>INCIDENT ID</th>
@@ -457,9 +468,13 @@ export function VulnRepoCveAssetsPage() {
                   </select>
                 </td>
                 <td style={{ padding: '4px 10px' }}>
-                  <input style={INPUT_STYLE} placeholder="Filter group..." value={filterSupportGroup} onChange={(e) => setFilterSupportGroup(e.target.value)} />
                 </td>
-                <td />
+                <td style={{ padding: '4px 10px' }}>
+                  <select style={INPUT_STYLE} aria-label="Filter owner team" value={filterOwnerTeamId} onChange={(e) => setFilterOwnerTeamId(e.target.value)}>
+                    <option value="">Any team</option>
+                    {(ownerTeams.data ?? []).map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+                  </select>
+                </td>
                 <td style={{ padding: '4px 10px' }}>
                   <select style={INPUT_STYLE} value={filterPriority} onChange={(e) => setFilterPriority(e.target.value)}>
                     <option>All</option>
@@ -525,6 +540,16 @@ export function VulnRepoCveAssetsPage() {
         </div>
       )}
     </section>
+
+      {ticketTarget && (
+        <CveTicketRoutingDialog key={ticketTarget.cveId} target={ticketTarget} open onClose={() => setTicketTarget(null)}
+          onCreated={(tickets) => {
+            const made = countCreatedTickets(tickets);
+            const failed = tickets.length - made;
+            setCreateMsg((prev) => [prev, `${made} ticket${made === 1 ? '' : 's'} created${failed > 0 ? `, ${failed} failed` : ''}.`].filter(Boolean).join(' '));
+            void findingsQuery.refetch();
+          }} />
+      )}
 
       {/* Finding Configuration Modal */}
       {showConfigModal && (
@@ -624,11 +649,10 @@ export function VulnRepoCveAssetsPage() {
               <select
                 aria-label="Finding ownership"
                 style={{ padding: '10px 12px', fontSize: 14, background: 'var(--dp-surface)', border: '1px solid var(--dp-border)', borderRadius: 6, color: 'var(--dp-text)' }}
-                value={cfgAssignment}
+                value={ownershipChoice}
                 onChange={(e) => setCfgAssignment(e.target.value)}
               >
                 <option>Assign to lead analyst</option>
-                <option>Assign by support group</option>
                 <option>Assign by asset owner</option>
                 <option>Leave unassigned</option>
               </select>

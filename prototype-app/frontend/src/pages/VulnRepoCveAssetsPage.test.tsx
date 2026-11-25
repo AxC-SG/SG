@@ -64,6 +64,36 @@ describe('VulnRepoCveAssetsPage', () => {
     localStorage.clear();
   });
 
+  it('cveAssetsOwnerTeamFilterWhenCanonical', async () => {
+    const canonical = (team: string, name: string) => ({ displayName: name, ownershipStatus: 'OWNED', ownerTeam: name,
+      ownerTeamId: team, supportGroup: 'SN-NET-OPS' });
+    const sw = (id: string, asset: string) => ({ componentId: `cmp-${id}`, assetId: `asset-${id}`, assetName: asset, assetIdentifier: `${asset}.example.com`,
+      assetType: 'HOST', ecosystem: 'npm', packageName: 'lodash', version: '4.17.15', applicabilityState: 'APPLICABLE', computedImpactState: 'IMPACTED',
+      impactState: 'IMPACTED', eligibleForFinding: true, supportGroup: 'SN-NET-OPS' });
+    vi.spyOn(cveWorkbenchApi, 'getCveDetail').mockResolvedValue(buildCveDetail({ matchedSoftware: [sw('1', 'web-prod-01'), sw('2', 'web-prod-02')] as never }));
+    const finding = (id: string, asset: string, ownership: unknown) => ({ id: `f-${id}`, displayId: `F-${id}`, assetIdentifier: `${asset}.example.com`, vulnerabilityId: CVE_ID,
+      severity: 'HIGH', status: 'OPEN', evidence: '{}', ownership });
+    vi.spyOn(api, 'listFindings').mockResolvedValue({ ...EMPTY_FINDINGS_PAGE, totalItems: 2, items: [
+      finding('1', 'web-prod-01', canonical('team-1', 'Payments')), finding('2', 'web-prod-02', canonical('team-2', 'Platform')),
+    ] } as never);
+    vi.spyOn(api, 'getOwnershipCoverage').mockResolvedValue({ owned: 2, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });
+    vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([
+      { id: 'team-1', name: 'Payments', parentTeamId: null, ticketAssignmentGroup: null, status: 'ACTIVE', version: 1 },
+      { id: 'team-2', name: 'Platform', parentTeamId: null, ticketAssignmentGroup: null, status: 'ACTIVE', version: 1 },
+    ] as never);
+    renderPage();
+    await screen.findByText('web-prod-01');
+
+    // The raw support group is evidence, not a filter; the owner team filter narrows by stable team ID.
+    expect(screen.queryByPlaceholderText('Filter group...')).not.toBeInTheDocument();
+    expect(screen.getByText('SUPPORT GROUP (EVIDENCE · CMDB)')).toBeInTheDocument();
+    await screen.findByRole('option', { name: 'Platform' });
+    fireEvent.change(screen.getByLabelText('Filter owner team'), { target: { value: 'team-2' } });
+    await waitFor(() => expect(screen.queryByText('web-prod-01')).not.toBeInTheDocument());
+    expect(screen.getByText('web-prod-02')).toBeInTheDocument();
+  });
+
+
   it('creates findings with the chosen severity, due date and metadata', async () => {
     const create = vi.spyOn(cveWorkbenchApi, 'createManualFindings').mockResolvedValue({ cveId: CVE_ID, eligibleComponentCount: 1, createdCount: 1, reopenedCount: 0, alreadyOpenCount: 0, message: 'Created' });
     const ticket = vi.spyOn(cveWorkbenchApi, 'createServiceNowIncident');
@@ -77,15 +107,33 @@ describe('VulnRepoCveAssetsPage', () => {
     expect(ticket).not.toHaveBeenCalled();
   });
 
-  it('creates the requested ServiceNow ticket and keeps finding success visible if ticketing fails', async () => {
-    vi.spyOn(cveWorkbenchApi, 'createManualFindings').mockResolvedValue({ cveId: CVE_ID, eligibleComponentCount: 1, createdCount: 1, reopenedCount: 0, alreadyOpenCount: 0, message: 'Created' });
-    const ticket = vi.spyOn(cveWorkbenchApi, 'createServiceNowIncident').mockRejectedValue(new Error('ServiceNow is not configured'));
+  it('hidesSupportGroupOptionWhenRoutingIsCanonical', async () => {
+    vi.spyOn(api, 'previewTickets').mockResolvedValue({ batches: [], unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: 'h', expiresAt: null });
     await openFindingConfig();
-    fireEvent.change(screen.getByLabelText('Finding ownership'), { target: { value: 'Assign by support group' } });
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'Assign by support group' })).not.toBeInTheDocument());
+    expect(screen.getByRole('option', { name: 'Assign by asset owner' })).toBeInTheDocument();
+  });
+
+
+  it('cveAssetsTicketUsesRoutingDialog', async () => {
+    vi.spyOn(cveWorkbenchApi, 'createManualFindings').mockResolvedValue({ cveId: CVE_ID, eligibleComponentCount: 1, createdCount: 1, reopenedCount: 0, alreadyOpenCount: 0, message: 'Created' });
+    const legacy = vi.spyOn(cveWorkbenchApi, 'createServiceNowIncident');
+    const previewSpy = vi.spyOn(api, 'previewTickets').mockResolvedValue({
+      batches: [{ bucket: 'TEAM', teamId: 'team-1', teamName: 'Payments', assignmentGroup: 'SN-PAY', routingSource: 'TEAM_MAPPING', findingIds: ['f1'] }],
+      unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: 'hash-1', expiresAt: null,
+    });
+    const ticket = vi.spyOn(cveWorkbenchApi, 'createCveTickets').mockResolvedValue([{ provider: 'servicenow', providerName: 'ServiceNow', ticketKey: 'INC1', status: 'created' }]);
+    await openFindingConfig();
     fireEvent.click(screen.getByLabelText('Create tickets in ServiceNow'));
     fireEvent.click(screen.getByRole('button', { name: 'Create Findings (1)' }));
-    expect(await screen.findByText(/Created 1 finding\(s\).*ServiceNow ticket failed: ServiceNow is not configured/)).toBeVisible();
-    expect(ticket).toHaveBeenCalledWith(CVE_ID, expect.objectContaining({ affectedAssets: [expect.objectContaining({ componentId: 'cmp-1', assignmentGroup: 'Platform Team' })] }));
+    expect(await screen.findByText('Payments')).toBeInTheDocument();
+    expect(previewSpy).toHaveBeenCalledWith(expect.objectContaining({ cveId: CVE_ID, componentIds: ['cmp-1'] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create ticket' }));
+    await waitFor(() => expect(ticket).toHaveBeenCalledWith(CVE_ID, expect.objectContaining({
+      routingHash: 'hash-1', componentIds: ['cmp-1'], affectedAssets: [expect.objectContaining({ componentId: 'cmp-1' })],
+    })));
+    expect(await screen.findByText(/Created 1 finding\(s\).*1 ticket created/)).toBeVisible();
+    expect(legacy).not.toHaveBeenCalled();
   });
 
   it('preserves a grouped creation error instead of silently creating a different finding type', async () => {

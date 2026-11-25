@@ -6,6 +6,6 @@ public enum RoutingSource {
     TENANT_DEFAULT,
     USER_SELECTED,
     OVERRIDE,
-    /** The pre-routing path: the read wave is off or the finding's domain is not canonical. */
+    /** No route was computed: the attempt failed before routing (no ticketing system configured). Kept for older rows. */
     LEGACY
 }

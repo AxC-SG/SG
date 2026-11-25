@@ -34,7 +34,6 @@ class OccurrenceOwnershipReadPostgresIntegrationTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
-        registry.add("app.ownership.read-waves.inventory", () -> "*");
     }
 
     @Autowired private OwnershipReadAdapter reads;
@@ -57,8 +56,6 @@ class OccurrenceOwnershipReadPostgresIntegrationTest {
         Tenant created = tenantService.createTenant(slug, slug, "ENTERPRISE", null);
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
-        authority("CORE", "CANONICAL");
-        authority("CLOUD_BOM", "DARK");
         enter();
         payments = teams.createTeam("Payments", null, null, "admin").id();
         identity = teams.createTeam("Identity", null, null, "admin").id();
@@ -73,11 +70,10 @@ class OccurrenceOwnershipReadPostgresIntegrationTest {
     @AfterEach
     void clear() {
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
-    void componentRowsCarryTheirOccurrenceOwnerOnlyOnceCloudBomIsCanonical() {
+    void componentRowsCarryTheirOccurrenceOwner() {
         UUID web = host(payments, "ci-web");
         UUID db = host(identity, "ci-db");
         UUID webRow = component(web);
@@ -86,14 +82,9 @@ class OccurrenceOwnershipReadPostgresIntegrationTest {
         subjects.registerOccurrences(100);
         jdbc.update("UPDATE inventory_components SET ownership_subject_id = NULL, component_status = 'RETIRED' WHERE id = ?", unlinked);
 
-        assertThat(reads.forOccurrences(OccurrenceTable.INVENTORY_COMPONENTS, List.of(webRow))).as("DARK reads nothing").isEmpty();
-        assertThat(reads.identityCoverage(software)).isEmpty();
-
-        authority("CLOUD_BOM", "CANONICAL");
         enter();
         Map<UUID, Summary> owners = reads.forOccurrences(OccurrenceTable.INVENTORY_COMPONENTS, List.of(webRow, dbRow, unlinked));
         assertThat(owners.get(webRow).ownerTeamId()).isEqualTo(payments);
-        assertThat(owners.get(webRow).authorityDomain()).isEqualTo("CLOUD_BOM");
         assertThat(owners.get(dbRow).ownerTeamName()).isEqualTo("Identity");
         assertThat(owners.get(unlinked).ownershipStatus()).isEqualTo("UNOWNED");
 
@@ -101,6 +92,9 @@ class OccurrenceOwnershipReadPostgresIntegrationTest {
         assertThat(coverage.occurrences()).isEqualTo(2);
         assertThat(coverage.ownedOccurrences()).isEqualTo(2);
         assertThat(coverage.teamIds()).containsExactlyInAnyOrder(payments, identity);
+        // Release 3 F9: occurrences are grouped by owner team, named at read time.
+        assertThat(coverage.byTeam()).extracting(t -> t.teamId(), t -> t.teamName(), t -> t.occurrences())
+                .containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple(payments, "Payments", 1L), org.assertj.core.groups.Tuple.tuple(identity, "Identity", 1L));
     }
 
     private UUID host(UUID team, String ci) {
@@ -125,14 +119,6 @@ class OccurrenceOwnershipReadPostgresIntegrationTest {
         return id;
     }
 
-    private void authority(String domain, String state) {
-        boolean canonical = "CANONICAL".equals(state);
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, ?, CASE WHEN ? THEN now() END, 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state, accepted_by = EXCLUDED.accepted_by,
-                       accepted_at = EXCLUDED.accepted_at""", tenant.getId(), domain, state, canonical ? "test" : null, canonical));
-    }
 
     private void enter() {
         TenantContext.clear();

@@ -50,7 +50,6 @@ class OccurrenceRegistrationPostgresIntegrationTest {
     @AfterEach
     void clear() {
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -123,16 +122,9 @@ class OccurrenceRegistrationPostgresIntegrationTest {
     }
 
     @Test
-    void theMaintenanceJobRegistersOccurrencesOnlyOnceCloudBomLeavesLegacy() {
+    void theMaintenanceJobRegistersOccurrences() {
         UUID web = asset("HOST", null);
         UUID row = component(web, "npm", "lodash", "4.17.21", "pkg:npm/lodash@4.17.21", "ACTIVE");
-        maintenance.runForTenant(tenant);
-        enter();
-        assertThat(subjectOf(row)).isNull();
-
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, updated_by) VALUES (?, 'CLOUD_BOM', 'DARK', 'test')""",
-                tenant.getId()));
         maintenance.runForTenant(tenant);
         enter();
         assertThat(subjectOf(row)).isNotNull();

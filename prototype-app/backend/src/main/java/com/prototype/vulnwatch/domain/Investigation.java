@@ -38,6 +38,14 @@ public class Investigation {
     @Column(name = "assigned_to", length = 100)
     private String assignedTo;
 
+    /** Lead principal (platform.app_users); {@code assignedTo} stays as legacy history text. */
+    @Column(name = "lead_principal_id")
+    private java.util.UUID leadPrincipalId;
+
+    /** Coordination label only; never creates ownership. */
+    @Column(name = "coordinating_team_id")
+    private java.util.UUID coordinatingTeamId;
+
     @Column(name = "priority", length = 20)
     @Enumerated(EnumType.STRING)
     private InvestigationPriority priority = InvestigationPriority.MEDIUM;

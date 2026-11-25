@@ -228,4 +228,21 @@ class SuppressionRuleServiceTest {
         assertEquals(0, suppressed);
         verify(findingRepository, never()).saveAll(any());
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "owner", "ownerGroup", "ownerTeamId", "ownershipStatus", "supportGroup", "owner_team",
+            "assignee", "assigneeId", "assignedTo", "assigned_to_email"})
+    void ownershipAndAssigneeColumnsAreForbidden(String column) {
+        String json = "[{\"table\":\"ASSET\",\"column\":\"" + column + "\",\"operator\":\"=\",\"value\":\"x\"}]";
+        assertEquals("ASSET." + column, SuppressionRuleService.forbiddenOwnershipField(json));
+    }
+
+    @Test
+    void ordinaryColumnsAndUnparseableConditionsAreNotForbidden() {
+        assertEquals(null, SuppressionRuleService.forbiddenOwnershipField(
+                "[{\"table\":\"ASSET\",\"column\":\"environment\",\"operator\":\"=\",\"value\":\"owner\"}]"));
+        assertEquals(null, SuppressionRuleService.forbiddenOwnershipField("not json"));
+        assertEquals(null, SuppressionRuleService.forbiddenOwnershipField(null));
+    }
 }

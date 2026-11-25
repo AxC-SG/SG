@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api } from '../api/client';
+import { ApiError, api } from '../api/client';
 import { ActorContextState } from '../features/auth/context';
 import type { ActorContext } from '../features/auth/types';
 import { cveWorkbenchApi } from '../features/cve-workbench/api';
@@ -175,7 +175,7 @@ function mockFindingsWorkspace() {
   vi.spyOn(api, 'listFindingFilters').mockResolvedValue(FILTER_VALUES);
   vi.spyOn(api, 'getRiskPolicy').mockResolvedValue(RISK_POLICY);
   const coverage = vi.spyOn(api, 'getOwnershipCoverage').mockResolvedValue({
-    authorityState: 'LEGACY_PENDING_MIGRATION', owned: 0, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0,
+    owned: 0, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0,
   });
   return { listFindings, summary, distributions, backlog, coverage };
 }
@@ -260,27 +260,12 @@ describe('FindingsPage', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
-  it('marks legacy rows Pending migration and never offers canonical owner filters before cutover', async () => {
-    const { listFindings } = mockFindingsWorkspace();
-    listFindings.mockResolvedValue(pageOf([buildFinding({
-      ownership: { displayName: 'Legacy Ops', authority: 'LEGACY', authorityState: 'LEGACY_PENDING_MIGRATION' },
-    })]));
-    const teams = vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([]);
-    renderWithProviders(<FindingsPage />, { route: '/findings?queue=all-findings' });
-    expect(await screen.findByText('F-001')).toBeInTheDocument();
-    expect(screen.getAllByText('Pending migration').length).toBeGreaterThanOrEqual(2);
-    expect(screen.queryByText('Unowned')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Owner team')).not.toBeInTheDocument();
-    expect(teams).not.toHaveBeenCalled();
-  });
 
   it('filters by stable owner team and status once findings ownership is canonical', async () => {
     const { listFindings, coverage } = mockFindingsWorkspace();
-    coverage.mockResolvedValue({ authorityState: 'CANONICAL', owned: 1, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });
+    coverage.mockResolvedValue({ owned: 1, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });
     listFindings.mockResolvedValue(pageOf([buildFinding({
-      ownerGroup: 'Payments',
-      ownership: { displayName: 'Payments', ownerTeam: 'Payments', authority: 'CANONICAL', authorityState: 'CANONICAL',
-        ownershipStatus: 'OWNED', ownerTeamId: 'team-pay', sourceSystem: 'SERVICENOW' },
+      ownership: { displayName: 'Payments', ownerTeam: 'Payments', authority: 'CANONICAL', ownershipStatus: 'OWNED', ownerTeamId: 'team-pay', sourceSystem: 'SERVICENOW' },
     })]));
     vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([
       { id: 'team-pay', name: 'Payments', parentTeamId: null, ticketAssignmentGroup: null, status: 'ACTIVE', version: 1 },
@@ -297,6 +282,22 @@ describe('FindingsPage', () => {
     })));
     // The chip names the team by its display name while the request carries only the stable ID.
     expect(screen.getByRole('button', { name: 'Remove filter Owner Team: Payments' })).toBeInTheDocument();
+  });
+
+  it('shows the support group only as read-only evidence with no filter', async () => {
+    const { listFindings, coverage } = mockFindingsWorkspace();
+    coverage.mockResolvedValue({ owned: 1, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });
+    listFindings.mockResolvedValue(pageOf([buildFinding({
+      ownership: { displayName: 'Payments', ownerTeam: 'Payments', authority: 'CANONICAL', ownershipStatus: 'OWNED', ownerTeamId: 'team-pay', sourceSystem: 'SERVICENOW', supportGroup: 'Support Desk' },
+    })]));
+    vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([]);
+    renderWithProviders(<FindingsPage />, { route: '/findings?queue=all-findings' });
+    expect(await screen.findByText('Owned', { selector: '.status-pill' })).toBeInTheDocument();
+    expect(screen.queryByText('Owner Group')).not.toBeInTheDocument();
+    expect(screen.getByText('Support Group (evidence)')).toBeInTheDocument();
+    expect(screen.getByText('Support Desk')).toBeInTheDocument();
+    expect(screen.queryByTitle('Filter Support Group (evidence)')).not.toBeInTheDocument();
+    expect(screen.getByTitle('Filter Owner')).toBeInTheDocument();
   });
 
   it('preserves repeated deep-link filters and an explicit queue in the server request', async () => {
@@ -687,6 +688,146 @@ describe('FindingsPage', () => {
     });
   });
 
+  it('sends false positives and duplicates as FALSE_POSITIVE exceptions and labels them by type', async () => {
+    vi.spyOn(api, 'listFindings').mockResolvedValue(pageOf([
+      buildFinding({ status: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Scanner misread' }),
+    ]));
+    vi.spyOn(api, 'getFindingSummary').mockResolvedValue(FINDING_SUMMARY);
+    vi.spyOn(api, 'getFindingDistributions').mockResolvedValue(FINDING_DISTRIBUTIONS);
+    vi.spyOn(api, 'getFindingBacklogHealth').mockResolvedValue(FINDING_BACKLOG_HEALTH);
+    vi.spyOn(api, 'getFindingProjectionStatus').mockResolvedValue(FINDING_PROJECTION_STATUS);
+    vi.spyOn(api, 'listFindingQueues').mockResolvedValue(FINDING_QUEUES);
+    vi.spyOn(api, 'listFindingFilters').mockResolvedValue(FILTER_VALUES);
+    vi.spyOn(api, 'getRiskPolicy').mockResolvedValue(RISK_POLICY);
+    const bulkUpdateSpy = vi.spyOn(api, 'bulkUpdateFindingWorkflow').mockResolvedValue({
+      targeted: 1, updated: 1, failed: 0, message: 'Updated 1 finding',
+    });
+
+    renderWithProviders(
+      <ActorContextState.Provider value={ACTOR}>
+        <FindingsPage />
+      </ActorContextState.Provider>
+    );
+
+    await screen.findByText('F-001');
+    expect(screen.getByText('False Positive')).toBeInTheDocument();
+    // The exception-type filter also lists "Deferred" as an option; only the row's label matters here.
+    expect(screen.queryByText('Deferred', { ignore: 'option' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /Select row/i }));
+    fireEvent.click(screen.getByTitle(/More actions/i));
+    fireEvent.click(screen.getByRole('button', { name: /^False Positive$/i }));
+    fireEvent.change(document.querySelector('.fd3-modal textarea') as HTMLTextAreaElement, { target: { value: 'Scanner misread' } });
+    fireEvent.click(document.querySelector('.fd3-modal .btn-primary') as HTMLButtonElement);
+    await waitFor(() => expect(bulkUpdateSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+      workflowStatus: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Scanner misread' })));
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /Select row/i }));
+    fireEvent.click(screen.getByTitle(/More actions/i));
+    fireEvent.click(screen.getByRole('button', { name: /^Duplicate$/i }));
+    fireEvent.click(document.querySelector('.fd3-modal .btn-primary') as HTMLButtonElement);
+    await waitFor(() => expect(bulkUpdateSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+      workflowStatus: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Duplicate' })));
+  });
+
+  it('bulkFalsePositiveSendsExceptionType', async () => {
+    const { listFindings } = mockFindingsWorkspace();
+    listFindings.mockResolvedValue(pageOf([buildFinding()]));
+    const bulk = vi.spyOn(api, 'bulkUpdateFindingWorkflow').mockResolvedValue({
+      targeted: 1, updated: 1, failed: 0, message: 'Updated 1 finding',
+    });
+    renderWithProviders(<ActorContextState.Provider value={ACTOR}><FindingsPage /></ActorContextState.Provider>);
+
+    await screen.findByText('F-001');
+    fireEvent.click(screen.getByRole('checkbox', { name: /Select row/i }));
+    fireEvent.click(screen.getByTitle(/More actions/i));
+    fireEvent.click(screen.getByRole('button', { name: /^False Positive$/i }));
+    fireEvent.change(document.querySelector('.fd3-modal textarea') as HTMLTextAreaElement, { target: { value: 'Scanner misread' } });
+    fireEvent.click(document.querySelector('.fd3-modal .btn-primary') as HTMLButtonElement);
+
+    await waitFor(() => expect(bulk).toHaveBeenCalledTimes(1));
+    expect(bulk.mock.calls[0]![0]).toMatchObject({
+      workflowStatus: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Scanner misread' });
+    // A false positive needs no expiry.
+    expect(bulk.mock.calls[0]![0].suppressedUntil).toBeUndefined();
+  });
+
+  it('bulkAssigneeSendsPrincipalIds', async () => {
+    const { listFindings } = mockFindingsWorkspace();
+    const canonical = { objectId: 'finding-1', ownerTeamId: 't-1', ownerTeamName: 'Payments',
+      ownershipStatus: 'OWNED', sourceKind: 'MANUAL', resolvedAt: null, displayName: 'Payments' };
+    listFindings.mockResolvedValue(pageOf([buildFinding({ ownership: canonical })]));
+    vi.spyOn(api, 'listOwnershipPrincipals').mockResolvedValue([{ id: 'p-7', displayName: 'Ada Active' }]);
+    const bulk = vi.spyOn(api, 'bulkUpdateFindingWorkflow').mockResolvedValue({
+      targeted: 1, updated: 1, failed: 0, message: 'Updated 1 finding',
+    });
+    renderWithProviders(<ActorContextState.Provider value={ACTOR}><FindingsPage /></ActorContextState.Provider>);
+
+    await screen.findByText('F-001');
+    fireEvent.click(screen.getByRole('checkbox', { name: /Select row/i }));
+    fireEvent.click(screen.getByTitle(/More actions/i));
+    fireEvent.click(screen.getByRole('button', { name: /^Assign to…$/ }));
+    const dialog = await screen.findByRole('dialog', { name: /Assign 1 Finding/ });
+    // A canonical selection has no free-text group field; the assignee is picked by name.
+    expect(within(dialog).queryByLabelText('Assignment Group')).not.toBeInTheDocument();
+    await within(dialog).findByRole('option', { name: 'Ada Active' });
+    fireEvent.change(within(dialog).getByLabelText('Assignee'), { target: { value: 'p-7' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Assign' }));
+
+    await waitFor(() => expect(bulk).toHaveBeenCalledTimes(1));
+    expect(bulk.mock.calls[0]![0]).toMatchObject({ assigneePrincipalId: 'p-7' });
+    expect(bulk.mock.calls[0]![0].assignedTo).toBeUndefined();
+  });
+
+
+  it('explains a bulk exception the tenant policy only allows as a request', async () => {
+    const { listFindings } = mockFindingsWorkspace();
+    listFindings.mockResolvedValue(pageOf([buildFinding()]));
+    vi.spyOn(api, 'bulkUpdateFindingWorkflow').mockRejectedValue(new ApiError(
+      '[EXCEPTION_REQUEST_REQUIRED] Tenant policy requires an approved suppression request for HIGH findings', 409,
+      { code: 'EXCEPTION_REQUEST_REQUIRED', error: 'Tenant policy requires an approved suppression request for HIGH findings' }));
+    renderWithProviders(<ActorContextState.Provider value={ACTOR}><FindingsPage /></ActorContextState.Provider>);
+
+    await screen.findByText('F-001');
+    fireEvent.click(screen.getByRole('checkbox', { name: /Select row/i }));
+    fireEvent.click(screen.getByTitle(/More actions/i));
+    fireEvent.click(screen.getByRole('button', { name: /^False Positive$/i }));
+    const submit = document.querySelector('.fd3-modal .btn-primary') as HTMLButtonElement;
+    expect(submit).toBeDisabled();
+    fireEvent.change(document.querySelector('.fd3-modal textarea') as HTMLTextAreaElement, { target: { value: 'Scanner misread' } });
+    fireEvent.click(submit);
+
+    expect(await screen.findByText(/Tenant policy requires an approved request for this exception/)).toBeInTheDocument();
+    expect(screen.queryByText(/EXCEPTION_REQUEST_REQUIRED/)).not.toBeInTheDocument();
+  });
+
+  it('sends the exception filters to the server and shows each as a removable chip', async () => {
+    const { listFindings } = mockFindingsWorkspace();
+    vi.spyOn(api, 'listSuppressionRules').mockResolvedValue([{
+      id: 'rule-1', name: 'Dev hosts', state: 'APPROVED', recordType: 'FINDING', conditionsJson: '[]', conditionLogic: 'AND',
+      createdAt: '2026-04-01T00:00:00Z', updatedAt: '2026-04-01T00:00:00Z', suppressedCount: 3,
+    }]);
+    renderWithProviders(<ActorContextState.Provider value={ACTOR}><FindingsPage /></ActorContextState.Provider>,
+      { route: '/findings?queue=all-findings' });
+    await screen.findByText('F-001');
+    await screen.findByRole('option', { name: 'Dev hosts' });
+
+    fireEvent.change(screen.getByLabelText('Exception type'), { target: { value: 'ACCEPTED_RISK' } });
+    fireEvent.change(screen.getByLabelText('Exception state'), { target: { value: 'ACTIVE' } });
+    fireEvent.change(screen.getByLabelText('Suppression rule'), { target: { value: 'rule-1' } });
+    fireEvent.click(screen.getByLabelText('Expiring within 14 days'));
+
+    await waitFor(() => expect(listFindings).toHaveBeenLastCalledWith(expect.objectContaining({
+      exceptionType: ['ACCEPTED_RISK'], exceptionState: ['ACTIVE'], suppressionRuleId: 'rule-1',
+      expiringSoon: true, expiringSoonDays: 14,
+    })));
+    expect(screen.getByRole('button', { name: 'Remove filter Exception Type: Accepted Risk' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove filter Suppression Rule: Dev hosts' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove filter Expiring: Within 14 days' }));
+    await waitFor(() => expect(listFindings).toHaveBeenLastCalledWith(expect.not.objectContaining({ expiringSoon: true })));
+  });
+
   it('defers and deletes selected findings through the bulk action flows', async () => {
     vi.spyOn(api, 'listFindings').mockResolvedValue(pageOf([buildFinding()]));
     vi.spyOn(api, 'getFindingSummary').mockResolvedValue(FINDING_SUMMARY);
@@ -717,7 +858,7 @@ describe('FindingsPage', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /Select row/i }));
     fireEvent.click(screen.getByTitle(/More actions/i));
     fireEvent.click(screen.getByRole('button', { name: /^Defer$/i }));
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'PENDING_PATCH' } });
+    fireEvent.change(within(screen.getByRole('dialog')).getByRole('combobox'), { target: { value: 'PENDING_PATCH' } });
     fireEvent.change(document.querySelector('.fd3-modal input[type="date"]') as HTMLInputElement, { target: { value: '2026-06-30' } });
     fireEvent.click(document.querySelector('.fd3-modal .btn-primary') as HTMLButtonElement);
 
@@ -725,6 +866,7 @@ describe('FindingsPage', () => {
       expect(bulkUpdateSpy).toHaveBeenLastCalledWith(expect.objectContaining({
         findingIds: ['finding-1'],
         workflowStatus: 'SUPPRESSED',
+        exceptionType: 'DEFERRED',
         suppressionReason: 'PENDING_PATCH',
         suppressedUntil: '2026-06-30T00:00:00.000Z',
         actor: 'analyst@example.com',
@@ -741,22 +883,20 @@ describe('FindingsPage', () => {
     });
   });
 
-  it('creates a ServiceNow incident for the selected finding', async () => {
-    vi.spyOn(api, 'listFindings').mockResolvedValue(pageOf([buildFinding()]));
-    vi.spyOn(api, 'getFindingSummary').mockResolvedValue(FINDING_SUMMARY);
-    vi.spyOn(api, 'getFindingDistributions').mockResolvedValue(FINDING_DISTRIBUTIONS);
-    vi.spyOn(api, 'getFindingBacklogHealth').mockResolvedValue(FINDING_BACKLOG_HEALTH);
+  it('bulkTicketPreviewsEachCveWithSelectedComponents', async () => {
+    const { listFindings } = mockFindingsWorkspace();
+    listFindings.mockResolvedValue(pageOf([
+      buildFinding({ id: 'finding-1', displayId: 'F-001', componentId: 'cmp-1', vulnerabilityId: 'CVE-2026-1234' }),
+      buildFinding({ id: 'finding-2', displayId: 'F-002', componentId: 'cmp-2', vulnerabilityId: 'CVE-2026-1234' }),
+      buildFinding({ id: 'finding-3', displayId: 'F-003', componentId: 'cmp-3', vulnerabilityId: 'CVE-2026-5678', dueAt: '2026-05-10T00:00:00Z' }),
+      buildFinding({ id: 'finding-4', displayId: 'F-004', componentId: 'cmp-4', vulnerabilityId: 'CVE-2026-5678' }),
+    ]));
     vi.spyOn(api, 'getFindingProjectionStatus').mockResolvedValue(FINDING_PROJECTION_STATUS);
-    vi.spyOn(api, 'listFindingQueues').mockResolvedValue(FINDING_QUEUES);
-    vi.spyOn(api, 'listFindingFilters').mockResolvedValue(FILTER_VALUES);
-    vi.spyOn(api, 'getRiskPolicy').mockResolvedValue(RISK_POLICY);
-    const createIncidentSpy = vi.spyOn(cveWorkbenchApi, 'createServiceNowIncident').mockResolvedValue([{
-      incidentNumber: 'INC000200',
-      sysId: 'sys-200',
-      url: 'https://example.service-now.com/nav_to.do?uri=incident.do?sys_id=sys-200',
-      status: 'created',
-      message: 'Incident created successfully',
-    }]);
+    const previewSpy = vi.spyOn(api, 'previewTickets').mockResolvedValue({
+      batches: [{ bucket: 'UNOWNED', teamId: null, teamName: null, assignmentGroup: 'Service Desk', routingSource: 'TENANT_DEFAULT', findingIds: ['finding-1'] }],
+      unroutable: [], excluded: [], tenantDefaultGroup: 'Service Desk', routingHash: 'h-1', expiresAt: null,
+    });
+    const createSpy = vi.spyOn(cveWorkbenchApi, 'createCveTickets').mockResolvedValue([{ provider: 'servicenow', providerName: 'ServiceNow', ticketKey: 'INC1', status: 'New' }]);
 
     renderWithProviders(
       <ActorContextState.Provider value={ACTOR}>
@@ -765,32 +905,33 @@ describe('FindingsPage', () => {
     );
 
     await screen.findByText('F-001');
-    fireEvent.click(screen.getByRole('checkbox', { name: /Select row/i }));
+    const boxes = screen.getAllByRole('checkbox', { name: /Select row/i });
+    // Select findings 1, 3 and 4: one component of the first CVE and both of the second.
+    fireEvent.click(boxes[0]!);
+    fireEvent.click(boxes[2]!);
+    fireEvent.click(boxes[3]!);
     fireEvent.click(screen.getByTitle(/More actions/i));
     fireEvent.click(screen.getByRole('button', { name: /\+ Create Incident/i }));
-    fireEvent.change(screen.getByPlaceholderText(/username or email/i), { target: { value: 'resolver@example.com' } });
-    fireEvent.change(screen.getByPlaceholderText(/Security Operations/i), { target: { value: 'Security Operations' } });
-    fireEvent.change(screen.getByPlaceholderText(/Remediation context/i), { target: { value: 'Escalate to resolver team.' } });
-    fireEvent.click(screen.getByRole('button', { name: /Create Incident/i }));
 
-    await waitFor(() => {
-      expect(createIncidentSpy).toHaveBeenCalledWith('CVE-2026-1234', expect.objectContaining({
-        findingTitle: 'CVE-2026-1234 — Vulnerability Remediation',
-        severity: 'CRITICAL',
-        priority: '3',
-        assignedTo: 'resolver@example.com',
-        notes: 'Escalate to resolver team.',
-        affectedAssets: [expect.objectContaining({
-          assetName: 'web-prod-01',
-          assetIdentifier: 'web-prod-01.example.com',
-          assignmentGroup: 'Security Operations',
-        })],
-      }));
-    });
+    // One dialog at a time: the second CVE is previewed only after the first dialog closes.
+    let dialog = await screen.findByRole('dialog', { name: 'Create tickets' });
+    await waitFor(() => expect(previewSpy).toHaveBeenCalledTimes(1));
+    expect(previewSpy).toHaveBeenLastCalledWith(expect.objectContaining({ cveId: 'CVE-2026-1234', componentIds: ['cmp-1'] }));
+    await within(dialog).findByText('Service Desk');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create ticket' }));
 
-    await waitFor(() => {
-      expect(screen.getByText(/ServiceNow incident creation completed/i)).toBeInTheDocument();
-    });
+    await waitFor(() => expect(previewSpy).toHaveBeenCalledTimes(2));
+    expect(previewSpy).toHaveBeenLastCalledWith(expect.objectContaining({ cveId: 'CVE-2026-5678', componentIds: ['cmp-3', 'cmp-4'] }));
+    dialog = await screen.findByRole('dialog', { name: 'Create tickets' });
+    await within(dialog).findByText('Service Desk');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create ticket' }));
+
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(2));
+    expect(createSpy.mock.calls[0]![1].componentIds).toEqual(['cmp-1']);
+    expect(createSpy.mock.calls[1]![1].componentIds).toEqual(['cmp-3', 'cmp-4']);
+    expect(createSpy.mock.calls[0]![1]).toMatchObject({ priority: '3', dueDate: '2026-05-15', severity: 'CRITICAL' });
+    expect(createSpy.mock.calls[1]![1]).toMatchObject({ priority: '3', dueDate: '2026-05-10' });
+    expect(await screen.findByText(/Created tickets for 2 of 2 CVEs/i)).toBeInTheDocument();
   });
 
 });

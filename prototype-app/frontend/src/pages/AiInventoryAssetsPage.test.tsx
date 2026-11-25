@@ -362,6 +362,36 @@ describe('AiInventoryAssetsPage', () => {
 
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/connect/connectors'));
   });
+
+  it('shows owner columns and filters, and sends the owner status filter', async () => {
+    mockBaseline();
+    vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([{ id: 'team-1', name: 'Payments' } as never]);
+    const list = vi.spyOn(api, 'listAiArtifactSummaries').mockResolvedValue({ items: [
+      buildArtifact({ id: 'owned', name: 'Owned agent', ownership: {
+        ownershipStatus: 'OWNED', ownerTeamId: 'team-1', ownerTeam: 'Payments', ownerSource: 'MANUAL' } }),
+      buildArtifact({ id: 'unowned', name: 'Unowned agent', ownership: { ownershipStatus: 'UNOWNED' } }),
+    ], page: 0, size: 50, total: 2 });
+    vi.spyOn(api, 'getAiSecuritySummary').mockResolvedValue(emptySummary());
+    renderWithProviders(<AiInventoryAssetsPage />, { route: '/inventory/ai' });
+    expect(await screen.findByText('Owned agent')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Owner team' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Ownership source' })).toBeInTheDocument();
+    expect(screen.getAllByText('Payments').length).toBeGreaterThan(0);
+    expect(screen.getByText('No owner team')).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText('Ownership status'), { target: { value: 'UNOWNED' } });
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith(undefined, 0, 50, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, 'UNOWNED'));
+  });
+
+  it('hides owner columns for rows without an ownership envelope but keeps the owner filters', async () => {
+    mockBaseline();
+    vi.spyOn(api, 'listAiArtifactSummaries').mockResolvedValue({ items: [buildArtifact({ id: 'legacy', name: 'Legacy agent' })], page: 0, size: 50, total: 1 });
+    vi.spyOn(api, 'getAiSecuritySummary').mockResolvedValue(emptySummary());
+    renderWithProviders(<AiInventoryAssetsPage />, { route: '/inventory/ai' });
+    expect(await screen.findByText('Legacy agent')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Owner team' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Ownership status')).toBeInTheDocument();
+  });
 });
 
 function emptySummary() {

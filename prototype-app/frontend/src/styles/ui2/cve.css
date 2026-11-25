@@ -771,6 +771,92 @@ html[data-ui='2'] .cve-assessment-page .notify-group-item__meta {
   color: var(--dp-text-2);
 }
 
+/* Server-built drafts (Release 3): exclusions, intro and the result messages. */
+html[data-ui='2'] .cve-assessment-page .notify-group-badge--warn {
+  background: color-mix(in srgb, var(--dp-warning, #b7791f) 16%, transparent);
+  color: var(--dp-warning, #b7791f);
+}
+
+html[data-ui='2'] .cve-assessment-page .notify-panel__exclusions,
+html[data-ui='2'] .cve-assessment-page .notify-panel__intro {
+  margin: 0;
+  padding: var(--dp-space-3) 18px;
+  color: var(--dp-text-2);
+  font-size: var(--dp-text-sm);
+}
+
+html[data-ui='2'] .cve-assessment-page .notify-panel__exclusions {
+  border-top: 1px solid var(--dp-border);
+}
+
+html[data-ui='2'] .cve-assessment-page .notify-panel__intro {
+  color: var(--dp-text);
+}
+
+html[data-ui='2'] .cve-assessment-page .notify-panel__actions {
+  flex-wrap: wrap;
+  margin-top: auto;
+}
+
+html[data-ui='2'] .cve-assessment-page .notify-panel__actions p {
+  margin: 0;
+  flex: 1 1 260px;
+  color: var(--dp-text-2);
+}
+
+/* ── Workbench: CVE ownership (coverage, campaign, org-wide suppress, subject owner, lead) ── */
+html[data-ui='2'] .cve-assessment-page .cve-ownership-section {
+  display: grid;
+  gap: var(--dp-space-3);
+  margin-bottom: var(--dp-space-4);
+}
+
+html[data-ui='2'] .cve-assessment-page .cve-coverage-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--dp-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-ui='2'] .cve-assessment-page .cve-coverage-table th,
+html[data-ui='2'] .cve-assessment-page .cve-coverage-table td {
+  padding: var(--dp-space-2) var(--dp-space-3);
+  border-bottom: 1px solid var(--dp-border);
+  color: var(--dp-text);
+  text-align: left;
+}
+
+html[data-ui='2'] .cve-assessment-page .cve-coverage-table thead th {
+  color: var(--dp-text-2);
+  font-weight: 600;
+}
+
+html[data-ui='2'] .cve-assessment-page .cve-coverage-table tbody th {
+  font-weight: 600;
+}
+
+html[data-ui='2'] .cve-assessment-page .cve-subject-owner {
+  display: grid;
+  gap: var(--dp-space-2);
+  justify-items: start;
+}
+
+html[data-ui='2'] .cve-assessment-page .cve-subject-owner .ownership-summary-card {
+  justify-self: stretch;
+}
+
+html[data-ui='2'] .cve-assessment-page .cve-subject-owner-label {
+  color: var(--dp-text);
+  font-weight: 600;
+  font-size: var(--dp-text-sm);
+}
+
+html[data-ui='2'] .cve-assessment-page .cve-investigation-lead {
+  display: grid;
+  gap: var(--dp-space-1);
+  min-width: 240px;
+}
+
 /* ── Workbench: investigation canvas ─────────────────────────────────── */
 html[data-ui='2'] .cve-assessment-page .investigation-summary-card {
   border-color: var(--dp-border);

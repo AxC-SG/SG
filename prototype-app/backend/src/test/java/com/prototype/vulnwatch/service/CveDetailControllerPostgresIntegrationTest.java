@@ -465,7 +465,8 @@ class CveDetailControllerPostgresIntegrationTest {
         assertNotNull(record.getSuppressedAt());
         assertNotNull(record.getSuppressedUntil());
         assertEquals(FindingStatus.SUPPRESSED, finding.getStatus());
-        assertEquals("FALSE_POSITIVE: validated compensating control", finding.getSuppressionReason());
+        assertEquals("validated compensating control", finding.getSuppressionReason());
+        assertEquals(com.prototype.vulnwatch.domain.FindingExceptionType.FALSE_POSITIVE, finding.getExceptionType());
         assertNotNull(finding.getSuppressedUntil());
     }
 

@@ -111,15 +111,15 @@ class GridExposurePostgresIntegrationTest {
                 "APPLICATION".equals(row[0]) && "HIGH".equals(row[1]) && ((Number) row[2]).longValue() >= 1L));
 
         FindingsFilter hostFilter = new FindingsFilter(
-                null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, List.of("HOST"));
+                null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, List.of("HOST"));
         List<Finding> hostResults = findingRepository.findAll(FindingFilterSpecifications.byFilter(tenant, hostFilter));
         assertTrue(hostResults.stream().anyMatch(f -> f.getId().equals(directHostFinding.getId())));
         assertTrue(hostResults.stream().noneMatch(f -> f.getId().equals(componentAppFinding.getId())));
 
         FindingsFilter applicationFilter = new FindingsFilter(
-                null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, List.of("APPLICATION"));
+                null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, List.of("APPLICATION"));
         List<Finding> applicationResults =
                 findingRepository.findAll(FindingFilterSpecifications.byFilter(tenant, applicationFilter));
         assertTrue(applicationResults.stream().anyMatch(f -> f.getId().equals(componentAppFinding.getId())));

@@ -7,6 +7,7 @@ import com.prototype.vulnwatch.dto.ServiceNowIncidentResponse;
 import com.prototype.vulnwatch.service.WorkspaceService;
 import com.prototype.vulnwatch.ticketing.TicketRef;
 import com.prototype.vulnwatch.ticketing.TicketRequest;
+import com.prototype.vulnwatch.ticketing.TicketRoutingService;
 import com.prototype.vulnwatch.ticketing.TicketingService;
 import java.util.UUID;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -45,10 +46,11 @@ public class AiGridFindingIncidentController {
                                              @RequestBody CreateServiceNowIncidentRequest request) {
         Tenant tenant = workspaces.getWorkspace();
         access.assertEntitled(tenant);
-        // AI Grid findings are not canonical in Release 2, so this always takes the legacy routing path; the attempt is
-        // still recorded (Phase 0B §4.9).
+        // Routed to the finding's owner team like every ticket; the request carries the preview's hash (Phase 0B §4.9).
         TicketRef ref = ticketing.createTicketForFinding(tenant, findingId, toTicketRequest(request),
-                com.prototype.vulnwatch.ticketing.TicketingService.TicketContext.system("api"));
+                new TicketingService.TicketContext("api", "DEFAULT", request.routingHash(),
+                        new TicketRoutingService.Choice(request.selectedAssignmentGroup(), request.assignmentGroupOverride(),
+                                request.overrideReason(), request.batchOverrides())));
         return new ServiceNowIncidentResponse(
                 ref.externalKey(), ref.externalId(), ref.url(), "created", ref.message());
     }

@@ -1,8 +1,6 @@
 import * as Sentry from '@sentry/react';
 import { telemetryPath } from '../lib/telemetryPrivacy';
 import type {
-  OwnershipRuleRequest,
-  OwnershipRuleResponse,
   RiskPolicy,
   SuppressionRule,
   SuppressionRuleRequest,
@@ -15,6 +13,7 @@ import type {
   FindingDistributions,
   FindingFilterValues,
   FindingProjectionStatus,
+  FindingExceptionSummary,
   FindingSuppressionDecision,
   FindingSuppressionRequest,
   FindingSuppressionRequestCreate,
@@ -55,11 +54,10 @@ import type {
   IdentitySourcePreview,
   IdentitySourceRequest,
   IdentitySourceSyncRequest,
-  OwnershipAuthorityState,
   OwnershipCoverage,
+  OwnershipCoverageConsumer,
+  OwnershipExceptionsByTeam,
   OwnershipEncryptionStatus,
-  OwnershipQualification,
-  OwnershipSwitchDomain,
   OwnershipReviewItem,
   OwnershipTeam,
   OwnershipTeamAlias,
@@ -673,6 +671,8 @@ export type AiBomDeclaredResource = {
   proposedAt: string | null;
   firstDeclaredAt: string;
   lastDeclaredAt: string;
+  /** The linked artifact's ownership, read at request time (F1). */
+  ownership?: AiOwnershipEnvelope | null;
 };
 
 export type AiBomCorrelationEvidence = {
@@ -779,6 +779,7 @@ import type {
 } from '../features/campaigns/types';
 import type { OwnerBucket } from '../features/campaigns/ownership';
 import type { OccurrenceAssignmentPreview, OccurrenceAssignmentRequest, OccurrenceKind } from '../features/ownership/occurrenceTypes';
+import type { OwnershipPrincipal } from '../features/ownership/types';
 
 export type CampaignAdvisory = {
   title: string;
@@ -845,7 +846,7 @@ import type {
   AiGridPhase1PreviewStatus,
   AiGridPolicySelection,
   AiGridBulkPolicySelectionResult,
-  AiGridOwner,
+  AiOwnershipEnvelope,
   AiGridRunMetrics,
   AiGridPolicyExecutionResult,
   AiGridExposurePage,
@@ -1094,7 +1095,6 @@ function shouldConfirmPlatformAction(path: string, method: string): boolean {
     '/connectors/vulnerability-sources',
     '/github-sbom-sources',
     '/suppression-rules',
-    '/ownership-rules',
     '/risk-policy',
     '/findings',
     '/cve-detail',
@@ -1237,13 +1237,11 @@ function buildFindingsSearchParams(params?: FindingsFilterModel): URLSearchParam
   if (params?.vulnerabilityId && params.vulnerabilityId.trim().length > 0) searchParams.set('vulnerabilityId', params.vulnerabilityId.trim());
   if (params?.packageName && params.packageName.trim().length > 0) searchParams.set('packageName', params.packageName.trim());
   if (params?.ecosystem && params.ecosystem.trim().length > 0) searchParams.set('ecosystem', params.ecosystem.trim());
-  if (params?.ownerGroup && params.ownerGroup.trim().length > 0) searchParams.set('ownerGroup', params.ownerGroup.trim());
   if (params?.assignedTo && params.assignedTo.trim().length > 0) searchParams.set('assignedTo', params.assignedTo.trim());
   if (params?.unassignedOnly != null) searchParams.set('unassignedOnly', String(params.unassignedOnly));
   if (params?.incidentLinked != null) searchParams.set('incidentLinked', String(params.incidentLinked));
   if (params?.dueDateBand) searchParams.set('dueDateBand', params.dueDateBand);
   if (params?.assetName && params.assetName.trim().length > 0) searchParams.set('assetName', params.assetName.trim());
-  if (params?.supportGroup && params.supportGroup.trim().length > 0) searchParams.set('supportGroup', params.supportGroup.trim());
   if (params?.patchAvailable != null) searchParams.set('patchAvailable', String(params.patchAvailable));
   if (params?.suppressedUntilBand) searchParams.set('suppressedUntilBand', params.suppressedUntilBand);
   params?.assetType?.forEach((value) => searchParams.append('assetType', value));
@@ -1252,6 +1250,13 @@ function buildFindingsSearchParams(params?: FindingsFilterModel): URLSearchParam
   if (params?.hasAffectedAiResource != null) searchParams.set('hasAffectedAiResource', String(params.hasAffectedAiResource));
   if (params?.ownerTeamId) searchParams.set('ownerTeamId', params.ownerTeamId);
   if (params?.ownershipStatus) searchParams.set('ownershipStatus', params.ownershipStatus);
+  params?.exceptionType?.forEach((value) => searchParams.append('exceptionType', value));
+  params?.exceptionState?.forEach((value) => searchParams.append('exceptionState', value));
+  if (params?.suppressionRuleId) searchParams.set('suppressionRuleId', params.suppressionRuleId);
+  if (params?.expiringSoon) {
+    searchParams.set('expiringSoon', 'true');
+    if (params.expiringSoonDays != null) searchParams.set('expiringSoonDays', String(params.expiringSoonDays));
+  }
   return searchParams;
 }
 
@@ -1322,6 +1327,8 @@ export const api = {
     return request<FindingPage>(`/findings${suffix}`);
   },
   getFinding: (findingId: string) => request<Finding>(`/findings/${encodeURIComponent(findingId)}`),
+  getFindingExceptionSummary: (findingId: string) =>
+    request<FindingExceptionSummary>(`/findings/${encodeURIComponent(findingId)}/exception`),
   listFindingSuppressionRequests: () => request<FindingSuppressionRequest[]>('/findings/suppression-requests'),
   requestFindingSuppression: (findingId: string, payload: FindingSuppressionRequestCreate) =>
     request<FindingSuppressionRequest>(`/findings/${encodeURIComponent(findingId)}/suppression-requests`, {
@@ -1772,10 +1779,14 @@ export const api = {
   recomputeFindingsScores: () => request<{ updated: number }>('/risk-policy/recompute-findings-scores', {
     method: 'POST'
   }),
-  listOwnershipRules: () => request<OwnershipRuleResponse[]>('/ownership-rules'),
   // ── Ownership & Directory (ownership MVP plan §8) ─────────────────────────
-  getOwnershipCoverage: (consumer: 'INVENTORY' | 'FINDINGS') =>
-    request<OwnershipCoverage>(`/ownership/coverage?consumer=${consumer}`),
+  getOwnershipCoverage: (consumer: OwnershipCoverageConsumer, segment: { subjectType?: string; findingKind?: string } = {}) => {
+    const search = new URLSearchParams({ consumer });
+    if (segment.subjectType) search.set('subjectType', segment.subjectType);
+    if (segment.findingKind) search.set('findingKind', segment.findingKind);
+    return request<OwnershipCoverage>(`/ownership/coverage?${search.toString()}`);
+  },
+  getOwnershipExceptionsByTeam: () => request<OwnershipExceptionsByTeam>('/ownership/exceptions-by-team'),
   listOwnershipTeams: (params: { q?: string; status?: 'ACTIVE' | 'ARCHIVED'; limit?: number; offset?: number } = {}) => {
     const search = new URLSearchParams();
     if (params.q) search.set('q', params.q);
@@ -1913,9 +1924,6 @@ export const api = {
     request<GroupTeamMapping>(`/ownership/group-mappings/${encodeURIComponent(mappingId)}/dismiss`, { method: 'POST' }),
   getOwnershipEncryption: () => request<OwnershipEncryptionStatus>('/ownership/encryption'),
   provisionOwnershipEncryption: () => request<OwnershipEncryptionStatus>('/ownership/encryption/provision', { method: 'POST' }),
-  getOwnershipQualification: (domain: OwnershipSwitchDomain) => request<OwnershipQualification>(`/ownership/authority/${domain}/qualification`),
-  transitionOwnershipAuthority: (domain: OwnershipSwitchDomain, state: OwnershipAuthorityState, reportHash?: string) =>
-    request<OwnershipQualification>(`/ownership/authority/${domain}`, { method: 'POST', body: JSON.stringify({ state, reportHash }) }),
   listCampaigns: (status?: CampaignStatus) =>
     request<CampaignSummary[]>(status ? `/campaigns?status=${encodeURIComponent(status)}` : '/campaigns'),
   getCampaign: (campaignId: string) =>
@@ -2074,12 +2082,6 @@ export const api = {
       method: 'POST', body: JSON.stringify({ disposition, reason }),
     },
   ),
-  confirmAiGridArtifactOwner: (artifactId: string, ownerName: string, reason?: string) => request<AiGridOwner>(
-    `/ai-artifacts/${encodeURIComponent(artifactId)}/owner`, {
-      method: 'PUT',
-      body: JSON.stringify({ ownerName, reason }),
-    },
-  ),
   listAiSecurityArtifacts: (
     artifactType?: string,
     page = 0,
@@ -2112,6 +2114,8 @@ export const api = {
     excludeArtifactTypes?: string,
     inventoryView?: 'AGENTS' | 'OTHERS',
     search?: string,
+    ownerTeamId?: string,
+    ownershipStatus?: string,
   ) => {
     const params = new URLSearchParams({ page: String(page), size: String(size) });
     if (artifactType) params.set('artifactType', artifactType);
@@ -2123,11 +2127,14 @@ export const api = {
     if (excludeArtifactTypes) params.set('excludeArtifactTypes', excludeArtifactTypes);
     if (inventoryView) params.set('inventoryView', inventoryView);
     if (search) params.set('search', search);
+    if (ownerTeamId) params.set('ownerTeamId', ownerTeamId);
+    if (ownershipStatus) params.set('ownershipStatus', ownershipStatus);
     return request<AiSecurityPage<AiArtifactSummary>>(`/ai-security/artifact-summaries?${params.toString()}`);
   },
   listAiKnowledgeDataInventory: (
     page = 0, size = 50, provider?: AiProvider, kind?: string,
     sourceType?: string, sensitivity?: string, publicContentAccess?: string, active?: boolean,
+    ownerTeamId?: string, ownershipStatus?: string,
   ) => {
     const params = new URLSearchParams({ page: String(page), size: String(size) });
     if (provider) params.set('provider', provider);
@@ -2136,11 +2143,14 @@ export const api = {
     if (sensitivity) params.set('sensitivity', sensitivity);
     if (publicContentAccess) params.set('publicContentAccess', publicContentAccess);
     if (active !== undefined) params.set('active', String(active));
+    if (ownerTeamId) params.set('ownerTeamId', ownerTeamId);
+    if (ownershipStatus) params.set('ownershipStatus', ownershipStatus);
     return request<AiSecurityPage<AiSecurityArtifact>>(`/ai-security/inventory/knowledge-data?${params.toString()}`);
   },
   listAiMcpInventory: (
     page = 0, size = 50, provider?: AiProvider, role?: string,
     authenticationType?: string, endpointExposure?: string, synchronizationStatus?: string, active?: boolean,
+    ownerTeamId?: string, ownershipStatus?: string,
   ) => {
     const params = new URLSearchParams({ page: String(page), size: String(size) });
     if (provider) params.set('provider', provider);
@@ -2149,6 +2159,8 @@ export const api = {
     if (endpointExposure) params.set('endpointExposure', endpointExposure);
     if (synchronizationStatus) params.set('synchronizationStatus', synchronizationStatus);
     if (active !== undefined) params.set('active', String(active));
+    if (ownerTeamId) params.set('ownerTeamId', ownerTeamId);
+    if (ownershipStatus) params.set('ownershipStatus', ownershipStatus);
     return request<AiSecurityPage<AiSecurityArtifact>>(`/ai-security/inventory/mcp?${params.toString()}`);
   },
   getAiBaselines: (artifactId: string) =>
@@ -2385,17 +2397,6 @@ export const api = {
     request<void>(`/connectors/ai-security/azure/credentials/${encodeURIComponent(profileId)}`, {
       method: 'DELETE',
     }),
-  createOwnershipRule: (payload: OwnershipRuleRequest) => request<OwnershipRuleResponse>('/ownership-rules', {
-    method: 'POST',
-    body: JSON.stringify(payload)
-  }),
-  updateOwnershipRule: (id: string, payload: OwnershipRuleRequest) => request<OwnershipRuleResponse>(`/ownership-rules/${id}`, {
-    method: 'PUT',
-    body: JSON.stringify(payload)
-  }),
-  deleteOwnershipRule: (id: string) => request<void>(`/ownership-rules/${id}`, { method: 'DELETE' }),
-  applyOwnershipRules: () => request<{ updated: number }>('/ownership-rules/apply', { method: 'POST' }),
-  applyOwnershipRule: (id: string) => request<{ updated: number }>(`/ownership-rules/${id}/apply`, { method: 'POST' }),
   listSuppressionRules: () => request<SuppressionRule[]>('/suppression-rules'),
   createSuppressionRule: (payload: SuppressionRuleRequest) => request<SuppressionRule>('/suppression-rules', {
     method: 'POST',
@@ -2838,6 +2839,7 @@ export const api = {
   listCampaignMembers: (campaignId: string, params?: CampaignMemberQuery) => {
     const search = new URLSearchParams();
     if (params?.cursor) search.set('cursor', params.cursor);
+    if (params?.q) search.set('q', params.q);
     if (params?.limit) search.set('limit', String(params.limit));
     if (params?.includeHidden) search.set('includeHidden', 'true');
     if (params?.outcome) search.set('outcome', params.outcome);
@@ -2881,6 +2883,29 @@ export const api = {
       body: JSON.stringify(payload),
       headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined
     }),
+  /** Release 3 C5: the same manual assignment for any ownership subject (`/subjects/{type}/{id}`). */
+  previewSubjectManualAssignment: (subjectType: string, subjectId: string, teamId: string) =>
+    request<OccurrenceAssignmentPreview>(`/ownership/subjects/${encodeURIComponent(subjectType)}/${encodeURIComponent(subjectId)}/manual-assignment/preview`, {
+      method: 'POST', body: JSON.stringify({ teamId })
+    }),
+  createSubjectManualAssignment: (subjectType: string, subjectId: string, payload: OccurrenceAssignmentRequest, idempotencyKey?: string) =>
+    request<OccurrenceAssignmentPreview>(`/ownership/subjects/${encodeURIComponent(subjectType)}/${encodeURIComponent(subjectId)}/manual-assignment`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined
+    }),
+  revokeSubjectManualAssignment: (subjectType: string, subjectId: string, reason?: string) =>
+    request<void>(`/ownership/subjects/${encodeURIComponent(subjectType)}/${encodeURIComponent(subjectId)}/manual-assignment/revoke`, {
+      method: 'POST', body: JSON.stringify({ reason: reason ?? null })
+    }),
+  /** Active workspace members for pickers: `{id, displayName}` only, never an email. */
+  listOwnershipPrincipals: (params: { q?: string; limit?: number } = {}) => {
+    const search = new URLSearchParams();
+    if (params.q) search.set('q', params.q);
+    if (params.limit) search.set('limit', String(params.limit));
+    return request<OwnershipPrincipal[]>(`/ownership/principals?${search.toString()}`);
+  },
+  getOwnershipPrincipal: (id: string) => request<OwnershipPrincipal>(`/ownership/principals/${encodeURIComponent(id)}`),
   previewTickets: (payload: TicketPreviewRequest) =>
     request<TicketPreview>('/tickets/preview', { method: 'POST', body: JSON.stringify(payload) }),
   getCbomPqcReadiness: () =>

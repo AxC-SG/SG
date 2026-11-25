@@ -3,8 +3,8 @@
 ## Ownership Release 2 integration — November 17, 2026
 
 The combined ownership/AWS/CI/CD candidate is **lab-only and release-blocked**; see the
-[integration review](../docs/ownership-release-2-integration-review.md) and
-[qualification scorecard](../docs/ownership-release-2-qualification.md). Use the paired frontend/backend release path
+[integration review](<../Working Knowledge/Ownership/ownership-release-2-integration-review.md>) and
+[qualification scorecard](<../Working Knowledge/Ownership/ownership-release-2-qualification.md>). Use the paired frontend/backend release path
 from main; do not promote the ownership UI independently of its V27 backend. Ownership waves govern canonical reads,
 not every campaign write. CUSTOM campaign emails require tenant encryption and may return 503 with the default disabled
 wrapper. The CVE workbench does not send ticket routing hashes: keep its tenants out of the tickets read wave.

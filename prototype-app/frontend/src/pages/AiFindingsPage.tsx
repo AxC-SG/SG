@@ -1,3 +1,4 @@
+import { AiOwnerTeamCell } from '../features/ai-security/AiOwnershipCells';
 import { useQuery } from '@tanstack/react-query';
 import React from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -194,7 +195,7 @@ function PolicyViolationsTab() {
           >
           <table className="data-table"><thead><tr><th>Priority</th><th>Action</th><th>Owner</th><th>Scope</th><th>Recommended breakpoint</th></tr></thead><tbody>
             {actionQueueQuery.data?.slice(0, 10).map((item) => <tr key={`${item.kind}-${item.id}`} onClick={() => navigate(item.kind === 'VALIDATED_EXPOSURE' ? `/findings/ai/exposures/${item.id}` : pathForAiFindingDetail(item.id, `${location.pathname}${location.search}`))}>
-              <td><strong>{item.priority}</strong><small>{item.severity}</small></td><td>{item.title}<small>{item.kind.replace(/_/g, ' ')}</small></td><td>{item.owner}</td><td>{item.provider}<small>{item.accountId}</small></td><td>{item.remediation}</td>
+              <td><strong>{item.priority}</strong><small>{item.severity}</small></td><td>{item.title}<small>{item.kind.replace(/_/g, ' ')}</small></td><td><AiOwnerTeamCell ownership={item.ownership} /></td><td>{item.provider}<small>{item.accountId}</small></td><td>{item.remediation}</td>
             </tr>)}
           </tbody></table>
           </AsyncSection>

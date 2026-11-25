@@ -51,6 +51,7 @@ public class AiGridFindingService {
         this.projections = projections;
     }
 
+
     public boolean reconcile(Tenant tenant, AssessmentResult assessment) {
         if ("EXECUTION".equals(assessment.subjectType())
                 || AiRuntimeScope.runtimePolicy(assessment.policyId(), null)) return false;
@@ -110,8 +111,6 @@ public class AiGridFindingService {
     private boolean openOrUpdate(Tenant tenant, AssessmentResult assessment) {
         Instant observedAt = Instant.now();
         double risk = risk(assessment.severity());
-        String owner = "ARTIFACT".equals(assessment.subjectType())
-                ? authoritativeOwner(assessment.subjectId()) : null;
         String evidence = json(Map.of("assessmentId", assessment.assessmentId(),
                 "runId", assessment.runId(), "policyId", assessment.policyId(),
                 "policyVersion", assessment.policyVersion(), "facts", assessment.inputFacts()));
@@ -129,7 +128,6 @@ public class AiGridFindingService {
             finding.setConfidenceScore(1.0);
             finding.setFirstObservedAt(observedAt);
             finding.setSeverityOverride(assessment.severity());
-            finding.setOwnerGroup(owner);
             finding.setDueAt(dueAt(tenant, observedAt, risk));
             applyAssessment(finding, assessment, risk, evidence);
             workflow.markObserved(finding, observedAt, assessment.runId());
@@ -147,7 +145,6 @@ public class AiGridFindingService {
                 workflow.markObserved(finding, observedAt, assessment.runId());
             }
             applyAssessment(finding, assessment, risk, evidence);
-            if (owner != null) finding.setOwnerGroup(owner);
             finding.touch();
             finding = findings.save(finding);
         }
@@ -228,14 +225,6 @@ public class AiGridFindingService {
                 on conflict do nothing
                 """, new MapSqlParameterSource().addValue("id", UUID.randomUUID()).addValue("tenantId", tenant.getId())
                 .addValue("findingId", findingId).addValue("subjectType", subjectType).addValue("subjectId", subjectId));
-    }
-
-    private String authoritativeOwner(UUID artifactId) {
-        List<String> owners = jdbc.query("""
-                select owner_name from ai_security_artifacts
-                 where id = :id and owner_state in ('CONFIRMED','INFERRED') and owner_name is not null
-                """, Map.of("id", artifactId), (rs, n) -> rs.getString(1));
-        return owners.isEmpty() ? null : owners.get(0);
     }
 
     private double risk(String severity) {

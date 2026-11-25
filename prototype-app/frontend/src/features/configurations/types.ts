@@ -68,21 +68,3 @@ export type SuppressionRuleRequest = {
   validFrom?: string;
   validTo?: string;
 };
-
-export type OwnershipRuleResponse = {
-  id: string;
-  name: string;
-  condition: string;
-  userGroup: string;
-  executionOrder: number;
-  matchedCount: number;
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type OwnershipRuleRequest = {
-  name: string;
-  condition: string;
-  userGroup: string;
-  executionOrder?: number;
-};

@@ -3,11 +3,8 @@ package com.prototype.vulnwatch.service;
 import com.prototype.vulnwatch.dto.CampaignDtos.CampaignOwnerBucket;
 import com.prototype.vulnwatch.dto.CampaignDtos.OwnerAtAdd;
 import com.prototype.vulnwatch.service.CampaignOutcomeClassifier.Outcome;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domain;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.State;
+import com.prototype.vulnwatch.service.ownership.FindingSubjectAdapterRegistry;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
-import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Consumer;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -25,8 +22,7 @@ import org.springframework.stereotype.Component;
 /**
  * The campaign membership ledger (Phase 0B §4.2–§4.5, §4.8). The only writer of {@code campaign_findings}; every
  * insert is set-based, idempotent ({@code ON CONFLICT DO NOTHING}) and records the owner at add, read live from
- * {@code ownership_effective_assignment} in the inserting transaction and gated by domain authority (never by read
- * wave, never from the effective cache). Nothing updates or deletes a member. Every read here is SQL over the ledger;
+ * {@code ownership_effective_assignment} in the inserting transaction (never from the effective cache). Nothing updates or deletes a member. Every read here is SQL over the ledger;
  * outcomes come from {@link CampaignOutcomeClassifier#sql}.
  *
  * <p>Callers own the transaction and the tenant context.
@@ -49,13 +45,11 @@ public class CampaignLedger {
     private static final String EXCEPTED_ELIGIBLE = "'SUPPRESSED','FALSE_POSITIVE','ACCEPTED_RISK'";
 
     private final JdbcTemplate jdbc;
-    private final OwnershipAuthorityService authority;
-    private final OwnershipReadAdapter reads;
+    private final FindingSubjectAdapterRegistry findingSubjects;
 
-    public CampaignLedger(JdbcTemplate jdbc, OwnershipAuthorityService authority, OwnershipReadAdapter reads) {
+    public CampaignLedger(JdbcTemplate jdbc, FindingSubjectAdapterRegistry findingSubjects) {
         this.jdbc = jdbc;
-        this.authority = authority;
-        this.reads = reads;
+        this.findingSubjects = findingSubjects;
     }
 
     // ------------------------------------------------------------------ writes
@@ -74,9 +68,11 @@ public class CampaignLedger {
      */
     public int materializeScope(UUID campaignId, boolean includeExcepted, String actor, int limit, AddSource source) {
         Snapshot snapshot = snapshot();
-        String sql = "WITH c AS (SELECT f.id FROM findings f WHERE " + scope("f") + " AND " + eligible("f", includeExcepted)
+        String candidates = "SELECT f.id FROM findings f WHERE " + scope("f") + " AND " + eligible("f", includeExcepted)
                 + " AND NOT EXISTS (SELECT 1 FROM campaign_findings m WHERE m.campaign_id = ? AND m.finding_id = f.id)"
-                + " ORDER BY f.updated_at, f.id LIMIT ?) " + insertFrom("c", snapshot);
+                + " ORDER BY f.updated_at, f.id LIMIT ?";
+        linkFirst(snapshot, candidates, campaignId, campaignId, campaignId, limit);
+        String sql = "WITH c AS (" + candidates + ") " + insertFrom("c", snapshot);
         return jdbc.update(sql, campaignId, campaignId, campaignId, limit, campaignId, actor, source.name());
     }
 
@@ -90,7 +86,9 @@ public class CampaignLedger {
     /** Adds the given findings (any status) as members; returns how many were new. Unknown IDs are ignored. */
     public int addFindings(UUID campaignId, List<UUID> findingIds, String actor, AddSource source) {
         if (findingIds.isEmpty()) return 0;
-        String sql = "WITH c AS (SELECT f.id FROM findings f WHERE f.id = ANY (?::uuid[])) " + insertFrom("c", snapshot());
+        Snapshot snapshot = snapshot();
+        findingSubjects.linkFindings(findingIds);
+        String sql = "WITH c AS (SELECT f.id FROM findings f WHERE f.id = ANY (?::uuid[])) " + insertFrom("c", snapshot);
         return jdbc.update(sql, array(findingIds), campaignId, actor, source.name());
     }
 
@@ -109,12 +107,15 @@ public class CampaignLedger {
      */
     public ReconcileResult reconcileBatch(UUID campaignId, boolean includeExcepted, int limit) {
         Snapshot snapshot = snapshot();
-        String sql = "WITH w AS (SELECT COALESCE((reconcile_watermark ->> 'updatedAt')::timestamptz, '-infinity'::timestamptz) AS ts,"
+        String batch = "WITH w AS (SELECT COALESCE((reconcile_watermark ->> 'updatedAt')::timestamptz, '-infinity'::timestamptz) AS ts,"
                 + " COALESCE((reconcile_watermark ->> 'id')::uuid, '" + NIL_UUID + "'::uuid) AS id FROM campaigns WHERE id = ?),"
                 + " b AS (SELECT f.id, f.updated_at FROM findings f, w WHERE " + scope("f")
                 + " AND (f.updated_at, f.id) > (w.ts, w.id) AND f.updated_at < now() - " + RECONCILE_LAG
                 + " ORDER BY f.updated_at, f.id LIMIT ?),"
-                + " c AS (SELECT b.id FROM b JOIN findings f ON f.id = b.id WHERE " + eligible("f", includeExcepted) + "),"
+                + " c AS (SELECT b.id FROM b JOIN findings f ON f.id = b.id WHERE " + eligible("f", includeExcepted) + ")";
+        // now() is the transaction start, so this selects the same batch as the insert below.
+        linkFirst(snapshot, batch + " SELECT c.id FROM c", campaignId, campaignId, campaignId, limit);
+        String sql = batch + ","
                 + " ins AS (" + insertFrom("c", snapshot) + " RETURNING 1),"
                 + " last AS (SELECT updated_at, id FROM b ORDER BY updated_at DESC, id DESC LIMIT 1)"
                 + " SELECT (SELECT count(*) FROM ins), (SELECT count(*) FROM b), (SELECT updated_at::text FROM last), (SELECT id FROM last)";
@@ -156,9 +157,11 @@ public class CampaignLedger {
      */
     public Extension materializeExtension(UUID campaignId, boolean includeExcepted, String actor, int limit, AddSource source) {
         Snapshot snapshot = snapshot();
-        String sql = "WITH c AS (SELECT f.id, f.updated_at FROM findings f WHERE " + scope("f") + " AND " + eligible("f", includeExcepted)
+        String candidates = "SELECT f.id, f.updated_at FROM findings f WHERE " + scope("f") + " AND " + eligible("f", includeExcepted)
                 + " AND NOT EXISTS (SELECT 1 FROM campaign_findings m WHERE m.campaign_id = ? AND m.finding_id = f.id)"
-                + " ORDER BY f.updated_at, f.id LIMIT ?),"
+                + " ORDER BY f.updated_at, f.id LIMIT ?";
+        linkFirst(snapshot, candidates, campaignId, campaignId, campaignId, limit);
+        String sql = "WITH c AS (" + candidates + "),"
                 + " ins AS (" + insertFrom("c", snapshot) + " RETURNING 1),"
                 + " last AS (SELECT updated_at, id FROM c ORDER BY updated_at DESC, id DESC LIMIT 1)"
                 + " SELECT (SELECT count(*) FROM ins), (SELECT count(*) FROM c), (SELECT updated_at FROM last), (SELECT id FROM last)";
@@ -257,9 +260,7 @@ public class CampaignLedger {
     }
 
     /**
-     * Owner buckets (§4.5) by stable team ID plus UNOWNED, CONFLICT, PENDING_MIGRATION and, for owner-at-add only,
-     * NOT_RECORDED. Current grouping reads under {@link Consumer#CAMPAIGNS}: with that read wave off every member is
-     * PENDING_MIGRATION and no ownership query runs.
+     * Owner buckets (§4.5) by stable team ID plus UNOWNED, CONFLICT and, for owner-at-add only, NOT_RECORDED.
      */
     public List<CampaignOwnerBucket> buckets(UUID campaignId, Grouping grouping) {
         Bucket b = bucket(grouping);
@@ -283,8 +284,11 @@ public class CampaignLedger {
                             String assetIdentifier, String environment, String packageName, String cveId, String incidentId,
                             Instant addedAt, String addedBy, String addSource, OwnerAtAdd ownerAtAdd, String campaignExceptionStatus) { }
 
-    public record MemberFilter(List<Outcome> outcomes, boolean includeHidden, Grouping grouping, String bucket, UUID teamId) {
-        public static MemberFilter all() { return new MemberFilter(List.of(), true, Grouping.CURRENT, null, null); }
+    public record MemberFilter(List<Outcome> outcomes, boolean includeHidden, Grouping grouping, String bucket, UUID teamId, String query) {
+        public MemberFilter(List<Outcome> outcomes, boolean includeHidden, Grouping grouping, String bucket, UUID teamId) {
+            this(outcomes, includeHidden, grouping, bucket, teamId, null);
+        }
+        public static MemberFilter all() { return new MemberFilter(List.of(), true, Grouping.CURRENT, null, null, null); }
     }
 
     /** Cursor-paged members ordered by {@code (added_at, finding_id)} (§4.5). */
@@ -319,7 +323,7 @@ public class CampaignLedger {
     /**
      * Per-campaign progress of the members matching {@code findingFilter}, a trusted SQL fragment over {@code f}, for
      * example {@code f.finding_kind = 'CRYPTO'} (Phase 0B §4.8, §4.12). Counts use the shared outcome rules; owners are
-     * the current owner buckets, so with the campaigns read wave off every member is PENDING_MIGRATION.
+     * the current owner buckets.
      */
     public Map<UUID, KindProgress> progressByCampaign(String findingFilter) {
         Bucket b = bucket(Grouping.CURRENT);
@@ -365,13 +369,18 @@ public class CampaignLedger {
 
     /**
      * §4.2 preview: what a create would add (by owner at add, as the snapshot would record it) and what it would
-     * exclude. Writes nothing. {@code cveIds} are vulnerability IDs; {@code findingIds} select a finding-scoped campaign.
+     * exclude. Writes no campaign rows, but links the unlinked findings it would add first (as create does), so it
+     * must run in a read-write transaction. {@code cveIds} are vulnerability IDs; {@code findingIds} select a
+     * finding-scoped campaign.
      */
     public PreviewCounts preview(List<UUID> vulnerabilityIds, List<UUID> findingIds, boolean includeExcepted) {
         Snapshot s = snapshot();
         boolean cve = findingIds == null;
+        // The create bound caps what create would link, so it caps the preview too.
+        linkFirst(s, "SELECT f.id FROM findings f WHERE " + (cve ? "f.vulnerability_id = ANY (?::uuid[]) AND " + eligible("f", includeExcepted)
+                : "f.id = ANY (?::uuid[])") + " ORDER BY f.updated_at, f.id LIMIT " + CREATE_BOUND, array(cve ? vulnerabilityIds : findingIds));
         String scope = cve ? "f.vulnerability_id = ANY (?::uuid[])" : "f.id = ANY (?::uuid[])";
-        String outcome = CampaignOutcomeClassifier.sql("f.status", "f.closed_reason", "false", "false");
+        String outcome = CampaignOutcomeClassifier.sql("f.status", "f.closed_reason", "f.exception_type", "false", "false");
         String eligible = cve ? "(x.outcome = 'OPEN'" + (includeExcepted ? " OR x.outcome IN (" + EXCEPTED_ELIGIBLE + ")" : "") + ")" : "true";
         Map<String, Long> excluded = new LinkedHashMap<>();
         Map<String, BucketAcc> buckets = new LinkedHashMap<>();
@@ -403,26 +412,32 @@ public class CampaignLedger {
 
     // ------------------------------------------------------------------ SQL building
 
-    /** Owner-at-add expressions over findings {@code f}, gated by each finding kind's domain authority (§4.4). */
+    /** Owner-at-add expressions over findings {@code f} (§4.4); an unlinked finding is UNOWNED. */
     private record Snapshot(String team, String assignment, String status, String join) { }
 
+    private static final Snapshot SNAPSHOT = new Snapshot(
+            "CASE WHEN f.ownership_subject_id IS NOT NULL AND e.ownership_status = 'OWNED' THEN e.owner_team_id END",
+            "CASE WHEN f.ownership_subject_id IS NOT NULL THEN e.ownership_assignment_id END",
+            "CASE WHEN f.ownership_subject_id IS NULL THEN 'UNOWNED' ELSE COALESCE(e.ownership_status, 'UNOWNED') END",
+            " LEFT JOIN ownership_effective_assignment e ON e.subject_id = f.ownership_subject_id");
+
+    /**
+     * Link on demand: links the unlinked findings among {@code candidates} (a query returning {@code id}) before the
+     * snapshot reads them, so a finding the maintenance job has not reached yet is not recorded as UNOWNED forever.
+     * Runs in the caller's transaction.
+     */
+    private void linkFirst(Snapshot snapshot, String candidates, Object... args) {
+        List<UUID> unlinked = jdbc.queryForList("SELECT c.id FROM (" + candidates + ") c JOIN findings f ON f.id = c.id"
+                + " WHERE f.ownership_subject_id IS NULL", UUID.class, args);
+        findingSubjects.linkFindings(unlinked);
+    }
+
     private Snapshot snapshot() {
-        Map<Domain, Boolean> canonical = new EnumMap<>(Domain.class);
-        for (Domain domain : Domain.values()) canonical.put(domain, authority.stateFor(domain) == State.CANONICAL);
-        if (!canonical.containsValue(true)) {
-            return new Snapshot("NULL::uuid", "NULL::uuid", "'LEGACY_PENDING_MIGRATION'", "");
-        }
-        String canon = canonicalKind(canonical, "f.finding_kind");
-        return new Snapshot(
-                "CASE WHEN " + canon + " AND f.ownership_subject_id IS NOT NULL AND e.ownership_status = 'OWNED' THEN e.owner_team_id END",
-                "CASE WHEN " + canon + " AND f.ownership_subject_id IS NOT NULL THEN e.ownership_assignment_id END",
-                "CASE WHEN " + canon + " THEN (CASE WHEN f.ownership_subject_id IS NULL THEN 'UNOWNED' ELSE COALESCE(e.ownership_status, 'UNOWNED') END)"
-                        + " ELSE 'LEGACY_PENDING_MIGRATION' END",
-                " LEFT JOIN ownership_effective_assignment e ON e.subject_id = f.ownership_subject_id");
+        return SNAPSHOT;
     }
 
     private static String snapshotBucket(Snapshot s) {
-        return "(CASE (" + s.status + ") WHEN 'OWNED' THEN 'TEAM' WHEN 'LEGACY_PENDING_MIGRATION' THEN 'PENDING_MIGRATION' ELSE (" + s.status + ") END)";
+        return "(CASE (" + s.status + ") WHEN 'OWNED' THEN 'TEAM' ELSE (" + s.status + ") END)";
     }
 
     /** {@code INSERT … SELECT} over a CTE {@code cte(id)}; binds campaign ID, actor and add source. */
@@ -444,13 +459,8 @@ public class CampaignLedger {
 
     /** OPEN, plus suppressed, false-positive and accepted-risk findings when {@code includeExcepted} (§4.2). */
     private static String eligible(String f, boolean includeExcepted) {
-        String outcome = CampaignOutcomeClassifier.sql(f + ".status", f + ".closed_reason", "false", "false");
+        String outcome = CampaignOutcomeClassifier.sql(f + ".status", f + ".closed_reason", f + ".exception_type", "false", "false");
         return includeExcepted ? outcome + " IN ('OPEN'," + EXCEPTED_ELIGIBLE + ")" : f + ".status = 'OPEN'";
-    }
-
-    private static String canonicalKind(Map<Domain, Boolean> canonical, String kind) {
-        return "(CASE " + kind + " WHEN 'VULNERABILITY' THEN " + canonical.get(Domain.CORE) + " WHEN 'CRYPTO' THEN "
-                + canonical.get(Domain.CLOUD_BOM) + " ELSE " + canonical.get(Domain.AI_GRID) + " END)";
     }
 
     private record Bucket(String bucket, String team, String join) { }
@@ -459,15 +469,11 @@ public class CampaignLedger {
         if (grouping == Grouping.AT_ADD) {
             return new Bucket("CASE WHEN cf.ownership_status_at_add IS NULL THEN 'NOT_RECORDED'"
                     + " WHEN cf.ownership_status_at_add = 'OWNED' THEN 'TEAM'"
-                    + " WHEN cf.ownership_status_at_add = 'LEGACY_PENDING_MIGRATION' THEN 'PENDING_MIGRATION'"
                     + " ELSE cf.ownership_status_at_add END", "cf.owner_team_id_at_add", "");
         }
-        Map<Domain, Boolean> canonical = reads.canonicalDomains(Consumer.CAMPAIGNS);
-        if (!canonical.containsValue(true)) return new Bucket("'PENDING_MIGRATION'", "NULL::uuid", "");
-        String canon = canonicalKind(canonical, "f.finding_kind");
-        return new Bucket("CASE WHEN NOT " + canon + " THEN 'PENDING_MIGRATION' WHEN f.ownership_subject_id IS NULL THEN 'UNOWNED'"
+        return new Bucket("CASE WHEN f.ownership_subject_id IS NULL THEN 'UNOWNED'"
                 + " WHEN e.ownership_status = 'OWNED' THEN 'TEAM' ELSE COALESCE(e.ownership_status, 'UNOWNED') END",
-                "CASE WHEN " + canon + " AND f.ownership_subject_id IS NOT NULL AND e.ownership_status = 'OWNED' THEN e.owner_team_id END",
+                "CASE WHEN f.ownership_subject_id IS NOT NULL AND e.ownership_status = 'OWNED' THEN e.owner_team_id END",
                 " LEFT JOIN ownership_effective_assignment e ON e.subject_id = f.ownership_subject_id");
     }
 
@@ -491,7 +497,7 @@ public class CampaignLedger {
                 + " AND (ev.event_type LIKE '%REOPEN%' OR (ev.event_type = 'STATUS_CHANGED' AND ev.details_json ->> 'to' = 'OPEN'"
                 + " AND COALESCE(ev.details_json ->> 'from', 'OPEN') <> 'OPEN')))";
         return "SELECT cf.campaign_id, cf.finding_id, f.display_id, f.title, f.finding_kind, COALESCE(f.severity_override, v.severity) AS severity,"
-                + " f.status, f.closed_reason, " + CampaignOutcomeClassifier.sql("f.status", "f.closed_reason", excepted, reopened) + " AS outcome,"
+                + " f.status, f.closed_reason, " + CampaignOutcomeClassifier.sql("f.status", "f.closed_reason", "f.exception_type", excepted, reopened) + " AS outcome,"
                 + " f.suppressed_until, f.due_at, f.asset_id, a.name AS asset_name, a.identifier AS asset_identifier, a.environment,"
                 + " ic.package_name, v.external_id AS cve_id, f.incident_id, cf.added_at, cf.added_by, cf.add_source,"
                 + " cf.owner_team_id_at_add, ta.name AS team_at_add_name, cf.ownership_status_at_add, cf.ownership_assignment_id_at_add,"
@@ -511,6 +517,11 @@ public class CampaignLedger {
             where.append(" AND m.outcome IN (").append(filter.outcomes().stream().map(o -> "'" + o.name() + "'").collect(Collectors.joining(","))).append(")");
         } else if (!filter.includeHidden()) {
             where.append(" AND m.outcome NOT IN (" + EXCEPTED_ELIGIBLE + ")");
+        }
+        if (filter.query() != null && !filter.query().isBlank()) {
+            String like = "%" + filter.query().strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+            where.append(" AND (m.display_id ILIKE ? OR m.title ILIKE ? OR m.asset_name ILIKE ? OR m.package_name ILIKE ?)");
+            for (int i = 0; i < 4; i++) args.add(like);
         }
         if (filter.teamId() != null) {
             where.append(" AND m.bucket = 'TEAM' AND m.bucket_team = ?");

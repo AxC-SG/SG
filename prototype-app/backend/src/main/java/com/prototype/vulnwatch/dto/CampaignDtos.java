@@ -50,8 +50,7 @@ public final class CampaignDtos {
     }
 
     /**
-     * Plan §8.7: one of {@code cveIds} or {@code findingIds}. {@code ownerGroup} and {@code supportGroup} are accepted
-     * only so a request naming them can be rejected with 400; a campaign never sets ownership.
+     * Plan §8.7: one of {@code cveIds} or {@code findingIds}. A campaign never sets ownership.
      */
     public record CampaignCreateRequest(
             String name,
@@ -64,15 +63,13 @@ public final class CampaignDtos {
             Boolean includeExcepted,
             List<CampaignNotifyGroupRequest> notifyGroups,
             List<CampaignWatchlistEntryRequest> watchlist,
-            String launchNote,
-            JsonNode ownerGroup,
-            JsonNode supportGroup
+            String launchNote
     ) {
     }
 
     /**
-     * A campaign over canonical findings without CVEs (for example CRYPTO findings). {@code ownerGroup} and the old
-     * free-text {@code assignedTo} are rejected with 400; the assignee is a tenant principal.
+     * A campaign over canonical findings without CVEs (for example CRYPTO findings). The old
+     * free-text {@code assignedTo} is rejected with 400; the assignee is a tenant principal.
      */
     public record CampaignFromFindingsRequest(
             String name,
@@ -81,12 +78,11 @@ public final class CampaignDtos {
             Instant dueAt,
             UUID assigneePrincipalId,
             String launchNote,
-            JsonNode ownerGroup,
             JsonNode assignedTo
     ) {
         public CampaignFromFindingsRequest(String name, String summary, List<UUID> findingIds, Instant dueAt,
                                            UUID assigneePrincipalId, String launchNote) {
-            this(name, summary, findingIds, dueAt, assigneePrincipalId, launchNote, null, null);
+            this(name, summary, findingIds, dueAt, assigneePrincipalId, launchNote, null);
         }
     }
 
@@ -121,7 +117,8 @@ public final class CampaignDtos {
             String findingDisplayId,
             String title,
             String reason,
-            Instant decisionDueAt
+            Instant decisionDueAt,
+            Instant expiresAt
     ) {
     }
 
@@ -209,14 +206,15 @@ public final class CampaignDtos {
             String requestedBy,
             Instant requestedAt,
             Instant decisionDueAt,
+            Instant expiresAt,
             String decisionedBy,
             Instant decisionedAt
     ) {
     }
 
     /**
-     * Owner recorded when the member was added (§4.4). {@code status} is OWNED, UNOWNED, CONFLICT or
-     * LEGACY_PENDING_MIGRATION, or null for members added before the ledger (shown as NOT_RECORDED).
+     * Owner recorded when the member was added (§4.4). {@code status} is OWNED, UNOWNED or CONFLICT, or null for
+     * members added before the ledger (shown as NOT_RECORDED).
      */
     public record OwnerAtAdd(
             UUID teamId,
@@ -316,9 +314,8 @@ public final class CampaignDtos {
     }
 
     /**
-     * One campaign member (§4.5). {@code ownershipChanged} is true only when both owners are canonical and the team or
-     * status differs; {@code ownerAssignedSinceLaunch} marks a member that was pending migration at add and is canonical
-     * now. {@code campaignExceptionStatus} is the latest campaign exception that names this finding, if any.
+     * One campaign member (§4.5). {@code ownershipChanged} is true when an owner was recorded at add and the current
+     * team or status differs. {@code campaignExceptionStatus} is the latest campaign exception that names this finding, if any.
      */
     public record CampaignMemberResponse(
             UUID findingId,
@@ -339,7 +336,6 @@ public final class CampaignDtos {
             OwnerAtAdd ownerAtAdd,
             OwnershipReadAdapter.Summary currentOwnership,
             boolean ownershipChanged,
-            boolean ownerAssignedSinceLaunch,
             String campaignExceptionStatus
     ) {
     }
@@ -348,8 +344,8 @@ public final class CampaignDtos {
     }
 
     /**
-     * One owner bucket (§4.5): a team ({@code bucket = "TEAM"}, {@code teamId} set), {@code UNOWNED}, {@code CONFLICT},
-     * {@code PENDING_MIGRATION} or, for owner-at-add grouping only, {@code NOT_RECORDED}.
+     * One owner bucket (§4.5): a team ({@code bucket = "TEAM"}, {@code teamId} set), {@code UNOWNED}, {@code CONFLICT}
+     * or, for owner-at-add grouping only, {@code NOT_RECORDED}.
      */
     public record CampaignOwnerBucket(String bucket, UUID teamId, String teamName, long members, long activeRemaining,
                                       Map<String, Long> outcomes) {

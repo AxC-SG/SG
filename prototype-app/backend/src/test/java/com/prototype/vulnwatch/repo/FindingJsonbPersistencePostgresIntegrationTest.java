@@ -103,7 +103,7 @@ class FindingJsonbPersistencePostgresIntegrationTest {
         assertEquals(before + 1, findingRepository.countByStatus(FindingStatus.OPEN));
         org.junit.jupiter.api.Assertions.assertFalse(findingRepository.findDistinctMatchMethodsByTenant(tenant)
                 .contains("runtime-only-filter"));
-        var filter = new com.prototype.vulnwatch.dto.FindingsFilter(null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null);
+        var filter = new com.prototype.vulnwatch.dto.FindingsFilter(null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null);
         var offsetIds = findingRepository.findAll(com.prototype.vulnwatch.service.FindingFilterSpecifications.byFilter(tenant,filter))
                 .stream().map(Finding::getId).toList();
         org.junit.jupiter.api.Assertions.assertTrue(offsetIds.contains(posture.getId()));

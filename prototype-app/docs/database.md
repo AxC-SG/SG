@@ -704,7 +704,6 @@ Analyst-visible finding records. One row per `(component, vulnerability)` pair t
 | `due_at` | `timestamptz` | |
 | `assigned_to` / `assigned_by` | `varchar(255)` | |
 | `assigned_at` | `timestamptz` | |
-| `owner_group` | `varchar(255)` | |
 | `evidence` | `jsonb` | |
 | `first_observed_at` / `last_observed_at` | `timestamptz` | |
 | `incident_id` / `incident_status` | `varchar(64)` | ServiceNow integration |
@@ -731,13 +730,13 @@ Added in V44 (tenant migration line). Legacy migrations V3/V4 had created equiva
 | `vex_status` / `vex_freshness` / `vex_provider` | `varchar` | |
 | `confidence_score` / `risk_score` | `double precision` | `risk_score` NOT NULL |
 | `vulnerability_id`, `package_name`, `ecosystem` | `varchar` | |
-| `owner_group`, `assigned_to`, `incident_id`, `asset_name`, `support_group` | `varchar` | |
+| `assigned_to`, `incident_id`, `asset_name`, `support_group` | `varchar` | |
 | `due_at`, `suppressed_until` | `timestamptz` | |
 | `patch_available` | `boolean` | NOT NULL |
 | `created_at` / `updated_at` / `first_observed_at` | `timestamptz` | |
 | `tenant_id` | `uuid` | NOT NULL; FK → `platform.tenants(id)` |
 
-Indexes cover `(status, due_at)`, `(assigned_to, status)`, `(owner_group, status)`, `(incident_id, status)`, `(suppressed_until, status)`, `(updated_at, finding_id)`, `(severity, status)`, `(support_group, status)`, `(patch_available, status)`.
+Indexes cover `(status, due_at)`, `(assigned_to, status)`, `(incident_id, status)`, `(suppressed_until, status)`, `(updated_at, finding_id)`, `(severity, status)`, `(support_group, status)`, `(patch_available, status)`.
 
 ---
 
@@ -880,19 +879,9 @@ One row per tenant. Controls finding generation mode, SLA, auto-close, triage we
 
 ---
 
-### `ownership_rules`
+### `ownership_rules` (removed)
 
-Rule-based finding ownership assignment. Legacy: kept until each tenant's CORE ownership cutover, then removed in the ownership cleanup. Canonical ownership lives in the [identity and ownership tables](#identity-and-ownership-tables-platform-v16-tenant-v21v23).
-
-| Column | Type | Notes |
-|---|---|---|
-| `id` | `uuid` | PK |
-| `tenant_id` | `uuid` | FK |
-| `name` | `varchar(255)` | NOT NULL |
-| `user_group` | `varchar(255)` | NOT NULL |
-| `condition_json` | `text` | NOT NULL |
-| `execution_order` | `integer` | NOT NULL |
-| `created_at` / `updated_at` | `timestamptz` | NOT NULL |
+Dropped by tenant V91 together with the legacy rule engine. `findings.owner_group` and the projection `owner_group` column and index were dropped by tenant V92. Canonical ownership lives in the [identity and ownership tables](#identity-and-ownership-tables-platform-v16-tenant-v21v23).
 
 ---
 
@@ -1219,7 +1208,7 @@ Ownership MVP Release 1 (PR #71). The [plan](ownership-capability-mvp-plan.md) �
 | Table | Purpose |
 |---|---|
 | `platform.tenant_data_keys` | Per-tenant data-encryption keys: key version, wrapper kind (`LOCAL`, `AWS_KMS`), wrapped DEK, state (`ACTIVE`, `DECRYPT_ONLY`, `DESTROYED`). Read through `TenantKeyRegistry`; plaintext DEKs are only cached in memory. |
-| `platform.ownership_domain_authority` | Primary key `(tenant_id, domain)`. Domain `CORE`, `CLOUD_BOM` or `AI_GRID`; state `LEGACY` (default), `DARK` or `CANONICAL`. `CANONICAL` requires `accepted_by` and `accepted_at`. |
+| `platform.ownership_domain_authority` | Dropped by platform V33 (ownership has one model). It held the per-tenant, per-domain LEGACY/DARK/CANONICAL switch. |
 | `platform.ownership_kill_switches` | Per source kind (`MANUAL`, `CSV`, `SERVICENOW`, `ENTRA`, `OKTA`, `AWS`, `GCP`, `AI_GRID`), optionally per tenant: `ACTIVE` or `PAUSED`. |
 
 **Tenant V21 — identity and teams** (`tenant/V21__identity_and_teams.sql`): `team`, `team_alias` (one shared name/alias namespace, enforced by `TeamNamespaceService` under a tenant advisory lock with unique indexes as a backstop), `team_member`, `directory_user`, `directory_group`, `directory_group_member`, `external_identity`, `external_group`, `external_group_team_mapping`, `identity_source`, `identity_import_run` and `directory_search_token`. PII columns hold `enc:t1:` ciphertext (checked in SQL). External IDs are stored encrypted with a blind index, so uniqueness never needs plaintext. `directory_search_token` holds HMAC prefix tokens for name search.
@@ -1257,7 +1246,7 @@ The fresh tenant V1 retains typed runtime tables but contains no runtime evidenc
 
 **Shared AI inventory infrastructure** (`V45`, `V46`, `V62`–`V64`): `ai_security_connector_configs` (AWS Bedrock / Azure AI connector config, credentials encrypted), `ai_security_azure_credential_profiles` (client-secret/workload-federation/managed-identity, active + pending rotation), `ai_security_artifacts` (discovered AI resources — agents, models, guardrails, knowledge bases, MCP servers; carries PII scan status/source/info-types added in `V62`/`V64`), `ai_security_artifact_sources`, `ai_security_relationships`, `ai_security_snapshot_scopes`, and `ai_security_observation_receipts` (idempotency for ingested observation chunks). Tenant policy configuration and legacy findings were retired in `V65`; AI Grid and canonical findings are their sole owners.
 
-**AI Grid core pipeline** (`V48`–`V57`): `ai_grid_snapshot_bodies`/`_manifests` (immutable, hash-deduped artifact snapshots), `ai_grid_facts` (versioned facts derived from snapshots — the input to policy evaluation), `ai_grid_artifact_classifications`, `ai_grid_policy_selections`/`_history` (tenant's REQUIRED/ENABLED/PREVIEW/DISABLED choice per governed policy), `ai_grid_assessments` (policy evaluation results: PASS/FAIL/NO_DECISION/ERROR/NOT_APPLICABLE), `ai_grid_coverage_gaps`, `ai_grid_systems`/`_system_revisions`/`_system_memberships` (agent-rooted AI system grouping with lineage), `ai_grid_system_lineage_events`/`_participants`, `ai_grid_system_membership_decisions`/`_overrides` (`V56`/`V57`), `ai_grid_outbox`, `ai_grid_owner_history` (ownership resolution audit trail), `ai_grid_run_metrics`/`_run_scope_metrics` (per-run economics/utility telemetry), `ai_grid_relationship_snapshots` (`V51`), `ai_grid_policy_readiness`, `ai_grid_setup_actions` (prioritized onboarding queue, `V52`), `ai_grid_current_coverage_state`/`_artifacts`, `ai_grid_current_expected_candidates` (materialized "current epoch" union of latest complete scans, `V53`). The core `findings` table gained `finding_subjects`/`finding_reviews` (`V48`) to generalize beyond CVE-shaped findings to `AI_POSTURE`/`AI_EXPOSURE` kinds.
+**AI Grid core pipeline** (`V48`–`V57`): `ai_grid_snapshot_bodies`/`_manifests` (immutable, hash-deduped artifact snapshots), `ai_grid_facts` (versioned facts derived from snapshots — the input to policy evaluation), `ai_grid_artifact_classifications`, `ai_grid_policy_selections`/`_history` (tenant's REQUIRED/ENABLED/PREVIEW/DISABLED choice per governed policy), `ai_grid_assessments` (policy evaluation results: PASS/FAIL/NO_DECISION/ERROR/NOT_APPLICABLE), `ai_grid_coverage_gaps`, `ai_grid_systems`/`_system_revisions`/`_system_memberships` (agent-rooted AI system grouping with lineage), `ai_grid_system_lineage_events`/`_participants`, `ai_grid_system_membership_decisions`/`_overrides` (`V56`/`V57`), `ai_grid_outbox`, `ai_grid_owner_history` (former ownership audit trail, dropped by tenant V94; AI owners are canonical ownership assignments), `ai_grid_run_metrics`/`_run_scope_metrics` (per-run economics/utility telemetry), `ai_grid_relationship_snapshots` (`V51`), `ai_grid_policy_readiness`, `ai_grid_setup_actions` (prioritized onboarding queue, `V52`), `ai_grid_current_coverage_state`/`_artifacts`, `ai_grid_current_expected_candidates` (materialized "current epoch" union of latest complete scans, `V53`). The core `findings` table gained `finding_subjects`/`finding_reviews` (`V48`) to generalize beyond CVE-shaped findings to `AI_POSTURE`/`AI_EXPOSURE` kinds.
 
 **Historical pre-reset tenant V2 runtime approvals (folded into reset V1):** `ai_grid_approved_agent_manifests` binds a tenant-approved agent version to an immutable manifest digest and component array; `ai_grid_component_allowlists` records approved/revoked provider component digests. Both tables have forced RLS and tenant-isolation policies. V2 also adds not-yet-validated check constraints for the normalized `ai_agent_executions.approval_state` and `policy_state` vocabularies. These retained objects do not enable runtime; current post-reset tenant V2 has a different purpose.
 

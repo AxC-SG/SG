@@ -284,13 +284,11 @@ public class PersonalFindingQueueService {
                 trimToNull(filter.vulnerabilityId()),
                 trimToNull(filter.packageName()),
                 trimToNull(filter.ecosystem()),
-                trimToNull(filter.ownerGroup()),
                 trimToNull(filter.assignedTo()),
                 filter.unassignedOnly(),
                 filter.incidentLinked(),
                 trimToNull(filter.dueDateBand()),
                 trimToNull(filter.assetName()),
-                trimToNull(filter.supportGroup()),
                 filter.patchAvailable(),
                 trimToNull(filter.suppressedUntilBand()),
                 filter.assetType(),
@@ -301,7 +299,11 @@ public class PersonalFindingQueueService {
                 null,
                 // Saved queues keep the stable owner team (plan §9.7), never a display name.
                 filter.ownerTeamId(),
-                trimToNull(filter.ownershipStatus())
+                trimToNull(filter.ownershipStatus()),
+                filter.exceptionType(),
+                filter.exceptionState(),
+                filter.suppressionRuleId(),
+                filter.expiringWithinDays()
         );
     }
 

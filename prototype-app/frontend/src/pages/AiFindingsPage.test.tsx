@@ -149,6 +149,27 @@ describe('AiFindingsPage', () => {
       hasAffectedAiResource: true,
     }));
   });
+  it('rendersTheActionQueueOwnerFromTheEnvelope', async () => {
+    vi.spyOn(api, 'listAiSecurityFindings').mockResolvedValue({ items: [buildFinding()], page: 0, size: 100, total: 1 });
+    const row = (id: string, ownership: unknown) => ({
+      id, kind: 'POLICY_FINDING' as const, title: `Action ${id}`, severity: 'HIGH', priority: 80, owner: 'UNOWNED', provider: 'AWS',
+      accountId: '111', remediation: 'Fix', confidence: null, lastObservedAt: '2026-08-05T00:00:00Z', ownership,
+    });
+    vi.spyOn(api, 'listAiActionQueue').mockResolvedValue([
+      row('a', { ownershipStatus: 'OWNED', ownerTeam: 'Payments' }),
+      row('b', { ownershipStatus: 'CONFLICT' }),
+      row('c', { ownershipStatus: 'UNOWNED' }),
+    ] as never);
+    renderWithProviders(<AiFindingsPage />, { route: '/findings/ai' });
+
+    const queue = (await screen.findByText('Action a')).closest('table') as HTMLElement;
+    expect(queue).toHaveTextContent('Payments');
+    expect(queue).toHaveTextContent('Ownership conflict');
+    expect(queue).toHaveTextContent('No owner team');
+    // The bare legacy token is never shown.
+    expect(queue).not.toHaveTextContent('UNOWNED');
+  });
+
   it('reports an action queue failure with retry instead of claiming nothing needs review', async () => {
     vi.spyOn(api, 'listAiSecurityFindings').mockResolvedValue({ items: [buildFinding()], page: 0, size: 100, total: 1 });
     const queue = vi.spyOn(api, 'listAiActionQueue').mockRejectedValue(new Error('down'));

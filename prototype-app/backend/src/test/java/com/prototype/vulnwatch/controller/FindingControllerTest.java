@@ -24,6 +24,7 @@ import com.prototype.vulnwatch.dto.FindingCountBucketResponse;
 import com.prototype.vulnwatch.dto.FindingDistributionsResponse;
 import com.prototype.vulnwatch.dto.FindingFilterValuesResponse;
 import com.prototype.vulnwatch.dto.FindingPageResponse;
+import com.prototype.vulnwatch.dto.FindingResponse;
 import com.prototype.vulnwatch.dto.FindingQueueDefinitionResponse;
 import com.prototype.vulnwatch.dto.FindingQueueUpsertRequest;
 import com.prototype.vulnwatch.dto.FindingSummaryResponse;
@@ -63,6 +64,7 @@ class FindingControllerTest {
     @Mock private FindingWorkflowService findingWorkflowService;
     @Mock private FindingSuppressionRequestService findingSuppressionRequestService;
     @Mock private com.prototype.vulnwatch.service.FindingVerificationService findingVerificationService;
+    @Mock private com.prototype.vulnwatch.service.FindingExceptionSummaryService findingExceptionSummaryService;
 
     private MockMvc mockMvc;
     private Tenant tenant;
@@ -78,7 +80,8 @@ class FindingControllerTest {
                 findingQueueService,
                 findingWorkflowService,
                 findingSuppressionRequestService,
-                findingVerificationService
+                findingVerificationService,
+                findingExceptionSummaryService
         );
         mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
         tenant = new Tenant();
@@ -146,7 +149,7 @@ class FindingControllerTest {
                         false,
                         10,
                         new FindingsFilter(null, null, null, null, null, null, null, null,
-                                null, null, null, null, null, null, null, null, null, null, null, null, null),
+                                null, null, null, null, null, null, null, null, null, null, null),
                         new FindingSummaryResponse(10, 3, 2, 4, 1, 0)
                 )
         ));
@@ -206,8 +209,8 @@ class FindingControllerTest {
     void listWithQueueKeyResolvesQueueFilter() throws Exception {
         when(workspaceService.getWorkspace()).thenReturn(tenant);
         when(findingQueueService.resolveEffectiveFilter(eq("critical-open"), any()))
-                .thenReturn(new FindingsFilter(List.of("CRITICAL"), List.of("OPEN"), null, null, null, null, null, null,
-                        null, null, null, null, null, null, null, null, null, null, null, null, null));
+                .thenReturn(new FindingsFilter(List.of("CRITICAL"), List.of("OPEN"), null, null,
+                        null, null, null, null, null, null, null, null, null, null, null, null, null, null, null));
         when(findingQueryService.listByTenantPage(eq(tenant), eq(0), eq(25), any()))
                 .thenReturn(new FindingPageResponse(List.of(), 0, 25, 0L, 0, null));
 
@@ -233,7 +236,7 @@ class FindingControllerTest {
                         true,
                         3,
                         new FindingsFilter(List.of("CRITICAL"), List.of("OPEN"), null, null, null, null, null, null,
-                                null, null, null, null, null, null, null, null, null, null, null, null, null),
+                                null, null, null, null, null, null, null, null, null, null, null),
                         new FindingSummaryResponse(3, 1, 0, 0, 0, 0)
                 )
         );
@@ -244,7 +247,7 @@ class FindingControllerTest {
                                 "My Queue",
                                 "Saved view",
                                 new FindingsFilter(List.of("CRITICAL"), List.of("OPEN"), null, null, null, null, null, null,
-                                        null, null, null, null, null, null, null, null, null, null, null, null, null),
+                                        null, null, null, null, null, null, null, null, null, null, null),
                                 null,
                                 "critical-open",
                                 true
@@ -308,15 +311,21 @@ class FindingControllerTest {
         ReflectionTestUtils.setField(updated, "id", findingId);
         updated.setStatus(FindingStatus.RESOLVED);
         when(findingWorkflowService.updateWorkflow(eq(findingId), any())).thenReturn(updated);
+        when(workspaceService.getWorkspace()).thenReturn(tenant);
+        when(findingQueryService.listEntitiesByTenantAndIds(tenant, List.of(findingId))).thenReturn(List.of(updated));
+        when(findingQueryService.toResponse(updated)).thenReturn(responseFor(findingId, FindingStatus.RESOLVED));
 
         FindingWorkflowUpdateRequest req = new FindingWorkflowUpdateRequest(
-                "RESOLVED", null, null, null, null, null, "analyst@example.com");
+                "RESOLVED", null, null, null, null, "analyst@example.com");
 
         mockMvc.perform(put("/api/findings/{id}/workflow", findingId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("RESOLVED"));
+                .andExpect(jsonPath("$.status").value("RESOLVED"))
+                // The FindingResponse mapping, not the entity: no compensating control can serialize here.
+                .andExpect(jsonPath("$.compensatingControl").doesNotExist())
+                .andExpect(jsonPath("$.tenant").doesNotExist());
 
         verify(findingWorkflowService).updateWorkflow(eq(findingId), any());
     }
@@ -339,7 +348,8 @@ class FindingControllerTest {
     void bulkWorkflowWithFindingIdsDelegatesToWorkflowService() throws Exception {
         UUID id1 = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
         UUID id2 = UUID.fromString("cccccccc-cccc-cccc-cccc-cccccccccccc");
-        when(findingWorkflowService.updateWorkflowBulkByIds(eq(List.of(id1, id2)), any())).thenReturn(2);
+        when(findingWorkflowService.updateWorkflowBulkOutcomeByIds(eq(List.of(id1, id2)), any()))
+                .thenReturn(new com.prototype.vulnwatch.service.FindingWorkflowService.BulkOutcome(2));
 
         FindingBulkWorkflowRequest req = new FindingBulkWorkflowRequest(
                 List.of(id1, id2), null, null, null, null, null, null, null, null,
@@ -351,7 +361,8 @@ class FindingControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.targeted").value(2))
                 .andExpect(jsonPath("$.updated").value(2))
-                .andExpect(jsonPath("$.failed").value(0));
+                .andExpect(jsonPath("$.failed").value(0))
+                .andExpect(jsonPath("$.rejected").doesNotExist());
     }
 
     @Test
@@ -379,5 +390,75 @@ class FindingControllerTest {
                 .andExpect(jsonPath("$.deleted").value(1));
 
         verify(findingWorkflowService).bulkDelete(List.of(id1));
+    }
+
+    private static FindingResponse responseFor(UUID id, FindingStatus status) {
+        return new FindingResponse(
+                id,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                false,
+                null,
+                0.0,
+                0.0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                status,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                java.util.Map.of(),
+                List.of(),
+                null,
+                null,
+                0L,
+                null,
+                null,
+                null,
+                null,
+                false,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null);
     }
 }

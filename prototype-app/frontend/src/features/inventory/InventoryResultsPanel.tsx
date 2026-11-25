@@ -6,7 +6,7 @@ import {
 } from '../../components/DataTable';
 import { EolBadge } from '../../components/EolBadge';
 import { AssignOwnerButton } from '../ownership/AssignOwnerButton';
-import { isCanonicalOwnership, resolvedOwnerLabel } from '../ownership/resolvedOwnership';
+import { hasResolvedOwnership, resolvedOwnerLabel } from '../ownership/resolvedOwnership';
 import type {
   InventoryComponentRecord
 } from './api-types';
@@ -116,7 +116,7 @@ function buildComponentRows(
         )
       },
       owner: {
-        content: isCanonicalOwnership(row.ownership)
+        content: hasResolvedOwnership(row.ownership)
           ? (
             <>
               {resolvedOwnerLabel(row.ownership)}{' '}
@@ -239,7 +239,7 @@ export function InventoryResultsPanel({
   const [filters, setFilters] = React.useState<ColumnFilters>(EMPTY_FILTERS);
 
   // The owner column appears once component ownership is canonical (Phase 0B §3.7); before that there is nothing to show.
-  const showOwner = React.useMemo(() => rows.some((row) => isCanonicalOwnership(row.ownership)), [rows]);
+  const showOwner = React.useMemo(() => rows.some((row) => hasResolvedOwnership(row.ownership)), [rows]);
   const tableColumns = React.useMemo(
     () => COMPONENT_COLUMNS.filter((column) => (selectedView === 'hosts' || column.id !== 'review') && (showOwner || column.id !== 'owner')),
     [selectedView, showOwner]

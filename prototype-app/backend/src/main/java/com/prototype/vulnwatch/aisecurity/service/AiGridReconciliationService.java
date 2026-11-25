@@ -17,6 +17,11 @@ import org.springframework.stereotype.Service;
 public class AiGridReconciliationService {
     private final NamedParameterJdbcTemplate jdbc;
     private final AiGridCoverageService coverage;
+    private AiOwnershipReadService owners;
+
+    /** F1: the owner gap reads the effective status, not the materialized owner_name copy. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOwners(AiOwnershipReadService value) { this.owners = value; }
 
     public AiGridReconciliationService(NamedParameterJdbcTemplate jdbc, AiGridCoverageService coverage) {
         this.jdbc = jdbc;
@@ -97,6 +102,8 @@ public class AiGridReconciliationService {
                 rs.getString("technology_id"), rs.getString("owner_name"),
                 rs.getBoolean("agentcore_root_qualified"), rs.getLong("candidate_count"),
                 rs.getLong("system_count")));
+        Map<UUID, AiSecurityApiService.OwnershipEnvelope> envelopes = owners == null || artifacts.isEmpty() ? Map.of()
+                : owners.envelopes(artifacts.stream().map(CurrentArtifact::id).toList());
         for (CurrentArtifact artifact : artifacts) {
             if ("UNCLASSIFIED".equals(artifact.technologyId())) {
                 upsert(tenant, triggerRunId, epochId, artifact.id(), null, "UNKNOWN_TECHNOLOGY",
@@ -108,7 +115,11 @@ public class AiGridReconciliationService {
                         "No published policy is applicable to this artifact type and native technology",
                         "Review the family × control-dimension matrix and publish applicable policy coverage");
             }
-            if ("UNOWNED".equals(artifact.ownerName())) {
+            // UNOWNED and CONFLICT both leave the artifact without an accountable owner; no envelope reads as UNOWNED.
+            var envelope = envelopes.get(artifact.id());
+            boolean unresolved = envelope == null
+                    || "UNOWNED".equals(envelope.ownershipStatus()) || "CONFLICT".equals(envelope.ownershipStatus());
+            if (unresolved) {
                 upsert(tenant, triggerRunId, epochId, artifact.id(), null, "UNRESOLVED_OWNER",
                         "No authoritative or candidate owner signal is available",
                         "Confirm an accountable owner or add an approved ownership mapping");

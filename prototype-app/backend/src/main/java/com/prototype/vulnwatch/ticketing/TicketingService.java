@@ -48,19 +48,13 @@ public class TicketingService {
 
     private static final Logger log = LoggerFactory.getLogger(TicketingService.class);
 
-    /** Group key for assets that have neither an assignment group nor a package name. */
-    private static final String UNGROUPED_PACKAGE_KEY = "__ungrouped__";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     /**
      * Who is asking and what they chose. {@code template} labels the attempt (DEFAULT or CRYPTO); {@code routingHash}
-     * is the preview's hash, required on the canonical path.
+     * is the preview's hash, required on every create.
      */
     public record TicketContext(String actor, String template, String routingHash, Choice choice) {
-        public static TicketContext system(String actor) {
-            return new TicketContext(actor, "DEFAULT", null, Choice.none());
-        }
-
         Choice safeChoice() {
             return choice == null ? Choice.none() : choice;
         }
@@ -95,39 +89,34 @@ public class TicketingService {
 
     // ------------------------------------------------------------------ previews
 
-    /** §4.9 preview for findings; writes nothing. */
-    @Transactional(readOnly = true)
+    /** §4.9 preview for findings; writes nothing but the on-demand finding links ({@link TicketRoutingService#plan}). */
+    @Transactional
     public Preview previewForFindings(Tenant tenant, List<UUID> findingIds, Choice choice) {
         if (findingIds == null || findingIds.isEmpty()) throw new ResponseStatusException(BAD_REQUEST, "findingIds or a CVE is required");
         return routing.plan(tenant, findingIds.stream().distinct().toList(), choice).preview();
     }
 
-    /** §4.9 preview for a CVE's findings on the given components; writes nothing. */
-    @Transactional(readOnly = true)
+    /** §4.9 preview for a CVE's findings on the given components; writes nothing but the on-demand finding links. */
+    @Transactional
     public Preview previewForCve(Tenant tenant, String cveId, List<String> componentIds, Choice choice) {
         return routing.plan(tenant, findingIdsForCve(cveId, componentIds), choice).preview();
     }
 
     // ------------------------------------------------------------------ single finding
 
-    /** Raises a ticket on the legacy path for callers without a user context (kept for compatibility). */
-    @Transactional
-    public TicketRef createTicketForFinding(Tenant tenant, UUID findingId, TicketRequest request) {
-        return createTicketForFinding(tenant, findingId, request, TicketContext.system("api"));
-    }
 
     /**
      * Raises a ticket for the finding in the tenant's active ticketing system and links it.
      *
      * @throws ResponseStatusException 404 when the finding does not exist, 409 when it is already closed or already
      *         ticketed, 503 when no ticketing system is configured
-     * @throws TicketRoutingService.RoutingChangedException on the canonical path when the routing hash is missing,
-     *         expired or stale, or the finding cannot be routed without a choice
+     * @throws TicketRoutingService.RoutingChangedException when the routing hash is missing, expired or stale, or the
+     *         finding cannot be routed without a choice
      */
     @Transactional
     public TicketRef createTicketForFinding(Tenant tenant, UUID findingId, TicketRequest request, TicketContext context) {
         Attempt attempt = new Attempt(UUID.randomUUID(), findingId, null, null, request == null ? null : blankToNull(request.assignmentGroup()),
-                RoutingSource.LEGACY);
+                RoutingSource.LEGACY, null);
         Optional<TicketingProvider> configured = registry.activeProvider(tenant);
         if (configured.isEmpty()) {
             ResponseStatusException unavailable = noTicketingSystem();
@@ -143,17 +132,15 @@ public class TicketingService {
             assertEligible(finding);
             Plan plan = routing.plan(tenant, List.of(findingId), context.safeChoice());
             TicketRequest effective = request == null ? TicketRequest.empty() : request;
-            if (plan.preview().canonical()) {
-                routing.requireCurrent(tenant, plan, context.routingHash(), context.safeChoice());
-                if (plan.preview().batches().isEmpty()) {
-                    throw new TicketRoutingService.RoutingChangedException(plan.preview().unroutable().isEmpty()
-                            ? "The finding is not eligible for a ticket" : plan.preview().unroutable().get(0).reason(), plan.preview());
-                }
-                Batch batch = plan.preview().batches().get(0);
-                attempt = attemptFor(plan.targets().get(findingId), batch, attempt.batchId());
-                // §4.9: the routed group replaces anything the caller supplied.
-                effective = withGroup(effective, batch.assignmentGroup());
+            routing.requireCurrent(tenant, plan, context.routingHash(), context.safeChoice());
+            if (plan.preview().batches().isEmpty()) {
+                throw new TicketRoutingService.RoutingChangedException(plan.preview().unroutable().isEmpty()
+                        ? "The finding is not eligible for a ticket" : plan.preview().unroutable().get(0).reason(), plan.preview());
             }
+            Batch batch = plan.preview().batches().get(0);
+            attempt = attemptFor(plan.targets().get(findingId), batch, attempt.batchId(), context.safeChoice());
+            // §4.9: the routed group replaces anything the caller supplied.
+            effective = withBatch(effective, batch);
             TicketRef ref = active.createForFinding(tenant, finding, effective);
             link(finding, ref);
             findingRepository.save(finding);
@@ -171,18 +158,12 @@ public class TicketingService {
 
     // ------------------------------------------------------------------ CVE
 
-    /** Raises CVE tickets on the legacy path for callers without a user context (kept for compatibility). */
-    @Transactional
-    public List<TicketRef> createTicketsForCve(Tenant tenant, String cveId, CveTicketRequest request) {
-        return createTicketsForCve(tenant, cveId, request, TicketContext.system("api"));
-    }
-
     /**
      * Raises tickets for a CVE across the assets it affects, and links the matching findings.
      *
-     * <p>Canonical path (§4.9): one ticket per current owner team, plus one for Unowned; Conflict findings get no
-     * ticket without an override; an override sends every eligible finding as one ticket. Two teams that map to the same
-     * group still get one ticket each. Legacy path: one ticket per caller-supplied group, then one per package.
+     * <p>§4.9: one ticket per current owner team, plus one for Unowned; Conflict findings get no ticket without an
+     * override; an override sends every eligible finding as one ticket. Two teams that map to the same group still get
+     * one ticket each.
      */
     @Transactional
     public List<TicketRef> createTicketsForCve(Tenant tenant, String cveId, CveTicketRequest request, TicketContext context) {
@@ -190,15 +171,12 @@ public class TicketingService {
         List<TicketAsset> assets = request.safeAssets();
         List<UUID> findingIds = findingIdsForCve(cveId, assets.stream().map(TicketAsset::componentId).toList());
         Plan plan = routing.plan(tenant, findingIds, context.safeChoice());
-        if (plan.preview().canonical()) {
-            routing.requireCurrent(tenant, plan, context.routingHash(), context.safeChoice());
-            if (plan.preview().batches().isEmpty()) {
-                throw new TicketRoutingService.RoutingChangedException("No finding of this CVE can be routed; resolve ownership, select a group or override",
-                        plan.preview());
-            }
-            return createCanonicalCveTickets(tenant, provider, cveId, request, context, plan);
+        routing.requireCurrent(tenant, plan, context.routingHash(), context.safeChoice());
+        if (plan.preview().batches().isEmpty()) {
+            throw new TicketRoutingService.RoutingChangedException("No finding of this CVE can be routed; resolve ownership, select a group or override",
+                    plan.preview());
         }
-        return createLegacyCveTickets(tenant, provider, cveId, request, context);
+        return createCanonicalCveTickets(tenant, provider, cveId, request, context, plan);
     }
 
     private List<TicketRef> createCanonicalCveTickets(Tenant tenant, TicketingProvider provider, String cveId, CveTicketRequest request,
@@ -210,17 +188,18 @@ public class TicketingService {
         List<TicketRef> refs = new ArrayList<>();
         for (Batch batch : plan.preview().batches()) {
             UUID batchId = UUID.randomUUID();
-            List<Attempt> attempts = batch.findingIds().stream().map(id -> attemptFor(plan.targets().get(id), batch, batchId)).toList();
+            List<Attempt> attempts = batch.findingIds().stream().map(id -> attemptFor(plan.targets().get(id), batch, batchId, context.safeChoice())).toList();
             Set<String> components = new HashSet<>();
             for (UUID id : batch.findingIds()) {
                 Target target = plan.targets().get(id);
                 if (target.componentId() != null) components.add(target.componentId().toString());
             }
-            // The caller's per-asset CMDB group is ignored on the canonical path (§4.9).
+            // The caller's per-asset CMDB group is ignored (§4.9).
             List<TicketAsset> batchAssets = assetsByComponent.entrySet().stream().filter(e -> components.contains(e.getKey()))
                     .map(e -> withoutGroup(e.getValue())).toList();
             CveTicketRequest batchRequest = new CveTicketRequest(cveId, batch.assignmentGroup(), request.severity(), request.priority(),
-                    request.dueDate(), request.assignee(), request.notes(), request.solutionInfo(), batchAssets, true);
+                    request.dueDate(), request.assignee(), request.notes(), request.solutionInfo(), batchAssets, true,
+                    batch.teamId(), batch.teamName());
             try {
                 TicketRef ref = provider.createForCve(tenant, batchRequest);
                 List<Finding> findings = findingRepository.findAllById(batch.findingIds());
@@ -239,70 +218,10 @@ public class TicketingService {
         return refs;
     }
 
-    private List<TicketRef> createLegacyCveTickets(Tenant tenant, TicketingProvider provider, String cveId, CveTicketRequest request,
-                                                   TicketContext context) {
-        List<TicketRef> refs = new ArrayList<>();
-        for (AssetGroup group : groupAssets(request.safeAssets())) {
-            CveTicketRequest groupRequest = new CveTicketRequest(cveId, group.assignmentGroup(), request.severity(), request.priority(),
-                    request.dueDate(), request.assignee(), request.notes(), request.solutionInfo(), group.assets());
-            List<Finding> findings = findingsForCve(cveId, group.assets());
-            UUID batchId = UUID.randomUUID();
-            List<Attempt> attempts = findings.stream()
-                    .map(f -> new Attempt(batchId, f.getId(), null, null, group.assignmentGroup(), RoutingSource.LEGACY)).toList();
-            try {
-                TicketRef ref = provider.createForCve(tenant, groupRequest);
-                findings.forEach(finding -> link(finding, ref));
-                if (!findings.isEmpty()) {
-                    findingRepository.saveAll(findings);
-                    log.info("Linked {} finding(s) for {} to {} ticket {}", findings.size(), cveId, ref.system().key(), ref.externalKey());
-                }
-                attempts.forEach(attempt -> recordAttempt(attempt, provider.system().key(), context, "SUCCEEDED", ref.externalKey(), null));
-                refs.add(ref);
-            } catch (RuntimeException failure) {
-                recordFailures(attempts, provider.system().key(), context, failure);
-                throw failure;
-            }
-        }
-        return refs;
-    }
-
-    /**
-     * Partitions a CVE's assets the way the ServiceNow integration always has: by assignment group where one is known,
-     * otherwise by package. Legacy path only. Preserves input order so ticket contents are stable across runs.
-     */
-    private List<AssetGroup> groupAssets(List<TicketAsset> assets) {
-        Map<String, List<TicketAsset>> byGroup = new LinkedHashMap<>();
-        Map<String, List<TicketAsset>> byPackage = new LinkedHashMap<>();
-        for (TicketAsset asset : assets) {
-            if (asset.assignmentGroup() != null && !asset.assignmentGroup().isBlank()) {
-                byGroup.computeIfAbsent(asset.assignmentGroup().trim(), ignored -> new ArrayList<>()).add(asset);
-            } else {
-                String key = asset.packageName() == null || asset.packageName().isBlank()
-                        ? UNGROUPED_PACKAGE_KEY
-                        : asset.packageName().trim();
-                byPackage.computeIfAbsent(key, ignored -> new ArrayList<>()).add(asset);
-            }
-        }
-        List<AssetGroup> groups = new ArrayList<>();
-        byGroup.forEach((group, groupAssets) -> groups.add(new AssetGroup(group, groupAssets)));
-        byPackage.forEach((ignored, packageAssets) -> groups.add(new AssetGroup(null, packageAssets)));
-        if (groups.isEmpty()) {
-            // A CVE with no correlated assets still warrants one ticket for the default group.
-            groups.add(new AssetGroup(null, List.of()));
-        }
-        return groups;
-    }
-
     private List<UUID> findingIdsForCve(String cveId, List<String> componentIds) {
         List<UUID> components = parseIds(componentIds);
         if (components.isEmpty()) return List.of();
         return findingRepository.findByComponentIdInAndVulnerabilityCveId(components, cveId).stream().map(Finding::getId).toList();
-    }
-
-    /** The findings of this CVE on the group's components, which the new ticket will link. */
-    private List<Finding> findingsForCve(String cveId, List<TicketAsset> assets) {
-        List<UUID> componentIds = parseIds(assets.stream().map(TicketAsset::componentId).toList());
-        return componentIds.isEmpty() ? List.of() : findingRepository.findByComponentIdInAndVulnerabilityCveId(componentIds, cveId);
     }
 
     private static List<UUID> parseIds(List<String> values) {
@@ -318,15 +237,15 @@ public class TicketingService {
         return ids.stream().distinct().toList();
     }
 
-    private record AssetGroup(String assignmentGroup, List<TicketAsset> assets) {}
-
     // ------------------------------------------------------------------ audit
 
     /** One audit row's routing facts. */
-    private record Attempt(UUID batchId, UUID findingId, UUID ownerTeamId, UUID assignmentId, String assignmentGroup, RoutingSource source) { }
+    private record Attempt(UUID batchId, UUID findingId, UUID ownerTeamId, UUID assignmentId, String assignmentGroup, RoutingSource source,
+                           String overrideReason) { }
 
-    private static Attempt attemptFor(Target target, Batch batch, UUID batchId) {
-        return new Attempt(batchId, target.findingId(), target.teamId(), target.assignmentId(), batch.assignmentGroup(), batch.routingSource());
+    private static Attempt attemptFor(Target target, Batch batch, UUID batchId, Choice choice) {
+        return new Attempt(batchId, target.findingId(), target.teamId(), target.assignmentId(), batch.assignmentGroup(), batch.routingSource(),
+                batch.routingSource() == RoutingSource.OVERRIDE ? choice.reasonFor(batch) : null);
     }
 
     private void recordAttempt(Attempt attempt, String provider, TicketContext context, String outcome, String key, String error) {
@@ -337,7 +256,7 @@ public class TicketingService {
                   FROM findings f WHERE f.id = ?
                 """, UUID.randomUUID(), provider, context.safeTemplate(), outcome, key, truncate(error, 500), context.safeActor(),
                 attempt.ownerTeamId(), attempt.assignmentId(), truncate(attempt.assignmentGroup(), 255), attempt.source().name(),
-                attempt.source() == RoutingSource.OVERRIDE ? truncate(context.safeChoice().overrideReason(), 500) : null, attempt.batchId(),
+                truncate(attempt.overrideReason(), 500), attempt.batchId(),
                 attempt.findingId());
     }
 
@@ -356,7 +275,7 @@ public class TicketingService {
         if (attempt.source() != RoutingSource.OVERRIDE) return;
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("assignmentGroup", attempt.assignmentGroup());
-        details.put("reason", context.safeChoice().overrideReason());
+        details.put("reason", attempt.overrideReason());
         details.put("provider", ref.system().key());
         details.put("ticketKey", ref.externalKey());
         details.put("batchId", attempt.batchId().toString());
@@ -439,9 +358,10 @@ public class TicketingService {
         }
     }
 
-    private static TicketRequest withGroup(TicketRequest request, String group) {
+    private static TicketRequest withBatch(TicketRequest request, Batch batch) {
+        String group = batch.assignmentGroup();
         return new TicketRequest(request.title(), request.severity(), request.priority(), request.dueDate(), request.assignee(), group,
-                request.notes(), request.solutionInfo(), group);
+                request.notes(), request.solutionInfo(), group, batch.teamId(), batch.teamName());
     }
 
     private static TicketAsset withoutGroup(TicketAsset asset) {

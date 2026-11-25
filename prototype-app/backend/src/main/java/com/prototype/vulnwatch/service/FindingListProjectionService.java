@@ -74,7 +74,6 @@ public class FindingListProjectionService {
             String vulnerabilityId,
             String packageName,
             String ecosystem,
-            String ownerGroup,
             String assignedTo,
             String incidentId,
             Instant dueAt,
@@ -85,7 +84,10 @@ public class FindingListProjectionService {
             double riskScore,
             Instant updatedAt,
             Instant createdAt,
-            Instant firstObservedAt
+            Instant firstObservedAt,
+            /** Effective owner team and status, joined from the ownership cache at query time (F2); null while the findings wave is off. */
+            UUID ownerTeamId,
+            String ownershipStatus
     ) {
         public boolean isOpen() {
             return FindingStatus.OPEN.name().equalsIgnoreCase(status);

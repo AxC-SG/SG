@@ -253,7 +253,7 @@ class CampaignControllerPostgresIntegrationTest {
                 .andExpect(jsonPath("$.items.length()").value(2))
                 .andExpect(jsonPath("$.items[0].addSource").value("CREATE"))
                 .andExpect(jsonPath("$.items[0].outcome").value("OPEN"))
-                .andExpect(jsonPath("$.items[0].currentOwnership.authorityState").value("LEGACY_PENDING_MIGRATION"))
+                .andExpect(jsonPath("$.items[0].currentOwnership.authorityState").doesNotExist())
                 .andReturn();
         String cursor = objectMapper.readTree(first.getResponse().getContentAsString()).path("nextCursor").asText();
         mockMvc.perform(asAnalyst(authedGet("/api/campaigns/" + campaignId + "/members?limit=2&cursor=" + cursor)))
@@ -279,11 +279,6 @@ class CampaignControllerPostgresIntegrationTest {
                 .andExpect(jsonPath("$.memberCount").value(3))
                 .andExpect(jsonPath("$.exceedsCreateBound").value(false));
 
-        mockMvc.perform(asAnalyst(authedPost("/api/campaigns")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"Owned\",\"cveIds\":[\"%s\"],\"ownerGroup\":\"Platform Ops\"}"
-                                .formatted(seededWorkspace.vulnerabilityId()))))
-                .andExpect(status().isBadRequest());
         mockMvc.perform(asAnalyst(authedPost("/api/campaigns")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"Both\",\"cveIds\":[\"%s\"],\"findingIds\":[\"%s\"]}"

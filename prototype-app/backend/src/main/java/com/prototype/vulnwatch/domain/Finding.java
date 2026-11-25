@@ -149,6 +149,22 @@ public class Finding {
     @Column
     private Instant suppressedUntil;
 
+    /** Why the finding is SUPPRESSED; null reads as DEFERRED. Only {@code CanonicalSuppressionMutationService} sets it. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "exception_type", length = 24)
+    private FindingExceptionType exceptionType;
+
+    /**
+     * The assigned application principal (an active workspace member), Release 3 F8. Read-only here: a JPA flush must never
+     * overwrite it, so {@code FindingWorkflowService} writes the column itself and mirrors the value onto this field.
+     */
+    @Column(name = "assignee_principal_id", insertable = false, updatable = false)
+    private UUID assigneePrincipalId;
+
+    /** The compensating control of an ACCEPTED_RISK exception; null for every other type. Only the canonical writer sets it. */
+    @Column(name = "compensating_control", columnDefinition = "text")
+    private String compensatingControl;
+
     @Basic(fetch = FetchType.LAZY)
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
@@ -175,9 +191,6 @@ public class Finding {
 
     @Column(name = "suppressed_by_rule_name")
     private String suppressedByRuleName;
-
-    @Column(name = "owner_group", length = 255)
-    private String ownerGroup;
 
     /** Ticket identifier in the originating system (e.g. INC0010005, or a Jira key like SEC-42) */
     @Column(name = "incident_id", length = 64)
@@ -319,6 +332,8 @@ public class Finding {
         this.vulnerability = vulnerability;
     }
 
+    public UUID getAssigneePrincipalId() { return assigneePrincipalId; }
+    public void setAssigneePrincipalId(UUID assigneePrincipalId) { this.assigneePrincipalId = assigneePrincipalId; }
     public String getFindingKind() { return findingKind; }
     public void setFindingKind(String findingKind) { this.findingKind = findingKind; }
     public String getFingerprint() { return fingerprint; }
@@ -358,6 +373,29 @@ public class Finding {
 
     public void setStatus(FindingStatus status) {
         this.status = status;
+        // findings_exception_type_status_check: a type only exists on SUPPRESSED rows, so any other status drops it.
+        if (status != FindingStatus.SUPPRESSED) {
+            this.exceptionType = null;
+            this.compensatingControl = null;
+        }
+    }
+
+    public FindingExceptionType getExceptionType() {
+        return exceptionType;
+    }
+
+    /** Writer boundary: callers other than the canonical suppression service are rejected by CanonicalSuppressionBoundaryTest. */
+    public void setExceptionType(FindingExceptionType exceptionType) {
+        this.exceptionType = exceptionType;
+    }
+
+    public String getCompensatingControl() {
+        return compensatingControl;
+    }
+
+    /** Writer boundary, as {@link #setExceptionType}. */
+    public void setCompensatingControl(String compensatingControl) {
+        this.compensatingControl = compensatingControl;
     }
 
     public FindingDecisionState getDecisionState() {
@@ -582,8 +620,6 @@ public class Finding {
     public String getSuppressedByRuleName() { return suppressedByRuleName; }
     public void setSuppressedByRuleName(String suppressedByRuleName) { this.suppressedByRuleName = suppressedByRuleName; }
 
-    public String getOwnerGroup() { return ownerGroup; }
-    public void setOwnerGroup(String ownerGroup) { this.ownerGroup = ownerGroup; }
 
     public String getIncidentId() {
         return incidentId;

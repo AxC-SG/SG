@@ -277,7 +277,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # The suite takes about 22 minutes, but the same commit has measured 1.8-1.9x slower on some runners.
+    timeout-minutes: 45
     env:
       APP_PLATFORM_OWNER_BOOTSTRAP_ENABLED: "false"
     services:

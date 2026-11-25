@@ -1,16 +1,23 @@
+import { SUPPRESSION_KIND_LABEL, suppressionKind } from '../features/findings/suppressionKind';
 import React from 'react';
+import { useQuery } from '@tanstack/react-query';
 import ReactDOM from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { pathForFindingDetail, pathForConnectView, pathForVulnRepoView } from '../app/routes';
+import { DEFAULT_EXPIRING_SOON_DAYS } from '../features/findings/types';
 import type {
+  ExceptionState,
+  ExceptionType,
   Finding,
   FindingBulkWorkflowRequest,
   FindingQueueDefinition,
   FindingQueueUpsertRequest,
   FindingsFilterModel
 } from '../features/findings/types';
-import type { CreateServiceNowIncidentRequest } from '../features/cve-workbench/types';
-import { cveWorkbenchApi } from '../features/cve-workbench/api';
+import { CveTicketRoutingDialog } from '../features/findings/CveTicketRoutingDialog';
+import { describeExceptionError } from '../features/findings/exceptionPolicy';
+import { countCreatedTickets } from '../features/findings/ticketRouting';
+import type { CveTicketTarget } from '../features/findings/useCveTicketRouting';
 import { MultiGroupBy, type MultiGroupByOption } from '../components/MultiGroupBy';
 import { PageFreshnessStatus, latestFreshnessValue } from '../components/PageFreshnessStatus';
 import { Dialog } from '../components/Dialog';
@@ -25,7 +32,8 @@ import {
   useFindingSummaryQuery
 } from '../features/findings/queries';
 import { useFindingsCursorPaging, useFindingsQueryContext } from '../features/findings/hooks';
-import { useOwnershipCoverageQuery, useOwnershipTeamsQuery } from '../features/ownership/queries';
+import { ApplicationPrincipalPicker } from '../features/ownership/ApplicationPrincipalPicker';
+import { useOwnershipTeamsQuery } from '../features/ownership/queries';
 import { findingOwnershipStatus } from '../features/ownership/resolvedOwnership';
 import { FindingsSummaryWidgets, type SourceState } from '../features/findings/components/FindingsSummaryWidgets';
 import { useRiskPolicyQuery } from '../features/cve-workbench/queries';
@@ -45,14 +53,13 @@ const ALL_COLUMNS = [
   { key: 'asset',          label: 'Asset',          alwaysVisible: false },
   { key: 'owner',          label: 'Owner',          alwaysVisible: false },
   { key: 'ownershipStatus', label: 'Ownership Status', alwaysVisible: false },
-  { key: 'supportGroup',   label: 'Support Group',  alwaysVisible: false },
+  { key: 'supportGroup',   label: 'Support Group (evidence)',  alwaysVisible: false },
   { key: 'package',        label: 'Package',        alwaysVisible: false },
   { key: 'severity',       label: 'Severity',       alwaysVisible: false },
   { key: 'status',         label: 'Status',         alwaysVisible: false },
   { key: 'creationSource', label: 'Created By',     alwaysVisible: false },
   { key: 'risk',           label: 'Risk',           alwaysVisible: false },
   { key: 'priority',      label: 'S.AI Priority',  alwaysVisible: false },
-  { key: 'ownerGroup',     label: 'Owner Group',    alwaysVisible: false },
   { key: 'assignedTo',     label: 'Assigned To',    alwaysVisible: false },
   { key: 'dueDate',        label: 'Due Date',       alwaysVisible: false },
   { key: 'incidentId',       label: 'Incident ID',       alwaysVisible: false },
@@ -66,7 +73,7 @@ type ColKey = typeof ALL_COLUMNS[number]['key'];
 
 const DEFAULT_VISIBLE: ColKey[] = [
   'findingId', 'cveId', 'asset', 'owner', 'ownershipStatus', 'supportGroup', 'package',
-  'severity', 'status', 'creationSource', 'risk', 'priority', 'ownerGroup', 'assignedTo', 'dueDate', 'incidentId',
+  'severity', 'status', 'creationSource', 'risk', 'priority', 'assignedTo', 'dueDate', 'incidentId',
 ];
 
 const SEV_COLORS: Record<string, string> = {
@@ -107,7 +114,6 @@ export type ColFilters = {
   cveId:      string;
   asset:      string;
   owner:      string;
-  supportGroup: string;
   package:    string;
   severity:   string[];
   status:     string[];
@@ -119,7 +125,7 @@ export type ColFilters = {
 };
 
 const DEFAULT_COL_FILTERS: ColFilters = {
-  findingId: '', cveId: '', asset: '', owner: '', supportGroup: '', package: '',
+  findingId: '', cveId: '', asset: '', owner: '', package: '',
   severity: [],
   status: [],
   creationSource: [],
@@ -139,11 +145,7 @@ function statusClass(s: string | null | undefined)   { return `status-pill statu
 function statusLabel(row: Finding): string {
   const status = textValue(row.status).toUpperCase();
   if (status === 'SUPPRESSED') {
-    if (row.suppressedByRuleId) return 'Suppressed';
-    const r = (row.suppressionReason ?? '').toUpperCase();
-    if (r.includes('FALSE_POSITIVE')) return 'False Positive';
-    if (r.includes('DUPLICATE')) return 'Duplicate';
-    return 'Deferred';
+    return SUPPRESSION_KIND_LABEL[suppressionKind(row)];
   }
   if (status === 'AUTO_CLOSED') return 'Closed';
   return fmt(status);
@@ -173,7 +175,6 @@ function applyColFilters(rows: Finding[], f: ColFilters, dueDateBand: DueDateBan
     if (f.cveId && !textValue(r.vulnerabilityId).toLowerCase().includes(f.cveId.toLowerCase())) return false;
     if (f.asset && !textValue(r.assetName).toLowerCase().includes(f.asset.toLowerCase())) return false;
     if (f.owner && !ownershipDisplayName(r).toLowerCase().includes(f.owner.toLowerCase())) return false;
-    if (f.supportGroup && !ownershipSupportGroup(r).toLowerCase().includes(f.supportGroup.toLowerCase())) return false;
     if (f.package && !textValue(r.packageName).toLowerCase().includes(f.package.toLowerCase())) return false;
     if (f.severity.length > 0 && !f.severity.includes(r.severity)) return false;
     if (f.status.length > 0 && !f.status.includes(r.status)) return false;
@@ -229,13 +230,25 @@ export function FindingsPage() {
   const colVisRef = React.useRef<HTMLDivElement | null>(null);
   const [groupFilter, setGroupFilter] = React.useState<{ field: string; value: string } | null>(null);
   const [unassignedOnly, setUnassignedOnly] = React.useState(false);
-  // Canonical owner filters by stable team ID (plan §9.7); offered only once findings ownership is canonical.
+  // Owner filters by stable team ID (plan §9.7).
   const [ownerTeamFilter, setOwnerTeamFilter] = React.useState('');
   const [ownershipStatusFilter, setOwnershipStatusFilter] = React.useState<'' | 'OWNED' | 'UNOWNED' | 'CONFLICT'>('');
-  const findingsOwnershipCoverage = useOwnershipCoverageQuery('FINDINGS');
-  const canonicalFindingOwnership = findingsOwnershipCoverage.data?.authorityState === 'CANONICAL';
-  const ownerTeamsQuery = useOwnershipTeamsQuery('', 'ACTIVE', canonicalFindingOwnership);
+  const ownerTeamsQuery = useOwnershipTeamsQuery('', 'ACTIVE', true);
   const ownerTeams = ownerTeamsQuery.data ?? [];
+  // Support Group is read-only CMDB evidence: shown as a column, never a filter or an owner.
+  const columns = ALL_COLUMNS;
+  // Exception filters (MVP §9.9): exception state, independent of the owner filters above.
+  const [exceptionTypeFilter, setExceptionTypeFilter] = React.useState<'' | ExceptionType>('');
+  const [exceptionStateFilter, setExceptionStateFilter] = React.useState<'' | ExceptionState>('');
+  const [suppressionRuleFilter, setSuppressionRuleFilter] = React.useState('');
+  const [expiringSoonFilter, setExpiringSoonFilter] = React.useState(false);
+  const suppressionRulesQuery = useQuery({
+    queryKey: ['suppression-rules'],
+    queryFn: () => api.listSuppressionRules(),
+    enabled: canMutateFindings,
+    staleTime: 60_000,
+  });
+  const suppressionRules = suppressionRulesQuery.data ?? [];
   const [incidentLinked, setIncidentLinked] = React.useState(false);
   const [groupBy, setGroupBy] = React.useState<string[]>([]);
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set());
@@ -251,12 +264,10 @@ export function FindingsPage() {
   const [deferExpiry, setDeferExpiry] = React.useState('');
   const [fpJustification, setFpJustification] = React.useState('');
   const [duplicateOf, setDuplicateOf] = React.useState('');
-  const [incidentNotes, setIncidentNotes] = React.useState('');
-  const [incidentPriority, setIncidentPriority] = React.useState('3');
-  const [incidentAssignedTo, setIncidentAssignedTo] = React.useState('');
-  const [incidentAssignmentGroup, setIncidentAssignmentGroup] = React.useState('');
-  const [incidentDueDate, setIncidentDueDate] = React.useState('');
-  const [assignGroupTarget, setAssignGroupTarget] = React.useState('');
+  // CVE ticket dialogs open one after another, one per selected CVE; the run's counts feed the closing notice.
+  const [ticketQueue, setTicketQueue] = React.useState<CveTicketTarget[]>([]);
+  const ticketRun = React.useRef({ cves: 0, tickets: 0, failed: 0, total: 0 });
+  const [assigneePrincipalId, setAssigneePrincipalId] = React.useState<string | null>(null);
   const [queueDialogMode, setQueueDialogMode] = React.useState<'create' | 'edit' | null>(null);
   const [queueDialogTarget, setQueueDialogTarget] = React.useState<FindingQueueDefinition | null>(null);
   const [queueTitle, setQueueTitle] = React.useState('');
@@ -283,13 +294,18 @@ export function FindingsPage() {
     assignedTo: colFilters.assignedTo.trim() || undefined,
     dueDateBand: dueDateBand ?? undefined,
     assetName: colFilters.asset.trim() || undefined,
-    supportGroup: colFilters.supportGroup.trim() || undefined,
     incidentLinked: incidentLinked || colFilters.incidentId.trim().length > 0 || undefined,
     assetType: assetTypeFilter.length > 0 ? assetTypeFilter : undefined,
-    ownerTeamId: canonicalFindingOwnership && ownerTeamFilter ? ownerTeamFilter : undefined,
-    ownershipStatus: canonicalFindingOwnership && ownershipStatusFilter ? ownershipStatusFilter : undefined,
+    ownerTeamId: ownerTeamFilter || undefined,
+    ownershipStatus: ownershipStatusFilter || undefined,
+    exceptionType: exceptionTypeFilter ? [exceptionTypeFilter] : undefined,
+    exceptionState: exceptionStateFilter ? [exceptionStateFilter] : undefined,
+    suppressionRuleId: suppressionRuleFilter || undefined,
+    expiringSoon: expiringSoonFilter || undefined,
+    expiringSoonDays: expiringSoonFilter ? DEFAULT_EXPIRING_SOON_DAYS : undefined,
   }), [colFilters, dueDateBand, assetTypeFilter, groupFilter, unassignedOnly, incidentLinked,
-    canonicalFindingOwnership, ownerTeamFilter, ownershipStatusFilter]);
+    ownerTeamFilter, ownershipStatusFilter,
+    exceptionTypeFilter, exceptionStateFilter, suppressionRuleFilter, expiringSoonFilter]);
 
   const availableQueues = queuesQuery.data ?? [];
   const {
@@ -429,17 +445,20 @@ export function FindingsPage() {
       vulnerabilityId: adHocFilters.vulnerabilityId ?? baseFilter.vulnerabilityId,
       packageName: adHocFilters.packageName ?? baseFilter.packageName,
       ecosystem: adHocFilters.ecosystem ?? baseFilter.ecosystem,
-      ownerGroup: adHocFilters.ownerGroup ?? baseFilter.ownerGroup,
       assignedTo: adHocFilters.assignedTo ?? baseFilter.assignedTo,
       unassignedOnly: adHocFilters.unassignedOnly ?? baseFilter.unassignedOnly,
       incidentLinked: adHocFilters.incidentLinked ?? baseFilter.incidentLinked,
       dueDateBand: adHocFilters.dueDateBand ?? baseFilter.dueDateBand,
       assetName: adHocFilters.assetName ?? baseFilter.assetName,
-      supportGroup: adHocFilters.supportGroup ?? baseFilter.supportGroup,
       patchAvailable: adHocFilters.patchAvailable ?? baseFilter.patchAvailable,
       suppressedUntilBand: adHocFilters.suppressedUntilBand ?? baseFilter.suppressedUntilBand,
       ownerTeamId: adHocFilters.ownerTeamId ?? baseFilter.ownerTeamId,
       ownershipStatus: adHocFilters.ownershipStatus ?? baseFilter.ownershipStatus,
+      exceptionType: adHocFilters.exceptionType ?? baseFilter.exceptionType,
+      exceptionState: adHocFilters.exceptionState ?? baseFilter.exceptionState,
+      suppressionRuleId: adHocFilters.suppressionRuleId ?? baseFilter.suppressionRuleId,
+      expiringSoon: adHocFilters.expiringSoon ?? baseFilter.expiringSoon,
+      expiringSoonDays: adHocFilters.expiringSoonDays ?? baseFilter.expiringSoonDays,
     };
   }
 
@@ -585,7 +604,6 @@ export function FindingsPage() {
     if (key==='cveId')    return !!colFilters.cveId;
     if (key==='asset')    return !!colFilters.asset;
     if (key==='owner')    return !!colFilters.owner;
-    if (key==='supportGroup') return !!colFilters.supportGroup;
     if (key==='package')  return !!colFilters.package;
     if (key==='risk')     return !!colFilters.risk;
     if (key==='assignedTo') return !!colFilters.assignedTo;
@@ -601,7 +619,6 @@ export function FindingsPage() {
     else if (key==='cveId')  setColFilter('cveId','');
     else if (key==='asset')  setColFilter('asset','');
     else if (key==='owner') setColFilter('owner','');
-    else if (key==='supportGroup') setColFilter('supportGroup','');
     else if (key==='package') setColFilter('package','');
     else if (key==='risk')   setColFilter('risk','');
     else if (key==='assignedTo') setColFilter('assignedTo','');
@@ -617,6 +634,10 @@ export function FindingsPage() {
     setDueDateBand(null);
     setOwnerTeamFilter('');
     setOwnershipStatusFilter('');
+    setExceptionTypeFilter('');
+    setExceptionStateFilter('');
+    setSuppressionRuleFilter('');
+    setExpiringSoonFilter(false);
     setPage(0);
   }
 
@@ -634,14 +655,17 @@ export function FindingsPage() {
   if (colFilters.package)  activeChips.push({ key:'package', label:'Package', value: colFilters.package, onRemove:()=>setColFilter('package','') });
   if (colFilters.asset)    activeChips.push({ key:'asset', label:'Asset', value: colFilters.asset, onRemove:()=>setColFilter('asset','') });
   if (colFilters.owner)    activeChips.push({ key:'owner', label:'Owner', value: colFilters.owner, onRemove:()=>setColFilter('owner','') });
-  if (colFilters.supportGroup) activeChips.push({ key:'supportGroup', label:'Support Group', value: colFilters.supportGroup, onRemove:()=>setColFilter('supportGroup','') });
   if (colFilters.assignedTo) activeChips.push({ key:'assignedTo', label:'Assigned', value: colFilters.assignedTo, onRemove:()=>setColFilter('assignedTo','') });
   if (colFilters.incidentId) activeChips.push({ key:'incidentId', label:'Incident ID', value: colFilters.incidentId, onRemove:()=>setColFilter('incidentId','') });
   if (colFilters.risk)     activeChips.push({ key:'risk', label:'Risk at least', value: colFilters.risk, onRemove:()=>setColFilter('risk','') });
   if (dueDateBand)         activeChips.push({ key:'dueDateBand', label:'SLA', value: fmt(dueDateBand), onRemove:()=>setDueDateBand(null) });
   if (assetTypeFilter.length>0) activeChips.push({ key:'assetType', label:'Asset Type', value: assetTypeFilter.map(fmt).join(', '), onRemove:()=>setAssetTypeFilter([]) });
-  if (canonicalFindingOwnership && ownerTeamFilter) activeChips.push({ key:'ownerTeam', label:'Owner Team', value: ownerTeams.find(t=>t.id===ownerTeamFilter)?.name ?? 'Selected team', onRemove:()=>setOwnerTeamFilter('') });
-  if (canonicalFindingOwnership && ownershipStatusFilter) activeChips.push({ key:'ownershipStatus', label:'Ownership', value: fmt(ownershipStatusFilter), onRemove:()=>setOwnershipStatusFilter('') });
+  if (ownerTeamFilter) activeChips.push({ key:'ownerTeam', label:'Owner Team', value: ownerTeams.find(t=>t.id===ownerTeamFilter)?.name ?? 'Selected team', onRemove:()=>setOwnerTeamFilter('') });
+  if (exceptionTypeFilter) activeChips.push({ key:'exceptionType', label:'Exception Type', value: fmt(exceptionTypeFilter), onRemove:()=>setExceptionTypeFilter('') });
+  if (exceptionStateFilter) activeChips.push({ key:'exceptionState', label:'Exception State', value: fmt(exceptionStateFilter), onRemove:()=>setExceptionStateFilter('') });
+  if (suppressionRuleFilter) activeChips.push({ key:'suppressionRule', label:'Suppression Rule', value: suppressionRules.find(r=>r.id===suppressionRuleFilter)?.name ?? 'Selected rule', onRemove:()=>setSuppressionRuleFilter('') });
+  if (expiringSoonFilter) activeChips.push({ key:'expiringSoon', label:'Expiring', value: `Within ${DEFAULT_EXPIRING_SOON_DAYS} days`, onRemove:()=>setExpiringSoonFilter(false) });
+  if (ownershipStatusFilter) activeChips.push({ key:'ownershipStatus', label:'Ownership', value: fmt(ownershipStatusFilter), onRemove:()=>setOwnershipStatusFilter('') });
 
   // ── selection ──────────────────────────────────────────────────────────────
   function toggleSelect(id: string) {
@@ -668,26 +692,26 @@ export function FindingsPage() {
   const allSelected = rows.length>0 && selectedIds.size===rows.length;
 
   // ── actions ────────────────────────────────────────────────────────────────
-  type ActionType = 'create-incident'|'defer'|'resolve'|'false-positive'|'duplicate'|'delete'|'assign';
+  type ActionType = 'defer'|'resolve'|'false-positive'|'duplicate'|'delete'|'assign';
   function openAction(t: ActionType) { if (!hasSelection) return; setShowMoreActions(false); setActionError(''); setActionNotice(null); setActionModal(t); }
   function closeModal() {
     setActionModal(null); setActionError('');
     setDeferReason(''); setDeferExpiry(''); setFpJustification(''); setDuplicateOf('');
-    setIncidentNotes(''); setIncidentPriority('3'); setIncidentAssignedTo('');
-    setIncidentAssignmentGroup(''); setIncidentDueDate('');
-    setAssignGroupTarget('');
+    setAssigneePrincipalId(null);
   }
   function publishActionNotice(message: string, tone: 'info' | 'success' | 'error' = 'success') {
     setActionNotice({ message, tone });
   }
   async function execAll(payload: Record<string,unknown>) {
-    await api.bulkUpdateFindingWorkflow({
+    const result = await api.bulkUpdateFindingWorkflow({
       findingIds: selectedFindings.map(f => f.id),
       workflowStatus: payload.status as FindingBulkWorkflowRequest['workflowStatus'],
       assignedTo: payload.assignedTo as string | undefined,
+      assigneePrincipalId: payload.assigneePrincipalId as string | undefined,
       dueAt: payload.dueAt as string | undefined,
       suppressionReason: payload.suppressionReason as string | undefined,
       suppressedUntil: payload.suppressedUntil as string | undefined,
+      exceptionType: payload.exceptionType as FindingBulkWorkflowRequest['exceptionType'],
       actor: payload.actor as string | undefined,
     });
     await Promise.all([
@@ -697,13 +721,26 @@ export function FindingsPage() {
       backlogHealthQuery.refetch(),
     ]);
     setSelectedIds(new Set());
+    return result;
   }
   async function handleResolve()     { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'RESOLVED',actor:actor?.principal}); publishActionNotice(`Resolved ${count.toLocaleString()} finding${count === 1 ? '' : 's'}.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
   async function handleReopen()      { if (!hasSelection) return; setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'OPEN',actor:actor?.principal}); publishActionNotice(`Reopened ${count.toLocaleString()} finding${count === 1 ? '' : 's'}.`); } catch(e){publishActionNotice(`Could not reopen the selected findings: ${e instanceof Error ? e.message : String(e)}`, 'error');} finally{setActionLoading(false); setShowMoreActions(false);} }
-  async function handleDefer()       { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',suppressionReason:deferReason||'DEFERRED',suppressedUntil:deferExpiry?new Date(deferExpiry).toISOString():undefined,actor:actor?.principal}); publishActionNotice(`Deferred ${count.toLocaleString()} finding${count === 1 ? '' : 's'}.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
-  async function handleFalsePos()    { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',suppressionReason:`FALSE_POSITIVE${fpJustification?': '+fpJustification:''}`,actor:actor?.principal}); publishActionNotice(`Marked ${count.toLocaleString()} finding${count === 1 ? '' : 's'} as false positive.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
-  async function handleDuplicate()   { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',suppressionReason:`DUPLICATE${duplicateOf?': '+duplicateOf:''}`,actor:actor?.principal}); publishActionNotice(`Marked ${count.toLocaleString()} finding${count === 1 ? '' : 's'} as duplicate.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
-  async function handleAssign()      { setActionLoading(true); try { const count = selectedFindings.length; await execAll({assignedTo:assignGroupTarget,actor:actor?.principal}); publishActionNotice(`Assigned ${count.toLocaleString()} finding${count === 1 ? '' : 's'}${assignGroupTarget ? ` to ${assignGroupTarget}` : ''}.`); closeModal(); } catch(e){setActionError(String(e));} finally{setActionLoading(false);} }
+  async function handleDefer()       { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',exceptionType:'DEFERRED',suppressionReason:deferReason||'DEFERRED',suppressedUntil:new Date(deferExpiry).toISOString(),actor:actor?.principal}); publishActionNotice(`Deferred ${count.toLocaleString()} finding${count === 1 ? '' : 's'}.`); closeModal(); } catch(e){setActionError(describeExceptionError(e));} finally{setActionLoading(false);} }
+  async function handleFalsePos()    { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',exceptionType:'FALSE_POSITIVE',suppressionReason:fpJustification.trim(),actor:actor?.principal}); publishActionNotice(`Marked ${count.toLocaleString()} finding${count === 1 ? '' : 's'} as false positive.`); closeModal(); } catch(e){setActionError(describeExceptionError(e));} finally{setActionLoading(false);} }
+  async function handleDuplicate()   { setActionLoading(true); try { const count = selectedFindings.length; await execAll({status:'SUPPRESSED',exceptionType:'FALSE_POSITIVE',suppressionReason:`Duplicate${duplicateOf?': '+duplicateOf:''}`,actor:actor?.principal}); publishActionNotice(`Marked ${count.toLocaleString()} finding${count === 1 ? '' : 's'} as duplicate.`); closeModal(); } catch(e){setActionError(describeExceptionError(e));} finally{setActionLoading(false);} }
+  // Release 3 F8: findings are assigned to an application principal; owner teams come from ownership, never free text.
+  async function handleAssign() {
+    setActionLoading(true);
+    try {
+      const count = selectedFindings.length;
+      await execAll({
+        assigneePrincipalId: assigneePrincipalId ?? undefined,
+        actor: actor?.principal
+      });
+      publishActionNotice(`Assigned ${count.toLocaleString()} finding${count === 1 ? '' : 's'} to the selected member.`);
+      closeModal();
+    } catch(e){setActionError(String(e));} finally{setActionLoading(false);}
+  }
   async function handleDelete() {
     setActionLoading(true);
     try {
@@ -718,30 +755,39 @@ export function FindingsPage() {
       closeModal();
     } catch(e) { setActionError(String(e)); } finally { setActionLoading(false); }
   }
-  async function handleCreateIncident() {
-    setActionLoading(true);
-    try {
-      const byCve = new Map<string,Finding[]>();
-      for (const f of selectedFindings) { const l=byCve.get(f.vulnerabilityId)??[]; l.push(f); byCve.set(f.vulnerabilityId,l); }
-      publishActionNotice(`Submitting ServiceNow incident creation for ${selectedFindings.length.toLocaleString()} finding${selectedFindings.length === 1 ? '' : 's'}…`, 'info');
-      for (const [cveId, findings] of byCve) {
-        const top = findings.reduce((b,f)=>(SEVERITY_ORDER[f.severity]??5)<(SEVERITY_ORDER[b.severity]??5)?f:b, findings[0]!);
-        const payload: CreateServiceNowIncidentRequest = {
+  function startTicketRun() {
+    if (!hasSelection) return;
+    setShowMoreActions(false); setActionNotice(null);
+    const byCve = new Map<string,Finding[]>();
+    for (const f of selectedFindings) { const l=byCve.get(f.vulnerabilityId)??[]; l.push(f); byCve.set(f.vulnerabilityId,l); }
+    const targets: CveTicketTarget[] = Array.from(byCve, ([cveId, findings]) => {
+      const top = findings.reduce((b,f)=>(SEVERITY_ORDER[f.severity]??5)<(SEVERITY_ORDER[b.severity]??5)?f:b, findings[0]!);
+      return {
+        cveId,
+        componentIds: findings.map(f=>f.componentId),
+        base: {
           findingTitle: `${cveId} — Vulnerability Remediation`,
-          severity: top.severity, cvssScore: undefined,
-          inKev: findings.some(f=>f.inKev), priority: incidentPriority,
-          dueDate: incidentDueDate||undefined, assignedTo: incidentAssignedTo.trim()||undefined,
-          notes: incidentNotes.trim()||undefined,
-          affectedAssets: findings.map(f=>({ componentId:f.componentId, assetName:f.assetName, assetIdentifier:f.assetIdentifier, assetType:f.assetType, packageName:f.packageName, packageVersion:f.packageVersion, assignmentGroup:incidentAssignmentGroup.trim()||undefined })),
-        };
-        await cveWorkbenchApi.createServiceNowIncident(cveId, payload);
-      }
-      void findingsQuery.refetch();
-      setSelectedIds(new Set());
-      publishActionNotice(`ServiceNow incident creation completed for ${selectedFindings.length.toLocaleString()} finding${selectedFindings.length === 1 ? '' : 's'} across ${byCve.size.toLocaleString()} CVE${byCve.size === 1 ? '' : 's'}.`);
-      closeModal();
-    } catch(e) { setActionNotice(null); setActionError(String(e)); }
-    finally { setActionLoading(false); }
+          severity: top.severity, inKev: findings.some(f=>f.inKev), priority: '3',
+          // The earliest SLA due date among the selected findings; assignee and notes are not collected here.
+          dueDate: findings.map(f=>f.dueAt?.slice(0,10)).filter((d): d is string => !!d).sort()[0],
+          affectedAssets: findings.map(f=>({ componentId:f.componentId, assetName:f.assetName, assetIdentifier:f.assetIdentifier, assetType:f.assetType, packageName:f.packageName, packageVersion:f.packageVersion })),
+        },
+      };
+    });
+    ticketRun.current = { cves: 0, tickets: 0, failed: 0, total: targets.length };
+    setTicketQueue(targets);
+  }
+  function finishTicketRun() {
+    const { cves, tickets, failed, total } = ticketRun.current;
+    if (cves === 0) { publishActionNotice(failed > 0 ? `No tickets were created; ${failed.toLocaleString()} failed.` : 'No tickets were created.', failed > 0 ? 'error' : 'info'); return; }
+    void findingsQuery.refetch();
+    setSelectedIds(new Set());
+    publishActionNotice(`Created tickets for ${cves.toLocaleString()} of ${total.toLocaleString()} CVE${total === 1 ? '' : 's'} (${tickets.toLocaleString()} ticket${tickets === 1 ? '' : 's'}${failed > 0 ? `, ${failed.toLocaleString()} failed` : ''}).`, failed > 0 ? 'error' : 'success');
+  }
+  function advanceTicketQueue() {
+    const rest = ticketQueue.slice(1);
+    setTicketQueue(rest);
+    if (rest.length === 0) finishTicketRun();
   }
 
   // ── column filter popover ──────────────────────────────────────────────────
@@ -791,11 +837,11 @@ export function FindingsPage() {
             ))}
           </div>
         )}
-        {(['findingId','cveId','asset','owner','supportGroup','package','assignedTo','incidentId'] as readonly string[]).includes(colKey) && (
+        {(['findingId','cveId','asset','owner','package','assignedTo','incidentId'] as readonly string[]).includes(colKey) && (
           <input autoFocus className="fpl-col-filter-input"
-            placeholder={`Search ${ALL_COLUMNS.find(c=>c.key===colKey)?.label}…`}
+            placeholder={`Search ${columns.find(c=>c.key===colKey)?.label}…`}
             value={(colFilters as unknown as Record<string,string>)[colKey] ?? ''}
-            onChange={e=>setColFilter(colKey as 'findingId'|'cveId'|'asset'|'owner'|'supportGroup'|'package'|'assignedTo'|'incidentId', e.target.value)}
+            onChange={e=>setColFilter(colKey as 'findingId'|'cveId'|'asset'|'owner'|'package'|'assignedTo'|'incidentId', e.target.value)}
           />
         )}
         {colKey==='risk' && (
@@ -829,6 +875,7 @@ export function FindingsPage() {
           {colKey === 'priority' && (
             <span className="fpl-th-info" title="Scout AI-computed priority score (0\u201310) based on exploitability, SLA proximity, EOL risk, and blast radius">&#9432;</span>
           )}
+          {colKey !== 'supportGroup' && (
           <button className="fpl-filter-btn" title={`Filter ${label}`}
             onClick={e=>{
               e.stopPropagation();
@@ -844,6 +891,7 @@ export function FindingsPage() {
               <path d="M1 2h10l-4 5v3l-2-1V7z"/>
             </svg>
           </button>
+          )}
         </div>
         {renderColFilterPopover(colKey)}
       </th>
@@ -871,8 +919,7 @@ export function FindingsPage() {
       <div>
         <div className="fpl-cell-main">{ownershipDisplayName(row)}</div>
         <div className="fpl-cell-sub">
-          {row.ownership?.authorityState === 'LEGACY_PENDING_MIGRATION' ? 'Pending migration'
-            : row.ownership?.sourceSystem ? fmt(row.ownership.sourceSystem) : 'No ownership source'}
+          {row.ownership?.sourceSystem ? fmt(row.ownership.sourceSystem) : 'No ownership source'}
         </div>
       </div>
     );
@@ -900,7 +947,6 @@ export function FindingsPage() {
         </span>
       );
     }
-    if (key==='ownerGroup') return row.ownerGroup ? <span className="fpl-assigned">{row.ownerGroup}</span> : <span className="fpl-empty">—</span>;
     if (key==='assignedTo') return row.assignedTo ? <span className="fpl-assigned">{row.assignedTo}</span> : <span className="fpl-empty">—</span>;
     if (key==='dueDate') {
       if (!row.dueAt) return <span className="fpl-empty">—</span>;
@@ -917,45 +963,30 @@ export function FindingsPage() {
     return null;
   }
 
-  const visColDefs = ALL_COLUMNS.filter(c=>c.alwaysVisible||visibleCols.has(c.key));
+  const visColDefs = columns.filter(c=>c.alwaysVisible||visibleCols.has(c.key));
 
   // ── modal ──────────────────────────────────────────────────────────────────
   function renderModal() {
     if (!actionModal) return null;
     const n = selectedIds.size;
     const TITLES: Record<ActionType,string> = {
-      'create-incident':'Create ServiceNow Incident','defer':'Defer Findings',
+      'defer':'Defer Findings',
       'resolve':`Resolve ${n} Finding${n!==1?'s':''}`,
       'false-positive':'Mark as False Positive',
-      'assign':`Assign ${n} Finding${n!==1?'s':''} to Group`,
+      'assign':`Assign ${n} Finding${n!==1?'s':''}`,
       'duplicate':'Mark as Duplicate',
       'delete':`Delete ${n} Finding${n!==1?'s':''}`,
     };
     return (
       <Dialog isOpen labelledBy="fpl-action-title" onClose={closeModal} busy={actionLoading}
         busyMessage="Updating the selected findings… this dialog can be closed when the request finishes."
-        className={`fd3-modal fpl-action-modal${actionModal==='create-incident' ? ' fpl-action-modal--wide' : ''}`}>
+        className="fd3-modal fpl-action-modal">
           <div className="fd3-modal-header">
             <span id="fpl-action-title">{TITLES[actionModal]}</span>
             <button type="button" className="fd3-modal-close" aria-label="Close" onClick={closeModal} disabled={actionLoading}>✕</button>
           </div>
           <div className="fd3-modal-body">
             {actionError && <div className="notice error" role="alert" style={{marginBottom:12}}>{actionError}</div>}
-            {actionModal==='create-incident' && (
-              <div className="fpl-form">
-                <div className="fpl-form-row"><label htmlFor="fpl-incident-priority">Priority</label>
-                  <select id="fpl-incident-priority" value={incidentPriority} onChange={e=>setIncidentPriority(e.target.value)} className="fpl-form-select">
-                    <option value="1">1 - Critical</option><option value="2">2 - High</option>
-                    <option value="3">3 - Moderate</option><option value="4">4 - Low</option>
-                  </select>
-                </div>
-                <div className="fpl-form-row"><label htmlFor="fpl-incident-assignee">Assigned To</label><input id="fpl-incident-assignee" className="fpl-form-input" value={incidentAssignedTo} onChange={e=>setIncidentAssignedTo(e.target.value)} placeholder="username or email"/></div>
-                <div className="fpl-form-row"><label htmlFor="fpl-incident-group">Assignment Group</label><input id="fpl-incident-group" className="fpl-form-input" value={incidentAssignmentGroup} onChange={e=>setIncidentAssignmentGroup(e.target.value)} placeholder="Security Operations"/></div>
-                <div className="fpl-form-row"><label htmlFor="fpl-incident-due">Due Date</label><input id="fpl-incident-due" type="date" className="fpl-form-input" value={incidentDueDate} onChange={e=>setIncidentDueDate(e.target.value)}/></div>
-                <div className="fpl-form-row"><label htmlFor="fpl-incident-notes">Notes</label><textarea id="fpl-incident-notes" className="fpl-form-textarea" rows={3} value={incidentNotes} onChange={e=>setIncidentNotes(e.target.value)} placeholder="Remediation context…"/></div>
-                <div className="fpl-form-info">Creating for <strong>{n}</strong> finding(s) across <strong>{new Set(selectedFindings.map(f=>f.vulnerabilityId)).size}</strong> CVE(s).</div>
-              </div>
-            )}
             {actionModal==='defer' && (
               <div className="fpl-form">
                 <p className="fpl-form-desc">Suppress {n} finding(s) until a specified date.</p>
@@ -984,27 +1015,14 @@ export function FindingsPage() {
                 <div className="fpl-form-row"><label htmlFor="fpl-duplicate-of">Duplicate Of</label><input id="fpl-duplicate-of" className="fpl-form-input mono" value={duplicateOf} onChange={e=>setDuplicateOf(e.target.value)} placeholder="Finding ID or Incident ID"/></div>
               </div>
             )}
-            {actionModal==='assign' && (() => {
-              const groups = Array.from(new Set(selectedFindings.map(f=>f.ownerGroup).filter(Boolean))) as string[];
-              return (
-                <div className="fpl-form">
-                  <p className="fpl-form-desc">Assign <strong>{n}</strong> finding{n!==1?'s':''} to an assignment group.</p>
-                  <div className="fpl-form-row">
-                    <label htmlFor="fpl-assign-group">Assignment Group</label>
-                    {groups.length > 0
-                      ? <select id="fpl-assign-group" className="fpl-form-select" value={assignGroupTarget} onChange={e=>setAssignGroupTarget(e.target.value)}>
-                          <option value="">— select group —</option>
-                          {groups.map(g=><option key={g} value={g}>{g}</option>)}
-                          <option value="__custom__">Other…</option>
-                        </select>
-                      : null}
-                    {(groups.length === 0 || assignGroupTarget === '__custom__') &&
-                      <input id={groups.length === 0 ? 'fpl-assign-group' : undefined} aria-label={groups.length > 0 ? 'Other assignment group' : undefined} className="fpl-form-input" value={assignGroupTarget==='__custom__'?'':assignGroupTarget}
-                        onChange={e=>setAssignGroupTarget(e.target.value)} placeholder="Enter group name"/>}
-                  </div>
-                </div>
-              );
-            })()}
+            {actionModal==='assign' && (
+              <div className="fpl-form">
+                <p className="fpl-form-desc">Assign <strong>{n}</strong> finding{n!==1?'s':''} to a member of this workspace.</p>
+                <ApplicationPrincipalPicker label="Assignee" value={assigneePrincipalId} onChange={setAssigneePrincipalId} clearable={false}
+                  unclearableHint="Choose the member to assign." />
+                <p className="panel-caption">Owner teams come from ownership, so there is no free-text group.</p>
+              </div>
+            )}
             {actionModal==='delete' && (
               <div className="fpl-form">
                 <p className="fpl-form-desc" style={{color:'var(--dp-critical)'}}>
@@ -1021,16 +1039,15 @@ export function FindingsPage() {
                   style={{background:'#ef4444',color:'#fff',borderColor:'#ef4444'}}>
                   {actionLoading ? 'Deleting…' : `Delete ${n} Finding${n!==1?'s':''}`}
                 </button>
-              : <button className="btn btn-primary" disabled={actionLoading}
+              : <button className="btn btn-primary" disabled={actionLoading || (actionModal==='defer' && !deferExpiry) || (actionModal==='false-positive' && !fpJustification.trim()) || (actionModal==='assign' && !assigneePrincipalId)}
                   onClick={()=>{
-                    if (actionModal==='create-incident') void handleCreateIncident();
-                    else if (actionModal==='defer') void handleDefer();
+                    if (actionModal==='defer') void handleDefer();
                     else if (actionModal==='resolve') void handleResolve();
                     else if (actionModal==='false-positive') void handleFalsePos();
                     else if (actionModal==='duplicate') void handleDuplicate();
                     else if (actionModal==='assign') void handleAssign();
                   }}>
-                  {actionLoading ? 'Working…' : actionModal==='create-incident' ? 'Create Incident' : actionModal==='defer' ? 'Defer' : actionModal==='resolve' ? 'Resolve' : actionModal==='false-positive' ? 'Mark False Positive' : actionModal==='assign' ? 'Assign' : 'Mark Duplicate'}
+                  {actionLoading ? 'Working…' : actionModal==='defer' ? 'Defer' : actionModal==='resolve' ? 'Resolve' : actionModal==='false-positive' ? 'Mark False Positive' : actionModal==='assign' ? 'Assign' : 'Mark Duplicate'}
                 </button>
             }
           </div>
@@ -1102,26 +1119,58 @@ export function FindingsPage() {
           <MultiGroupBy options={GROUP_OPTIONS} value={groupBy} onChange={setGroupBy}
             label="GROUP BY" placeholder="None" allowEmptyPrimary emptyPrimaryLabel="None" showSelectorsByDefault={false}/>
 
-          {canonicalFindingOwnership && (
-            <div className="fpl-owner-filters">
+          <div className="fpl-owner-filters">
+            <label>
+              <span>Owner team</span>
+              <select value={ownerTeamFilter} onChange={e=>{ setOwnerTeamFilter(e.target.value); setPage(0); }} disabled={ownerTeamsQuery.isPending}>
+                <option value="">Any team</option>
+                {ownerTeams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
+              </select>
+            </label>
+            <label>
+              <span>Ownership</span>
+              <select value={ownershipStatusFilter} onChange={e=>{ setOwnershipStatusFilter(e.target.value as '' | 'OWNED' | 'UNOWNED' | 'CONFLICT'); setPage(0); }}>
+                <option value="">Any status</option>
+                <option value="OWNED">Owned</option>
+                <option value="UNOWNED">Unowned</option>
+                <option value="CONFLICT">Conflict</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="fpl-owner-filters" role="group" aria-label="Exception filters">
+            <label>
+              <span>Exception type</span>
+              <select value={exceptionTypeFilter} onChange={e=>{ setExceptionTypeFilter(e.target.value as '' | ExceptionType); setPage(0); }}>
+                <option value="">Any type</option>
+                <option value="DEFERRED">Deferred</option>
+                <option value="FALSE_POSITIVE">False positive</option>
+                <option value="ACCEPTED_RISK">Accepted risk</option>
+              </select>
+            </label>
+            <label>
+              <span>Exception state</span>
+              <select value={exceptionStateFilter} onChange={e=>{ setExceptionStateFilter(e.target.value as '' | ExceptionState); setPage(0); }}>
+                <option value="">Any state</option>
+                <option value="ACTIVE">Active</option>
+                <option value="EXPIRED">Expired</option>
+                <option value="REQUESTED">Requested</option>
+              </select>
+            </label>
+            {canMutateFindings && (
               <label>
-                <span>Owner team</span>
-                <select value={ownerTeamFilter} onChange={e=>{ setOwnerTeamFilter(e.target.value); setPage(0); }} disabled={ownerTeamsQuery.isPending}>
-                  <option value="">Any team</option>
-                  {ownerTeams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
+                <span>Suppression rule</span>
+                <select value={suppressionRuleFilter} onChange={e=>{ setSuppressionRuleFilter(e.target.value); setPage(0); }}>
+                  <option value="">Any rule</option>
+                  {suppressionRules.map(rule => <option key={rule.id} value={rule.id}>{rule.name}</option>)}
                 </select>
               </label>
-              <label>
-                <span>Ownership</span>
-                <select value={ownershipStatusFilter} onChange={e=>{ setOwnershipStatusFilter(e.target.value as '' | 'OWNED' | 'UNOWNED' | 'CONFLICT'); setPage(0); }}>
-                  <option value="">Any status</option>
-                  <option value="OWNED">Owned</option>
-                  <option value="UNOWNED">Unowned</option>
-                  <option value="CONFLICT">Conflict</option>
-                </select>
-              </label>
-            </div>
-          )}
+            )}
+            <label>
+              <input type="checkbox" checked={expiringSoonFilter} onChange={e=>{ setExpiringSoonFilter(e.target.checked); setPage(0); }} />
+              <span>Expiring within {DEFAULT_EXPIRING_SOON_DAYS} days</span>
+            </label>
+          </div>
 
           <ActiveFilterChips filters={activeChips} onClearAll={clearAllFilters} />
         </div>
@@ -1209,7 +1258,7 @@ export function FindingsPage() {
             </button>
             {showMoreActions && (
               <div className="fpl-more-menu">
-                <button className="fpl-more-item" onClick={()=>openAction('create-incident')} disabled={!hasSelection || !canMutateFindings}>+ Create Incident</button>
+                <button className="fpl-more-item" onClick={startTicketRun} disabled={!hasSelection || !canMutateFindings}>+ Create Incident</button>
                 <button className="fpl-more-item" onClick={()=>openAction('defer')} disabled={!hasSelection || !canMutateFindings}>Defer</button>
                 <button className="fpl-more-item" onClick={()=>openAction('false-positive')} disabled={!hasSelection || !canMutateFindings}>False Positive</button>
                 <button className="fpl-more-item" onClick={()=>openAction('duplicate')} disabled={!hasSelection || !canMutateFindings}>Duplicate</button>
@@ -1248,7 +1297,7 @@ export function FindingsPage() {
               <div className="fpl-colvis-popover fpl-colvis-popover--right" role="group" aria-label="Visible columns"
                 onKeyDown={e=>{ if (e.key==='Escape') { setShowColVis(false); (colVisRef.current?.querySelector('.fpl-colvis-btn') as HTMLButtonElement | null)?.focus(); } }}>
                 <div className="fpl-colvis-header"><span>VISIBLE COLUMNS</span><button className="fpl-col-filter-clear" onClick={()=>saveColVis(new Set(DEFAULT_VISIBLE))}>Reset</button></div>
-                {ALL_COLUMNS.filter(c=>!c.alwaysVisible).map(c=>(
+                {columns.filter(c=>!c.alwaysVisible).map(c=>(
                   <label key={c.key} className="fpl-colvis-item">
                     <input type="checkbox" checked={visibleCols.has(c.key)} onChange={()=>{
                       const n = new Set(visibleCols);
@@ -1367,6 +1416,14 @@ export function FindingsPage() {
       </div>
 
       {renderModal()}
+      {ticketQueue[0] && (
+        <CveTicketRoutingDialog key={ticketQueue[0].cveId} target={ticketQueue[0]} open onClose={advanceTicketQueue}
+          onCreated={(tickets)=>{
+            const made = countCreatedTickets(tickets);
+            ticketRun.current.tickets += made; ticketRun.current.failed += tickets.length - made;
+            if (made > 0) ticketRun.current.cves += 1;
+          }}/>
+      )}
       {renderQueueDialog()}
     </div>
   );

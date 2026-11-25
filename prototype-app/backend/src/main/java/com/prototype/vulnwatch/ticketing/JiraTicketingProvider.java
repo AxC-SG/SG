@@ -373,6 +373,9 @@ public class JiraTicketingProvider implements TicketingProvider {
         StringBuilder text = new StringBuilder();
         text.append("Scout correlated ").append(request.cveId()).append(" to this group's inventory.").append('\n');
         text.append("Severity: ").append(severity).append('\n');
+        if (request.routedOwnerTeamName() != null && !request.routedOwnerTeamName().isBlank()) {
+            text.append("Owner team: ").append(request.routedOwnerTeamName().trim()).append('\n');
+        }
         if (request.assignmentGroup() != null && !request.assignmentGroup().isBlank()) {
             text.append("Assignment group: ").append(request.assignmentGroup().trim()).append('\n');
         }
@@ -420,7 +423,7 @@ public class JiraTicketingProvider implements TicketingProvider {
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("project", Map.of("key", config.projectKey()));
         // Jira has no assignment-group field (Phase 0B §4.9): the routed group is written as text. A routed ticket
-        // names it in the summary and description; the finding's free-text owner_group is not shown on that path.
+        // names it in the summary and description.
         String routedGroup = request.routedAssignmentGroup() == null || request.routedAssignmentGroup().isBlank()
                 ? null : request.routedAssignmentGroup().trim();
         fields.put("summary", finding.getDisplayId() + ": " + title + (routedGroup == null ? "" : " — " + routedGroup));
@@ -491,10 +494,14 @@ public class JiraTicketingProvider implements TicketingProvider {
         if (finding.getReasonCode() != null) {
             text.append("Reason: ").append(finding.getReasonCode()).append('\n');
         }
-        if (request.routedAssignmentGroup() != null && !request.routedAssignmentGroup().isBlank()) {
+        boolean routedTeam = request.routedOwnerTeamName() != null && !request.routedOwnerTeamName().isBlank();
+        boolean routedGroup = request.routedAssignmentGroup() != null && !request.routedAssignmentGroup().isBlank();
+        // Owner team and assignment group are two facts: the team owns the finding, the group receives the ticket.
+        if (routedTeam) {
+            text.append("Owner team: ").append(request.routedOwnerTeamName().trim()).append('\n');
+        }
+        if (routedGroup) {
             text.append("Assignment group: ").append(request.routedAssignmentGroup().trim()).append('\n');
-        } else if (finding.getOwnerGroup() != null) {
-            text.append("Owner group: ").append(finding.getOwnerGroup()).append('\n');
         }
         if (dueDate != null) {
             text.append("Remediation due: ").append(dueDate).append('\n');

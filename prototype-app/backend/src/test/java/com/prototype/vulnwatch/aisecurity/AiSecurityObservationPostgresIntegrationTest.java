@@ -15,7 +15,6 @@ import com.prototype.vulnwatch.aisecurity.model.AiSecurityContracts.ObservationE
 import com.prototype.vulnwatch.aisecurity.model.AiSecurityContracts.RelationshipObservation;
 import com.prototype.vulnwatch.aisecurity.model.AiSecurityContracts.ScopeStatus;
 import com.prototype.vulnwatch.aisecurity.service.AiSecurityAwsConnectorService;
-import com.prototype.vulnwatch.aisecurity.service.AiGridOwnershipService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridApiService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridBudgetService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridCoverageService;
@@ -70,7 +69,6 @@ class AiSecurityObservationPostgresIntegrationTest {
     @Autowired private TenantSchemaExecutionService tenantExecution;
     @Autowired private AiSecurityAwsConnectorService connectorService;
     @Autowired private AiSecurityObservationService observationService;
-    @Autowired private AiGridOwnershipService ownershipService;
     @Autowired private AiGridApiService aiGridApiService;
     @Autowired private com.prototype.vulnwatch.aisecurity.service.AiGridAssessmentWorker assessmentWorker;
     @Autowired private com.prototype.vulnwatch.aisecurity.service.AiSecurityApiService aiSecurityApiService;
@@ -498,13 +496,6 @@ class AiSecurityObservationPostgresIntegrationTest {
                         "123456789012", "arn:aws:iam::123456789012:role/NoScanPilotReadOnly", null, List.of("us-east-1"), true)
         ).id();
         UUID runId = syncRunFacade.start(tenant).getId();
-        tenantExecution.run(tenant, () -> jdbc.update("""
-                insert into ownership_rules
-                    (id, tenant_id, name, condition_json, user_group, execution_order, created_at, updated_at)
-                values (:id, :tenantId, 'AWS AI ownership',
-                        '{"logic":"AND","conditions":[{"table":"ASSET","column":"cloudProvider","operator":"is","value":"AWS"}]}',
-                        'Cloud AI Team', 10, now(), now())
-                """, Map.of("id", UUID.randomUUID(), "tenantId", tenant.getId())));
         ArtifactObservation agent = new ArtifactObservation(
                 "arn:aws:bedrock:us-east-1:123456789012:agent/context-agent",
                 "AI_AGENT", "AWS_BEDROCK_AGENT", "Context agent",
@@ -522,12 +513,6 @@ class AiSecurityObservationPostgresIntegrationTest {
                         "USES_KNOWLEDGE_BASE", Map.of())), List.of()));
 
         tenantExecution.run(tenant, () -> {
-            assertEquals("INFERRED", jdbc.queryForObject("""
-                    select owner_state from ai_security_artifacts where native_kind = 'AWS_BEDROCK_AGENT'
-                    """, Map.of(), String.class));
-            assertEquals("Cloud AI Team", jdbc.queryForObject("""
-                    select owner_name from ai_security_artifacts where native_kind = 'AWS_BEDROCK_AGENT'
-                    """, Map.of(), String.class));
             assertEquals(true, jdbc.queryForObject("""
                     select value_json = 'true'::jsonb from ai_grid_facts f
                       join ai_security_artifacts a on a.id = f.artifact_id
@@ -666,14 +651,6 @@ class AiSecurityObservationPostgresIntegrationTest {
                       join findings finding on finding.id = subject.finding_id
                      where finding.policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
                     """, Map.of(), Integer.class));
-            assertEquals("CANDIDATE", jdbc.queryForObject("""
-                    select owner_state from ai_security_artifacts where native_kind = 'AWS_BEDROCK_AGENT'
-                    """, Map.of(), String.class));
-            assertNull(jdbc.queryForObject("""
-                    select owner_group from findings
-                     where finding_kind = 'AI_POSTURE'
-                       and policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
-                    """, Map.of(), String.class));
             assertEquals(2, jdbc.queryForObject("""
                     select completed_scope_count from ai_grid_run_metrics where run_id = :runId
                     """, Map.of("runId", runId), Integer.class));
@@ -686,19 +663,6 @@ class AiSecurityObservationPostgresIntegrationTest {
             UUID agentId = jdbc.queryForObject("""
                     select id from ai_security_artifacts where native_kind = 'AWS_BEDROCK_AGENT'
                     """, Map.of(), UUID.class);
-            ownershipService.confirm(tenant, agentId, "AI Platform Team", "integration-reviewer",
-                    "Answer-key owner confirmation");
-            assertEquals("CONFIRMED", jdbc.queryForObject(
-                    "select owner_state from ai_security_artifacts where id = :id", Map.of("id", agentId), String.class));
-            assertEquals(0, jdbc.queryForObject("""
-                    select count(*) from ai_grid_coverage_gaps where artifact_id = :id
-                      and state = 'UNRESOLVED_OWNER' and status = 'OPEN'
-                    """, Map.of("id", agentId), Integer.class));
-            assertEquals("AI Platform Team", jdbc.queryForObject("""
-                    select owner_group from findings
-                     where finding_kind = 'AI_POSTURE'
-                       and policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
-                    """, Map.of(), String.class));
 
             runMetricsService.recordProviderCalls(tenant, runId, "AWS", 17);
             assertEquals("MEASURED", jdbc.queryForObject("""
@@ -945,7 +909,7 @@ class AiSecurityObservationPostgresIntegrationTest {
                 """,
                 Map.of(), UUID.class));
         tenantExecution.run(tenant, () -> findingWorkflowService.updateWorkflow(findingId,
-                new FindingWorkflowUpdateRequest("SUPPRESSED", null, null, null,
+                new FindingWorkflowUpdateRequest("SUPPRESSED", null, null,
                         "Approved investigation window", Instant.now().plus(1, ChronoUnit.DAYS),
                         "integration-reviewer")));
 

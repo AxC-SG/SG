@@ -1,7 +1,9 @@
 import React from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useActor } from '../features/auth/context';
 import { canUseEntitlement } from '../features/auth/entitlements';
-import type { InvestigationSummaryResponse } from '../features/cve-workbench/types';
+import { cveWorkbenchApi } from '../features/cve-workbench/api';
+import type { CveOwnershipCoverage, InvestigationSummaryResponse } from '../features/cve-workbench/types';
 import {
   Document,
   HeadingLevel,
@@ -72,7 +74,6 @@ export type InvestigationSummaryInput = {
     hostname: string;
     ipAddress?: string;
     os?: string;
-    owner?: string;
     environment?: string;
     externalFacing?: boolean;
     critical?: boolean;
@@ -171,7 +172,23 @@ function tonedBorder(color: string, strength = 26): string {
   return `color-mix(in srgb, ${color} ${strength}%, var(--dp-border))`;
 }
 
-function buildDeterministicSummary(input: InvestigationSummaryInput): InvestigationSummaryResponse {
+const OWNER_UNAVAILABLE = 'Owner unavailable';
+
+/**
+ * The owner named on remediation steps and in the export: the CVE's owner-coverage buckets (Release 3 C2), never a
+ * hardcoded role or a free-text per-asset label. Not loaded, or no bucket yet, reads "Owner unavailable".
+ */
+function ownerCoverageLabel(coverage?: CveOwnershipCoverage | null): string {
+  if (!coverage || coverage.buckets.length === 0) return OWNER_UNAVAILABLE;
+  const names = coverage.buckets.map((b) => {
+    if (b.bucket === 'TEAM') return b.teamName || 'Unnamed team';
+    if (b.bucket === 'CONFLICT') return 'Conflict';
+    return 'Unowned';
+  });
+  return Array.from(new Set(names)).join(', ');
+}
+
+function buildDeterministicSummary(input: InvestigationSummaryInput, owner: string = OWNER_UNAVAILABLE): InvestigationSummaryResponse {
   const { summary, affectedAssets, falsePositiveRows, eolRows, createdFindings = [] } = input;
   const totalAffected = affectedAssets.length;
   const falsePositives = falsePositiveRows.filter((r) => r.falsePositive).length;
@@ -211,14 +228,14 @@ function buildDeterministicSummary(input: InvestigationSummaryInput): Investigat
       priority: 1, priorityLabel: 'P1',
       title: 'Apply vendor patch',
       detail: `Patch all ${truePositives} confirmed impacted asset${truePositives !== 1 ? 's' : ''} to ${summary.patchVersions ?? 'the latest patched release'}.`,
-      owner: 'IT Operations', timeframe: externalFacing > 0 ? 'Immediate (24–48 hours)' : 'Short-term (1–2 weeks)', type: 'PATCH',
+      owner, timeframe: externalFacing > 0 ? 'Immediate (24–48 hours)' : 'Short-term (1–2 weeks)', type: 'PATCH',
     });
   } else {
     remediationPlan.push({
       priority: 1, priorityLabel: 'P1',
       title: 'Apply compensating controls',
       detail: 'No vendor patch is currently available. Apply network segmentation, WAF rules, or disable the affected component until a patch is released.',
-      owner: 'Security Operations', timeframe: 'Immediate (24–48 hours)', type: 'MITIGATE',
+      owner, timeframe: 'Immediate (24–48 hours)', type: 'MITIGATE',
     });
   }
   if (externalFacing > 0) {
@@ -226,7 +243,7 @@ function buildDeterministicSummary(input: InvestigationSummaryInput): Investigat
       priority: 2, priorityLabel: 'P2',
       title: 'Isolate external-facing assets',
       detail: `${externalFacing} internet-facing asset${externalFacing !== 1 ? 's' : ''} should be prioritized and isolated if patching cannot be completed immediately.`,
-      owner: 'Network Security', timeframe: 'Immediate (24–48 hours)', type: 'CONTAIN',
+      owner, timeframe: 'Immediate (24–48 hours)', type: 'CONTAIN',
     });
   }
   if (eolAtRisk > 0) {
@@ -235,7 +252,7 @@ function buildDeterministicSummary(input: InvestigationSummaryInput): Investigat
       priority: remediationPlan.length + 1, priorityLabel: `P${remediationPlan.length + 1}`,
       title: 'Address end-of-life software',
       detail: `Upgrade or replace end-of-life software: ${eolSoftware}. EOL products no longer receive security updates and increase long-term exposure.`,
-      owner: 'IT Operations', timeframe: 'Medium-term (30–90 days)', type: 'UPGRADE',
+      owner, timeframe: 'Medium-term (30–90 days)', type: 'UPGRADE',
     });
   }
   const keyFindings: string[] = [];
@@ -264,7 +281,7 @@ function buildDeterministicSummary(input: InvestigationSummaryInput): Investigat
     priority: remediationPlan.length + 1, priorityLabel: `P${remediationPlan.length + 1}`,
     title: 'Validate remediation and close findings',
     detail: 'Re-scan patched systems to confirm remediation and close associated findings in the vulnerability tracking system.',
-    owner: 'Security Operations', timeframe: 'Short-term (1–2 weeks)', type: 'VALIDATE',
+    owner, timeframe: 'Short-term (1–2 weeks)', type: 'VALIDATE',
   });
 
   return {
@@ -292,11 +309,12 @@ function buildDeterministicSummary(input: InvestigationSummaryInput): Investigat
 
 async function generateSummaryRequest(
   input: InvestigationSummaryInput,
-  mode: SummaryMode
+  mode: SummaryMode,
+  owner: string = OWNER_UNAVAILABLE
 ): Promise<{ summary?: InvestigationSummaryResponse; rawText?: string; error?: string }> {
   // Deterministic mode: compute entirely on the frontend — no API call, instant result.
   if (mode === 'deterministic') {
-    return { summary: buildDeterministicSummary(input) };
+    return { summary: buildDeterministicSummary(input, owner) };
   }
 
   const headers = new Headers();
@@ -363,7 +381,8 @@ function markdownToDocxParagraphs(md: string): Paragraph[] {
 async function exportWordDocument(
   input: InvestigationSummaryInput,
   summary: InvestigationSummaryResponse,
-  mode: SummaryMode
+  mode: SummaryMode,
+  coverage?: CveOwnershipCoverage | null
 ): Promise<void> {
   let bodyChildren: (Paragraph | Table)[];
 
@@ -401,9 +420,20 @@ async function exportWordDocument(
       new Paragraph(summary.riskAnalysis.rationale),
       new Paragraph({ text: 'External-Facing Assets', heading: HeadingLevel.HEADING_2 }),
       buildTable([
-        ['Hostname', 'IP', 'OS', 'Owner', 'Environment'],
-        ...externalAssets.map((asset) => [asset.hostname, asset.ipAddress || '—', asset.os || '—', asset.owner || '—', asset.environment || '—']),
+        ['Hostname', 'IP', 'OS', 'Environment'],
+        ...externalAssets.map((asset) => [asset.hostname, asset.ipAddress || '—', asset.os || '—', asset.environment || '—']),
       ]),
+      new Paragraph({ text: 'Owner Coverage', heading: HeadingLevel.HEADING_2 }),
+      coverage && coverage.buckets.length > 0
+        ? buildTable([
+            ['Owner', 'Assets', 'Open findings'],
+            ...coverage.buckets.map((b) => [
+              b.bucket === 'TEAM' ? (b.teamName || 'Unnamed team') : b.bucket === 'CONFLICT' ? 'Conflict' : 'Unowned',
+              String(b.assets),
+              String(b.openFindings),
+            ]),
+          ])
+        : new Paragraph(OWNER_UNAVAILABLE),
       new Paragraph({ text: 'Internal Assets', heading: HeadingLevel.HEADING_2 }),
       new Paragraph(`Internal asset count: ${internalAssetCount}`),
       new Paragraph({ text: 'False Positives', heading: HeadingLevel.HEADING_2 }),
@@ -574,6 +604,15 @@ export function CVEInvestigationSummary({
   const [expandedExternalAssets, setExpandedExternalAssets] = React.useState(false);
   const [summaryMode, setSummaryMode] = React.useState<SummaryMode>(initialMode);
   const inputKey = React.useMemo(() => JSON.stringify(input), [input]);
+  const coverageQuery = useQuery({
+    queryKey: ['cve-investigation-owner-coverage', input.summary.cveId],
+    queryFn: () => cveWorkbenchApi.getOwnershipCoverage(input.summary.cveId),
+    enabled: visible,
+    retry: false,
+  });
+  const ownerLabel = ownerCoverageLabel(coverageQuery.data);
+  const ownerLabelRef = React.useRef(ownerLabel);
+  React.useEffect(() => { ownerLabelRef.current = ownerLabel; }, [ownerLabel]);
 
   // Derived: whichever summary is currently displayed
   const summary = summaryMode === 'ai' ? aiSummary : deterministicSummary;
@@ -588,7 +627,7 @@ export function CVEInvestigationSummary({
     setError(null);
     setRawText(null);
     setSummaryMode(mode);
-    const result = await generateSummaryRequest(input, mode);
+    const result = await generateSummaryRequest(input, mode, ownerLabelRef.current);
     if (mode === 'ai') {
       setAiSummary(result.summary ?? null);
     } else {
@@ -694,9 +733,11 @@ export function CVEInvestigationSummary({
     if (!autoGenerate) return;
     // Don't auto-generate if a saved summary was already loaded from localStorage or props
     if (deterministicSummary || aiSummary) return;
+    // Wait for the owner buckets so the first summary names the owners rather than a placeholder.
+    if (coverageQuery.isPending && coverageQuery.fetchStatus !== 'idle') return;
     void runGenerate('deterministic');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, autoGenerate]);
+  }, [visible, autoGenerate, coverageQuery.isPending]);
 
   React.useEffect(() => {
     if (!loading) return;
@@ -858,7 +899,7 @@ export function CVEInvestigationSummary({
                   </button>
                 </>
               ) : null}
-              <button type="button" className="btn btn-secondary btn-inline" onClick={() => void exportWordDocument(input, summary, summaryMode)}>Export Word Doc</button>
+              <button type="button" className="btn btn-secondary btn-inline" onClick={() => void exportWordDocument(input, summary, summaryMode, coverageQuery.data)}>Export Word Doc</button>
             </div>
           </div>
 
@@ -934,7 +975,7 @@ export function CVEInvestigationSummary({
                         gap: 6,
                       }}>
                         <strong style={{ color: COLORS.text }}>{asset.hostname}</strong>
-                        <div style={{ color: COLORS.muted }}>{asset.owner || 'Unassigned'} · {asset.os || 'Unknown OS'}</div>
+                        <div style={{ color: COLORS.muted }}>{asset.os || 'Unknown OS'}</div>
                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                           <span style={pillStyle(COLORS.text, false, { background: COLORS.surfaceMuted, borderColor: COLORS.border })}>
                             {asset.environment || 'Unknown environment'}

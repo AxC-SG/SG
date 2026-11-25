@@ -7,5 +7,6 @@ public record InvestigationRunbookRequest(
         List<RunbookTaskStateDto> taskStates,
         List<RunbookLogEntryDto> logEntries,
         String leadAnalyst,
-        Map<String, String> agentConfidence  // taskId → "HIGH"|"MEDIUM"|"LOW"
+        Map<String, String> agentConfidence,  // taskId → "HIGH"|"MEDIUM"|"LOW"
+        java.util.UUID leadPrincipalId
 ) {}

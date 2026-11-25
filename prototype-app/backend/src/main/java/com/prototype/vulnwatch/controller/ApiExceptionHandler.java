@@ -47,10 +47,36 @@ public class ApiExceptionHandler {
         return body;
     }
 
+    /** A source action refused with a stable code (for example {@code PROVIDER_NOT_AVAILABLE}): 409. */
+    @ExceptionHandler(com.prototype.vulnwatch.service.ownership.SourceUnavailableException.class)
+    public ResponseEntity<Map<String, Object>> handleSourceUnavailable(com.prototype.vulnwatch.service.ownership.SourceUnavailableException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(error(ex.code(), ex.getReason()));
+    }
+
     @ExceptionHandler(CryptoSuppressionPolicyException.class)
     @ResponseStatus(HttpStatus.FORBIDDEN)
     public Map<String, Object> handleCryptoSuppressionPolicy(CryptoSuppressionPolicyException ex) {
         return error(ex.getReasonCode(), ex.getMessage());
+    }
+
+    /**
+     * A non-CRYPTO exception that tenant policy only allows through an approved request: 409 with a stable code so a
+     * screen can offer the request flow instead of showing a generic error.
+     */
+    @ExceptionHandler(com.prototype.vulnwatch.service.ExceptionPolicyConflictException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public Map<String, Object> handleExceptionPolicyConflict(com.prototype.vulnwatch.service.ExceptionPolicyConflictException ex) {
+        return error("EXCEPTION_REQUEST_REQUIRED", ex.getReason());
+    }
+
+    /** A suppression rule keyed on ownership or assignee identity is refused: 400 naming the field. */
+    @ExceptionHandler(com.prototype.vulnwatch.service.SuppressionRuleOwnershipPredicateException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public Map<String, Object> handleSuppressionRuleOwnershipPredicate(
+            com.prototype.vulnwatch.service.SuppressionRuleOwnershipPredicateException ex) {
+        Map<String, Object> body = error("SUPPRESSION_RULE_OWNERSHIP_PREDICATE", ex.getReason());
+        body.put("field", ex.getFieldKey());
+        return body;
     }
 
     @ExceptionHandler(NoResourceFoundException.class)

@@ -97,7 +97,6 @@ class ResetLineBootstrapPostgresIntegrationTest {
                 "component_vulnerability_states",
                 "inventory_component_cpe_map",
                 "suppression_rules",
-                "ownership_rules",
                 "fix_records",
                 "sbom_uploads",
                 "service_accounts",

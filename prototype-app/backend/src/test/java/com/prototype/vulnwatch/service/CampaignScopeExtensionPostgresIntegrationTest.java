@@ -74,7 +74,6 @@ class CampaignScopeExtensionPostgresIntegrationTest {
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
         keys.provision(tenant.getId());
-        authority("CORE");
         enter();
         payments = teams.createTeam("Payments", null, null, "admin").id();
         vulnA = vulnerability("A");
@@ -95,7 +94,6 @@ class CampaignScopeExtensionPostgresIntegrationTest {
     void clear() {
         SecurityContextHolder.clearContext();
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -200,7 +198,7 @@ class CampaignScopeExtensionPostgresIntegrationTest {
     void onlyOpenCveCampaignsCanBeExtended() {
         UUID finding = finding(vulnA, null, "OPEN", null);
         UUID byFindings = campaigns.create(tenant, new CampaignCreateRequest("By findings", null, null, List.of(finding), null, null, null, null,
-                null, null, null, null, null), "analyst").summary().id();
+                null, null, null), "analyst").summary().id();
         enter();
         assertThatThrownBy(() -> campaigns.addCves(tenant, byFindings, new CampaignAddCvesRequest(List.of(cveB)), "analyst"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
@@ -218,8 +216,7 @@ class CampaignScopeExtensionPostgresIntegrationTest {
     // ----- helpers ------------------------------------------------------------------------------------------
 
     private UUID createCampaign(List<String> cves) {
-        UUID id = campaigns.create(tenant, new CampaignCreateRequest("Scope", null, cves, null, null, null, null, false, List.of(), List.of(), null,
-                null, null), "analyst").summary().id();
+        UUID id = campaigns.create(tenant, new CampaignCreateRequest("Scope", null, cves, null, null, null, null, false, List.of(), List.of(), null), "analyst").summary().id();
         enter();
         return id;
     }
@@ -287,13 +284,6 @@ class CampaignScopeExtensionPostgresIntegrationTest {
         return n == null ? 0 : n;
     }
 
-    private void authority(String domain) {
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, 'CANONICAL', 'test', now(), 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = 'CANONICAL', accepted_by = 'test', accepted_at = now()""",
-                tenant.getId(), domain));
-    }
 
     private void enter() {
         TenantContext.clear();

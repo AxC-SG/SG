@@ -158,7 +158,9 @@ function detailFor(campaign) {
   ] : [];
   for (const finding of findings) {
     finding.outcome = finding.status === 'RESOLVED' ? 'REMEDIATED' : 'OPEN';
-    finding.currentOwnership = { authorityState: 'LEGACY_PENDING_MIGRATION', legacyOwnerLabel: finding.ownerGroup };
+    // Canonical current owner: the fixture's team name, or unowned.
+    finding.currentOwnership = { objectId: finding.findingId, ownerTeamId: finding.ownerGroup ? `team-${finding.ownerGroup.toLowerCase().replace(/\s+/g, '-')}` : null,
+      ownerTeamName: finding.ownerGroup, ownershipStatus: finding.ownerGroup ? 'OWNED' : 'UNOWNED', sourceKind: finding.ownerGroup ? 'MANUAL' : null, resolvedAt: iso(-1) };
   }
   return {
     summary: campaign,
@@ -322,11 +324,11 @@ export function experienceFixtureFor(rawUrl, method = 'GET', body = null) {
       return ok({ items: detailFor(record).findings.map((finding) => ({ ...finding,
         title: finding.packageName, findingKind: 'VULNERABILITY', findingStatus: finding.status, closedReason: null,
         assetId: null, suppressedUntil: null, addedAt: record.startedAt, addedBy: 'fixture.analyst@example.test',
-        addSource: 'CREATE', ownerAtAdd: { teamId: null, teamName: null, status: 'LEGACY_PENDING_MIGRATION', assignmentId: null },
+        addSource: 'CREATE', ownerAtAdd: { teamId: finding.currentOwnership.ownerTeamId, teamName: finding.currentOwnership.ownerTeamName, status: finding.currentOwnership.ownershipStatus, assignmentId: null },
         ownershipChanged: false, ownerAssignedSinceLaunch: false, campaignExceptionStatus: null,
       })), nextCursor: null });
     }
-    if (action === 'owner-buckets' && isGet) return ok(record.totalFindings ? [{ bucket: 'PENDING_MIGRATION', teamId: null,
+    if (action === 'owner-buckets' && isGet) return ok(record.totalFindings ? [{ bucket: 'UNOWNED', teamId: null,
       teamName: null, members: record.totalFindings, activeRemaining: record.activeRemainingCount, outcomes: record.outcomes }] : []);
     if (action === 'reconciliation' && isGet) return ok({ campaignId: record.id, scopeKind: record.scopeKind,
       membershipState: record.membershipState, reconciledAt: iso(-1), watermark: null, lastAdded: 0, lastError: null,

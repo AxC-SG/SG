@@ -397,18 +397,7 @@ Requires `ROLE_PLATFORM_OWNER` (plus `TENANT_ADMIN`/`INVENTORY_ADMIN`/`SECURITY_
 
 All write endpoints require `TENANT_ADMIN`. `SuppressionRule` entity. States: DRAFT, APPROVED, IN_REVIEW, REJECTED, EXPIRED. Types: CVE, FINDING.
 
-**OwnershipRuleController — `/api/ownership-rules`**
-
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/` | List ownership rules |
-| POST | `/` | Create rule (`PLATFORM_OWNER`/`TENANT_ADMIN`) |
-| PUT | `/{id}` | Update rule |
-| DELETE | `/{id}` | Delete rule |
-| POST | `/apply` | Apply all rules |
-| POST | `/{id}/apply` | Apply a specific rule |
-
-`OwnershipRule` entity. Conditions stored as JSONB. Evaluated by priority to auto-assign findings. This is the legacy model; it stays until each tenant's CORE ownership cutover. The UI shows it as "Legacy rules" in the Ownership & Directory hub.
+The legacy `OwnershipRuleController` (`/api/ownership-rules`) was removed with the rule engine (tenant V91).
 
 **Ownership and directory controllers (ownership MVP Release 1)**
 
@@ -964,7 +953,7 @@ Four-stage weekly pipeline (Sunday):
 
 ### Ownership Rule Evaluation
 
-`OwnershipRuleService` (`applyOwnerGroupToFinding`, `applyToAll`, `applyRule`) evaluates `ownership_rules` by priority when findings are created or updated. First matching rule assigns ownership. Evaluated server-side, not stored as a trigger. Legacy until the CORE ownership cutover.
+The legacy `OwnershipRuleService` was removed (tenant V91); ownership comes only from canonical claims and assignments.
 
 ### Canonical Ownership (Release 1)
 
@@ -972,9 +961,9 @@ Four-stage weekly pipeline (Sunday):
 
 - **Single writers.** `OwnershipSubjectService` (subjects and edges; rejects cycles and chains over 6 hops under a tenant advisory lock), `OwnershipClaimService` (claims), `OwnershipResolutionService` (the only writer of `ownership_assignment`; unchanged inputs write nothing), `OwnershipReviewService`, `OwnershipEvents` (append-only) and `OwnershipEffectiveCacheService` (cache and invalidation queue). `TeamNamespaceService` owns team names and aliases. `DirectoryService` and `DirectoryImportService` own people, groups, memberships and CSV imports.
 - **Resolution.** `OwnershipResolver.resolve` is a pure function with a `RESOLVER_VERSION`. Priority, lower wins: manual, ServiceNow, cloud account/project, AI Grid, cloud tag/label, Entra/Okta. A direct claim beats any inherited result; inheritance is applied only by the `ownership_effective_assignment` view. A claim is stale after twice its source's sync interval and ineligible after 7 days without re-observation; these thresholds still need product sign-off.
-- **Authority and cutover.** `OwnershipAuthorityService.stateFor` is the only authority lookup. `OwnershipCutoverService` runs LEGACY → DARK → CANONICAL per domain. Release 1 handles CORE only: APPLICATION/HOST assets and VULNERABILITY findings. CRYPTO findings and container/cloud assets are `CLOUD_BOM` (Release 2); AI findings are `AI_GRID` (Release 3).
-- **Read adapter.** `OwnershipReadAdapter` returns the envelope (`authorityState`, `ownerTeamId`, `ownershipStatus`, `assignmentId`, `stale`, `inheritanceDepth`, `legacyOwnerLabel`). Read waves `app.ownership.read-waves.inventory` and `.findings` (`*` or tenant IDs, empty by default) decide whether reads run at all. `FindingQueryService`, `AssetQueryService` and `HostInventoryReadService` fill the existing response fields from it; nothing is written back.
-- **Producers.** `ServiceNowOwnershipProducer` publishes claims from synced CMDB `support_group` after a successful `ServiceNowCmdbSyncService` run, only with `app.ownership.servicenow.producer-enabled=true` and only when the domain is DARK or CANONICAL. It pauses with a `PRODUCER_ANOMALY` review item when more than 20% (minimum 50) of active claims would change, and ends absent CIs' claims only after a complete scan.
+- **One model.** Ownership is always canonical (cleanup, November 25, 2026): there is no per-domain authority switch, qualification report or read wave. `OwnershipMaintenanceJob` always links assets, registers BOM/CBOM occurrences and AI subjects, and keeps findings on their target (`FindingSubjectAdapterRegistry.retargetBatch`: a VULNERABILITY finding's active occurrence, else its asset; a CRYPTO finding's CBOM occurrence).
+- **Read adapter.** `OwnershipReadAdapter` returns the envelope (`subjectId`, `ownerTeamId`, `ownerTeamName`, `ownershipStatus`, `assignmentId`, `sourceKind`, `stale`, `inheritanceDepth`). `FindingQueryService`, `AssetQueryService` and `HostInventoryReadService` fill the existing response fields from it; nothing is written back.
+- **Producers.** `ServiceNowOwnershipProducer` publishes claims from synced CMDB `support_group` after a successful `ServiceNowCmdbSyncService` run, only with `app.ownership.servicenow.producer-enabled=true`. It pauses with a `PRODUCER_ANOMALY` review item when more than 20% (minimum 50) of active claims would change, and ends absent CIs' claims only after a complete scan.
 - **Tenant data keys.** `security/tenantkey/`: `TenantDataCipher` (`AesGcmTenantDataCipher`, `enc:t1:` prefix, AAD `tenantId|purpose|keyVersion`, HMAC blind indexes), `TenantKeyRegistry` (cached DEKs, bounded TTL), `KeyWrapper` with `LocalKeyWrapper` for local/test only. There is no AWS KMS wrapper yet.
 
 ### Findings Score
@@ -1062,8 +1051,7 @@ Per-tenant DDL now runs on its own Flyway line, separate from the platform's sta
 | `app.security.tenant-keys.wrapper` | `APP_TENANT_KEY_WRAPPER` | `disabled` | Per-tenant data-key wrapper. `disabled` makes every directory/PII write fail closed; `local` is refused unless `APP_ENVIRONMENT` is local/test |
 | `app.security.tenant-keys.local-master-key` | `APP_TENANT_KEY_LOCAL_MASTER_KEY` | — | Master key for the `local` wrapper |
 | `app.security.tenant-keys.cache-ttl` / `cache-max-keys` | `APP_TENANT_KEY_CACHE_TTL` / `APP_TENANT_KEY_CACHE_MAX_KEYS` | `PT10M` / `10000` | In-memory DEK cache bounds |
-| `app.ownership.effective-cache.enabled` | `APP_OWNERSHIP_EFFECTIVE_CACHE_ENABLED` | `false` | Cached ownership filter/coverage reads and the per-minute cache refresh; needed before read waves at expected size |
-| `app.ownership.read-waves.inventory` / `.findings` | — | empty (off) | `*` or tenant IDs whose asset/finding reads use canonical ownership |
+| `app.ownership.effective-cache.enabled` | `APP_OWNERSHIP_EFFECTIVE_CACHE_ENABLED` | `false` | Cached ownership filter/coverage reads and the per-minute cache refresh; needed at expected size |
 | `app.ownership.servicenow.producer-enabled` | — | `false` | Publish ServiceNow ownership claims after each successful CMDB sync (`department-claims` adds the department field, default `false`) |
 | `app.ownership.maintenance.cron` / `batch-size` / `max-batches-per-tenant` | — | `0 * * * * *` / `500` / `20` | Ownership maintenance schedule and bounds |
 | `spring.datasource.url` | `DB_URL` (or `DB_HOST`/`DB_PORT`/`DB_NAME`) | `jdbc:postgresql://localhost:5432/vulnwatch` | Database URL |

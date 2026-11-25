@@ -1,6 +1,7 @@
 package com.prototype.vulnwatch.service;
 
 import com.prototype.vulnwatch.domain.FindingCloseReason;
+import com.prototype.vulnwatch.domain.FindingExceptionType;
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -8,12 +9,13 @@ import java.util.stream.Collectors;
 /**
  * Campaign member outcome (Phase 0B §4.8). A pure function of the finding's status and closed reason, whether it was
  * closed or suppressed after the member was added, and whether an approved campaign exception names it. Rules apply in
- * order and the first match wins. An OPEN finding is never classified by its closed reason, because reopening clears
+ * order and the first match wins. A SUPPRESSED finding is a false positive or accepted risk by its exception type
+ * (D2: no separate status), and plainly suppressed when the type is DEFERRED or null. An OPEN finding is never classified by its closed reason, because reopening clears
  * the closure metadata.
  *
  * <p>{@link #sql} renders the same rules as a SQL {@code CASE}, so counts, buckets and filters are computed in the
- * database from one rule table; {@code CampaignOutcomeClassifierPostgresIntegrationTest} checks that both agree for
- * every status and reason.
+ * database from one rule table; {@code FindingExceptionModelPostgresIntegrationTest} checks that both agree for
+ * every status, reason and exception type.
  */
 public final class CampaignOutcomeClassifier {
 
@@ -31,8 +33,13 @@ public final class CampaignOutcomeClassifier {
 
     private CampaignOutcomeClassifier() { }
 
-    public static Outcome classify(String status, String closedReason, boolean campaignExcepted, boolean reopenedSinceAdd) {
+    public static Outcome classify(String status, String closedReason, String exceptionType, boolean campaignExcepted,
+                                   boolean reopenedSinceAdd) {
         boolean open = "OPEN".equals(status);
+        if ("SUPPRESSED".equals(status)) {
+            if (FindingExceptionType.FALSE_POSITIVE.name().equals(exceptionType)) return Outcome.FALSE_POSITIVE;
+            if (FindingExceptionType.ACCEPTED_RISK.name().equals(exceptionType)) return Outcome.ACCEPTED_RISK;
+        }
         if ("SUPPRESSED".equals(status) || (!open && FindingCloseReason.AUTO_SUPPRESSED_BY_RULE.name().equals(closedReason))) {
             return Outcome.SUPPRESSED;
         }
@@ -49,10 +56,12 @@ public final class CampaignOutcomeClassifier {
 
     /**
      * The rules as a SQL expression over the given column expressions ({@code excepted} and {@code reopened} are
-     * boolean expressions). Inputs are trusted SQL fragments written by the caller, never request values.
+     * boolean expressions, {@code exceptionType} a nullable text column). Inputs are trusted SQL fragments written by the caller, never request values.
      */
-    public static String sql(String status, String closedReason, String excepted, String reopened) {
+    public static String sql(String status, String closedReason, String exceptionType, String excepted, String reopened) {
         return "(CASE"
+                + " WHEN " + status + " = 'SUPPRESSED' AND " + exceptionType + " = 'FALSE_POSITIVE' THEN 'FALSE_POSITIVE'"
+                + " WHEN " + status + " = 'SUPPRESSED' AND " + exceptionType + " = 'ACCEPTED_RISK' THEN 'ACCEPTED_RISK'"
                 + " WHEN " + status + " = 'SUPPRESSED' OR (" + status + " <> 'OPEN' AND " + closedReason + " = 'AUTO_SUPPRESSED_BY_RULE') THEN 'SUPPRESSED'"
                 + " WHEN " + status + " <> 'OPEN' AND " + closedReason + " = 'MANUAL_FALSE_POSITIVE' THEN 'FALSE_POSITIVE'"
                 + " WHEN " + status + " <> 'OPEN' AND " + closedReason + " = 'MANUAL_ACCEPTED_RISK' THEN 'ACCEPTED_RISK'"

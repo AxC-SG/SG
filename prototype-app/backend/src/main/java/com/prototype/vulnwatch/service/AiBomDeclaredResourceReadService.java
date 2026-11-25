@@ -48,15 +48,29 @@ public class AiBomDeclaredResourceReadService {
     private final FindingQueryService findingQueryService;
     private final AiBomEvidenceReadService evidenceReadService;
 
+    private com.prototype.vulnwatch.aisecurity.service.AiOwnershipReadService ownership;
+
+    /** F1: declared resources show their linked artifact's ownership. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOwnership(com.prototype.vulnwatch.aisecurity.service.AiOwnershipReadService value) { this.ownership = value; }
+
+    private List<AiBomDeclaredResourceResponse> withOwnership(List<AiBomDeclaredResourceResponse> rows) {
+        if (ownership == null || rows.isEmpty()) return rows;
+        var envelopes = ownership.envelopes(rows.stream().map(AiBomDeclaredResourceResponse::linkedArtifactId)
+                .filter(java.util.Objects::nonNull).distinct().toList());
+        return rows.stream().map(row -> row.withOwnership(row.linkedArtifactId() == null
+                ? ownership.forDeclaredResource(null) : envelopes.get(row.linkedArtifactId()))).toList();
+    }
+
     @Transactional(readOnly = true)
     public List<AiBomDeclaredResourceResponse> list(Tenant tenant, AiBomDeploymentState deploymentState) {
         List<AiBomDeclaredResource> resources = deploymentState == null
                 ? declaredResourceRepository.findAll()
                 : declaredResourceRepository.findByDeploymentState(deploymentState);
-        return resources.stream()
+        return withOwnership(resources.stream()
                 .filter(resource -> tenant.getId().equals(resource.getTenantId()))
                 .map(AiBomDeclaredResourceReadService::toResponse)
-                .toList();
+                .toList());
     }
 
     @Transactional(readOnly = true)
@@ -84,7 +98,7 @@ public class AiBomDeclaredResourceReadService {
         AiBomProjectionReceipt latestReceipt = receipts.isEmpty() ? null : receipts.get(0);
 
         return new AiBomDeclaredResourceDetailResponse(
-                toResponse(resource),
+                withOwnership(List.of(toResponse(resource))).get(0),
                 source.getBomType() == null ? null : source.getBomType().name(),
                 source.getState() == null ? null : source.getState().name(),
                 source.getRevision(),
@@ -204,6 +218,7 @@ public class AiBomDeclaredResourceReadService {
                 resource.getProposedBy(),
                 resource.getProposedAt(),
                 resource.getFirstDeclaredAt(),
-                resource.getLastDeclaredAt());
+                resource.getLastDeclaredAt(),
+                null);
     }
 }

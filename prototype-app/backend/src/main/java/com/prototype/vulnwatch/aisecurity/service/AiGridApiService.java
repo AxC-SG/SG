@@ -35,6 +35,13 @@ public class AiGridApiService {
         this.assessmentWorker = worker;
     }
 
+    private org.springframework.beans.factory.ObjectProvider<com.prototype.vulnwatch.service.FindingWorkflowService> findingWorkflow;
+    @org.springframework.beans.factory.annotation.Autowired
+    void configureFindingWorkflow(
+            org.springframework.beans.factory.ObjectProvider<com.prototype.vulnwatch.service.FindingWorkflowService> workflow) {
+        this.findingWorkflow = workflow;
+    }
+
     public AiGridApiService(NamedParameterJdbcTemplate jdbc, TenantSchemaExecutionService tenantExecution,
                             TransactionTemplate transactions, AiGridAssessmentService assessments,
                             AiGridOwnershipService ownership, AiGridRunMetricsService metrics,
@@ -270,21 +277,6 @@ public class AiGridApiService {
                     org.springframework.http.HttpStatus.NOT_FOUND, "AI assessment run metrics not found");
             return result;
         });
-    }
-
-    public AiGridOwnershipService.OwnerView confirmOwner(Tenant tenant, UUID artifactId, String ownerName,
-                                                          String actor, String reason) {
-        return tenantExecution.run(tenant, () -> transactions.execute(status -> {
-            AiGridOwnershipService.OwnerView result = ownership.confirm(
-                    tenant, artifactId, ownerName, actor, reason);
-            UUID runId = jdbc.query("""
-                    select run_id from ai_grid_snapshot_manifests where artifact_id = :artifactId
-                     order by observed_at desc, created_at desc limit 1
-                    """, Map.of("artifactId", artifactId), rs -> rs.next() ? rs.getObject(1, UUID.class) : null);
-            if (runId != null) metrics.refreshUtilityMetrics(tenant, runId);
-            refreshCurrentProjection(tenant, runId);
-            return result;
-        }));
     }
 
     public List<PolicyView> policies(Tenant tenant) {
@@ -544,9 +536,27 @@ public class AiGridApiService {
                 rs.getTimestamp(5).toInstant(), rs.getTimestamp(6) == null ? null : rs.getTimestamp(6).toInstant())));
     }
 
+    private AiOwnershipReadService owners;
+
+    /** F1: system finding rows show the canonical owner team. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOwners(AiOwnershipReadService value) { this.owners = value; }
+
     public List<SystemFinding> systemFindings(Tenant tenant, UUID systemId) {
-        return tenantExecution.run(tenant, () -> jdbc.query("""
-                select distinct f.id,f.finding_kind,f.title,f.severity_override,f.status,f.owner_group,
+        return tenantExecution.run(tenant, () -> withCanonicalOwners(systemFindingRows(systemId)));
+    }
+
+    private List<SystemFinding> withCanonicalOwners(List<SystemFinding> rows) {
+        if (owners == null || rows.isEmpty()) return rows;
+        Map<UUID, String> labels = owners.findingOwnerLabels(rows.stream().map(SystemFinding::id).toList());
+        if (labels.isEmpty()) return rows;
+        return rows.stream().map(row -> new SystemFinding(row.id(), row.findingKind(), row.title(), row.severity(), row.status(),
+                labels.get(row.id()), row.dueAt(), row.lastObservedAt())).toList();
+    }
+
+    private List<SystemFinding> systemFindingRows(UUID systemId) {
+        return jdbc.query("""
+                select distinct f.id,f.finding_kind,f.title,f.severity_override,f.status,
                        f.due_at,f.last_observed_at
                   from findings f join finding_subjects fs on fs.finding_id=f.id
                  where (fs.subject_type='AI_SYSTEM' and fs.subject_id=:id)
@@ -556,8 +566,8 @@ public class AiGridApiService {
                         join ai_grid_system_memberships m on m.system_revision_id=r.id where s.id=:id))
                  order by f.last_observed_at desc,f.id
                 """, Map.of("id", systemId), (rs, n) -> new SystemFinding(rs.getObject(1, UUID.class),
-                rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6),
-                rs.getTimestamp(7) == null ? null : rs.getTimestamp(7).toInstant(), rs.getTimestamp(8).toInstant())));
+                rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), null,
+                rs.getTimestamp(6) == null ? null : rs.getTimestamp(6).toInstant(), rs.getTimestamp(7).toInstant()));
     }
 
     public int reviseMembership(Tenant tenant, UUID systemId, UUID artifactId, String decision,
@@ -660,20 +670,34 @@ public class AiGridApiService {
         });
     }
 
+    /**
+     * FALSE_POSITIVE is a routing value, not a stored disposition: it applies the canonical FALSE_POSITIVE exception to
+     * the exposure's AI_EXPOSURE finding (so the tenant exception policy applies) and records the disposition REJECTED.
+     */
     public void dispositionExposure(Tenant tenant, UUID exposureId, String disposition, String actor, String reason) {
-        if (!List.of("ACCEPTED", "REJECTED", "RISK_ACCEPTED", "NEEDS_EVIDENCE").contains(disposition))
+        boolean falsePositive = "FALSE_POSITIVE".equals(disposition);
+        if (!falsePositive && !List.of("ACCEPTED", "REJECTED", "RISK_ACCEPTED", "NEEDS_EVIDENCE").contains(disposition))
             throw new IllegalArgumentException("Invalid exposure disposition");
         tenantExecution.run(tenant, () -> transactions.executeWithoutResult(status -> {
-            Integer exists = jdbc.queryForObject("select count(*) from ai_grid_exposure_paths where id=:id",
-                    Map.of("id", exposureId), Integer.class);
-            if (exists == null || exists == 0) throw new org.springframework.web.server.ResponseStatusException(
+            List<UUID> findingIds = jdbc.query("select finding_id from ai_grid_exposure_paths where id=:id",
+                    Map.of("id", exposureId), (rs, n) -> rs.getObject(1, UUID.class));
+            if (findingIds.isEmpty()) throw new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.NOT_FOUND, "AI exposure not found");
+            if (falsePositive) {
+                UUID findingId = findingIds.get(0);
+                if (findingId == null) throw new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.CONFLICT,
+                        "The exposure has no finding to mark as a false positive");
+                findingWorkflow.getObject().updateWorkflow(findingId,
+                        new com.prototype.vulnwatch.dto.FindingWorkflowUpdateRequest("SUPPRESSED", null, null,
+                                reason, null, actor, "FALSE_POSITIVE", null, null));
+            }
             jdbc.update("""
                     insert into ai_grid_exposure_dispositions
                         (id,tenant_id,exposure_path_id,disposition,reason,actor)
                     values (:id,:tenantId,:exposureId,:disposition,:reason,:actor)
                     """, new MapSqlParameterSource().addValue("id", UUID.randomUUID()).addValue("tenantId", tenant.getId())
-                    .addValue("exposureId", exposureId).addValue("disposition", disposition)
+                    .addValue("exposureId", exposureId).addValue("disposition", falsePositive ? "REJECTED" : disposition)
                     .addValue("reason", reason).addValue("actor", actor));
         }));
     }
@@ -756,7 +780,7 @@ public class AiGridApiService {
     public record GraphEdge(UUID id, UUID sourceArtifactId, UUID targetArtifactId, String relationshipType,
                             Instant validFrom, Instant validUntil) {}
     public record SystemFinding(UUID id, String findingKind, String title, String severity, String status,
-                                String ownerGroup, Instant dueAt, Instant lastObservedAt) {}
+                                String ownerTeam, Instant dueAt, Instant lastObservedAt) {}
     public record ExposureSummary(UUID id, String correlationId, String correlationVersion, String title,
                                   String severity, String state, String status, double confidence,
                                   UUID rootCauseArtifactId, Instant firstObservedAt, Instant lastObservedAt,

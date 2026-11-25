@@ -64,7 +64,6 @@ class FindingWorkflowFacadeTest {
     @Mock private FindingWorkflowService findingWorkflowService;
     @Mock private OrgCveRecordService orgCveRecordService;
     @Mock private FindingSlaService findingSlaService;
-    @Mock private OwnershipRuleService ownershipRuleService;
     @Mock private TenantSchemaExecutionService tenantSchemaExecutionService;
     private FindingWorkflowFacade facade;
     private Tenant tenant;
@@ -83,7 +82,6 @@ class FindingWorkflowFacadeTest {
                 findingWorkflowService,
                 orgCveRecordService,
                 findingSlaService,
-                ownershipRuleService,
                 new ObjectMapper().registerModule(new JavaTimeModule()),
                 tenantSchemaExecutionService,
                 new FindingUpsertService(findingRepository)

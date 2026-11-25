@@ -53,7 +53,7 @@ frontend/src/
     auth/                   ActorContext type, context/provider, role helpers, entitlements, queries
     findings/               Finding type, queries, filters
     cve-workbench/          OrgSpecificCveExposureRecord, CveDetail, assessment helpers, scoring
-    configurations/         RiskPolicy, OwnershipRule, SuppressionRule
+    configurations/         RiskPolicy, SuppressionRule
     ownership/              Ownership & Directory hub panels and dialogs, queries, permissions, resolvedOwnership helpers, types
     inventory/              Asset, HostAssetDetail, InventoryComponentPage, searchState, helpers
     connect/                Connector configs, SyncRun types, queries
@@ -287,7 +287,7 @@ Files: `types.ts`
 - Custom scoring: `findingsScoreConfig` (JSONB)
 - **6 triage weight fields (frontend-only; the backend `RiskPolicy` has none):** `triageExploitabilityWeight`, `triageBlastRadiusWeight`, `triageEolRiskWeight`, `triageSlaBreachWeight`, `triageMissingOwnerBoost`, `triagePatchGapBoost`
 
-Other types: `SuppressionRule`, `SuppressionRuleRequest` (fields: `name`, `state` DRAFT/APPROVED/IN_REVIEW/REJECTED/EXPIRED, `recordType` CVE/FINDING, `validFrom`, `validTo`, `executionOrder`, `reason`), `OwnershipRuleResponse`, `OwnershipRuleRequest`
+Other types: `SuppressionRule`, `SuppressionRuleRequest` (fields: `name`, `state` DRAFT/APPROVED/IN_REVIEW/REJECTED/EXPIRED, `recordType` CVE/FINDING, `validFrom`, `validTo`, `executionOrder`, `reason`)
 
 ### inventory (`src/features/inventory/`)
 
@@ -633,8 +633,6 @@ clearStoredAuthToken(): void               // removes from localStorage
 **Configurations:**
 - `getRiskPolicy()` -> `RiskPolicy`
 - `updateRiskPolicy(payload)` -> `RiskPolicy`
-- `listOwnershipRules()` -> `OwnershipRuleResponse[]`
-- `createOwnershipRule(payload)`, `updateOwnershipRule(id, payload)`, `deleteOwnershipRule(id)` (legacy rules, kept until the CORE ownership cutover)
 
 **Ownership & Directory** (`/api/ownership/**`, `/api/directory/**`):
 - Teams: `listOwnershipTeams`, `createOwnershipTeam`, `updateOwnershipTeam`, `listOwnershipTeamAliases`, `addOwnershipTeamAlias`, `removeOwnershipTeamAlias`
@@ -796,7 +794,7 @@ Types are **feature-colocated**, not centralized. `src/types/index.ts` re-export
 | `Finding`, `FindingPage`, `FindingFilterValues`, `FindingBulkWorkflowRequest`, `FindingTimeline`, `VulnerabilityDetail` | `src/features/findings/types.ts` |
 | `OrgSpecificCveExposureRecord`, `CveDetail`, `CveMatchedSoftware`, `CveInvestigation`, `CveApplicabilityAssessment`, `FixRecord` | `src/features/cve-workbench/types.ts` |
 | `ApplicabilityDecision`, `ImpactDecision`, `SoftwareGroup`, `FindingDisplayRow` | `src/features/cve-workbench/assessment-helpers.ts` |
-| `RiskPolicy`, `SuppressionRule`, `SuppressionRuleRequest`, `OwnershipRuleResponse`, `OwnershipRuleRequest` | `src/features/configurations/types.ts` |
+| `RiskPolicy`, `SuppressionRule`, `SuppressionRuleRequest` | `src/features/configurations/types.ts` |
 | `InventoryViewKey`, `InventoryScopedAssetType`, `InventoryComponentFilterKey`, `HostReviewCategory` | `src/features/inventory/types.ts` |
 | `Asset`, `HostAssetDetail`, `HostAssetSummary`, `InventoryComponentRecord`, `InventoryComponentPage`, `InventoryComponentFilterValues` | `src/features/inventory/api-types.ts` |
 | `SyncRun`, `ServiceNowCmdbConfig`, `SccmCmdbConfig`, `AwsDiscoveryConfig`, `GithubSbomSource`, `VulnerabilitySourceFilterConfig` | `src/features/connect/types.ts` |

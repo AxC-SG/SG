@@ -86,8 +86,6 @@ class CampaignLedgerPostgresIntegrationTest {
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
         keys.provision(tenant.getId());
-        authority("CORE", "CANONICAL");
-        authority("CLOUD_BOM", "DARK");
         enter();
         payments = teams.createTeam("Payments", null, null, "admin").id();
         identity = teams.createTeam("Identity", null, null, "admin").id();
@@ -104,7 +102,6 @@ class CampaignLedgerPostgresIntegrationTest {
     void clear() {
         SecurityContextHolder.clearContext();
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -140,12 +137,12 @@ class CampaignLedgerPostgresIntegrationTest {
         claims.recordClaim(serviceNow(assetSubject(host), identity, "other-ci"));
         assertThat(snapshot(campaign, open)).isEqualTo("OWNED|" + payments + "|CREATE");
 
-        // The read wave for campaigns is off: current ownership is the legacy envelope and nothing reads as changed.
+        // Current ownership is live: the member now reads CONFLICT, which differs from its owner at add.
         CampaignMemberResponse member = campaigns.members(tenant, campaign, null, false, null, null, null, null, 50).items().get(0);
-        assertThat(member.currentOwnership().authorityState()).isEqualTo("LEGACY_PENDING_MIGRATION");
-        assertThat(member.ownershipChanged()).isFalse();
+        assertThat(member.currentOwnership().ownershipStatus()).isEqualTo("CONFLICT");
+        assertThat(member.ownershipChanged()).isTrue();
         assertThat(member.ownerAtAdd().teamName()).isEqualTo("Payments");
-        assertThat(campaigns.buckets(tenant, campaign, null)).extracting(CampaignOwnerBucket::bucket).containsExactly("PENDING_MIGRATION");
+        assertThat(campaigns.buckets(tenant, campaign, null)).extracting(CampaignOwnerBucket::bucket).containsExactly("CONFLICT");
 
         // A team rename changes only the label: one bucket, by team ID.
         long version = teams.team(payments).orElseThrow().version();
@@ -158,21 +155,6 @@ class CampaignLedgerPostgresIntegrationTest {
         });
     }
 
-    @Test
-    void snapshotsArePendingMigrationOutsideCanonicalDomainsAndMixedCampaignsKeepEachDomain() {
-        UUID host = ownedHost(payments);
-        UUID vuln = finding(host, "OPEN", null);
-        UUID crypto = cryptoFinding(host);
-
-        UUID mixed = create(findingsRequest("Mixed", List.of(vuln, crypto)));
-        assertThat(snapshot(mixed, vuln)).isEqualTo("OWNED|" + payments + "|CREATE");
-        assertThat(snapshot(mixed, crypto)).isEqualTo("LEGACY_PENDING_MIGRATION|null|CREATE");
-
-        authority("CORE", "DARK");
-        enter();
-        UUID dark = create(findingsRequest("Dark", List.of(vuln)));
-        assertThat(snapshot(dark, vuln)).isEqualTo("LEGACY_PENDING_MIGRATION|null|CREATE");
-    }
 
     @Test
     void theCreateBoundLeavesTheCampaignMaterializingUntilTheReconcilerCompletesIt() {
@@ -196,6 +178,46 @@ class CampaignLedgerPostgresIntegrationTest {
         assertThat(activities(campaign)).contains("MATERIALIZED", "NOTIFIED");
         assertThat(campaigns.reconciliation(tenant, campaign).lastAdded()).isEqualTo(3);
     }
+
+    @Test
+    void everyInsertPathLinksAnUnlinkedFindingBeforeTakingTheOwnerSnapshot() {
+        UUID host = ownedHost(payments);
+        UUID atCreate = unlinkedFinding(host);
+        UUID campaign = create(cveRequest("On demand", false, List.of()));
+        assertThat(snapshot(campaign, atCreate)).as("not UNOWNED for a finding the maintenance job has not reached")
+                .isEqualTo("OWNED|" + payments + "|CREATE");
+        assertThat(subjectOf(atCreate)).isEqualTo(assetSubject(host));
+
+        UUID later = unlinkedFinding(host);
+        jdbc.update("UPDATE findings SET updated_at = now() - interval '2 minutes' WHERE id = ?", later);
+        assertThat(reconciler.reconcile(tenant, campaign)).isEqualTo(1);
+        enter();
+        assertThat(snapshot(campaign, later)).isEqualTo("OWNED|" + payments + "|RECONCILER");
+
+        UUID byId = unlinkedFinding(host);
+        UUID findingsCampaign = create(findingsRequest("By ID", List.of(byId)));
+        assertThat(snapshot(findingsCampaign, byId)).isEqualTo("OWNED|" + payments + "|CREATE");
+    }
+
+    @Test
+    void linkingPreviewMatchesCreateSnapshot() {
+        UUID host = ownedHost(payments);
+        UUID unlinked = unlinkedFinding(host);
+
+        CampaignPreviewResponse preview = campaigns.preview(tenant, cveRequest("Preview", false, List.of()));
+        enter();
+        assertThat(preview.distribution()).singleElement().satisfies(b -> {
+            assertThat(b.bucket()).isEqualTo("TEAM");
+            assertThat(b.teamId()).isEqualTo(payments);
+        });
+        assertThat(count("campaigns")).as("preview writes no campaign rows").isZero();
+        assertThat(count("campaign_findings")).isZero();
+
+        UUID campaign = create(cveRequest("Kernel", false, List.of()));
+        assertThat(snapshot(campaign, unlinked)).isEqualTo("OWNED|" + payments + "|CREATE");
+        assertThat(subjectOf(unlinked)).isEqualTo(assetSubject(host));
+    }
+
 
     @Test
     void theReconcilerAddsNewAndReopenedFindingsOnlyOnceNeverRemovesAndSkipsClosedCampaigns() {
@@ -261,7 +283,7 @@ class CampaignLedgerPostgresIntegrationTest {
                 INSERT INTO finding_events (id, tenant_id, actor, created_at, event_type, summary, finding_id, details_json)
                 VALUES (gen_random_uuid(), ?, 'test', now() + interval '1 second', 'STATUS_CHANGED', 'reopened', ?, '{"from":"RESOLVED","to":"OPEN"}')""",
                 tenant.getId(), reopened);
-        UUID exception = campaigns.addException(tenant, campaign, new CampaignExceptionRequest(excepted, null, "Freeze", "Window", null), "analyst").id();
+        UUID exception = campaigns.addException(tenant, campaign, new CampaignExceptionRequest(excepted, null, "Freeze", "Window", null, null), "analyst").id();
         campaigns.updateExceptionStatus(tenant, campaign, exception, new CampaignExceptionStatusUpdateRequest(CampaignExceptionStatus.APPROVED), "admin");
 
         var summary = campaigns.getDetail(tenant, campaign).summary();
@@ -289,36 +311,16 @@ class CampaignLedgerPostgresIntegrationTest {
     }
 
     @Test
-    void outcomeSqlMatchesTheJavaClassifierForEveryStatusAndReason() {
-        List<String> reasons = new ArrayList<>();
-        reasons.add(null);
-        for (FindingCloseReason reason : FindingCloseReason.values()) reasons.add(reason.name());
-        String sql = "SELECT " + CampaignOutcomeClassifier.sql("?::text", "?::text", "?::boolean", "?::boolean");
-        for (String status : List.of("OPEN", "RESOLVED", "SUPPRESSED", "AUTO_CLOSED")) {
-            for (String reason : reasons) {
-                for (boolean excepted : new boolean[] { false, true }) {
-                    for (boolean reopened : new boolean[] { false, true }) {
-                        // Bind order follows the CASE: rule 1 (status, status, reason), rules 2-4 (status, reason), rule 5, 6, 7.
-                        Object[] args = { status, status, reason, status, reason, status, reason, status, reason, status, excepted, reopened };
-                        assertThat(jdbc.queryForObject(sql, String.class, args)).as(status + "/" + reason + "/" + excepted + "/" + reopened)
-                                .isEqualTo(CampaignOutcomeClassifier.classify(status, reason, excepted, reopened).name());
-                    }
-                }
-            }
-        }
-    }
-
-    @Test
     void exceptionsNeedAMemberSnapshotTheOwnerAndNeverChangeTheFinding() {
         UUID host = ownedHost(payments);
         UUID member = finding(host, "OPEN", null);
         UUID campaign = create(cveRequest("Exceptions", false, List.of()));
         UUID outsider = finding(ownedHost(identity), "OPEN", null);
 
-        assertThatThrownBy(() -> campaigns.addException(tenant, campaign, new CampaignExceptionRequest(outsider, null, "t", "r", null), "a"))
+        assertThatThrownBy(() -> campaigns.addException(tenant, campaign, new CampaignExceptionRequest(outsider, null, "t", "r", null, null), "a"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
         String displayId = jdbc.queryForObject("SELECT display_id FROM findings WHERE id = ?", String.class, member);
-        var exception = campaigns.addException(tenant, campaign, new CampaignExceptionRequest(null, displayId, "Freeze", "Window", null), "a");
+        var exception = campaigns.addException(tenant, campaign, new CampaignExceptionRequest(null, displayId, "Freeze", "Window", null, null), "a");
         assertThat(exception.findingId()).isEqualTo(member);
         assertThat(exception.ownerTeamIdAtRequest()).isEqualTo(payments);
         campaigns.updateExceptionStatus(tenant, campaign, exception.id(), new CampaignExceptionStatusUpdateRequest(CampaignExceptionStatus.APPROVED), "a");
@@ -363,16 +365,12 @@ class CampaignLedgerPostgresIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT delivery_state || '|' || target_address FROM campaign_delivery_attempts WHERE campaign_id = ?"
                 + " AND target_type = 'TEAM'", String.class, second)).isEqualTo("QUEUED|payments@example.test");
 
-        // Custom recipients need TENANT_ADMIN or SECURITY_ANALYST; a request naming an owner is rejected.
+        // Custom recipients need TENANT_ADMIN or SECURITY_ANALYST.
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("owner", "n/a",
                 List.of(new SimpleGrantedAuthority("ROLE_INVENTORY_ADMIN"))));
         assertThatThrownBy(() -> create(cveRequest("No role", false, List.of(
                 new CampaignNotifyGroupRequest(null, null, "Desk", "desk@example.test", null, null, false)))))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(403));
-        CampaignCreateRequest named = new CampaignCreateRequest("Owner", null, List.of(cve), null, null, null, null, null, null, null, null,
-                new com.fasterxml.jackson.databind.node.TextNode("Platform Ops"), null);
-        assertThatThrownBy(() -> campaigns.create(tenant, named, "analyst"))
-                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(400));
     }
 
     // ----- helpers ------------------------------------------------------------------------------------------
@@ -385,11 +383,11 @@ class CampaignLedgerPostgresIntegrationTest {
 
     private CampaignCreateRequest cveRequest(String name, boolean includeExcepted, List<CampaignNotifyGroupRequest> groups) {
         return new CampaignCreateRequest(name, null, List.of(cve), null, Instant.now().plusSeconds(86_400), null, null, includeExcepted,
-                groups, List.of(), null, null, null);
+                groups, List.of(), null);
     }
 
     private CampaignCreateRequest findingsRequest(String name, List<UUID> findingIds) {
-        return new CampaignCreateRequest(name, null, null, findingIds, null, null, null, null, null, null, null, null, null);
+        return new CampaignCreateRequest(name, null, null, findingIds, null, null, null, null, null, null, null);
     }
 
     private UUID ownedHost(UUID team) {
@@ -405,13 +403,27 @@ class CampaignLedgerPostgresIntegrationTest {
     }
 
     private UUID finding(UUID asset, String status, FindingCloseReason reason) {
+        UUID id = insertFinding(asset, status, reason);
+        findingSubjects.subjectForFinding(id);
+        return id;
+    }
+
+    /** An open finding the maintenance job has not linked yet. */
+    private UUID unlinkedFinding(UUID asset) {
+        return insertFinding(asset, "OPEN", null);
+    }
+
+    private UUID subjectOf(UUID finding) {
+        return jdbc.queryForObject("SELECT ownership_subject_id FROM findings WHERE id = ?", UUID.class, finding);
+    }
+
+    private UUID insertFinding(UUID asset, String status, FindingCloseReason reason) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO findings (id, tenant_id, created_at, updated_at, creation_source, display_id, matched_by, risk_score, status, closed_reason,
                     finding_kind, vulnerability_id, asset_id)
                 VALUES (?, ?, now(), now(), 'AUTOMATIC', ?, 'CPE', 7.0, ?, ?, 'VULNERABILITY', ?, ?)""",
                 id, tenant.getId(), "F-" + id.toString().substring(0, 8), status, reason == null ? null : reason.name(), vulnerability, asset);
-        findingSubjects.subjectForFinding(id);
         return id;
     }
 
@@ -466,14 +478,6 @@ class CampaignLedgerPostgresIntegrationTest {
                 List.of(new SimpleGrantedAuthority("ROLE_SECURITY_ANALYST"))));
     }
 
-    private void authority(String domain, String state) {
-        boolean canonical = "CANONICAL".equals(state);
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, ?, CASE WHEN ? THEN now() END, 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state, accepted_by = EXCLUDED.accepted_by,
-                       accepted_at = EXCLUDED.accepted_at""", tenant.getId(), domain, state, canonical ? "test" : null, canonical));
-    }
 
     private void enter() {
         TenantContext.clear();

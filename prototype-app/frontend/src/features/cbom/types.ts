@@ -110,15 +110,15 @@ export type FindingTicketAttempt = {
 
 export type CryptoQueueItem = {
   findingId: string; displayId: string; title: string; severity: string | null; status: string; assignedTo: string | null;
-  /** Owner envelope under the findings read wave: the team when canonical, the legacy label otherwise. */
+  /** The finding's owner envelope (team, Unowned or Conflict). */
   ownership: CampaignOwnership | null; dueAt: string | null; workflowSubstate: string | null; verificationStatus: string | null;
   targetState: string | null; verificationRequestedAt: string | null; overdue: boolean;
 };
 
 export type CryptoRemediationQueue = {
   observedAt: string; verificationQueue: CryptoQueueItem[]; overdue: CryptoQueueItem[];
-  /** `unassigned` has no workflow assignee; `unowned` has no owner team and is null while CLOUD_BOM is not canonical. */
-  slaBySeverity: Array<{ severity: string; open: number; overdue: number; dueWithin7Days: number; unassigned: number; unowned: number | null }>;
+  /** `unassigned` has no workflow assignee; `unowned` has no owner team. */
+  slaBySeverity: Array<{ severity: string; open: number; overdue: number; dueWithin7Days: number; unassigned: number; unowned: number }>;
 };
 
 export type CryptoEffectiveness = {
@@ -163,6 +163,6 @@ export type CbomPortfolio = {
   groupBy: string;
   groups: Array<{ group: string; assets: number; components: number; openCritical: number; openHigh: number; openMedium: number;
     openLow: number; quantumVulnerable: number; openCryptoFindings: number; overdueCryptoFindings: number; averagePostureScore: number | null;
-    /** Owner-team grouping only: the stable team ID and TEAM, UNOWNED, CONFLICT or PENDING_MIGRATION. */
+    /** Owner-team grouping only: the stable team ID and TEAM, UNOWNED or CONFLICT. */
     teamId?: string | null; ownerBucket?: string | null }>;
 };

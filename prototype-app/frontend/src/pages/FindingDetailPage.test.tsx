@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
+import * as apiClient from '../api/client';
 import { ApiError, api } from '../api/client';
 import { cveWorkbenchApi } from '../features/cve-workbench/api';
 import type { Finding } from '../features/findings/types';
@@ -69,6 +70,10 @@ function renderWithFinding(finding: Finding, actor: ActorContext | null = ANALYS
 }
 
 describe('FindingDetailPage', () => {
+  // The assignee is always an application principal, so every render loads the principal picker.
+  beforeEach(() => {
+    vi.spyOn(api, 'listOwnershipPrincipals').mockResolvedValue([]);
+  });
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -149,6 +154,174 @@ describe('FindingDetailPage', () => {
     expect(screen.getByRole('button', { name: '← Back to Findings' })).toBeInTheDocument();
   });
 
+  function workflowBodies(fetchSpy: { mock: { calls: unknown[][] } }) {
+    return fetchSpy.mock.calls
+      .filter((call) => String(call[0]).includes('/workflow') && (call[1] as RequestInit | undefined)?.method === 'PUT')
+      .map((call) => JSON.parse(String((call[1] as RequestInit).body)) as Record<string, unknown>);
+  }
+
+  it('marks a false positive with the exception type and an unprefixed reason', async () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }));
+    renderWithFinding(FINDING);
+    fireEvent.click(screen.getByRole('button', { name: 'False Positive' }));
+    fireEvent.change(screen.getByLabelText('Justification'), { target: { value: 'Scanner misread banner' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mark False Positive' }));
+
+    await waitFor(() => expect(workflowBodies(fetchSpy)).toHaveLength(1));
+    const body = workflowBodies(fetchSpy)[0]!;
+    expect(body).toMatchObject({ status: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Scanner misread banner' });
+    expect(body.suppressedUntil).toBeUndefined();
+  });
+
+  it('requires a justification before marking a false positive and never defaults one', async () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    vi.spyOn(cveWorkbenchApi, 'getCveDetail').mockRejectedValue(new Error('skip'));
+    vi.spyOn(cveWorkbenchApi, 'getSavedAiSolution').mockRejectedValue(new Error('skip'));
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }));
+    renderWithFinding(FINDING);
+    fireEvent.click(screen.getByRole('button', { name: 'False Positive' }));
+    const submit = within(screen.getByRole('dialog', { name: 'Mark as False Positive' })).getByRole('button', { name: 'Mark False Positive' });
+    expect(submit).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Justification'), { target: { value: '   ' } });
+    expect(submit).toBeDisabled();
+    expect(workflowBodies(fetchSpy)).toHaveLength(0);
+  });
+
+  it('blocks Defer until an expiry is chosen, then sends a DEFERRED exception with it', async () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }));
+    renderWithFinding(FINDING);
+    fireEvent.click(screen.getByRole('button', { name: 'Defer' }));
+    const dialog = screen.getByRole('dialog', { name: 'Defer Finding' });
+    const submit = within(dialog).getByRole('button', { name: 'Defer' });
+    expect(submit).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Expires'), { target: { value: '2099-06-30' } });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(workflowBodies(fetchSpy)).toHaveLength(1));
+    expect(workflowBodies(fetchSpy)[0]).toMatchObject({
+      status: 'SUPPRESSED', exceptionType: 'DEFERRED', suppressedUntil: '2099-06-30T00:00:00.000Z' });
+  });
+
+  it('labels a suppressed finding by its exception type and shows the deferral date only for deferrals', () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    const { unmount } = renderWithFinding({ ...FINDING, status: 'SUPPRESSED', exceptionType: 'FALSE_POSITIVE', suppressionReason: 'Scanner misread banner' });
+    expect(screen.getAllByText('False Positive').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Deferred')).not.toBeInTheDocument();
+    expect(screen.queryByText('Deferral Date')).not.toBeInTheDocument();
+    unmount();
+
+    renderWithFinding({ ...FINDING, status: 'SUPPRESSED', exceptionType: 'DEFERRED', suppressionReason: 'PENDING_PATCH', suppressedUntil: '2099-06-30T00:00:00Z' });
+    expect(screen.getAllByText('Deferred').length).toBeGreaterThan(0);
+    expect(screen.getByText('Deferral Date')).toBeInTheDocument();
+  });
+
+  it('labelComesFromExceptionType', () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    // The stored type wins over a contradicting reason prefix: this row is an accepted risk, not a false positive.
+    renderWithFinding({
+      ...FINDING, status: 'SUPPRESSED', exceptionType: 'ACCEPTED_RISK',
+      suppressionReason: 'FALSE_POSITIVE: copied from an old ticket', suppressedUntil: '2099-06-30T00:00:00Z',
+    });
+    expect(screen.getAllByText('Accepted Risk').length).toBeGreaterThan(0);
+    expect(screen.queryByText('False Positive')).not.toBeInTheDocument();
+  });
+
+  it('acceptRiskRequiresExpiryAndControl', async () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    vi.spyOn(cveWorkbenchApi, 'getCveDetail').mockRejectedValue(new Error('skip'));
+    vi.spyOn(cveWorkbenchApi, 'getSavedAiSolution').mockRejectedValue(new Error('skip'));
+    // A fresh Response per call: the exception panel also reads the summary through fetch.
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }));
+    renderWithFinding(FINDING);
+    fireEvent.click(screen.getByRole('button', { name: 'Accept Risk' }));
+    const dialog = screen.getByRole('dialog', { name: 'Accept Risk' });
+    const submit = within(dialog).getByRole('button', { name: 'Accept Risk' });
+    expect(submit).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText('Justification'), { target: { value: 'Host is air-gapped' } });
+    expect(submit).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Expires'), { target: { value: '2099-06-30' } });
+    expect(submit).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Compensating control'), { target: { value: 'No inbound network path' } });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(workflowBodies(fetchSpy)).toHaveLength(1));
+    expect(workflowBodies(fetchSpy)[0]).toMatchObject({
+      status: 'SUPPRESSED', exceptionType: 'ACCEPTED_RISK', suppressionReason: 'Host is air-gapped',
+      suppressedUntil: '2099-06-30T00:00:00.000Z', compensatingControl: 'No inbound network path' });
+    expect(await screen.findByText('Risk accepted.')).toBeInTheDocument();
+  });
+
+  it('nonCryptoRequestFlowShownWhenPolicyRequires', async () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    vi.spyOn(cveWorkbenchApi, 'getCveDetail').mockRejectedValue(new Error('skip'));
+    vi.spyOn(cveWorkbenchApi, 'getSavedAiSolution').mockRejectedValue(new Error('skip'));
+    vi.spyOn(api, 'listFindingSuppressionRequests').mockResolvedValue([]);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => (init?.method === 'PUT'
+      ? new Response(JSON.stringify({
+        code: 'EXCEPTION_REQUEST_REQUIRED', error: 'Tenant policy requires an approved suppression request for CRITICAL findings',
+      }), { status: 409, headers: { 'content-type': 'application/json' } })
+      : new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })));
+    const request = vi.spyOn(api, 'requestFindingSuppression').mockResolvedValue({
+      id: 'request-1', findingId: FINDING.id, findingKind: 'VULNERABILITY', severityAtRequest: 'CRITICAL',
+      requestedBy: ANALYST.principal, requestedAt: '2026-11-02T00:00:00Z', decisionDueAt: '2026-11-16T00:00:00Z',
+      reason: 'Scanner misread', compensatingControl: 'Vendor confirmed', proposedSuppressedUntil: null, status: 'REQUESTED',
+    });
+    renderWithFinding(FINDING);
+
+    // The direct attempt is refused by policy: the page offers the request flow instead of a generic error.
+    fireEvent.click(screen.getByRole('button', { name: 'False Positive' }));
+    fireEvent.change(screen.getByLabelText('Justification'), { target: { value: 'Scanner misread' } });
+    const markFalsePositive = screen.getByRole('button', { name: 'Mark False Positive' });
+    expect(markFalsePositive).toBeEnabled();
+    fireEvent.click(markFalsePositive);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Request exception' });
+    expect(within(dialog).getByText(/Tenant policy requires an approved request/)).toBeInTheDocument();
+    expect(screen.queryByText(/EXCEPTION_REQUEST_REQUIRED/)).not.toBeInTheDocument();
+    // The justification carries over; a false positive asks for neither an expiry nor a compensating control.
+    expect(within(dialog).getByLabelText('Reason')).toHaveValue('Scanner misread');
+    expect(within(dialog).queryByLabelText('Expires')).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Submit Request' }));
+
+    await waitFor(() => expect(request).toHaveBeenCalledWith(FINDING.id, {
+      reason: 'Scanner misread', compensatingControl: null, proposedSuppressedUntil: null, exceptionType: 'FALSE_POSITIVE',
+    }));
+    expect(await screen.findByText('Exception request submitted for tenant-admin review.')).toBeInTheDocument();
+  });
+
+  it('shows the exception panel with owners kept apart for a suppressed finding', async () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    vi.spyOn(api, 'getFindingExceptionSummary').mockResolvedValue({
+      findingId: FINDING.id, findingKind: 'VULNERABILITY', findingStatus: 'SUPPRESSED', exceptionType: 'ACCEPTED_RISK',
+      exceptionState: 'ACTIVE', reason: 'Air-gapped', compensatingControl: 'No inbound path', suppressedUntil: '2099-06-30T00:00:00Z',
+      currentOwnerTeam: { id: 't-id', name: 'Identity' }, currentOwnershipStatus: 'OWNED',
+      requestedBy: 'analyst@example.com', requestedAt: '2026-11-01T00:00:00Z', ownerTeamAtRequest: { id: 't-pay', name: 'Payments' },
+      decidedBy: 'admin@example.com', decidedAt: '2026-11-02T00:00:00Z', ownerTeamAtDecision: { id: 't-id', name: 'Identity' },
+    });
+    renderWithFinding({ ...FINDING, status: 'SUPPRESSED', exceptionType: 'ACCEPTED_RISK', suppressionReason: 'Air-gapped', suppressedUntil: '2099-06-30T00:00:00Z' });
+
+    const panel = await screen.findByLabelText('Exception');
+    expect(await within(panel).findByText('No inbound path')).toBeInTheDocument();
+    expect(within(panel).getByText('Owner at request').nextSibling).toHaveTextContent('Payments');
+    expect(within(panel).getByText('Owner at decision').nextSibling).toHaveTextContent('Identity');
+    expect(within(panel).getByText('Current owner').nextSibling).toHaveTextContent('Identity');
+  });
+
+  it('falls back to the old reason prefix for rows without an exception type', () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    renderWithFinding({ ...FINDING, status: 'SUPPRESSED', suppressionReason: 'FALSE_POSITIVE: legacy row' });
+    expect(screen.getAllByText('False Positive').length).toBeGreaterThan(0);
+  });
+
   it('opens workflow actions in a named dialog with labelled fields', () => {
     renderWithFinding(FINDING);
     fireEvent.click(screen.getByRole('button', { name: 'Defer' }));
@@ -167,8 +340,8 @@ describe('FindingDetailPage', () => {
 
     renderWithFinding({ ...FINDING, status: 'RESOLVED' });
 
-    // Resolved findings only show "Create Incident", not Defer/Resolve/FP/Under Investigation
-    expect(screen.getByRole('button', { name: /Create Incident/ })).toBeInTheDocument();
+    // Resolved findings show neither "Create Incident" nor Defer/Resolve/FP/Under Investigation
+    expect(screen.queryByRole('button', { name: /Create Incident/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Defer' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Under Investigation/ })).not.toBeInTheDocument();
     expect(screen.getAllByText('Resolved').length).toBeGreaterThan(0);
@@ -372,7 +545,10 @@ describe('FindingDetailPage', () => {
       errorMessage: 'Jira rejected the request', attemptedBy: 'user-1', attemptedAt: '2026-11-02T00:00:00Z',
     }]);
     const create = vi.spyOn(api, 'createFindingTicket').mockResolvedValue({} as never);
-    vi.spyOn(api, 'previewTickets').mockResolvedValue({ canonical: false, batches: [], unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: null, expiresAt: null });
+    vi.spyOn(api, 'previewTickets').mockResolvedValue({
+      batches: [{ bucket: 'UNOWNED', teamId: null, teamName: null, assignmentGroup: 'Service Desk', routingSource: 'TENANT_DEFAULT', findingIds: [FINDING.id] }],
+      unroutable: [], excluded: [], tenantDefaultGroup: 'Service Desk', routingHash: 'h-1', expiresAt: null,
+    });
     const finding = { ...FINDING, findingKind: 'CRYPTO' as const, vulnerabilityId: 'CBOM-RSA-SMALL-KEY' };
     vi.spyOn(api, 'getFinding').mockResolvedValue({ ...finding, incidentId: 'JIRA-123' });
     renderWithFinding(finding);
@@ -381,9 +557,9 @@ describe('FindingDetailPage', () => {
     expect(screen.getByText(/crypto template/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry ticket' }));
     const dialog = await screen.findByRole('dialog', { name: 'Create ticket' });
-    expect(await within(dialog).findByText(/follows the existing behaviour/)).toBeInTheDocument();
+    expect(await within(dialog).findByText('Service Desk')).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create ticket' }));
-    await waitFor(() => expect(create).toHaveBeenCalledWith(FINDING.id, {}));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(FINDING.id, { routingHash: 'h-1' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument());
   });
 
@@ -403,7 +579,7 @@ describe('FindingDetailPage', () => {
 
   describe('create ticket entry point', () => {
     const preview = (hash: string, group: string, team: string) => ({
-      canonical: true, unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: hash, expiresAt: null,
+      unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: hash, expiresAt: null,
       batches: [{ bucket: 'TEAM' as const, teamId: 't', teamName: team, assignmentGroup: group, routingSource: 'TEAM_MAPPING' as const, findingIds: [FINDING.id] }],
     });
     function mockBase() {
@@ -427,6 +603,32 @@ describe('FindingDetailPage', () => {
       expect(screen.queryByRole('button', { name: 'Create ticket' })).not.toBeInTheDocument();
     });
 
+    it('hides "+ Create Incident" for a resolved finding and for one that already has a ticket', async () => {
+      mockBase();
+      const { unmount } = renderWithFinding({ ...FINDING, status: 'RESOLVED' });
+      await screen.findAllByText('F-001');
+      expect(screen.queryByRole('button', { name: /\+ Create Incident/ })).not.toBeInTheDocument();
+      unmount();
+      renderWithFinding({ ...FINDING, incidentId: 'INC-1' });
+      await screen.findAllByText('F-001');
+      expect(screen.queryByRole('button', { name: /\+ Create Incident/ })).not.toBeInTheDocument();
+    });
+
+    it('findingDetailCreateIncidentOpensRoutingDialog', async () => {
+      mockBase();
+      const preview = vi.spyOn(api, 'previewTickets').mockResolvedValue({
+        batches: [], unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: null, expiresAt: null,
+      });
+      const legacy = vi.spyOn(cveWorkbenchApi, 'createServiceNowIncident');
+      renderWithFinding(FINDING);
+      fireEvent.click(await screen.findByRole('button', { name: /\+ Create Incident/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'Create ticket' });
+      await waitFor(() => expect(preview).toHaveBeenCalledWith({ findingIds: [FINDING.id] }));
+      expect(within(dialog).getByRole('button', { name: 'Create ticket' })).toBeDisabled();
+      expect(screen.queryByText('Create ServiceNow Incident')).not.toBeInTheDocument();
+      expect(legacy).not.toHaveBeenCalled();
+    });
+
     it('creates a ticket with the canonical preview and refreshes on a routing change', async () => {
       mockBase();
       vi.spyOn(api, 'previewTickets').mockResolvedValue(preview('h1', 'SN-PAY', 'Payments'));
@@ -446,4 +648,40 @@ describe('FindingDetailPage', () => {
       await waitFor(() => expect(screen.queryByRole('button', { name: 'Create ticket' })).not.toBeInTheDocument());
     });
   });
+
+  it('detailShowsPrincipalPickerWhenCanonical', async () => {
+    vi.spyOn(api, 'listOwnershipPrincipals').mockResolvedValue([{ id: 'p-1', displayName: 'Ada Active' }]);
+    vi.spyOn(api, 'getOwnershipPrincipal').mockResolvedValue({ id: 'p-0', displayName: 'Cy Current' });
+    const update = vi.spyOn(apiClient, 'apiRequest').mockImplementation(async (path: string) => {
+      if (String(path).endsWith('/workflow')) return {} as never;
+      throw new ApiError('not found', 404);
+    });
+    const canonical: Finding = {
+      ...FINDING,
+      assigneePrincipalId: 'p-0',
+      ownership: { displayName: 'Payments', ownershipStatus: 'OWNED', ownerTeam: 'Payments',
+        supportGroup: 'CMDB Support', ownerEmail: 'owner@example.com' },
+    };
+    renderWithFinding(canonical, TENANT_ADMIN);
+
+    expect(await screen.findByLabelText('Assignee')).toBeInTheDocument();
+    // No free-text assignee box and no editable Assignment Group while the finding's domain is canonical.
+    expect(screen.queryByText('Assignment Group')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('username or email')).not.toBeInTheDocument();
+    // Raw CMDB values sit inside the collapsed evidence section, not beside the resolved owner.
+    const evidence = screen.getByText('Observed ownership evidence').closest('details') as HTMLElement;
+    expect(evidence).not.toHaveAttribute('open');
+    expect(within(evidence).getByText('CMDB Support')).toBeInTheDocument();
+    // The resolved owner team is visible outside the evidence section.
+    const teamRow = screen.getByText('Owner Team').closest('.fd3-kv-row') as HTMLElement;
+    expect(evidence.contains(teamRow)).toBe(false);
+    expect(within(teamRow).getByText('Payments')).toBeInTheDocument();
+    expect(within(evidence).queryByText('Owner Team')).not.toBeInTheDocument();
+
+    await screen.findByRole('option', { name: 'Ada Active' });
+    fireEvent.change(screen.getByLabelText('Assignee'), { target: { value: 'p-1' } });
+    await waitFor(() => expect(update).toHaveBeenCalledWith(`/findings/${FINDING.id}/workflow`, expect.objectContaining({
+      method: 'PUT', body: expect.stringContaining('"assigneePrincipalId":"p-1"') })));
+  });
+
 });

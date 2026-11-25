@@ -1,12 +1,9 @@
 /**
  * Resolved-ownership envelope returned beside raw inventory evidence (ownership MVP plan §7.5, §9.3, §9.4).
- * Mirrors the backend `OwnershipReadAdapter.Summary`. `authorityState` is `CANONICAL` once the row's migration
- * domain has switched; until then it is `LEGACY_PENDING_MIGRATION` and only `legacyOwnerLabel` is set.
+ * Mirrors the backend `OwnershipReadAdapter.Summary`.
  */
 export type ResolvedOwnership = {
   objectId: string;
-  authorityDomain: 'CORE' | 'CLOUD_BOM' | 'AI_GRID' | string;
-  authorityState: 'CANONICAL' | 'LEGACY_PENDING_MIGRATION' | string;
   subjectId?: string | null;
   ownerTeamId?: string | null;
   ownerTeamName?: string | null;
@@ -18,11 +15,10 @@ export type ResolvedOwnership = {
   resolvedAt?: string | null;
   stale?: boolean | null;
   inheritanceDepth?: number | null;
-  legacyOwnerLabel?: string | null;
 };
 
-export function isCanonicalOwnership(ownership: ResolvedOwnership | null | undefined): ownership is ResolvedOwnership {
-  return ownership?.authorityState === 'CANONICAL';
+export function hasResolvedOwnership(ownership: ResolvedOwnership | null | undefined): ownership is ResolvedOwnership {
+  return ownership != null;
 }
 
 /** Display label for a canonical envelope; never a raw CMDB/cloud value. */
@@ -44,13 +40,12 @@ export function lacksResolvedOwner(ownership: ResolvedOwnership): boolean {
   return ownership.ownershipStatus !== 'OWNED';
 }
 
-/** Ownership status cell for a finding's compatibility map; legacy rows read Pending migration, never Unowned. */
-export function findingOwnershipStatus(ownership: { authorityState?: string; ownershipStatus?: string } | null | undefined): {
+/** Ownership status cell; no envelope or no status yet reads Refreshing. */
+export function findingOwnershipStatus(ownership: { ownershipStatus?: string | null } | null | undefined): {
   label: string;
   className: string;
 } {
-  if (ownership?.authorityState !== 'CANONICAL') return { label: 'Pending migration', className: 'status-pill status-unknown' };
-  switch (ownership.ownershipStatus) {
+  switch (ownership?.ownershipStatus) {
     case 'OWNED':
       return { label: 'Owned', className: 'status-pill status-success' };
     case 'CONFLICT':

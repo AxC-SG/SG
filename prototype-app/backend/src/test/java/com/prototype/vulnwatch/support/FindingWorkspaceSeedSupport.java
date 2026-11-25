@@ -116,7 +116,6 @@ public final class FindingWorkspaceSeedSupport {
                         : base.plusSeconds(86_400L * ((i % 7) + 1L)));
                 finding.setSeverityOverride("CRITICAL");
                 finding.setEvidence("{\"source\":\"workspace-seed\"}");
-                finding.setOwnerGroup(i < unassignedCount ? "Critical Triage" : "Platform");
                 if (i % 5 == 0) {
                     finding.setIncidentId("INC-" + findingToken);
                     finding.setIncidentStatus("In Progress");

@@ -30,6 +30,14 @@ public record OutboundFailureContext(
         return error instanceof HttpStatusCodeException httpError ? httpError.getResponseBodyAsString() : "";
     }
 
+    /** The error response's headers; empty when the failure had no HTTP response. */
+    public HttpHeaders responseHeaders() {
+        if (error instanceof HttpStatusCodeException httpStatusError && httpStatusError.getResponseHeaders() != null) {
+            return httpStatusError.getResponseHeaders();
+        }
+        return new HttpHeaders();
+    }
+
     public String retryAfterHeader() {
         if (error instanceof HttpStatusCodeException httpStatusError) {
             HttpHeaders headers = httpStatusError.getResponseHeaders();

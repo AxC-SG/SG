@@ -8,6 +8,8 @@ import { useExposureSummaryQuery, useGridExposureQuery } from '../features/dashb
 import type { GridExposureRow } from '../features/dashboard/types';
 import { useVulnRepoDashboardQuery } from '../features/vuln-repo-dashboard/queries';
 import { useEolSummaryQuery } from '../features/eol/queries';
+import { ExceptionsByTeamWidget } from '../features/ownership/ExceptionsByTeamWidget';
+import { OwnershipCoverageWidget } from '../features/ownership/OwnershipCoverageWidget';
 import {
   pathForFindingsWithFilters,
   pathForInventoryView,
@@ -835,6 +837,12 @@ export function ExposureDashboardPage() {
           />
         </section>
       )}
+
+      {/* ── Row 6: Ownership risk metrics ── */}
+      <div className="exec-two-col">
+        <OwnershipCoverageWidget />
+        <ExceptionsByTeamWidget />
+      </div>
 
     </div>
   );
