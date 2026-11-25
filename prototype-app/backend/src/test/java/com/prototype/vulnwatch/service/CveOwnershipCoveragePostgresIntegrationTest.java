@@ -173,7 +173,8 @@ class CveOwnershipCoveragePostgresIntegrationTest {
     @Test
     void coverageAt100kOccurrencesUnderOneSecond() {
         long p95 = measure(CveCoverageSeed.WIDE, true);
-        assertThat(p95).as("coverage p95 over 20 runs, ms (cache off, 25,000 hosts x 4)").isLessThan(1000);
+        assertThat(p95).as("coverage p95 over %d runs, ms (cache off, 25,000 hosts x 4)", CveCoverageSeed.runs())
+                .isLessThan(CveCoverageSeed.budgetMs());
     }
 
     /** Every occurrence is its own subject: the live walk's worst case. Recorded, not gated; the cache run gates it. */
@@ -192,13 +193,13 @@ class CveOwnershipCoveragePostgresIntegrationTest {
         coverage.coverage(tenant, vulnerability.getExternalId());
         List<Long> millis = new ArrayList<>();
         CveOwnershipCoverage last = null;
-        for (int i = 0; i < 20; i++) {
+        for (int i = 0; i < CveCoverageSeed.runs(); i++) {
             long start = System.nanoTime();
             last = coverage.coverage(tenant, vulnerability.getExternalId());
             millis.add((System.nanoTime() - start) / 1_000_000);
         }
         Collections.sort(millis);
-        long p95 = millis.get(18);
+        long p95 = CveCoverageSeed.p95(millis);
         System.out.println("COVERAGE_SLO cache=off shape=" + shape + " runs=" + millis + " p95Ms=" + p95);
         if (explain) {
             System.out.println("COVERAGE_EXPLAIN_BEGIN");
