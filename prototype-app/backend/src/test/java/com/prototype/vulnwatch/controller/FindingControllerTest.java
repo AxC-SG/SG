@@ -33,7 +33,6 @@ import com.prototype.vulnwatch.dto.FindingWorkflowUpdateRequest;
 import com.prototype.vulnwatch.service.FindingAnalyticsService;
 import com.prototype.vulnwatch.service.FindingListProjectionService;
 import com.prototype.vulnwatch.service.FindingProjectionOperationsService;
-import com.prototype.vulnwatch.service.FindingQueueResolutionService;
 import com.prototype.vulnwatch.service.FindingQueueService;
 import com.prototype.vulnwatch.service.FindingQueryService;
 import com.prototype.vulnwatch.service.RequestActor;
@@ -88,9 +87,6 @@ class FindingControllerTest {
         tenant = new Tenant();
         tenant.setId(UUID.fromString("00000000-0000-0000-0000-000000000001"));
         tenant.setName("default");
-        // Without a queue the mocked service resolves no filter and no warnings, as it did before F3.
-        org.mockito.Mockito.lenient().when(findingQueueService.resolve(any(), any()))
-                .thenReturn(new FindingQueueResolutionService.Resolution(null, List.of()));
     }
 
     @Test
@@ -212,16 +208,16 @@ class FindingControllerTest {
     @Test
     void listWithQueueKeyResolvesQueueFilter() throws Exception {
         when(workspaceService.getWorkspace()).thenReturn(tenant);
-        when(findingQueueService.resolve(eq("critical-open"), any()))
-                .thenReturn(new FindingQueueResolutionService.Resolution(new FindingsFilter(List.of("CRITICAL"), List.of("OPEN"), null, null,
-                        null, null, null, null, null, null, null, null, null, null, null, null, null, null, null), List.of()));
+        when(findingQueueService.resolveEffectiveFilter(eq("critical-open"), any()))
+                .thenReturn(new FindingsFilter(List.of("CRITICAL"), List.of("OPEN"), null, null,
+                        null, null, null, null, null, null, null, null, null, null, null, null, null, null, null));
         when(findingQueryService.listByTenantPage(eq(tenant), eq(0), eq(25), any()))
                 .thenReturn(new FindingPageResponse(List.of(), 0, 25, 0L, 0, null));
 
         mockMvc.perform(get("/api/findings").param("queueKey", "critical-open"))
                 .andExpect(status().isOk());
 
-        verify(findingQueueService).resolve(eq("critical-open"), any());
+        verify(findingQueueService).resolveEffectiveFilter(eq("critical-open"), any());
         verify(findingQueryService).listByTenantPage(eq(tenant), eq(0), eq(25), any());
     }
 
@@ -353,7 +349,7 @@ class FindingControllerTest {
         UUID id1 = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
         UUID id2 = UUID.fromString("cccccccc-cccc-cccc-cccc-cccccccccccc");
         when(findingWorkflowService.updateWorkflowBulkOutcomeByIds(eq(List.of(id1, id2)), any()))
-                .thenReturn(new com.prototype.vulnwatch.service.FindingWorkflowService.BulkOutcome(2, List.of()));
+                .thenReturn(new com.prototype.vulnwatch.service.FindingWorkflowService.BulkOutcome(2));
 
         FindingBulkWorkflowRequest req = new FindingBulkWorkflowRequest(
                 List.of(id1, id2), null, null, null, null, null, null, null, null,
@@ -366,7 +362,7 @@ class FindingControllerTest {
                 .andExpect(jsonPath("$.targeted").value(2))
                 .andExpect(jsonPath("$.updated").value(2))
                 .andExpect(jsonPath("$.failed").value(0))
-                .andExpect(jsonPath("$.rejected").isEmpty());
+                .andExpect(jsonPath("$.rejected").doesNotExist());
     }
 
     @Test

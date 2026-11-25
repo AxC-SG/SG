@@ -91,17 +91,16 @@ public class FindingController {
             FindingsFilterRequest filterRequest
     ) {
         Tenant tenant = workspaceService.getWorkspace();
-        var resolution = findingQueueService.resolve(filterRequest.getQueueKey(), filterRequest.toFilter());
-        var filter = resolution.filter();
+        var filter = findingQueueService.resolveEffectiveFilter(filterRequest.getQueueKey(), filterRequest.toFilter());
         if (cursor != null || limit != null) {
             return findingQueryService.listByTenantCursor(
                     tenant,
                     cursor,
                     limit != null ? limit : size,
                     filter
-            ).withWarnings(resolution.warnings());
+            );
         }
-        return findingQueryService.listByTenantPage(tenant, page, size, filter).withWarnings(resolution.warnings());
+        return findingQueryService.listByTenantPage(tenant, page, size, filter);
     }
 
     @GetMapping("/groups")
@@ -313,7 +312,7 @@ public class FindingController {
         // Release 3 F8: one assignee validation per request; 
         FindingWorkflowService.BulkOutcome outcome = findingWorkflowService.updateWorkflowBulkOutcomeByIds(request.findingIds(), workflowUpdate);
         int failed = targeted - outcome.updated();
-        return new FindingBulkWorkflowResponse(targeted, outcome.updated(), failed, "Bulk workflow update completed", outcome.rejected());
+        return new FindingBulkWorkflowResponse(targeted, outcome.updated(), failed, "Bulk workflow update completed");
     }
 
     public record BulkDeleteRequest(List<UUID> findingIds) {}

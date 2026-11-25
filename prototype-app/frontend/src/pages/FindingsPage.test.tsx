@@ -774,7 +774,7 @@ describe('FindingsPage', () => {
     listFindings.mockResolvedValue(pageOf([buildFinding({ ownership: canonical })]));
     vi.spyOn(api, 'listOwnershipPrincipals').mockResolvedValue([{ id: 'p-7', displayName: 'Ada Active' }]);
     const bulk = vi.spyOn(api, 'bulkUpdateFindingWorkflow').mockResolvedValue({
-      targeted: 1, updated: 1, failed: 0, message: 'Updated 1 finding', rejected: [],
+      targeted: 1, updated: 1, failed: 0, message: 'Updated 1 finding',
     });
     renderWithProviders(<ActorContextState.Provider value={ACTOR}><FindingsPage /></ActorContextState.Provider>);
 
@@ -794,13 +794,12 @@ describe('FindingsPage', () => {
     expect(bulk.mock.calls[0]![0].assignedTo).toBeUndefined();
   });
 
-  it('keeps the free-text assignment group while every selected finding is legacy, and reports refused rows', async () => {
+  it('keeps the free-text assignment group while every selected finding is legacy', async () => {
     const { listFindings } = mockFindingsWorkspace();
     listFindings.mockResolvedValue(pageOf([buildFinding()]));
     vi.spyOn(api, 'listOwnershipPrincipals').mockResolvedValue([]);
     const bulk = vi.spyOn(api, 'bulkUpdateFindingWorkflow').mockResolvedValue({
-      targeted: 1, updated: 0, failed: 1, message: 'done',
-      rejected: [{ findingId: 'finding-1', status: 409, reason: 'OWNER_GROUP_CANONICAL' }],
+      targeted: 1, updated: 1, failed: 0, message: 'done',
     });
     renderWithProviders(<ActorContextState.Provider value={ACTOR}><FindingsPage /></ActorContextState.Provider>);
 
@@ -814,7 +813,7 @@ describe('FindingsPage', () => {
 
     await waitFor(() => expect(bulk).toHaveBeenCalledTimes(1));
     expect(bulk.mock.calls[0]![0]).toMatchObject({ assignedTo: 'Security Operations' });
-    expect(await screen.findByText(/1 finding was not updated/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Assigned 1 finding to Security Operations/i)).toBeInTheDocument();
   });
 
   it('explains a bulk exception the tenant policy only allows as a request', async () => {

@@ -15,7 +15,6 @@ import com.prototype.vulnwatch.dto.FindingCommentRequest;
 import com.prototype.vulnwatch.dto.FindingCommentResponse;
 import com.prototype.vulnwatch.dto.FindingEventResponse;
 import com.prototype.vulnwatch.dto.FindingTimelineResponse;
-import com.prototype.vulnwatch.dto.FindingBulkWorkflowResponse.RowRejection;
 import com.prototype.vulnwatch.dto.FindingWorkflowUpdateRequest;
 import com.prototype.vulnwatch.repo.AssetRepository;
 import com.prototype.vulnwatch.repo.FindingCommentRepository;
@@ -128,8 +127,8 @@ public class FindingWorkflowService {
         return saved;
     }
 
-    /** What a bulk update did: rows applied, and rows refused (each untouched, with its own status and reason). */
-    public record BulkOutcome(int updated, List<RowRejection> rejected) { }
+    /** What a bulk update did: the number of rows applied. */
+    public record BulkOutcome(int updated) { }
 
     @Transactional
     public int updateWorkflowBulk(List<Finding> findings, FindingWorkflowUpdateRequest request) {
@@ -138,13 +137,12 @@ public class FindingWorkflowService {
 
     /**
      * One request, one assignee validation. Every applied row goes through {@link #applyWorkflowUpdate}, the same
-     * writers as a single update; {@code rejected} stays in the contract for per-row refusals.
+     * writers as a single update.
      */
     @Transactional
     public BulkOutcome updateWorkflowBulkOutcome(List<Finding> findings, FindingWorkflowUpdateRequest request) {
         if (!findings.isEmpty()) requireActiveAssignee(findings.get(0), request);
         List<Finding> applied = new ArrayList<>();
-        List<RowRejection> rejected = new ArrayList<>();
         for (Finding finding : findings) {
             applyWorkflowUpdate(finding, request);
             finding.touch();
@@ -156,9 +154,9 @@ public class FindingWorkflowService {
         }
         if (!findings.isEmpty()) {
             audit("finding.workflow.bulk_updated", "finding", null,
-                    "{\"updated\":" + applied.size() + ",\"rejected\":" + rejected.size() + "}");
+                    "{\"updated\":" + applied.size() + "}");
         }
-        return new BulkOutcome(applied.size(), List.copyOf(rejected));
+        return new BulkOutcome(applied.size());
     }
 
     @Transactional

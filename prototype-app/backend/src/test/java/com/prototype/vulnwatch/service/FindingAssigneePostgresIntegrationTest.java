@@ -47,7 +47,6 @@ class FindingAssigneePostgresIntegrationTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
-        registry.add("app.ownership.read-waves.findings", () -> "*");
     }
 
     @Autowired private FindingWorkflowService workflow;
@@ -144,7 +143,6 @@ class FindingAssigneePostgresIntegrationTest {
         BulkOutcome outcome = workflow.updateWorkflowBulkOutcomeByIds(List.of(first, second), assign(principal));
 
         assertThat(outcome.updated()).isEqualTo(2);
-        assertThat(outcome.rejected()).isEmpty();
         assertThat(assignee(first)).isEqualTo(principal);
         assertThat(assignee(second)).isEqualTo(principal);
     }
@@ -157,7 +155,6 @@ class FindingAssigneePostgresIntegrationTest {
         BulkOutcome outcome = workflow.updateWorkflowBulkOutcomeByIds(List.of(canonical), assign(principal));
 
         assertThat(outcome.updated()).isEqualTo(1);
-        assertThat(outcome.rejected()).isEmpty();
         assertThat(assignee(canonical)).isEqualTo(principal);
     }
 
