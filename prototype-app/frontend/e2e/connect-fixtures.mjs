@@ -48,7 +48,6 @@ export const BOM_FETCH_JOB_ID = 'job-bom-fetch-0034';
 
 /** Configurations. */
 export const SUPPRESSION_RULE_IDS = ['supp-rule-dev-low', 'supp-rule-vendor-disputed', 'supp-rule-legacy-expired'];
-export const OWNERSHIP_RULE_IDS = ['own-rule-payments', 'own-rule-data', 'own-rule-default'];
 export const CORRELATION_DISABLED_SOURCES = ['euvd', 'jvn', 'advisory'];
 
 /** Platform vuln-intel: GHSA's latest run failed; a review candidate builds READY. */
@@ -331,7 +330,6 @@ const riskPolicy = {
   ]),
   triageExploitabilityWeight: 1.4, triageBlastRadiusWeight: 1.0, triageEolRiskWeight: 0.6, triageSlaBreachWeight: 1.2, triageMissingOwnerBoost: 0.5, triagePatchGapBoost: 0.3,
 };
-const ownershipCondition = (logic, conditions) => JSON.stringify({ logic, conditions: conditions.map(([table, column, operator, value]) => ({ table, column, operator, value })) });
 const ownershipTeams = [
   { id: 'team-payments', name: 'Payments', parentTeamId: null, ticketAssignmentGroup: 'SN-PAYMENTS', status: 'ACTIVE', version: 2 },
   { id: 'team-data', name: 'Data Platform', parentTeamId: null, ticketAssignmentGroup: null, status: 'ACTIVE', version: 1 },
@@ -370,14 +368,6 @@ const identitySourceTest = (kind) => ({
     : [['users', 1842], ['groups', 126]].map(([table, rowCount]) => ({ table, outcome: 'READABLE', rowCount })),
 });
 
-const ownershipRules = [
-  { id: OWNERSHIP_RULE_IDS[0], name: 'Payments services', condition: ownershipCondition('AND', [['ASSET', 'tags', 'contains', 'team:payments'], ['ASSET', 'environment', '=', 'production']]),
-    userGroup: 'Payments Platform', executionOrder: 1, matchedCount: 142, createdAt: iso(-45), updatedAt: iso(-6) },
-  { id: OWNERSHIP_RULE_IDS[1], name: 'Data platform hosts', condition: ownershipCondition('OR', [['ASSET', 'owner', '=', 'data-platform@example.test'], ['SOFTWARE', 'vendor', '=', 'Apache']]),
-    userGroup: 'Data Platform', executionOrder: 2, matchedCount: 87, createdAt: iso(-30), updatedAt: iso(-30) },
-  { id: OWNERSHIP_RULE_IDS[2], name: 'Default infrastructure owner', condition: ownershipCondition('AND', [['ASSET', 'assetType', '=', 'HOST']]),
-    userGroup: 'Core Infrastructure', executionOrder: 3, matchedCount: 311, createdAt: iso(-90), updatedAt: iso(-12) },
-];
 const suppressionCondition = (rows) => JSON.stringify(rows.map(([table, column, operator, value]) => ({ table, column, operator, value })));
 const suppressionRules = [
   { id: SUPPRESSION_RULE_IDS[0], name: 'Low severity on development assets', state: 'APPROVED', recordType: 'FINDING',
@@ -596,19 +586,14 @@ export function connectFixtureFor(rawUrl, method = 'GET', body = null) {
   if (path === '/risk-policy') return ok(isGet ? riskPolicy : { ...riskPolicy, ...json });
   if (path === '/risk-policy/recompute-findings-scores') return ok({ updated: 1284 });
   if (path === '/risk-policy/auto-close/execute-now') return ok({ updated: 17 });
-  if (path === '/ownership-rules') {
-    if (isGet) return ok(ownershipRules);
-    return ok({ id: 'own-rule-new', executionOrder: ownershipRules.length + 1, matchedCount: 0, createdAt: iso(0), updatedAt: iso(0), ...json });
-  }
-  // Ownership & Directory hub (tenant still LEGACY: coverage is the canonical model's dark view)
+  // Ownership & Directory hub: canonical coverage
   if (path === '/ownership/coverage') {
     return ok(params.get('consumer') === 'FINDINGS'
-      ? { authorityState: 'LEGACY_PENDING_MIGRATION', owned: 812, unowned: 96, conflict: 7, unlinked: 41, refreshing: 0 }
-      : { authorityState: 'LEGACY_PENDING_MIGRATION', owned: 1284, unowned: 132, conflict: 9, unlinked: 58, refreshing: 0 });
+      ? { owned: 812, unowned: 96, conflict: 7, unlinked: 41, refreshing: 0 }
+      : { owned: 1284, unowned: 132, conflict: 9, unlinked: 58, refreshing: 0 });
   }
   if (path === '/ownership/encryption') return ok({ ready: true, reason: null });
-  // Finding ownership is still legacy, so the exposure page's exceptions-by-team widget reports itself unavailable.
-  if (path === '/ownership/exceptions-by-team') return ok({ authorityState: 'LEGACY_PENDING_MIGRATION', rows: [] });
+  if (path === '/ownership/exceptions-by-team') return ok({ rows: [] });
   if (path === '/ownership/cloud-sources') return ok([]);
   // Workspace members for the assignee pickers: id and display name only, never an email.
   if (path === '/ownership/principals') return ok(ownershipPrincipals.filter((principal) => principal.displayName.toLowerCase().includes((params.get('q') ?? '').toLowerCase())));
@@ -623,11 +608,6 @@ export function connectFixtureFor(rawUrl, method = 'GET', body = null) {
     if (method === 'PUT') return ok(savedIdentitySource(json, id));
     return known ? ok(known) : notFound;
   }
-  const qualification = path.match(/^\/ownership\/authority\/(CORE|CLOUD_BOM|AI_GRID)\/qualification$/);
-  if (qualification && isGet) {
-    return ok({ domain: qualification[1], state: 'LEGACY', passed: false, blockers: ['Domain must be DARK to qualify (is LEGACY)'], checks: {},
-      comparison: { match: 0, mismatch: 0, legacyOnly: 0, canonicalOnly: 0, bothEmpty: 0 }, reportHash: 'fixture-legacy-report' });
-  }
   if (path === '/ownership/teams') {
     if (isGet) return ok(ownershipTeams);
     return ok({ id: 'team-new', parentTeamId: null, ticketAssignmentGroup: null, status: 'ACTIVE', version: 0, ...json });
@@ -635,15 +615,6 @@ export function connectFixtureFor(rawUrl, method = 'GET', body = null) {
   if (/^\/ownership\/teams\/[^/]+\/aliases$/.test(path)) return ok(isGet ? [] : { id: 'alias-new', teamId: path.split('/')[3], sourceId: null, ...json });
   if (path === '/ownership/review-items') return ok([]);
   if (path === '/directory/groups') return ok([]);
-  if (path === '/ownership-rules/apply') return ok({ updated: 540 });
-  const ownership = path.match(/^\/ownership-rules\/([^/]+)(\/apply)?$/);
-  if (ownership) {
-    const rule = ownershipRules.find((candidate) => candidate.id === ownership[1]);
-    if (!rule) return notFound;
-    if (ownership[2]) return ok({ updated: rule.matchedCount });
-    if (method === 'DELETE') return noContent;
-    return ok({ ...rule, ...json, updatedAt: iso(0) });
-  }
   if (path === '/suppression-rules') {
     if (isGet) return ok(suppressionRules);
     return ok({ id: 'supp-rule-new', createdAt: iso(0), updatedAt: iso(0), suppressedCount: 0, ...json });

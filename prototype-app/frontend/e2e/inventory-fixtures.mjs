@@ -22,7 +22,7 @@ export const PRIMARY_AI_ASSET_ID = 'ai-agent-claims-triage';
 // analyst assigns one. Only the detail response carries it; list rows never do.
 export const CANONICAL_AI_ASSET_ID = 'ai-agent-foundry-support';
 const canonicalAiOwnership = {
-  authorityState: 'CANONICAL', authorityDomain: 'AI_GRID', ownershipStatus: 'UNOWNED', ownerTeamId: null, assignmentId: null,
+  ownershipStatus: 'UNOWNED', ownerTeamId: null, assignmentId: null,
   ownerSource: null, inheritanceDepth: null, reason: 'No owner claim from a producer or a manual assignment yet.',
   originSubjectId: null, originSystemId: null, originSystemName: null, originSystemRootArtifactId: null,
 };

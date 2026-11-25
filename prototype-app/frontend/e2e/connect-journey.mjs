@@ -224,9 +224,6 @@ for (const theme of themes) {
   await page.getByRole('group', { name: 'Ownership & Directory views' }).getByRole('button', { name: 'Teams' }).click();
   await page.getByText('SN-PAYMENTS').waitFor();
   check(tag('ownership teams list 2 teams'), (await page.locator('.ownership-panel tbody tr').count()) === 2);
-  await page.goto(`${base}/configurations/ownership?view=legacy`, { waitUntil: 'networkidle' });
-  await page.getByText('Payments services').waitFor();
-  check(tag('legacy view lists 3 rules'), (await page.locator('.config-content tbody tr').count()) === 3);
   await page.goto(`${base}/configurations/suppress`, { waitUntil: 'networkidle' });
   await page.getByText('Low severity on development assets').waitFor();
   check(tag('suppression lists 3 rules'), (await page.locator('.config-content tbody tr').count()) === 3);
