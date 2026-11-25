@@ -146,7 +146,7 @@ public class FindingProjectionQueryService {
                 SqlFilter sqlFilter = buildSqlFilter(filter);
                 // F2: the effective owner is joined at query time, never copied into the projection (a DELETE+INSERT
                 // refresh on workflow events would leave copied columns stale after an ownership change).
-                String ownerColumns = canonicalOwners() ? OWNER_COLUMNS_CANONICAL : OWNER_COLUMNS_NONE;
+                String ownerColumns = ownerColumns(effectiveOwners());
                 return jdbcTemplate.query("""
                         SELECT finding_id, severity, status, decision_state, creation_source, match_method,
                                vex_status, vex_freshness, vex_provider, confidence_score, vulnerability_id,
@@ -178,20 +178,25 @@ public class FindingProjectionQueryService {
         });
     }
 
-    /** Owner team and status for a projection row, probed per row through the findings PK and the cache subject index. */
-    private static final String OWNER_COLUMNS_CANONICAL = """
-            (SELECT c.owner_team_id FROM findings f JOIN ownership_effective_cache c ON c.subject_id = f.ownership_subject_id
-                AND c.role = 'TECHNICAL_OWNER' WHERE f.id = finding_id) AS owner_team_id,
-            (SELECT CASE WHEN f.ownership_subject_id IS NULL THEN 'UNOWNED' ELSE c.ownership_status END
-               FROM findings f LEFT JOIN ownership_effective_cache c ON c.subject_id = f.ownership_subject_id
-                AND c.role = 'TECHNICAL_OWNER' WHERE f.id = finding_id) AS ownership_status
-            """;
+    /**
+     * Owner team and status for a projection row, probed per row through the findings PK and the subject. With the
+     * effective cache off this reads the live view; with it on, a linked row whose cache entry is not written yet has
+     * no status.
+     */
+    static String ownerColumns(String effective) {
+        return """
+                (SELECT c.owner_team_id FROM findings f JOIN %1$s c ON c.subject_id = f.ownership_subject_id
+                    AND c.role = 'TECHNICAL_OWNER' WHERE f.id = finding_id) AS owner_team_id,
+                (SELECT CASE WHEN f.ownership_subject_id IS NULL THEN 'UNOWNED' ELSE c.ownership_status END
+                   FROM findings f LEFT JOIN %1$s c ON c.subject_id = f.ownership_subject_id
+                    AND c.role = 'TECHNICAL_OWNER' WHERE f.id = finding_id) AS ownership_status
+                """.formatted(effective);
+    }
 
-    private static final String OWNER_COLUMNS_NONE = "NULL::uuid AS owner_team_id, NULL::text AS ownership_status\n";
-
-    /** True when the read adapter is wired (always, outside unit wiring); owner grouping and columns then read it. */
-    private boolean canonicalOwners() {
-        return ownershipReads != null;
+    /** The effective-owner relation: the cache when it is enabled, else the live view (also without a read adapter). */
+    private String effectiveOwners() {
+        return ownershipReads != null && ownershipReads.cacheEnabled()
+                ? "ownership_effective_cache" : "ownership_effective_assignment";
     }
 
     private String groupExpression(String field) {
@@ -202,13 +207,8 @@ public class FindingProjectionQueryService {
             case "assetName" -> "coalesce(nullif(asset_name, ''), 'Unknown')";
             case "packageName" -> "coalesce(nullif(package_name, ''), 'Unknown')";
             case "vulnerabilityId" -> "coalesce(nullif(vulnerability_id, ''), 'Unknown')";
-            case "owner" -> canonicalOwners()
-                    ? "coalesce((select t.name from findings f join ownership_effective_cache c on c.subject_id = f.ownership_subject_id "
+            case "owner" -> "coalesce((select t.name from findings f join " + effectiveOwners() + " c on c.subject_id = f.ownership_subject_id "
                     + "and c.role = 'TECHNICAL_OWNER' join team t on t.id = c.owner_team_id "
-                    + "where f.id = finding_list_projection.finding_id), 'Unassigned')"
-                    : "coalesce((select coalesce(nullif(trim(a.owner_team), ''), nullif(trim(a.owner_email), '')) "
-                    + "from findings f left join inventory_components ic on ic.id = f.component_id "
-                    + "left join assets a on a.id = coalesce(f.asset_id, ic.asset_id) "
                     + "where f.id = finding_list_projection.finding_id), 'Unassigned')";
             default -> throw new IllegalArgumentException("Unsupported finding group: " + field);
         };
@@ -447,7 +447,7 @@ public class FindingProjectionQueryService {
         params.addValue(paramKey, upper ? value.trim().toUpperCase(Locale.ROOT) : value.trim().toLowerCase(Locale.ROOT));
     }
 
-    /** Owner team / ownership status by stable ID, resolved through the canonical model (never the free-text owner_group). */
+    /** Owner team / ownership status by stable ID, resolved through the canonical model (never free-text owner labels). */
     private void appendOwnershipFilter(StringBuilder where, MapSqlParameterSource params, FindingsFilter filter) {
         if (!filter.hasOwnershipFilter()) return;
         if (ownershipReads == null) {

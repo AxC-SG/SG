@@ -36,6 +36,11 @@ public final class FindingFilterSpecifications {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
                     "Owner team and ownership status filters require cursor paging (pass limit or cursor)");
         }
+        if ("owner".equals(filter.groupField()) && filter.groupValue() != null) {
+            // The owner group is the canonical effective owner, which only the projection (cursor) path reads.
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "The owner group requires cursor paging (pass limit or cursor)");
+        }
         return byTenant(tenant)
                 .and(bySeverity(filter.severity()))
                 .and(byStatus(filter.status()))
@@ -81,9 +86,6 @@ public final class FindingFilterSpecifications {
                 case "assetName" -> cb.coalesce(cb.nullif(cb.coalesce(directAsset.<String>get("name"), componentAsset.<String>get("name")), ""), "Unknown");
                 case "packageName" -> cb.coalesce(cb.nullif(component.<String>get("packageName"), ""), "Unknown");
                 case "vulnerabilityId" -> cb.coalesce(cb.nullif(root.join("vulnerability", JoinType.LEFT).<String>get("externalId"), ""), "Unknown");
-                case "owner" -> cb.coalesce(cb.coalesce(
-                        cb.nullif(cb.trim(cb.coalesce(directAsset.<String>get("ownerTeam"), componentAsset.<String>get("ownerTeam"))), ""),
-                        cb.nullif(cb.trim(cb.coalesce(directAsset.<String>get("ownerEmail"), componentAsset.<String>get("ownerEmail"))), "")), "Unassigned");
                 default -> throw new IllegalArgumentException("Unsupported finding group: " + field);
             };
             return cb.equal(expression, value);
