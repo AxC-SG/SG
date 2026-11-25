@@ -20,6 +20,12 @@
         <java.version>17</java.version>
         <run.postgres.it>false</run.postgres.it>
         <postgres.test.db-prefix></postgres.test.db-prefix>
+        <!-- Scale and benchmark switches for PostgreSQL integration tests. Empty means each test's own default; the
+             performance lane passes the ownership budget, and benchmark runs pass the directory size. -->
+        <ownership.perf.budget-ms></ownership.perf.budget-ms>
+        <ownership.perf.runs></ownership.perf.runs>
+        <directory.perf></directory.perf>
+        <directory.perf.users></directory.perf.users>
         <!-- PostgreSQL integration test execution. Local runs stay in one JVM; CI overrides it.forkCount. -->
         <it.forkCount>1</it.forkCount>
         <it.context.cache.maxSize>3</it.context.cache.maxSize>
@@ -300,6 +306,10 @@
                         <postgres.test.username>${postgres.test.username}</postgres.test.username>
                         <postgres.test.password>${postgres.test.password}</postgres.test.password>
                         <postgres.test.db-prefix>${postgres.test.db-prefix}</postgres.test.db-prefix>
+                        <ownership.perf.budget-ms>${ownership.perf.budget-ms}</ownership.perf.budget-ms>
+                        <ownership.perf.runs>${ownership.perf.runs}</ownership.perf.runs>
+                        <directory.perf>${directory.perf}</directory.perf>
+                        <directory.perf.users>${directory.perf.users}</directory.perf.users>
                     </systemPropertyVariables>
                 </configuration>
                 <executions>

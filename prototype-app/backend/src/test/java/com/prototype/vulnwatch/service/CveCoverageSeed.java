@@ -33,6 +33,25 @@ final class CveCoverageSeed {
 
     private CveCoverageSeed() { }
 
+    /**
+     * Latency budget for the coverage p95. The performance lane (performance-governance.yml) passes the real budget,
+     * {@code -Downership.perf.budget-ms=1000}, on its own runner. Pull-request CI keeps the scale and plan checks but only
+     * a loose regression ceiling, because shared runners vary two to three times in speed.
+     */
+    static long budgetMs() {
+        return Long.getLong("ownership.perf.budget-ms", 5_000L);
+    }
+
+    /** Timed runs per measurement: 20 in the performance lane ({@code -Downership.perf.runs=20}), 5 by default. */
+    static int runs() {
+        return Integer.getInteger("ownership.perf.runs", 5);
+    }
+
+    /** Nearest-rank p95 of sorted timings: run 19 of 20, or the slowest of 5. */
+    static long p95(List<Long> sortedMillis) {
+        return sortedMillis.get(Math.max(0, (int) Math.ceil(sortedMillis.size() * 0.95) - 1));
+    }
+
     static void seed(JdbcTemplate jdbc, UUID tenantId, UUID vulnerabilityId, List<UUID> teams, Shape shape) {
         int hostCount = shape.hosts();
         String team = "ARRAY[" + String.join(",", teams.stream().map(t -> "'" + t + "'::uuid").toList()) + "]";

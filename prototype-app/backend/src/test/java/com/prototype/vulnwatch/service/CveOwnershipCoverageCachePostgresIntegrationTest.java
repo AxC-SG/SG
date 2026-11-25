@@ -143,12 +143,12 @@ class CveOwnershipCoverageCachePostgresIntegrationTest {
 
     @Test
     void coverageAt100kOccurrencesWithEffectiveCacheUnderOneSecond() {
-        assertThat(measure(CveCoverageSeed.WIDE, true)).as("cache on, 25,000 hosts x 4").isLessThan(1000);
+        assertThat(measure(CveCoverageSeed.WIDE, true)).as("cache on, 25,000 hosts x 4").isLessThan(CveCoverageSeed.budgetMs());
     }
 
     @Test
     void coverageWithOneSubjectPerOccurrenceWithEffectiveCacheUnderOneSecond() {
-        assertThat(measure(CveCoverageSeed.FLAT, false)).as("cache on, 100,000 hosts x 1").isLessThan(1000);
+        assertThat(measure(CveCoverageSeed.FLAT, false)).as("cache on, 100,000 hosts x 1").isLessThan(CveCoverageSeed.budgetMs());
     }
 
     private long measure(CveCoverageSeed.Shape shape, boolean explain) {
@@ -174,13 +174,13 @@ class CveOwnershipCoverageCachePostgresIntegrationTest {
         CveOwnershipCoveragePostgresIntegrationTest.assertSeededShape(cached, shape);
 
         List<Long> millis = new ArrayList<>();
-        for (int i = 0; i < 20; i++) {
+        for (int i = 0; i < CveCoverageSeed.runs(); i++) {
             long start = System.nanoTime();
             coverage.coverage(tenant, vulnerability.getExternalId());
             millis.add((System.nanoTime() - start) / 1_000_000);
         }
         Collections.sort(millis);
-        long p95 = millis.get(18);
+        long p95 = CveCoverageSeed.p95(millis);
         System.out.println("COVERAGE_SLO cache=on shape=" + shape + " runs=" + millis + " p95Ms=" + p95);
         if (explain) {
             System.out.println("COVERAGE_EXPLAIN_BEGIN");
