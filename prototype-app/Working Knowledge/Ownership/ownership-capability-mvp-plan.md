@@ -1,6 +1,6 @@
 # Scoutgrid Identity and Ownership MVP Execution Plan
 
-Status: implementation in progress. Release 1 and Release 2 are built and merged to main (PR #136, `877e7ff7`); Release 3 is built on `feat/ownership-release-3` and not release-qualified; cleanup is pending (see Implementation status and the post-merge review)  
+Status: implementation in progress. Release 1 and Release 2 are built and merged to main (PR #136, `877e7ff7`); Release 3 is built on `feat/ownership-release-3` and not release-qualified; cleanup is partly done on `feat/ownership-cleanup` (legacy rule engine, AI Grid legacy owner path and `findings.owner_group` removed; compatibility adapter and read-wave flags remain; not release-qualified; see Implementation status)  
 Audience: product, architecture, backend, frontend, security, SRE, QA and connector teams  
 Related target-state plan: `docs/ownership-capability-final-plan.md`
 
@@ -74,14 +74,59 @@ The Release 3 scope below is kept for reference.
   Vuln Repo CVE assets and Configurations create CVE tickets without one; only the single-finding ticket dialog sends it.
 - The final consumer wave: AI Grid consumers and the remaining dashboards and exports.
 
-**Cleanup and general availability (§16.7), not started.** Remove the legacy endpoints, rules, UI and storage
-(`owner_group`, `support_group`, `ownership_rules`, the owner-group edit and free-text columns and filters), the
-compatibility adapter and the transition flags; run the full writer and reader scan. Irreversible, and only after sign-off.
-Measured scope at main `eb344716`: about 11 legacy writer paths (including `OwnershipRuleService`, the finding workflow
-`ownerGroup` field, AI Grid finding and owner services, CI resolution, CMDB ingestion, software-identity
-`support_group` and the projection refresh), about 20 backend reader files and about 25 frontend reader files (largest:
-ConfigurationsPage, FindingsPage and the API client; also AI Grid reporting and the CBOM portfolio). There is no live
-customer, so cleanup needs no customer data plan; that changes only if a real customer goes live before cleanup.
+**Cleanup and general availability (§16.7), partly done on `feat/ownership-cleanup`; not release-qualified.**
+
+Removed so far (tenant data is disposable test data, so no data migration was written):
+
+- Legacy ownership-rule engine: `OwnershipRuleService`, `OwnershipRuleController`, DTOs, entity, repository and the
+  Configurations rule UI. Tenant V91 drops `ownership_rules`.
+- AI Grid legacy owner path: `AiGridOwnerAuthority` and the legacy owner-confirm, rule reader and `owner_group` stamps
+  are gone; AI Grid owner assignment is canonical-only. The R2 owner-routing gate and run metrics read the canonical
+  effective status only.
+- `findings.owner_group` end to end: entity field, repository count, response and request DTO fields, free-text
+  `ownerGroup` and `supportGroup` findings filter keys (and the legacy-owner-filter ignore/reject logic), the workflow
+  owner-group edit and its 409, projection refresh and column, campaign `ownerGroup`/`supportGroup` request fields and
+  their 400 checks, ServiceNow and Jira ticket fallbacks to the finding owner group (a ticket now uses the routed group
+  or the tenant default), AI Grid and demo-dataset reads and writes. Tenant V92 drops `findings.owner_group`, the
+  projection column and its index.
+- Frontend: the Owner Group column, the owner-group edit on Finding detail, the `ownerGroup`/`supportGroup` request
+  parameters and types. Support group stays as a read-only "Support Group (evidence)" column with no filter.
+- Packaged schema heads are now platform V31 and tenant V92; the next tenant migration is V93.
+
+Still present (deliberately kept, not yet removed):
+
+- The compatibility adapter `OwnershipReadAdapter` with the per-consumer read-wave flags
+  (`app.ownership.read-waves.*`), the per-domain LEGACY/DARK/CANONICAL authority gating of readers, and the
+  `LEGACY_PENDING_MIGRATION` / `PENDING_MIGRATION` state and bucket. When a domain is not canonical the readers still
+  report that state, but with no owner label (the label source `owner_group` no longer exists). Removing them touches
+  campaigns, CVE coverage, CBOM portfolio, AI Grid, ticket routing and about 25 integration tests and was judged too
+  large and risky to do in the same step.
+- Asset and CI free-text owner columns (`assets.owner_team`, `owner_email`) as the non-canonical inventory display, and
+  asset/CI `support_group` as read-only CMDB evidence (used by the ServiceNow ownership producer).
+- `public.finding_list_projection` in the platform baseline (`postgres_reset/V1__platform_schema.sql`) still declares
+  an `owner_group` column; it is a leftover table in the platform schema that no code reads (the projection is per
+  tenant). Dropping it needs a platform migration (V32) and was not done.
+- The `warnings` plumbing on queue/page responses and the `rejected` list on bulk workflow responses stay in the contract
+  and are now always empty.
+- Frontend: the `LEGACY_PENDING_MIGRATION` authority state and "pending migration" labels remain, matching the backend.
+
+Verification actually run for this cleanup step (not a release qualification):
+
+- Backend unit: `mvn -o test` passed, 1986 tests, 0 failures, 5 skipped.
+- Backend Postgres ITs: `mvn -o -Ppostgres-it verify -Dpostgres.test.db-prefix=cleanup_` ran 1356 tests. Three classes
+  the cleanup had left stale (`CryptoRemediationPostgresIntegrationTest`, `CampaignLedgerPostgresIntegrationTest`,
+  `FindingProjectionOwnershipPostgresIntegrationTest`) were fixed and re-run alone: 18 tests, 0 failures. The full suite
+  was not re-run after those three fixes. The only remaining failure in the full run is
+  `OwnershipIdentitySourcePostgresIntegrationTest` (20 errors, application context fails to load in
+  `DirectorySyncScheduler`: the mock provider's `kind()` is null). It fails the same way without this cleanup.
+  `ExecutorSigtermPostgresIntegrationTest`, which also failed in the earlier baseline, passed in this run.
+- Frontend: `npm run typecheck` clean; `npx eslint` clean on the changed files; `npm run test:unit` 1423 passed, 1 failed
+  (`src/styles/ui2/scope.test.ts`, caused by an uncommitted change in `src/styles/ui2/findings.css` that is not part of
+  this cleanup).
+
+The full writer and reader scan for the remaining terms is therefore not yet clean. Cleanup is irreversible and still
+needs sign-off. There is no live customer, so cleanup needs no customer data plan; that changes only if a real customer
+goes live before cleanup.
 
 **Gaps inside Release 2**
 

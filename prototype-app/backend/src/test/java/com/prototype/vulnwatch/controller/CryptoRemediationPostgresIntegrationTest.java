@@ -119,7 +119,7 @@ class CryptoRemediationPostgresIntegrationTest {
             assertEquals("LEGACY_PENDING_MIGRATION", row.path("ownerAtAdd").path("status").asText());
         });
         assertEquals(0L, (long) inTenant(() -> jdbc.queryForObject(
-                "select count(*) from findings where finding_kind = 'CRYPTO' and (assigned_to is not null or owner_group is not null)", Long.class)),
+                "select count(*) from findings where finding_kind = 'CRYPTO' and assigned_to is not null", Long.class)),
                 "launch writes no assignee or owner onto the findings");
     }
 

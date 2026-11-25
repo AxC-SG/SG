@@ -704,7 +704,6 @@ Analyst-visible finding records. One row per `(component, vulnerability)` pair t
 | `due_at` | `timestamptz` | |
 | `assigned_to` / `assigned_by` | `varchar(255)` | |
 | `assigned_at` | `timestamptz` | |
-| `owner_group` | `varchar(255)` | |
 | `evidence` | `jsonb` | |
 | `first_observed_at` / `last_observed_at` | `timestamptz` | |
 | `incident_id` / `incident_status` | `varchar(64)` | ServiceNow integration |
@@ -731,13 +730,13 @@ Added in V44 (tenant migration line). Legacy migrations V3/V4 had created equiva
 | `vex_status` / `vex_freshness` / `vex_provider` | `varchar` | |
 | `confidence_score` / `risk_score` | `double precision` | `risk_score` NOT NULL |
 | `vulnerability_id`, `package_name`, `ecosystem` | `varchar` | |
-| `owner_group`, `assigned_to`, `incident_id`, `asset_name`, `support_group` | `varchar` | |
+| `assigned_to`, `incident_id`, `asset_name`, `support_group` | `varchar` | |
 | `due_at`, `suppressed_until` | `timestamptz` | |
 | `patch_available` | `boolean` | NOT NULL |
 | `created_at` / `updated_at` / `first_observed_at` | `timestamptz` | |
 | `tenant_id` | `uuid` | NOT NULL; FK → `platform.tenants(id)` |
 
-Indexes cover `(status, due_at)`, `(assigned_to, status)`, `(owner_group, status)`, `(incident_id, status)`, `(suppressed_until, status)`, `(updated_at, finding_id)`, `(severity, status)`, `(support_group, status)`, `(patch_available, status)`.
+Indexes cover `(status, due_at)`, `(assigned_to, status)`, `(incident_id, status)`, `(suppressed_until, status)`, `(updated_at, finding_id)`, `(severity, status)`, `(support_group, status)`, `(patch_available, status)`.
 
 ---
 
@@ -880,19 +879,9 @@ One row per tenant. Controls finding generation mode, SLA, auto-close, triage we
 
 ---
 
-### `ownership_rules`
+### `ownership_rules` (removed)
 
-Rule-based finding ownership assignment. Legacy: kept until each tenant's CORE ownership cutover, then removed in the ownership cleanup. Canonical ownership lives in the [identity and ownership tables](#identity-and-ownership-tables-platform-v16-tenant-v21v23).
-
-| Column | Type | Notes |
-|---|---|---|
-| `id` | `uuid` | PK |
-| `tenant_id` | `uuid` | FK |
-| `name` | `varchar(255)` | NOT NULL |
-| `user_group` | `varchar(255)` | NOT NULL |
-| `condition_json` | `text` | NOT NULL |
-| `execution_order` | `integer` | NOT NULL |
-| `created_at` / `updated_at` | `timestamptz` | NOT NULL |
+Dropped by tenant V91 together with the legacy rule engine. `findings.owner_group` and the projection `owner_group` column and index were dropped by tenant V92. Canonical ownership lives in the [identity and ownership tables](#identity-and-ownership-tables-platform-v16-tenant-v21v23).
 
 ---
 
