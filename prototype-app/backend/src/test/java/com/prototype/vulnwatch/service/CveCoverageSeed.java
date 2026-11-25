@@ -59,6 +59,9 @@ final class CveCoverageSeed {
         jdbc.update("""
                 INSERT INTO ownership_subject (id, subject_type, source_object_id, context_key)
                 SELECT md5('org' || g)::uuid, 'APPLICATION', 'org-' || g, '' FROM generate_series(1, ?) g""", ORGS);
+        // Each bulk insert below is checked against foreign keys into the rows just loaded. Without statistics the planner
+        // treats those tables as empty and the per-row key checks scan them, which is quadratic: analyze before each one.
+        jdbc.execute("ANALYZE assets, ownership_subject");
         jdbc.update("UPDATE assets SET ownership_subject_id = md5('subject' || substr(identifier, 6))::uuid WHERE identifier LIKE 'perf-%'");
 
         // Parent edges: host -> app (all but the unowned tenth and the conflicted fiftieth), app -> portfolio -> org.
@@ -78,12 +81,22 @@ final class CveCoverageSeed {
         direct(jdbc, team, "md5('app' || g)::uuid", "(" + team + ")[1 + (g * 3) %% 20]", APPS, "g %% 7 = 0");
         direct(jdbc, team, "md5('subject' || g)::uuid", "(" + team + ")[1 + (g * 7) %% 20]", hostCount, "g %% 25 = 2");
         conflicts(jdbc, team, hostCount);
+        jdbc.execute("ANALYZE assets, sbom_uploads, ownership_subject_edge, ownership_claim, ownership_assignment");
 
-        jdbc.update("""
-                INSERT INTO inventory_components (id, component_status, ecosystem, ingested_at, last_observed_at, package_name, purl, version, asset_id, sbom_upload_id)
-                SELECT md5('component' || a || '-' || c)::uuid, 'ACTIVE', 'npm', now(), now(), 'pkg' || c, 'pkg:npm/pkg' || c || '@1.0.0', '1.0.0',
-                       md5('asset' || a)::uuid, ?
-                  FROM generate_series(1, ?) a CROSS JOIN generate_series(1, ?) c""", upload, hostCount, shape.perHost());
+        // The two inventory row triggers (correlation scheduling and the software rollup mark) cost about 44 s per 100,000
+        // rows, which made these read-path tests mostly setup. Nothing here reads what they write, so they are off for this
+        // one bulk insert only. The test user owns the tenant tables, so it may disable their user triggers.
+        jdbc.execute("ALTER TABLE inventory_components DISABLE TRIGGER USER");
+        try {
+            jdbc.update("""
+                    INSERT INTO inventory_components (id, component_status, ecosystem, ingested_at, last_observed_at, package_name, purl, version, asset_id, sbom_upload_id)
+                    SELECT md5('component' || a || '-' || c)::uuid, 'ACTIVE', 'npm', now(), now(), 'pkg' || c, 'pkg:npm/pkg' || c || '@1.0.0', '1.0.0',
+                           md5('asset' || a)::uuid, ?
+                      FROM generate_series(1, ?) a CROSS JOIN generate_series(1, ?) c""", upload, hostCount, shape.perHost());
+        } finally {
+            jdbc.execute("ALTER TABLE inventory_components ENABLE TRIGGER USER");
+        }
+        jdbc.execute("ANALYZE inventory_components");
         jdbc.update("""
                 INSERT INTO findings (id, tenant_id, created_at, updated_at, creation_source, display_id, matched_by, risk_score, confidence_score, status,
                     finding_kind, vulnerability_id, asset_id, component_id, ownership_subject_id)
@@ -92,6 +105,8 @@ final class CveCoverageSeed {
                        md5('component' || a || '-' || c)::uuid, md5('subject' || a)::uuid
                   FROM generate_series(1, ?) a CROSS JOIN generate_series(1, ?) c""", tenantId, shape.perHost(), vulnerabilityId, hostCount, shape.perHost());
         jdbc.update("UPDATE findings SET exception_type = CASE WHEN id::text < '8' THEN 'FALSE_POSITIVE' ELSE 'ACCEPTED_RISK' END WHERE status = 'SUPPRESSED'");
+        // Callers fill the effective cache straight after seeding; against stale statistics that fill took over a minute.
+        jdbc.execute("ANALYZE findings");
     }
 
     private static void direct(JdbcTemplate jdbc, String team, String subject, String teamExpr, int count, String where) {
