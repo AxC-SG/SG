@@ -473,14 +473,7 @@ class Release3JourneysPostgresIntegrationTest {
         UUID finding = aiFinding("AI_POSTURE");
         subjectRow(finding, "ARTIFACT", artifact, "PRIMARY");
 
-        // LEGACY: the legacy writer writes the owner text; the producer publishes nothing.
-        aiOwners.putOwner(tenant, artifact, "Payments Legacy", null, "legacy confirm", null, "admin");
-        enter();
-        assertThat(legacyOwner(artifact)).isEqualTo("Payments Legacy");
-        assertThat(aiProducer.publish(run)).isEqualTo(new PublishResult(0, 0, 0));
-        assertThat(count("ownership_claim")).isZero();
-
-        // DARK: the producer's claim is evidence only, so the legacy writer is still the one effective writer.
+        // DARK: the producer's claim is evidence only until the switch.
         cutover.transition(Domain.AI_GRID, State.DARK, null, "admin");
         enter();
         aiSubjects.registerArtifacts(100);
@@ -488,9 +481,6 @@ class Release3JourneysPostgresIntegrationTest {
         assertThat(aiProducer.publish(run).claims()).isEqualTo(1);
         resolution.resolveSubject(subject, "test");
         assertThat(assignedTeam(subject)).as("AI_GRID claims are paused before the switch").isNull();
-        aiOwners.putOwner(tenant, artifact, "Payments Dark", null, "still legacy", null, "admin");
-        enter();
-        assertThat(legacyOwner(artifact)).isEqualTo("Payments Dark");
 
         // The qualified switch.
         findingSubjects.linkAiBatch(100);
@@ -507,7 +497,7 @@ class Release3JourneysPostgresIntegrationTest {
         assertThatThrownBy(() -> aiOwners.putOwner(tenant, artifact, "Somebody Else", null, "legacy body", null, "admin"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(400));
         enter();
-        assertThat(legacyOwner(artifact)).isEqualTo("Payments Dark");
+        assertThat(legacyOwner(artifact)).as("no owner text is ever written").isNull();
         assertThat(count("ai_grid_owner_history")).isEqualTo(historyAfterSwitch);
 
         var canonicalRead = aiArtifacts.artifact(tenant, artifact).ownership();
@@ -533,7 +523,7 @@ class Release3JourneysPostgresIntegrationTest {
             assertThat(assignedTeam(subject)).isEqualTo(payments);
             // The domain switch stays in force: the legacy writer is still off while the readers are rolled back.
             enter();
-            assertThat(legacyOwner(artifact)).isEqualTo("Payments Dark");
+            assertThat(legacyOwner(artifact)).as("no owner text is ever written").isNull();
             assertThat(cutover.qualify(Domain.AI_GRID).state()).isEqualTo("CANONICAL");
             enter();
         } finally {

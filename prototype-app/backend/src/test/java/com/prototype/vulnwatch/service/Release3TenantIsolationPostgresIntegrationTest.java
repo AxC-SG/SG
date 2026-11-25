@@ -368,7 +368,7 @@ class Release3TenantIsolationPostgresIntegrationTest {
         notFound(put("/api/findings/{id}/workflow", b.finding).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"assigneePrincipalId\":\"" + a.member + "\"}").header("Authorization", auth));
         notFound(put("/api/ai-artifacts/{id}/owner", b.artifact).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"ownerName\":\"Someone\",\"reason\":\"idor probe\"}").header("Authorization", auth));
+                .content("{\"teamId\":\"" + UUID.randomUUID() + "\",\"reason\":\"idor probe\"}").header("Idempotency-Key", "idor-probe").header("Authorization", auth));
         assertThat(jdbcAs(b, "SELECT state FROM ownership_review_item WHERE id = ?", b.review)).as("B's review item is untouched").isEqualTo("OPEN");
     }
 

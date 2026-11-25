@@ -513,12 +513,6 @@ class AiSecurityObservationPostgresIntegrationTest {
                         "USES_KNOWLEDGE_BASE", Map.of())), List.of()));
 
         tenantExecution.run(tenant, () -> {
-            assertEquals("INFERRED", jdbc.queryForObject("""
-                    select owner_state from ai_security_artifacts where native_kind = 'AWS_BEDROCK_AGENT'
-                    """, Map.of(), String.class));
-            assertEquals("Cloud AI Team", jdbc.queryForObject("""
-                    select owner_name from ai_security_artifacts where native_kind = 'AWS_BEDROCK_AGENT'
-                    """, Map.of(), String.class));
             assertEquals(true, jdbc.queryForObject("""
                     select value_json = 'true'::jsonb from ai_grid_facts f
                       join ai_security_artifacts a on a.id = f.artifact_id
@@ -657,9 +651,6 @@ class AiSecurityObservationPostgresIntegrationTest {
                       join findings finding on finding.id = subject.finding_id
                      where finding.policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
                     """, Map.of(), Integer.class));
-            assertEquals("CANDIDATE", jdbc.queryForObject("""
-                    select owner_state from ai_security_artifacts where native_kind = 'AWS_BEDROCK_AGENT'
-                    """, Map.of(), String.class));
             assertNull(jdbc.queryForObject("""
                     select owner_group from findings
                      where finding_kind = 'AI_POSTURE'
