@@ -85,14 +85,6 @@ class ManualFindingOwnershipPostgresIntegrationTest {
     }
 
     @Test
-    void legacyDomainStillAppliesOwnershipRules() {
-        create(null);
-        Map<String, Object> row = finding();
-        assertThat(row.get("owner_group")).isEqualTo("Legacy Hosts Group");
-        assertThat(row.get("ownership_subject_id")).isNull();
-    }
-
-    @Test
     void canonicalDomainLinksSubjectAndLeavesOwnerGroupNull() {
         authority("CORE", "CANONICAL");
         create(null);

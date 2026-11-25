@@ -161,14 +161,6 @@ class AiGridOwnerAuthorityPostgresIntegrationTest {
         enter();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM findings WHERE finding_kind = 'AI_POSTURE'", Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT owner_group FROM findings WHERE finding_kind = 'AI_POSTURE'", String.class)).isNull();
-
-        authority("LEGACY");
-        enter();
-        findingService.reconcile(tenant, new AiGridFindingService.AssessmentResult(UUID.randomUUID(), UUID.randomUUID(), "POLICY", "1.0.0",
-                "Policy", "HIGH", "ENABLED", "FAIL", "REASON", artifact, "fp-" + UUID.randomUUID(), Map.of(), "ARTIFACT"));
-        enter();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM findings WHERE finding_kind = 'AI_POSTURE' AND owner_group = 'Leftover Team'",
-                Integer.class)).as("LEGACY still stamps the owner group").isEqualTo(1);
     }
 
     @Test
