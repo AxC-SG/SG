@@ -725,7 +725,7 @@ describe('CampaignDetailPage lifecycle, feedback and notifications (U13)', () =>
     expect(await within(dialog).findByText(/could not be copied/)).toBeInTheDocument();
   });
 
-  it('uses real links for findings and CVEs and labels local-only scope edits', async () => {
+  it('uses real links for findings, CVEs and assets', async () => {
     vi.spyOn(api, 'getCampaign').mockResolvedValue(buildDetail());
     renderCampaignDetailPage();
 
@@ -736,8 +736,6 @@ describe('CampaignDetailPage lifecycle, feedback and notifications (U13)', () =>
 
     fireEvent.click(screen.getByRole('tab', { name: /^Assets/ }));
     expect(screen.getByRole('link', { name: 'web-prod-01' })).toHaveAttribute('href', expect.stringContaining('uuid-asset-1'));
-    fireEvent.click(screen.getByRole('button', { name: 'Remove web-prod-01' }));
-    expect(screen.getByText(/Scope changes on this page are not saved/)).toBeInTheDocument();
   });
 
   it('shows a load failure with retry and a real link back to the list', async () => {

@@ -153,7 +153,6 @@ export function CampaignDetailPage() {
   const [exceptionStatusBusy, setExceptionStatusBusy] = React.useState<string | null>(null);
   const [exceptionError, setExceptionError] = React.useState<string | null>(null);
   // Scope edits (add/remove assets, CVEs, software) have no save endpoint; they stay on this page only (N04).
-  const [scopeEditedLocally, setScopeEditedLocally] = React.useState(false);
   const [launchState] = React.useState(() => readLaunchState(location.state));
   const [launchNoticeDismissed, setLaunchNoticeDismissed] = React.useState(false);
 
@@ -386,33 +385,6 @@ export function CampaignDetailPage() {
     } finally {
       setAddSoftwareBusy(false);
     }
-  }
-
-  // ── Delete helpers ────────────────────────────────────────────────────────
-  function deleteAsset(identifier: string | null, name: string | null) {
-    setScopeEditedLocally(true);
-    setDetail((prev) => {
-      if (!prev) return prev;
-      const assets = prev.assets.filter(
-        (a) => !(a.assetIdentifier === identifier && a.assetName === name),
-      );
-      return { ...prev, assets, summary: { ...prev.summary, assetCount: assets.length } };
-    });
-  }
-  function deleteCve(cveId: string) {
-    setScopeEditedLocally(true);
-    setDetail((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        summary: { ...prev.summary, cveIds: prev.summary.cveIds.filter((id) => id !== cveId) },
-        vulnerabilities: prev.vulnerabilities.filter((v) => v.externalId !== cveId),
-      };
-    });
-  }
-  function deleteSoftwareItem(itemId: string) {
-    setScopeEditedLocally(true);
-    setDetail((prev) => prev ? { ...prev, softwareItems: (prev.softwareItems ?? []).filter((s) => s.id !== itemId) } : prev);
   }
 
   React.useEffect(() => {
@@ -698,12 +670,6 @@ export function CampaignDetailPage() {
     setTab(TABS[next]!.key);
     tabRefs.current[next]?.focus();
   }
-
-  const scopeLocalNotice = scopeEditedLocally ? (
-    <div className="notice warning cd-scope-local-notice" role="status">
-      Scope changes on this page are not saved to the campaign. They are lost when the page reloads.
-    </div>
-  ) : null;
 
   return (
     <div className="cd-page ui2-experience-family">
@@ -1215,7 +1181,6 @@ export function CampaignDetailPage() {
                 </button>
               )}
             </div>
-            {scopeLocalNotice}
             <table className="data-table cd-findings-table">
               <thead>
                 <tr>
@@ -1225,7 +1190,6 @@ export function CampaignDetailPage() {
                   <th>RESOLVED</th>
                   <th>MAX SEVERITY</th>
                   <th>% DONE</th>
-                  <th></th>
                 </tr>
               </thead>
               <tbody>
@@ -1269,9 +1233,6 @@ export function CampaignDetailPage() {
                     <td style={{ fontSize: 13, color: '#21d07a' }}>—</td>
                     <td><span style={{ color: 'var(--dp-text-2)', fontSize: 12 }}>—</span></td>
                     <td><span style={{ color: 'var(--dp-text-2)', fontSize: 12 }}>—</span></td>
-                    <td>
-                      <button type="button" className="cd-delete-btn" title="Remove" aria-label={`Remove ${sw.displayName}`} onClick={() => deleteSoftwareItem(sw.id)}>✕</button>
-                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1291,7 +1252,6 @@ export function CampaignDetailPage() {
                 + Add findings
               </button>
             </div>
-            {scopeLocalNotice}
             <table className="data-table cd-assets-table">
               <thead>
                 <tr>
@@ -1301,7 +1261,6 @@ export function CampaignDetailPage() {
                   <th>ACTIVE</th>
                   <th>REMEDIATED</th>
                   <th>PRIORITY</th>
-                  <th></th>
                 </tr>
               </thead>
               <tbody>
@@ -1334,11 +1293,6 @@ export function CampaignDetailPage() {
                           ? <span className={sevPill(maxSev)}>{maxSev}</span>
                           : <span style={{ color: 'var(--dp-text-2)', fontSize: 12 }}>—</span>}
                       </td>
-                      <td>
-                        <button type="button" className="cd-delete-btn" title="Remove asset"
-                          aria-label={`Remove ${a.assetName || a.assetIdentifier || 'asset'}`}
-                          onClick={() => deleteAsset(a.assetIdentifier, a.assetName)}>✕</button>
-                      </td>
                     </tr>
                   );
                 })}
@@ -1360,7 +1314,7 @@ export function CampaignDetailPage() {
                   <th>PACKAGE</th>
                   <th>SEVERITY</th>
                   <th>STATUS</th>
-                  <th>OWNER GROUP</th>
+                  <th>OWNER TEAM</th>
                   <th>DUE</th>
                 </tr>
               </thead>
@@ -1592,7 +1546,6 @@ export function CampaignDetailPage() {
                   </button>
                 )}
               </div>
-              {scopeLocalNotice}
               <table className="data-table cd-findings-table">
                 <thead>
                   <tr>
@@ -1602,7 +1555,6 @@ export function CampaignDetailPage() {
                     <th>RESOLVED</th>
                     <th>STATUS</th>
                     <th>DUE</th>
-                    <th></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1626,11 +1578,6 @@ export function CampaignDetailPage() {
                         </td>
                         <td style={{ fontSize: 12, color: 'var(--dp-text-2)', whiteSpace: 'nowrap' }}>
                           {pctDone}% · {formatDate(s.dueAt)}
-                        </td>
-                        <td>
-                          <button type="button" className="cd-delete-btn" title="Remove CVE"
-                            aria-label={`Remove ${cveId}`}
-                            onClick={() => deleteCve(cveId)}>✕</button>
                         </td>
                       </tr>
                     );
