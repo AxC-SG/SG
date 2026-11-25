@@ -136,23 +136,28 @@ Verification run locally on the final working tree (not a release qualification)
 Cleanup is irreversible (V91–V94, platform V32–V33). There is no live customer, so it needs no customer data plan;
 that changes only if a real customer goes live first.
 
-**Gaps inside Release 2**
+**Gaps inside Release 2** (status checked against the code at the end of the cleanup)
 
-- Removing a CVE, software item or asset in campaign detail is a local-only edit (membership is never deleted).
-- The campaign exception form lists only the first 200 members.
-- A ticket override applies to the whole request, not to one batch.
-- CBOM inventory rows carry no ownership envelope, so its owner filters and Assign owner rely on the server's 409.
-- The CBOM team filter chip reads "Selected team"; the finding-adapter dark report is not rendered in the hub; the cloud
-  dark comparison does not break unmapped values down by key.
-- A campaign's assignee is stored on the campaign only; nothing writes `findings.assignee_principal_id`.
-- Jira component, label or team-field mapping (needs a customer Jira); the routed group is text only.
-- The backfill of existing campaigns is not built. All existing campaigns are test data, so they can be deleted and
-  recreated instead. It becomes required only if a real tenant has campaigns before canonical campaigns are enabled.
-- Enabling the `tickets` read wave stops CVE ticket creation on every screen that does not send a routing preview hash:
-  the CVE workbench, Findings bulk action, Finding detail, Vuln Repo CVE assets and Configurations (Release 3 work, or
-  keep the wave off for tenants that use them).
-- ~~Nothing writes the owner-team snapshot columns on suppression requests.~~ Fixed on branch `fix/ownership-post-merge-hardening`: requests record
-  the live owner (team and assignment) when created and again at every terminal decision. See the post-merge review.
+- ~~Removing a CVE, software item or asset in campaign detail is a local-only edit.~~ Resolved by removing the remove
+  buttons and the "not saved" notice: campaign scope only grows, matching the append-only membership ledger (owner
+  decision). The members table's "Owner group" header now reads "Owner team"; it already showed the canonical owner.
+- ~~The campaign exception form lists only the first 200 members.~~ Fixed in Release 3: the member picker pages.
+- ~~A ticket override applies to the whole request, not to one batch.~~ Fixed in Release 3: overrides are per batch.
+- ~~CBOM inventory rows carry no ownership envelope.~~ Fixed: `CbomComponentResponse` carries the ownership summary.
+- ~~The CBOM team filter chip reads "Selected team".~~ Fixed: the chip names the team.
+- ~~The finding-adapter dark report is not rendered; the cloud dark comparison does not break unmapped values down by
+  key.~~ No longer applies: the cutover and its dark reports were removed.
+- ~~Nothing writes `findings.assignee_principal_id`.~~ Fixed in Release 3: the finding workflow assigns a finding to an
+  application principal. A campaign's assignee stays on the campaign; it is not copied onto its findings.
+- Jira component, label or team-field mapping: still open, needs a customer Jira; the routed group is text only.
+- ~~The backfill of existing campaigns is not built.~~ Not needed: all existing campaigns are disposable test data.
+- ~~Enabling the `tickets` read wave stops CVE ticket creation on screens without a routing preview hash.~~ No longer
+  applies: the read waves were removed, and every CVE ticket caller sends the preview hash (Release 3).
+- ~~Nothing writes the owner-team snapshot columns on suppression requests.~~ Fixed on branch
+  `fix/ownership-post-merge-hardening`: requests record the live owner (team and assignment) when created and again at
+  every terminal decision. See the post-merge review.
+- ~~The campaign preview does not link findings.~~ Fixed in Release 3: preview links unlinked findings first, as create
+  does.
 
 ### Pending: before any release (not code)
 
@@ -272,8 +277,9 @@ touched.
      table, the planner evaluated `ANY` row by row, and the first version took 22 seconds.
    - *Still open.* A row the job holds at that moment is skipped and keeps the old behavior. A software occurrence
      that is not registered yet links the finding to its asset (v1); the switch batch moves it later, but a snapshot
-     taken before that records the asset owner. The campaign preview (`CampaignService.preview`) is read-only and does
-     not link, so its owner distribution can show Unowned for a finding that create then records as owned.
+     taken before that records the asset owner. The campaign preview (`CampaignService.preview`) did
+     not link, so its owner distribution could show Unowned for a finding that create then records as owned (fixed in
+     Release 3: preview links first).
    - Tests: `FindingSubjectAdapterPostgresIntegrationTest` (assets registered on demand, idempotence, LEGACY no-op,
      v2 and CRYPTO targets, a row held by another transaction is skipped without waiting),
      `CampaignLedgerPostgresIntegrationTest` (create, reconciler and finding-ID paths record the real owner, nothing is
