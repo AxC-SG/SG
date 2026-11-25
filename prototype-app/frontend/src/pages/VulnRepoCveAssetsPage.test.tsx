@@ -65,7 +65,7 @@ describe('VulnRepoCveAssetsPage', () => {
   });
 
   it('cveAssetsOwnerTeamFilterWhenCanonical', async () => {
-    const canonical = (team: string, name: string) => ({ displayName: name, authorityState: 'CANONICAL', ownershipStatus: 'OWNED', ownerTeam: name,
+    const canonical = (team: string, name: string) => ({ displayName: name, ownershipStatus: 'OWNED', ownerTeam: name,
       ownerTeamId: team, supportGroup: 'SN-NET-OPS' });
     const sw = (id: string, asset: string) => ({ componentId: `cmp-${id}`, assetId: `asset-${id}`, assetName: asset, assetIdentifier: `${asset}.example.com`,
       assetType: 'HOST', ecosystem: 'npm', packageName: 'lodash', version: '4.17.15', applicabilityState: 'APPLICABLE', computedImpactState: 'IMPACTED',
@@ -76,7 +76,7 @@ describe('VulnRepoCveAssetsPage', () => {
     vi.spyOn(api, 'listFindings').mockResolvedValue({ ...EMPTY_FINDINGS_PAGE, totalItems: 2, items: [
       finding('1', 'web-prod-01', canonical('team-1', 'Payments')), finding('2', 'web-prod-02', canonical('team-2', 'Platform')),
     ] } as never);
-    vi.spyOn(api, 'getOwnershipCoverage').mockResolvedValue({ authorityState: 'CANONICAL', owned: 2, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });
+    vi.spyOn(api, 'getOwnershipCoverage').mockResolvedValue({ owned: 2, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });
     vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([
       { id: 'team-1', name: 'Payments', parentTeamId: null, ticketAssignmentGroup: null, status: 'ACTIVE', version: 1 },
       { id: 'team-2', name: 'Platform', parentTeamId: null, ticketAssignmentGroup: null, status: 'ACTIVE', version: 1 },
@@ -93,17 +93,6 @@ describe('VulnRepoCveAssetsPage', () => {
     expect(screen.getByText('web-prod-02')).toBeInTheDocument();
   });
 
-  it('keeps the support group filter while inventory ownership is legacy', async () => {
-    vi.spyOn(cveWorkbenchApi, 'getCveDetail').mockResolvedValue(buildCveDetail({ matchedSoftware: [{ componentId: 'cmp-1', assetId: 'asset-1', assetName: 'web-prod-01',
-      assetIdentifier: 'web-prod-01.example.com', assetType: 'HOST', ecosystem: 'npm', packageName: 'lodash', version: '4.17.15', applicabilityState: 'APPLICABLE',
-      computedImpactState: 'IMPACTED', impactState: 'IMPACTED', eligibleForFinding: true, supportGroup: 'Platform Team' }] as never }));
-    vi.spyOn(api, 'listFindings').mockResolvedValue(EMPTY_FINDINGS_PAGE);
-    vi.spyOn(api, 'getOwnershipCoverage').mockResolvedValue({ authorityState: 'LEGACY_PENDING_MIGRATION', owned: 0, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });
-    renderPage();
-    await screen.findByText('web-prod-01');
-    expect(await screen.findByPlaceholderText('Filter group...')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Filter owner team')).not.toBeInTheDocument();
-  });
 
   it('creates findings with the chosen severity, due date and metadata', async () => {
     const create = vi.spyOn(cveWorkbenchApi, 'createManualFindings').mockResolvedValue({ cveId: CVE_ID, eligibleComponentCount: 1, createdCount: 1, reopenedCount: 0, alreadyOpenCount: 0, message: 'Created' });
@@ -119,24 +108,17 @@ describe('VulnRepoCveAssetsPage', () => {
   });
 
   it('hidesSupportGroupOptionWhenRoutingIsCanonical', async () => {
-    vi.spyOn(api, 'previewTickets').mockResolvedValue({ canonical: true, batches: [], unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: 'h', expiresAt: null });
+    vi.spyOn(api, 'previewTickets').mockResolvedValue({ batches: [], unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: 'h', expiresAt: null });
     await openFindingConfig();
     await waitFor(() => expect(screen.queryByRole('option', { name: 'Assign by support group' })).not.toBeInTheDocument());
     expect(screen.getByRole('option', { name: 'Assign by asset owner' })).toBeInTheDocument();
   });
 
-  it('keepsSupportGroupOptionForLegacyRouting', async () => {
-    const previewSpy = vi.spyOn(api, 'previewTickets').mockResolvedValue({ canonical: false, batches: [], unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: null, expiresAt: null });
-    await openFindingConfig();
-    await waitFor(() => expect(previewSpy).toHaveBeenCalledWith({ cveId: CVE_ID, componentIds: ['cmp-1'] }));
-    expect(screen.getByRole('option', { name: 'Assign by support group' })).toBeInTheDocument();
-  });
 
   it('cveAssetsTicketUsesRoutingDialog', async () => {
     vi.spyOn(cveWorkbenchApi, 'createManualFindings').mockResolvedValue({ cveId: CVE_ID, eligibleComponentCount: 1, createdCount: 1, reopenedCount: 0, alreadyOpenCount: 0, message: 'Created' });
     const legacy = vi.spyOn(cveWorkbenchApi, 'createServiceNowIncident');
     const previewSpy = vi.spyOn(api, 'previewTickets').mockResolvedValue({
-      canonical: true,
       batches: [{ bucket: 'TEAM', teamId: 'team-1', teamName: 'Payments', assignmentGroup: 'SN-PAY', routingSource: 'TEAM_MAPPING', findingIds: ['f1'] }],
       unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: 'hash-1', expiresAt: null,
     });

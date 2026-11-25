@@ -81,12 +81,10 @@ class ManualFindingOwnershipPostgresIntegrationTest {
     @AfterEach
     void clear() {
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
     void canonicalDomainLinksSubject() {
-        authority("CORE", "CANONICAL");
         create(null);
         Map<String, Object> row = finding();
         assertThat(row.get("ownership_subject_id")).isEqualTo(inventory.subjectForAsset(host).orElseThrow());
@@ -94,7 +92,6 @@ class ManualFindingOwnershipPostgresIntegrationTest {
 
     @Test
     void canonicalDomainAlsoSkipsLegacyOwnerWhenAStateRowExists() {
-        authority("CORE", "CANONICAL");
         create(null);
         jdbc.update("DELETE FROM finding_events");
         jdbc.update("DELETE FROM findings");
@@ -105,7 +102,6 @@ class ManualFindingOwnershipPostgresIntegrationTest {
 
     @Test
     void assigneeMustBeActiveMember() {
-        authority("CORE", "CANONICAL");
         UUID inactive = member(tenant, "SUSPENDED");
         UUID otherTenantUser = member(otherTenant(), "ACTIVE");
         assertThatThrownBy(() -> create(inactive)).isInstanceOfSatisfying(ResponseStatusException.class,
@@ -123,7 +119,6 @@ class ManualFindingOwnershipPostgresIntegrationTest {
 
     @Test
     void assigneeDoesNotChangeOwnership() {
-        authority("CORE", "CANONICAL");
         UUID active = member(tenant, "ACTIVE");
         create(active);
         Map<String, Object> row = finding();
@@ -198,14 +193,6 @@ class ManualFindingOwnershipPostgresIntegrationTest {
         return user;
     }
 
-    private void authority(String domain, String state) {
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, 'test', now(), 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state, accepted_by = 'test', accepted_at = now()""",
-                tenant.getId(), domain, state));
-        enter();
-    }
 
     private void enter() {
         TenantContext.clear();

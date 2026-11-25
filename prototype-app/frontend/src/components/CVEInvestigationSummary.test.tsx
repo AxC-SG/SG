@@ -44,7 +44,7 @@ afterEach(() => vi.restoreAllMocks());
 describe('CVEInvestigationSummary', () => {
   it('docxUsesCoverageBuckets', async () => {
     vi.spyOn(cveWorkbenchApi, 'getOwnershipCoverage').mockResolvedValue({
-      cveId: CVE, canonical: true, staleCount: 0,
+      cveId: CVE, staleCount: 0,
       buckets: [bucket('TEAM', 'Payments', 3, 4), bucket('UNOWNED', null, 2, 2)],
     });
     renderWithProviders(<CVEInvestigationSummary visible input={input} />);
@@ -60,13 +60,4 @@ describe('CVEInvestigationSummary', () => {
     expect(exported.xml).not.toContain('Network Security');
   });
 
-  it('showsPendingMigrationWhenOwnershipIsNotCanonical', async () => {
-    vi.spyOn(cveWorkbenchApi, 'getOwnershipCoverage').mockResolvedValue({
-      cveId: CVE, canonical: false, staleCount: 0, buckets: [bucket('PENDING_MIGRATION', 'Legacy Ops', 2, 3)],
-    });
-    renderWithProviders(<CVEInvestigationSummary visible input={input} />);
-    await waitFor(() => expect(cveWorkbenchApi.getOwnershipCoverage).toHaveBeenCalledWith(CVE));
-    expect((await screen.findAllByText('Pending migration')).length).toBeGreaterThan(0);
-    expect(screen.queryByText('Legacy Ops')).not.toBeInTheDocument();
-  });
 });

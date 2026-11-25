@@ -20,8 +20,7 @@ export function ExceptionsByTeamWidget() {
     entry.counts[row.exceptionType] = (entry.counts[row.exceptionType] ?? 0) + row.count;
     teams.set(key, entry);
   }
-  const legacy = data !== undefined && data.authorityState !== 'CANONICAL';
-  const state = query.isPending ? 'pending' : query.isError && !data ? 'error' : legacy ? 'unavailable' : teams.size === 0 ? 'empty' : 'ready';
+  const state = query.isPending ? 'pending' : query.isError && !data ? 'error' : teams.size === 0 ? 'empty' : 'ready';
   return (
     <section className="panel" aria-label="Exceptions by team">
       <div className="panel-header">
@@ -34,7 +33,6 @@ export function ExceptionsByTeamWidget() {
         errorMessage={ownershipErrorText(query.error, 'Exceptions by team could not be loaded.')}
         onRetry={() => void query.refetch()}
         retrying={query.isFetching}
-        unavailableMessage="Available once finding ownership is canonical."
         emptyTitle="No exceptions"
         emptyMessage="No findings are suppressed."
       >

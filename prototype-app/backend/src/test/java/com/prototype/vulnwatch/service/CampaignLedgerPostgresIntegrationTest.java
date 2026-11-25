@@ -86,8 +86,6 @@ class CampaignLedgerPostgresIntegrationTest {
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
         keys.provision(tenant.getId());
-        authority("CORE", "CANONICAL");
-        authority("CLOUD_BOM", "DARK");
         enter();
         payments = teams.createTeam("Payments", null, null, "admin").id();
         identity = teams.createTeam("Identity", null, null, "admin").id();
@@ -104,7 +102,6 @@ class CampaignLedgerPostgresIntegrationTest {
     void clear() {
         SecurityContextHolder.clearContext();
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -140,12 +137,12 @@ class CampaignLedgerPostgresIntegrationTest {
         claims.recordClaim(serviceNow(assetSubject(host), identity, "other-ci"));
         assertThat(snapshot(campaign, open)).isEqualTo("OWNED|" + payments + "|CREATE");
 
-        // The read wave for campaigns is off: current ownership is the legacy envelope and nothing reads as changed.
+        // Current ownership is live: the member now reads CONFLICT, which differs from its owner at add.
         CampaignMemberResponse member = campaigns.members(tenant, campaign, null, false, null, null, null, null, 50).items().get(0);
-        assertThat(member.currentOwnership().authorityState()).isEqualTo("LEGACY_PENDING_MIGRATION");
-        assertThat(member.ownershipChanged()).isFalse();
+        assertThat(member.currentOwnership().ownershipStatus()).isEqualTo("CONFLICT");
+        assertThat(member.ownershipChanged()).isTrue();
         assertThat(member.ownerAtAdd().teamName()).isEqualTo("Payments");
-        assertThat(campaigns.buckets(tenant, campaign, null)).extracting(CampaignOwnerBucket::bucket).containsExactly("PENDING_MIGRATION");
+        assertThat(campaigns.buckets(tenant, campaign, null)).extracting(CampaignOwnerBucket::bucket).containsExactly("CONFLICT");
 
         // A team rename changes only the label: one bucket, by team ID.
         long version = teams.team(payments).orElseThrow().version();
@@ -158,21 +155,6 @@ class CampaignLedgerPostgresIntegrationTest {
         });
     }
 
-    @Test
-    void snapshotsArePendingMigrationOutsideCanonicalDomainsAndMixedCampaignsKeepEachDomain() {
-        UUID host = ownedHost(payments);
-        UUID vuln = finding(host, "OPEN", null);
-        UUID crypto = cryptoFinding(host);
-
-        UUID mixed = create(findingsRequest("Mixed", List.of(vuln, crypto)));
-        assertThat(snapshot(mixed, vuln)).isEqualTo("OWNED|" + payments + "|CREATE");
-        assertThat(snapshot(mixed, crypto)).isEqualTo("LEGACY_PENDING_MIGRATION|null|CREATE");
-
-        authority("CORE", "DARK");
-        enter();
-        UUID dark = create(findingsRequest("Dark", List.of(vuln)));
-        assertThat(snapshot(dark, vuln)).isEqualTo("LEGACY_PENDING_MIGRATION|null|CREATE");
-    }
 
     @Test
     void theCreateBoundLeavesTheCampaignMaterializingUntilTheReconcilerCompletesIt() {
@@ -236,19 +218,6 @@ class CampaignLedgerPostgresIntegrationTest {
         assertThat(subjectOf(unlinked)).isEqualTo(assetSubject(host));
     }
 
-    @Test
-    void noFindingIsLinkedOnDemandWhileNoDomainIsCanonical() {
-        authority("CORE", "DARK");
-        enter();
-        UUID host = ownedHost(payments);
-        UUID unlinked = unlinkedFinding(host);
-        UUID campaign = create(cveRequest("Legacy", false, List.of()));
-        assertThat(snapshot(campaign, unlinked)).isEqualTo("LEGACY_PENDING_MIGRATION|null|CREATE");
-        assertThat(subjectOf(unlinked)).as("left to the maintenance job").isNull();
-        campaigns.preview(tenant, cveRequest("Legacy preview", false, List.of()));
-        enter();
-        assertThat(subjectOf(unlinked)).as("preview does not link either").isNull();
-    }
 
     @Test
     void theReconcilerAddsNewAndReopenedFindingsOnlyOnceNeverRemovesAndSkipsClosedCampaigns() {
@@ -509,14 +478,6 @@ class CampaignLedgerPostgresIntegrationTest {
                 List.of(new SimpleGrantedAuthority("ROLE_SECURITY_ANALYST"))));
     }
 
-    private void authority(String domain, String state) {
-        boolean canonical = "CANONICAL".equals(state);
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, ?, CASE WHEN ? THEN now() END, 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state, accepted_by = EXCLUDED.accepted_by,
-                       accepted_at = EXCLUDED.accepted_at""", tenant.getId(), domain, state, canonical ? "test" : null, canonical));
-    }
 
     private void enter() {
         TenantContext.clear();

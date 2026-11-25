@@ -37,16 +37,13 @@ public class ManualAssignmentService {
 
     private final JdbcTemplate jdbc;
     private final OwnershipClaimService claims;
-    private final OwnershipAuthorityService authority;
     private final OwnershipEvents events;
     private final AuditEventService audit;
     private final Clock clock;
 
-    public ManualAssignmentService(JdbcTemplate jdbc, OwnershipClaimService claims, OwnershipAuthorityService authority,
-                                   OwnershipEvents events, AuditEventService audit, ObjectProvider<Clock> clock) {
+    public ManualAssignmentService(JdbcTemplate jdbc, OwnershipClaimService claims, OwnershipEvents events, AuditEventService audit, ObjectProvider<Clock> clock) {
         this.jdbc = jdbc;
         this.claims = claims;
-        this.authority = authority;
         this.events = events;
         this.audit = audit;
         this.clock = clock.getIfAvailable(Clock::systemUTC);
@@ -99,7 +96,6 @@ public class ManualAssignmentService {
     @Transactional
     public Preview assign(UUID subjectId, String subjectType, UUID teamId, String reason, Instant expiresAt, String idempotencyKey,
                           String actor, UUID analystPrincipal) {
-        authority.requireCanonicalWrites(subjectType);
         if (reason == null || reason.isBlank()) throw bad("A reason is required");
         Instant now = clock.instant();
         Preview preview = preview(subjectId, teamId);
@@ -143,7 +139,6 @@ public class ManualAssignmentService {
     /** Revokes the subject's active manual claim; ownership falls back to the next eligible claim or parent. */
     @Transactional
     public void revoke(UUID subjectId, String subjectType, String actor, String reason) {
-        authority.requireCanonicalWrites(subjectType);
         List<UUID> active = jdbc.queryForList("""
                 SELECT id FROM ownership_claim WHERE subject_id = ? AND source_kind = 'MANUAL' AND status = 'ACTIVE'
                 """, UUID.class, subjectId);

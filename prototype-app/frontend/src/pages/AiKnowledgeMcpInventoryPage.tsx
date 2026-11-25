@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import React from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { api, ApiError } from '../api/client';
+import { api } from '../api/client';
 import { pathForInventoryAiAsset } from '../app/routes';
 import { AsyncSection } from '../components/AsyncSection';
 import { PageFreshnessStatus } from '../components/PageFreshnessStatus';
@@ -9,7 +9,7 @@ import { Pager, ResultScope } from '../components/QueueControls';
 import type { AiProvider, AiSecurityArtifact } from '../features/ai-security/types';
 import { InventoryShell } from '../features/inventory/InventoryShell';
 import { AiOwnershipCells, AiOwnershipHeaders } from '../features/ai-security/AiOwnershipCells';
-import { isCanonicalEnvelope } from '../features/ai-security/ownershipEnvelope';
+import { hasOwnershipEnvelope } from '../features/ai-security/ownershipEnvelope';
 import { OwnerFilters } from '../features/ownership/OwnerFilters';
 import { EMPTY_OWNER_FILTER, type OwnerFilterValue } from '../features/ownership/ownerFilterValue';
 
@@ -55,8 +55,7 @@ export function AiKnowledgeMcpInventoryPage({ kind }: { kind: InventoryKind }) {
   const items = query.data?.items ?? [];
   const total = query.data?.total ?? 0;
   const isKnowledge = kind === 'knowledge-data';
-  const ownerOffered = items.some((item) => isCanonicalEnvelope(item.ownership));
-  const ownerNotCanonical = query.error instanceof ApiError && query.error.status === 409;
+  const ownerOffered = items.some((item) => hasOwnershipEnvelope(item.ownership));
   const hasUserFilters = Boolean(ownerFilter.ownerTeamId || ownerFilter.ownershipStatus || provider || artifactRole || postureFilter || secondaryFilter || tertiaryFilter || active !== 'ALL');
   const clearFilters = () => {
     setProvider('');
@@ -69,7 +68,7 @@ export function AiKnowledgeMcpInventoryPage({ kind }: { kind: InventoryKind }) {
     setPage(0);
   };
   const listState = query.isPending ? 'pending'
-    : query.isError && !query.data && !ownerNotCanonical ? 'error'
+    : query.isError && !query.data ? 'error'
       : items.length === 0 && hasUserFilters ? 'filtered-empty'
         : 'ready';
 
@@ -131,8 +130,6 @@ export function AiKnowledgeMcpInventoryPage({ kind }: { kind: InventoryKind }) {
       <OwnerFilters
         value={ownerFilter}
         onChange={(next) => { setOwnerFilter(next); setPage(0); }}
-        offered={ownerOffered}
-        notCanonical={ownerNotCanonical}
       />
       {listState !== 'ready' ? (
         <section className="panel">

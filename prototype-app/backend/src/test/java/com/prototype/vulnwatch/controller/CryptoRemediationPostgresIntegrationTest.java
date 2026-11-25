@@ -116,7 +116,7 @@ class CryptoRemediationPostgresIntegrationTest {
         linked.forEach(row -> {
             assertEquals("CRYPTO", row.path("findingKind").asText());
             assertEquals("CREATE", row.path("addSource").asText());
-            assertEquals("LEGACY_PENDING_MIGRATION", row.path("ownerAtAdd").path("status").asText());
+            assertEquals("UNOWNED", row.path("ownerAtAdd").path("status").asText(), "no occurrence subject, so no owner");
         });
         assertEquals(0L, (long) inTenant(() -> jdbc.queryForObject(
                 "select count(*) from findings where finding_kind = 'CRYPTO' and assigned_to is not null", Long.class)),

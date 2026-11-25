@@ -62,20 +62,7 @@ class CveNotificationAuthorizationPostgresIntegrationTest {
     @Autowired private VulnerabilityRepository vulnerabilities;
     @Autowired private JdbcTemplate jdbc;
 
-    @BeforeEach
-    void canonical() {
-        UUID tenant = tenantService.getDefaultTenant().getId();
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, 'CORE', 'CANONICAL', 'test', now(), 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state""", tenant));
-    }
 
-    @AfterEach
-    void legacy() {
-        UUID tenant = tenantService.getDefaultTenant().getId();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant));
-    }
 
     @ParameterizedTest(name = "{0} preview and export")
     @ValueSource(strings = {"TENANT_ADMIN", "SECURITY_ANALYST", "READ_ONLY_AUDITOR", "INVENTORY_ADMIN"})

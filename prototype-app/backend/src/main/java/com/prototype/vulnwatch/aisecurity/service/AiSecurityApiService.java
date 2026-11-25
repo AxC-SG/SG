@@ -660,27 +660,19 @@ public class AiSecurityApiService {
         return " and " + predicate + " ";
     }
 
-    /** Ownership envelope on the artifact detail; the list rows read ownership in the F1 read wave. */
-    public record OwnershipEnvelope(String authorityState, String authorityDomain, String ownershipStatus, UUID ownerTeamId,
-                                    String ownerTeam, String ownerSource, Integer inheritanceDepth, UUID originSubjectId,
-                                    String reason, UUID originSystemId, String originSystemName,
-                                    UUID originSystemRootArtifactId) {
-        public OwnershipEnvelope(String authorityState, String authorityDomain, String ownershipStatus, UUID ownerTeamId,
-                                 String ownerTeam, String ownerSource, Integer inheritanceDepth, UUID originSubjectId,
-                                 String reason) {
-            this(authorityState, authorityDomain, ownershipStatus, ownerTeamId, ownerTeam, ownerSource, inheritanceDepth,
-                    originSubjectId, reason, null, null, null);
-        }
-
-        public OwnershipEnvelope(String authorityState, String authorityDomain, String ownershipStatus, UUID ownerTeamId,
-                                 String ownerTeam) {
-            this(authorityState, authorityDomain, ownershipStatus, ownerTeamId, ownerTeam, null, null, null, null, null, null, null);
+    /** Ownership envelope on the artifact detail and list rows (Release 3 F1). */
+    public record OwnershipEnvelope(String ownershipStatus, UUID ownerTeamId, String ownerTeam, String ownerSource,
+                                    Integer inheritanceDepth, UUID originSubjectId, String reason, UUID originSystemId,
+                                    String originSystemName, UUID originSystemRootArtifactId) {
+        public OwnershipEnvelope(String ownershipStatus, UUID ownerTeamId, String ownerTeam, String ownerSource,
+                                 Integer inheritanceDepth, UUID originSubjectId, String reason) {
+            this(ownershipStatus, ownerTeamId, ownerTeam, ownerSource, inheritanceDepth, originSubjectId, reason, null, null, null);
         }
 
         /** The AI system whose ownership subject is this envelope's origin, when the owner is inherited from one. */
         OwnershipEnvelope withOriginSystem(UUID systemId, String systemName, UUID rootArtifactId) {
-            return new OwnershipEnvelope(authorityState, authorityDomain, ownershipStatus, ownerTeamId, ownerTeam, ownerSource,
-                    inheritanceDepth, originSubjectId, reason, systemId, systemName, rootArtifactId);
+            return new OwnershipEnvelope(ownershipStatus, ownerTeamId, ownerTeam, ownerSource, inheritanceDepth, originSubjectId,
+                    reason, systemId, systemName, rootArtifactId);
         }
     }
 

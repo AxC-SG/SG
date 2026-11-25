@@ -41,7 +41,7 @@ describe('CbomAssetsPanel', () => {
   it('adds an owner column once CBOM ownership is canonical', async () => {
     vi.spyOn(api, 'listCbomAssetsForBom').mockResolvedValue([{
       ...ASSET,
-      asset: { ...ASSET.asset, ownership: { objectId: 'c-1', authorityDomain: 'CLOUD_BOM', authorityState: 'CANONICAL', ownershipStatus: 'OWNED', ownerTeamName: 'Payments' } }
+      asset: { ...ASSET.asset, ownership: { objectId: 'c-1', ownershipStatus: 'OWNED', ownerTeamName: 'Payments' } }
     }]);
     renderWithProviders(<CbomAssetsPanel bomId="bom-1" />);
     expect(await screen.findByRole('columnheader', { name: 'Owner' })).toBeInTheDocument();

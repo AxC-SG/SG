@@ -2,7 +2,6 @@ package com.prototype.vulnwatch.service;
 
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
-import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Consumer;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -20,23 +19,21 @@ import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Investigation ownership coverage (MVP §12.4): for one CVE, how many assets, occurrences and open findings fall under
- * each affected-owner team, and how many are unowned, in conflict, or pending migration. Buckets are affected owners
+ * each affected-owner team, and how many are unowned or in conflict. Buckets are affected owners
  * only; an investigation's lead and coordinating team are a separate concern and never appear here.
  *
  * <p>The read is set-based and read-only. It reads the effective owner of each distinct finding subject (one walk per
  * subject, not per finding), groups by team ID so a rename never splits a bucket, and never links a finding that has
- * no subject yet: such a finding is UNOWNED. Findings are CORE (vulnerability) findings, so the bucket is canonical
- * only when the CAMPAIGNS read wave is on and CORE is CANONICAL; otherwise every row is PENDING_MIGRATION under its
- * legacy owner label, never UNOWNED. {@code staleCount} counts findings whose owner cannot be trusted yet: a stale owner
+ * no subject yet: such a finding is UNOWNED. {@code staleCount} counts findings whose owner cannot be trusted yet: a stale owner
  * claim on the live walk, or a subject awaiting a cache refresh (kept out of the buckets) when the effective cache is on. {@code exceptionStates} comes from {@link CampaignOutcomeClassifier#sql}.
  */
 @Service
 public class CveOwnershipCoverageService {
 
-    public record CoverageBucket(String bucket /* TEAM|UNOWNED|CONFLICT|PENDING_MIGRATION */, UUID teamId, String teamName,
+    public record CoverageBucket(String bucket /* TEAM|UNOWNED|CONFLICT */, UUID teamId, String teamName,
                                  int assets, int occurrences, int openFindings, Map<String, Integer> exceptionStates) { }
 
-    public record CveOwnershipCoverage(String cveId, boolean canonical, List<CoverageBucket> buckets, int staleCount) { }
+    public record CveOwnershipCoverage(String cveId, List<CoverageBucket> buckets, int staleCount) { }
 
     /** Exception outcomes reported per bucket; the active and closed outcomes are not exception states. */
     private static final Set<String> EXCEPTION_OUTCOMES = Set.of("FALSE_POSITIVE", "ACCEPTED_RISK", "SUPPRESSED");
@@ -57,11 +54,9 @@ public class CveOwnershipCoverageService {
         Integer known = jdbc.queryForObject("SELECT count(*) FROM vulnerabilities WHERE external_id = ?", Integer.class, cveId);
         if (known == null || known == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "CVE not found");
 
-        OwnershipReadAdapter.CveCoverage read = readAdapter.cveCoverage(Consumer.CAMPAIGNS, cveId);
-        boolean canonical = read.canonical();
         Map<String, Row> rows = new LinkedHashMap<>();
         int stale = 0;
-        for (OwnershipReadAdapter.CveCoverageRow r : read.rows()) {
+        for (OwnershipReadAdapter.CveCoverageRow r : readAdapter.cveCoverage(cveId)) {
             if ("REFRESHING".equals(r.bucket())) {
                 // Owner not yet known (cache row missing or invalidated): not a bucket, counted as stale.
                 if (r.outcome() == null) stale += r.stale();
@@ -87,7 +82,7 @@ public class CveOwnershipCoverageService {
         buckets.sort(Comparator.comparingInt((CoverageBucket b) -> order(b.bucket()))
                 .thenComparing(b -> b.teamName() == null ? "" : b.teamName(), String.CASE_INSENSITIVE_ORDER)
                 .thenComparing(b -> b.teamId() == null ? "" : b.teamId().toString()));
-        return new CveOwnershipCoverage(cveId, canonical, List.copyOf(buckets), stale);
+        return new CveOwnershipCoverage(cveId, List.copyOf(buckets), stale);
     }
 
     private Map<UUID, String> teamNames(List<UUID> ids) {

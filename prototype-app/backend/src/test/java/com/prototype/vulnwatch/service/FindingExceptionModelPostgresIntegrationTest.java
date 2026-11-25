@@ -73,8 +73,6 @@ class FindingExceptionModelPostgresIntegrationTest {
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
         keys.provision(tenant.getId());
-        authority("CORE", "CANONICAL");
-        authority("CLOUD_BOM", "DARK");
         enter();
         payments = teams.createTeam("Payments", null, null, "admin").id();
         vulnerability = UUID.randomUUID();
@@ -91,7 +89,6 @@ class FindingExceptionModelPostgresIntegrationTest {
     void clear() {
         SecurityContextHolder.clearContext();
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -254,14 +251,6 @@ class FindingExceptionModelPostgresIntegrationTest {
         return id;
     }
 
-    private void authority(String domain, String state) {
-        boolean canonical = "CANONICAL".equals(state);
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, ?, CASE WHEN ? THEN now() END, 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state, accepted_by = EXCLUDED.accepted_by,
-                       accepted_at = EXCLUDED.accepted_at""", tenant.getId(), domain, state, canonical ? "test" : null, canonical));
-    }
 
     private void enter() {
         TenantContext.clear();

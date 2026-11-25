@@ -50,6 +50,8 @@ describe('AiExposuresPage', () => {
 
     expect(await screen.findByText('Externally reachable AI path to sensitive data')).toBeInTheDocument();
     expect(screen.getByText('EXPOSURE HYPOTHESIS')).toBeInTheDocument();
+    // The pill carries the wrapping class, so a long state never overflows into the Owner column.
+    expect(screen.getByText('EXPOSURE HYPOTHESIS')).toHaveClass('ai-exposure-state');
     expect(screen.getByText('60%')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Externally reachable AI path to sensitive data' }))
       .toHaveAttribute('href', '/findings/ai/exposures/exposure-1');

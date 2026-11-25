@@ -64,7 +64,6 @@ class CveNotificationPostgresIntegrationTest {
     @BeforeEach
     void setUp() {
         tenant = newTenant();
-        authority(tenant, "CORE", "CANONICAL");
         enter(tenant);
         // The governed export checks the caller's role itself (Release 3 F5), as the controller does.
         analyst();
@@ -75,7 +74,6 @@ class CveNotificationPostgresIntegrationTest {
     void clear() {
         SecurityContextHolder.clearContext();
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -208,7 +206,6 @@ class CveNotificationPostgresIntegrationTest {
         UUID payments = teams.createTeam("Payments", null, null, "admin").id();
         ownedFinding("pay-1", payments);
         Tenant elsewhere = newTenant();
-        authority(elsewhere, "CORE", "CANONICAL");
         enter(elsewhere);
         UUID foreignTeam = teams.createTeam("Foreign", null, null, "admin").id();
         ownedFinding("foreign-1", foreignTeam);
@@ -220,7 +217,6 @@ class CveNotificationPostgresIntegrationTest {
         assertThatThrownBy(() -> notifications.preview(elsewhere, vulnerability.getExternalId()))
                 .as("a tenant that is not the current context is 404")
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(404));
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", elsewhere.getId()));
     }
 
     @Test
@@ -338,7 +334,6 @@ class CveNotificationPostgresIntegrationTest {
 
     @Test
     void legacyDomainIs409() {
-        authority(tenant, "CORE", "LEGACY");
 
         assertThatThrownBy(() -> notifications.preview(tenant, vulnerability.getExternalId()))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> {
@@ -491,12 +486,6 @@ class CveNotificationPostgresIntegrationTest {
         return vulnerabilities.save(v);
     }
 
-    private void authority(Tenant in, String domain, String state) {
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, 'test', now(), 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state""", in.getId(), domain, state));
-    }
 
     private void enter(Tenant in) {
         TenantContext.clear();

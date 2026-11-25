@@ -84,7 +84,6 @@ class AiOwnershipCachedFilterPostgresIntegrationTest {
     void clear() {
         SecurityContextHolder.clearContext();
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -96,7 +95,6 @@ class AiOwnershipCachedFilterPostgresIntegrationTest {
         UUID notCached = artifact("not-cached");
         aiSubjects.registerArtifacts(100);
         UUID unlinked = artifact("unlinked");
-        authority("CANONICAL");
         enter();
 
         owners.putOwner(tenant, owned, null, payments, "assigned", "key-" + owned, "admin");
@@ -116,7 +114,6 @@ class AiOwnershipCachedFilterPostgresIntegrationTest {
         assertThat(summaryIds(null, "UNOWNED")).containsExactlyInAnyOrder(unowned, unlinked);
 
         OwnershipReadAdapter.Coverage coverage = reads.coverage(Consumer.AI);
-        assertThat(coverage.authorityState()).isEqualTo("CANONICAL");
         assertThat(List.of(coverage.owned(), coverage.unowned(), coverage.conflict(), coverage.unlinked(), coverage.refreshing()))
                 .as("owned, unowned, conflict, unlinked, refreshing").containsExactly(1L, 1L, 1L, 1L, 1L);
     }
@@ -149,14 +146,6 @@ class AiOwnershipCachedFilterPostgresIntegrationTest {
         return jdbc.queryForObject("SELECT ownership_subject_id FROM ai_security_artifacts WHERE id = ?", UUID.class, artifact);
     }
 
-    private void authority(String state) {
-        boolean canonical = "CANONICAL".equals(state);
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, 'AI_GRID', ?, ?, CASE WHEN ? THEN now() END, 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state, accepted_by = EXCLUDED.accepted_by,
-                       accepted_at = EXCLUDED.accepted_at""", tenant.getId(), state, canonical ? "test" : null, canonical));
-    }
 
     private void enter() {
         TenantContext.clear();

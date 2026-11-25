@@ -259,7 +259,7 @@ public class FindingQueryService {
         );
     }
 
-    /** Single-finding response; reads the finding's ownership through the compatibility adapter. */
+    /** Single-finding response; reads the finding's ownership through the read adapter. */
     public FindingResponse toResponse(Finding finding) {
         Tenant tenant = finding.getTenant();
         OwnershipReadAdapter.Summary summary = tenant == null || finding.getId() == null ? null
@@ -268,18 +268,18 @@ public class FindingQueryService {
     }
 
     public FindingResponse toResponse(Finding finding, List<AffectedAiResourceSummary> affectedAiResources) {
-        return toResponse(finding, affectedAiResources, null);
+        Tenant tenant = finding.getTenant();
+        OwnershipReadAdapter.Summary summary = tenant == null || finding.getId() == null ? null
+                : ownership(tenant, List.of(finding.getId())).get(finding.getId());
+        return toResponse(finding, affectedAiResources, summary);
     }
 
     /**
-     * Ownership compatibility adapter (ownership plan §15.3 step 4, §15.4): batch-reads the domain-aware ownership
-     * envelope for already-paginated finding IDs. Empty when the adapter is absent; chunks at the adapter's bound.
+     * Batch-reads the ownership envelope for already-paginated finding IDs. Empty when the adapter is absent; chunks at
+     * the adapter's bound.
      */
     private Map<UUID, OwnershipReadAdapter.Summary> ownership(Tenant tenant, List<UUID> findingIds) {
         if (ownershipReads == null || findingIds.isEmpty()) return Map.of();
-        if (!tenantSchemaExecutionService.run(tenant, () -> ownershipReads.anyCanonical(OwnershipReadAdapter.Consumer.FINDINGS))) {
-            return Map.of(); // every row renders the legacy display
-        }
         Map<UUID, OwnershipReadAdapter.Summary> byId = new LinkedHashMap<>();
         for (int from = 0; from < findingIds.size(); from += OwnershipReadAdapter.MAX_IDS) {
             List<UUID> chunk = findingIds.subList(from, Math.min(findingIds.size(), from + OwnershipReadAdapter.MAX_IDS));
@@ -291,7 +291,6 @@ public class FindingQueryService {
 
     private FindingResponse toResponse(Finding finding, List<AffectedAiResourceSummary> affectedAiResources,
                                        OwnershipReadAdapter.Summary ownership) {
-        boolean canonicalOwnership = ownership != null && "CANONICAL".equals(ownership.authorityState());
         Vulnerability vulnerability = finding.getVulnerability();
         InventoryComponent component = finding.getComponent();
         Asset asset = finding.getAsset() != null ? finding.getAsset() : component != null ? component.getAsset() : null;
@@ -356,7 +355,7 @@ public class FindingQueryService {
                 finding.getClosedBy(),
                 finding.getClosedReason(),
                 finding.getClosedRuleId(),
-                canonicalOwnership ? canonicalOwnershipMap(ownership, asset) : legacyOwnershipMap(asset),
+                ownershipMap(ownership, asset),
                 affectedAiResources == null ? List.of() : affectedAiResources,
                 finding.getIntelligenceEligibility(),finding.getIntelligenceReleaseId(),finding.getIntelligenceRevision(),finding.getIntelligenceMergedIntoId(),
                 finding.getFindingKind(),
@@ -373,11 +372,15 @@ public class FindingQueryService {
     }
 
     /**
-     * Same keys the UI already reads (displayName, ownerTeam, sourceSystem, supportGroup) filled from the canonical
-     * effective assignment, plus stable-ID keys. Raw support group stays as observed evidence, never as the owner.
+     * The finding's owner (displayName, ownerTeam, sourceSystem, supportGroup) from its effective assignment, plus
+     * stable-ID keys; no envelope (no adapter, or the row vanished) reads as Unowned. Raw support group stays as
+     * observed evidence, never as the owner.
      */
-    static Map<String, String> canonicalOwnershipMap(OwnershipReadAdapter.Summary summary, Asset asset) {
+    static Map<String, String> ownershipMap(OwnershipReadAdapter.Summary summary, Asset asset) {
         Map<String, String> map = new LinkedHashMap<>();
+        if (summary == null) {
+            summary = new OwnershipReadAdapter.Summary(null, null, null, null, "UNOWNED", null, null, null, null, null, null);
+        }
         String status = summary.ownershipStatus() == null ? "UNOWNED" : summary.ownershipStatus();
         map.put("displayName", switch (status) {
             case "OWNED" -> summary.ownerTeamName();
@@ -385,9 +388,6 @@ public class FindingQueryService {
             default -> "Unowned";
         });
         if (summary.ownerTeamName() != null) map.put("ownerTeam", summary.ownerTeamName());
-        map.put("authority", "CANONICAL");
-        map.put("authorityState", "CANONICAL");
-        map.put("authorityDomain", summary.authorityDomain());
         map.put("ownershipStatus", status);
         putIfPresent(map, "ownerTeamId", summary.ownerTeamId());
         putIfPresent(map, "subjectId", summary.subjectId());
@@ -401,18 +401,6 @@ public class FindingQueryService {
             map.put("supportGroup", asset.getSupportGroup());
             map.put("supportGroupRole", "EVIDENCE");
         }
-        return map;
-    }
-
-    /** Pre-cutover display, unchanged except for the explicit transition marker (never reported as Unowned). */
-    static Map<String, String> legacyOwnershipMap(Asset asset) {
-        Map<String, String> map = new LinkedHashMap<>();
-        map.put("displayName", asset == null ? "Unassigned"
-                : hasText(asset.getOwnerTeam()) ? asset.getOwnerTeam().trim()
-                : hasText(asset.getOwnerEmail()) ? asset.getOwnerEmail().trim() : "Unassigned");
-        if (asset != null) map.put("supportGroup", asset.getSupportGroup() == null ? "" : asset.getSupportGroup());
-        map.put("authority", "LEGACY");
-        map.put("authorityState", "LEGACY_PENDING_MIGRATION");
         return map;
     }
 

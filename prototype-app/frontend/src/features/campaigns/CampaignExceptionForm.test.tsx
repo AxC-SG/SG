@@ -12,10 +12,9 @@ function member(overrides: Partial<CampaignMember> = {}): CampaignMember {
     addedAt: '2026-11-01T00:00:00Z', addedBy: 'system', addSource: 'CREATE',
     ownerAtAdd: { teamId: 'team-1', teamName: 'Payments', status: 'OWNED', assignmentId: 'a-1' },
     currentOwnership: {
-      objectId: 'f-1', authorityDomain: 'CORE', authorityState: 'CANONICAL', ownerTeamId: 'team-2', ownerTeamName: 'Identity',
-      ownershipStatus: 'OWNED', sourceKind: 'MANUAL', resolvedAt: null, legacyOwnerLabel: null,
-    },
-    ownershipChanged: false, ownerAssignedSinceLaunch: false, campaignExceptionStatus: null,
+      objectId: 'f-1', ownerTeamId: 'team-2', ownerTeamName: 'Identity',
+      ownershipStatus: 'OWNED', sourceKind: 'MANUAL', resolvedAt: null, },
+    ownershipChanged: false, campaignExceptionStatus: null,
     ...overrides,
   };
 }

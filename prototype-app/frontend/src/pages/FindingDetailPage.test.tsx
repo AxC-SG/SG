@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import * as apiClient from '../api/client';
@@ -70,6 +70,10 @@ function renderWithFinding(finding: Finding, actor: ActorContext | null = ANALYS
 }
 
 describe('FindingDetailPage', () => {
+  // The assignee is always an application principal, so every render loads the principal picker.
+  beforeEach(() => {
+    vi.spyOn(api, 'listOwnershipPrincipals').mockResolvedValue([]);
+  });
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -541,7 +545,10 @@ describe('FindingDetailPage', () => {
       errorMessage: 'Jira rejected the request', attemptedBy: 'user-1', attemptedAt: '2026-11-02T00:00:00Z',
     }]);
     const create = vi.spyOn(api, 'createFindingTicket').mockResolvedValue({} as never);
-    vi.spyOn(api, 'previewTickets').mockResolvedValue({ canonical: false, batches: [], unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: null, expiresAt: null });
+    vi.spyOn(api, 'previewTickets').mockResolvedValue({
+      batches: [{ bucket: 'UNOWNED', teamId: null, teamName: null, assignmentGroup: 'Service Desk', routingSource: 'TENANT_DEFAULT', findingIds: [FINDING.id] }],
+      unroutable: [], excluded: [], tenantDefaultGroup: 'Service Desk', routingHash: 'h-1', expiresAt: null,
+    });
     const finding = { ...FINDING, findingKind: 'CRYPTO' as const, vulnerabilityId: 'CBOM-RSA-SMALL-KEY' };
     vi.spyOn(api, 'getFinding').mockResolvedValue({ ...finding, incidentId: 'JIRA-123' });
     renderWithFinding(finding);
@@ -550,9 +557,9 @@ describe('FindingDetailPage', () => {
     expect(screen.getByText(/crypto template/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry ticket' }));
     const dialog = await screen.findByRole('dialog', { name: 'Create ticket' });
-    expect(await within(dialog).findByText(/follows the existing behaviour/)).toBeInTheDocument();
+    expect(await within(dialog).findByText('Service Desk')).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create ticket' }));
-    await waitFor(() => expect(create).toHaveBeenCalledWith(FINDING.id, {}));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(FINDING.id, { routingHash: 'h-1' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument());
   });
 
@@ -572,7 +579,7 @@ describe('FindingDetailPage', () => {
 
   describe('create ticket entry point', () => {
     const preview = (hash: string, group: string, team: string) => ({
-      canonical: true, unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: hash, expiresAt: null,
+      unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: hash, expiresAt: null,
       batches: [{ bucket: 'TEAM' as const, teamId: 't', teamName: team, assignmentGroup: group, routingSource: 'TEAM_MAPPING' as const, findingIds: [FINDING.id] }],
     });
     function mockBase() {
@@ -610,14 +617,14 @@ describe('FindingDetailPage', () => {
     it('findingDetailCreateIncidentOpensRoutingDialog', async () => {
       mockBase();
       const preview = vi.spyOn(api, 'previewTickets').mockResolvedValue({
-        canonical: false, batches: [], unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: null, expiresAt: null,
+        batches: [], unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: null, expiresAt: null,
       });
       const legacy = vi.spyOn(cveWorkbenchApi, 'createServiceNowIncident');
       renderWithFinding(FINDING);
       fireEvent.click(await screen.findByRole('button', { name: /\+ Create Incident/ }));
       const dialog = await screen.findByRole('dialog', { name: 'Create ticket' });
-      expect(await within(dialog).findByText(/follows the existing behaviour/)).toBeInTheDocument();
-      expect(preview).toHaveBeenCalledWith({ findingIds: [FINDING.id] });
+      await waitFor(() => expect(preview).toHaveBeenCalledWith({ findingIds: [FINDING.id] }));
+      expect(within(dialog).getByRole('button', { name: 'Create ticket' })).toBeDisabled();
       expect(screen.queryByText('Create ServiceNow Incident')).not.toBeInTheDocument();
       expect(legacy).not.toHaveBeenCalled();
     });
@@ -652,7 +659,7 @@ describe('FindingDetailPage', () => {
     const canonical: Finding = {
       ...FINDING,
       assigneePrincipalId: 'p-0',
-      ownership: { displayName: 'Payments', authorityState: 'CANONICAL', ownershipStatus: 'OWNED', ownerTeam: 'Payments',
+      ownership: { displayName: 'Payments', ownershipStatus: 'OWNED', ownerTeam: 'Payments',
         supportGroup: 'CMDB Support', ownerEmail: 'owner@example.com' },
     };
     renderWithFinding(canonical, TENANT_ADMIN);
@@ -677,10 +684,4 @@ describe('FindingDetailPage', () => {
       method: 'PUT', body: expect.stringContaining('"assigneePrincipalId":"p-1"') })));
   });
 
-  it('keeps the free-text assignee and no assignment group for a legacy finding', async () => {
-    renderWithFinding(FINDING, TENANT_ADMIN);
-    expect(await screen.findByText('Assigned To')).toBeInTheDocument();
-    expect(screen.queryByText('Assignment Group')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Assignee')).not.toBeInTheDocument();
-  });
 });

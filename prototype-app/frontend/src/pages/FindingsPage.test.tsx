@@ -175,7 +175,7 @@ function mockFindingsWorkspace() {
   vi.spyOn(api, 'listFindingFilters').mockResolvedValue(FILTER_VALUES);
   vi.spyOn(api, 'getRiskPolicy').mockResolvedValue(RISK_POLICY);
   const coverage = vi.spyOn(api, 'getOwnershipCoverage').mockResolvedValue({
-    authorityState: 'LEGACY_PENDING_MIGRATION', owned: 0, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0,
+    owned: 0, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0,
   });
   return { listFindings, summary, distributions, backlog, coverage };
 }
@@ -260,26 +260,12 @@ describe('FindingsPage', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
-  it('marks legacy rows Pending migration and never offers canonical owner filters before cutover', async () => {
-    const { listFindings } = mockFindingsWorkspace();
-    listFindings.mockResolvedValue(pageOf([buildFinding({
-      ownership: { displayName: 'Legacy Ops', authority: 'LEGACY', authorityState: 'LEGACY_PENDING_MIGRATION' },
-    })]));
-    const teams = vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([]);
-    renderWithProviders(<FindingsPage />, { route: '/findings?queue=all-findings' });
-    expect(await screen.findByText('F-001')).toBeInTheDocument();
-    expect(screen.getAllByText('Pending migration').length).toBeGreaterThanOrEqual(2);
-    expect(screen.queryByText('Unowned')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Owner team')).not.toBeInTheDocument();
-    expect(teams).not.toHaveBeenCalled();
-  });
 
   it('filters by stable owner team and status once findings ownership is canonical', async () => {
     const { listFindings, coverage } = mockFindingsWorkspace();
-    coverage.mockResolvedValue({ authorityState: 'CANONICAL', owned: 1, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });
+    coverage.mockResolvedValue({ owned: 1, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });
     listFindings.mockResolvedValue(pageOf([buildFinding({
-      ownership: { displayName: 'Payments', ownerTeam: 'Payments', authority: 'CANONICAL', authorityState: 'CANONICAL',
-        ownershipStatus: 'OWNED', ownerTeamId: 'team-pay', sourceSystem: 'SERVICENOW' },
+      ownership: { displayName: 'Payments', ownerTeam: 'Payments', authority: 'CANONICAL', ownershipStatus: 'OWNED', ownerTeamId: 'team-pay', sourceSystem: 'SERVICENOW' },
     })]));
     vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([
       { id: 'team-pay', name: 'Payments', parentTeamId: null, ticketAssignmentGroup: null, status: 'ACTIVE', version: 1 },
@@ -300,10 +286,9 @@ describe('FindingsPage', () => {
 
   it('shows the support group only as read-only evidence with no filter', async () => {
     const { listFindings, coverage } = mockFindingsWorkspace();
-    coverage.mockResolvedValue({ authorityState: 'CANONICAL', owned: 1, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });
+    coverage.mockResolvedValue({ owned: 1, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });
     listFindings.mockResolvedValue(pageOf([buildFinding({
-      ownership: { displayName: 'Payments', ownerTeam: 'Payments', authority: 'CANONICAL', authorityState: 'CANONICAL',
-        ownershipStatus: 'OWNED', ownerTeamId: 'team-pay', sourceSystem: 'SERVICENOW', supportGroup: 'Support Desk' },
+      ownership: { displayName: 'Payments', ownerTeam: 'Payments', authority: 'CANONICAL', ownershipStatus: 'OWNED', ownerTeamId: 'team-pay', sourceSystem: 'SERVICENOW', supportGroup: 'Support Desk' },
     })]));
     vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([]);
     renderWithProviders(<FindingsPage />, { route: '/findings?queue=all-findings' });
@@ -769,8 +754,8 @@ describe('FindingsPage', () => {
 
   it('bulkAssigneeSendsPrincipalIds', async () => {
     const { listFindings } = mockFindingsWorkspace();
-    const canonical = { objectId: 'finding-1', authorityDomain: 'CORE', authorityState: 'CANONICAL' as const, ownerTeamId: 't-1', ownerTeamName: 'Payments',
-      ownershipStatus: 'OWNED', sourceKind: 'MANUAL', resolvedAt: null, legacyOwnerLabel: null, displayName: 'Payments' };
+    const canonical = { objectId: 'finding-1', ownerTeamId: 't-1', ownerTeamName: 'Payments',
+      ownershipStatus: 'OWNED', sourceKind: 'MANUAL', resolvedAt: null, displayName: 'Payments' };
     listFindings.mockResolvedValue(pageOf([buildFinding({ ownership: canonical })]));
     vi.spyOn(api, 'listOwnershipPrincipals').mockResolvedValue([{ id: 'p-7', displayName: 'Ada Active' }]);
     const bulk = vi.spyOn(api, 'bulkUpdateFindingWorkflow').mockResolvedValue({
@@ -794,27 +779,6 @@ describe('FindingsPage', () => {
     expect(bulk.mock.calls[0]![0].assignedTo).toBeUndefined();
   });
 
-  it('keeps the free-text assignment group while every selected finding is legacy', async () => {
-    const { listFindings } = mockFindingsWorkspace();
-    listFindings.mockResolvedValue(pageOf([buildFinding()]));
-    vi.spyOn(api, 'listOwnershipPrincipals').mockResolvedValue([]);
-    const bulk = vi.spyOn(api, 'bulkUpdateFindingWorkflow').mockResolvedValue({
-      targeted: 1, updated: 1, failed: 0, message: 'done',
-    });
-    renderWithProviders(<ActorContextState.Provider value={ACTOR}><FindingsPage /></ActorContextState.Provider>);
-
-    await screen.findByText('F-001');
-    fireEvent.click(screen.getByRole('checkbox', { name: /Select row/i }));
-    fireEvent.click(screen.getByTitle(/More actions/i));
-    fireEvent.click(screen.getByRole('button', { name: /^Assign to…$/ }));
-    const dialog = await screen.findByRole('dialog', { name: /Assign 1 Finding/ });
-    fireEvent.change(within(dialog).getByLabelText('Assignment Group'), { target: { value: 'Security Operations' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Assign' }));
-
-    await waitFor(() => expect(bulk).toHaveBeenCalledTimes(1));
-    expect(bulk.mock.calls[0]![0]).toMatchObject({ assignedTo: 'Security Operations' });
-    expect(await screen.findByText(/Assigned 1 finding to Security Operations/i)).toBeInTheDocument();
-  });
 
   it('explains a bulk exception the tenant policy only allows as a request', async () => {
     const { listFindings } = mockFindingsWorkspace();
@@ -929,7 +893,8 @@ describe('FindingsPage', () => {
     ]));
     vi.spyOn(api, 'getFindingProjectionStatus').mockResolvedValue(FINDING_PROJECTION_STATUS);
     const previewSpy = vi.spyOn(api, 'previewTickets').mockResolvedValue({
-      canonical: false, batches: [], unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: null, expiresAt: null,
+      batches: [{ bucket: 'UNOWNED', teamId: null, teamName: null, assignmentGroup: 'Service Desk', routingSource: 'TENANT_DEFAULT', findingIds: ['finding-1'] }],
+      unroutable: [], excluded: [], tenantDefaultGroup: 'Service Desk', routingHash: 'h-1', expiresAt: null,
     });
     const createSpy = vi.spyOn(cveWorkbenchApi, 'createCveTickets').mockResolvedValue([{ provider: 'servicenow', providerName: 'ServiceNow', ticketKey: 'INC1', status: 'New' }]);
 
@@ -952,13 +917,13 @@ describe('FindingsPage', () => {
     let dialog = await screen.findByRole('dialog', { name: 'Create tickets' });
     await waitFor(() => expect(previewSpy).toHaveBeenCalledTimes(1));
     expect(previewSpy).toHaveBeenLastCalledWith(expect.objectContaining({ cveId: 'CVE-2026-1234', componentIds: ['cmp-1'] }));
-    await within(dialog).findByText(/follows the existing behaviour/);
+    await within(dialog).findByText('Service Desk');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create ticket' }));
 
     await waitFor(() => expect(previewSpy).toHaveBeenCalledTimes(2));
     expect(previewSpy).toHaveBeenLastCalledWith(expect.objectContaining({ cveId: 'CVE-2026-5678', componentIds: ['cmp-3', 'cmp-4'] }));
     dialog = await screen.findByRole('dialog', { name: 'Create tickets' });
-    await within(dialog).findByText(/follows the existing behaviour/);
+    await within(dialog).findByText('Service Desk');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create ticket' }));
 
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(2));

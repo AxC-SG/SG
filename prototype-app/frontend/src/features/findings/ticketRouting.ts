@@ -28,14 +28,14 @@ export function routingSourceLabel(source: TicketRoutingSource | FindingTicketAt
 }
 
 /**
- * True when the owner team changed after the latest successful ticket was raised. Only canonical values on both sides
- * count: a legacy attempt or a pending-migration finding never produces a note (Phase 0B §4.9).
+ * True when the owner team changed after the latest successful ticket was raised. Only a recorded team on both sides
+ * counts: an attempt with no owner team never produces a note (Phase 0B §4.9).
  */
 export function ownerChangedSinceTicket(
   attempts: FindingTicketAttempt[] | undefined,
-  ownership: Pick<OwnershipSummary, 'authorityState' | 'ownershipStatus' | 'ownerTeamId'> | undefined,
+  ownership: Pick<OwnershipSummary, 'ownershipStatus' | 'ownerTeamId'> | undefined,
 ): boolean {
-  if (ownership?.authorityState !== 'CANONICAL' || ownership.ownershipStatus !== 'OWNED' || !ownership.ownerTeamId) return false;
+  if (ownership?.ownershipStatus !== 'OWNED' || !ownership.ownerTeamId) return false;
   const latest = (attempts ?? [])
     .filter((attempt) => attempt.outcome === 'SUCCEEDED')
     .sort((a, b) => b.attemptedAt.localeCompare(a.attemptedAt))[0];

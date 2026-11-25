@@ -22,17 +22,15 @@ public class AiExposureIntelligenceService {
 
     private AiOwnershipReadService owners;
 
-    /** F1: AI Grid owner text reads the canonical team when the AI read wave is on; absent means legacy. */
+    /** F1: AI Grid owner text is the effective team; without the read service (unit wiring) every owner is UNOWNED. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setOwners(AiOwnershipReadService value) { this.owners = value; }
 
-    private boolean canonicalOwners() { return owners != null && owners.canonical(); }
-
     private String ownerLabel(String alias) {
-        return owners == null ? "coalesce(" + alias + ".owner_name,'UNOWNED')" : owners.labelSql(alias, owners.canonical());
+        return owners == null ? "'UNOWNED'" : owners.labelSql(alias);
     }
 
-    private String ownerJoin(String alias) { return owners == null ? "" : owners.join(alias, owners.canonical()); }
+    private String ownerJoin(String alias) { return owners == null ? "" : owners.join(alias); }
 
     public AiExposureIntelligenceService(NamedParameterJdbcTemplate jdbc, TenantSchemaExecutionService tenantExecution) {
         this.jdbc = jdbc;
@@ -89,7 +87,7 @@ public class AiExposureIntelligenceService {
             }));
             Map<UUID, OwnershipEnvelope> policyOwners = envelopes(new ArrayList<>(new java.util.LinkedHashSet<>(artifactByFinding.values())));
             for (ActionQueueItem item : policyItems) {
-                items.add(item.withOwnership(policyOwners.getOrDefault(artifactByFinding.get(item.id()), LEGACY_ENVELOPE)));
+                items.add(item.withOwnership(policyOwners.getOrDefault(artifactByFinding.get(item.id()), UNOWNED_ENVELOPE)));
             }
             return items.stream().sorted(Comparator.comparingInt(ActionQueueItem::priority).reversed()
                     .thenComparing(ActionQueueItem::lastObservedAt, Comparator.reverseOrder())).toList();
@@ -138,18 +136,18 @@ public class AiExposureIntelligenceService {
                 .toList();
     }
 
-    /** F1: the ownership envelope of each exposure's root-cause artifact, read through the adapter (legacy = pending). */
+    /** F1: the ownership envelope of each exposure's root-cause artifact, read through the adapter. */
     private List<ExposurePriority> withOwnership(List<ExposurePriority> items) {
         Map<UUID, OwnershipEnvelope> byArtifact = envelopes(items.stream().map(ExposurePriority::rootCauseArtifactId)
                 .filter(java.util.Objects::nonNull).distinct().toList());
-        return items.stream().map(item -> item.withOwnership(byArtifact.getOrDefault(item.rootCauseArtifactId(), LEGACY_ENVELOPE))).toList();
+        return items.stream().map(item -> item.withOwnership(byArtifact.getOrDefault(item.rootCauseArtifactId(), UNOWNED_ENVELOPE))).toList();
     }
 
     private Map<UUID, OwnershipEnvelope> envelopes(List<UUID> artifactIds) {
         return owners == null || artifactIds.isEmpty() ? Map.of() : owners.envelopes(artifactIds);
     }
 
-    private static final OwnershipEnvelope LEGACY_ENVELOPE = new OwnershipEnvelope("LEGACY_PENDING_MIGRATION", "AI_GRID", null, null, null);
+    private static final OwnershipEnvelope UNOWNED_ENVELOPE = new OwnershipEnvelope("UNOWNED", null, null, null, null, null, null);
 
     private List<ActivityItem> recentActivityInternal() {
         List<ActivityItem> items = new ArrayList<>();

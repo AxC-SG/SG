@@ -27,16 +27,16 @@ function renderAs(actor: ActorContext, element: React.ReactElement) {
 const QUEUE: CryptoRemediationQueue = {
   observedAt: '2026-11-03T00:00:00Z',
   verificationQueue: [{ findingId: 'f-1', displayId: 'F-1', title: 'RSA key too small', severity: 'HIGH', status: 'OPEN', assignedTo: null,
-    ownership: { objectId: 'f-1', authorityDomain: 'CLOUD_BOM', authorityState: 'CANONICAL', ownerTeamId: 't-1', ownerTeamName: 'Crypto Platform',
-      ownershipStatus: 'OWNED', sourceKind: 'SERVICENOW', resolvedAt: null, legacyOwnerLabel: null },
+    ownership: { objectId: 'f-1', ownerTeamId: 't-1', ownerTeamName: 'Crypto Platform',
+      ownershipStatus: 'OWNED', sourceKind: 'SERVICENOW', resolvedAt: null },
     dueAt: null, workflowSubstate: 'VERIFICATION_REQUESTED', verificationStatus: 'REQUESTED', targetState: 'RSA-3072',
     verificationRequestedAt: '2026-11-02T00:00:00Z', overdue: false }],
   overdue: [{ findingId: 'f-2', displayId: 'F-2', title: 'TLS 1.0 enabled', severity: 'CRITICAL', status: 'OPEN', assignedTo: 'bob',
-    ownership: { objectId: 'f-2', authorityDomain: 'CLOUD_BOM', authorityState: 'LEGACY_PENDING_MIGRATION', ownerTeamId: null, ownerTeamName: null,
-      ownershipStatus: null, sourceKind: null, resolvedAt: null, legacyOwnerLabel: 'Legacy Crypto Ops' },
+    ownership: { objectId: 'f-2', ownerTeamId: null, ownerTeamName: null,
+      ownershipStatus: null, sourceKind: null, resolvedAt: null },
     dueAt: '2026-10-01T00:00:00Z', workflowSubstate: null, verificationStatus: 'NOT_REQUIRED', targetState: null,
     verificationRequestedAt: null, overdue: true }],
-  slaBySeverity: [{ severity: 'CRITICAL', open: 1, overdue: 1, dueWithin7Days: 0, unassigned: 0, unowned: null }],
+  slaBySeverity: [{ severity: 'CRITICAL', open: 1, overdue: 1, dueWithin7Days: 0, unassigned: 0, unowned: 1 }],
 };
 const EFFECTIVENESS: CryptoEffectiveness = {
   days: 90, from: '2026-08-05', to: '2026-11-03', opened: 10, closed: 4, verifiedClosures: 3, reopened: 1, verificationsAccepted: 3,
@@ -69,11 +69,10 @@ describe('crypto remediation panels', () => {
 
     expect(await screen.findByText('Awaiting verification (1)')).toBeInTheDocument();
     expect(screen.getByText('RSA-3072')).toBeInTheDocument();
-    // Owner team is separate from the workflow assignee; a legacy row shows its label and the SLA says Pending migration.
+    // Owner team is separate from the workflow assignee; a row with no owner team reads Unowned.
     expect(screen.getByText('Crypto Platform')).toBeInTheDocument();
-    expect(screen.getByText('Legacy Crypto Ops')).toBeInTheDocument();
+    expect(screen.getAllByText('Unowned').length).toBeGreaterThan(0);
     expect(screen.getAllByRole('columnheader', { name: 'Owner team' })).toHaveLength(2);
-    expect(screen.getByText('Pending migration')).toBeInTheDocument();
     expect(screen.getByText(/\(overdue\)/)).toBeInTheDocument();
     expect(await screen.findByText(/75% \(3 accepted, 1 rejected\)/)).toBeInTheDocument();
     const audit = await axe.run(container, { rules: { 'color-contrast': { enabled: false } } });
@@ -146,15 +145,15 @@ describe('crypto remediation panels', () => {
       findingId: 'f-1', displayId: 'F-1', title: 'RSA key too small', findingKind: 'CRYPTO', severity: 'HIGH', findingStatus: 'OPEN',
       closedReason: null, outcome: 'OPEN', suppressedUntil: null, dueAt: '2027-01-31T00:00:00Z', assetId: null, assetName: null,
       addedAt: '2026-11-03T00:00:00Z', addedBy: 'analyst', addSource: 'CREATE',
-      ownerAtAdd: { teamId: null, teamName: null, status: 'LEGACY_PENDING_MIGRATION', assignmentId: null },
-      currentOwnership: { objectId: 'f-1', authorityDomain: 'CLOUD_BOM', authorityState: 'LEGACY_PENDING_MIGRATION', ownerTeamId: null,
-        ownerTeamName: null, ownershipStatus: null, sourceKind: null, resolvedAt: null, legacyOwnerLabel: null },
-      ownershipChanged: false, ownerAssignedSinceLaunch: false, campaignExceptionStatus: null,
+      ownerAtAdd: { teamId: null, teamName: null, status: 'UNOWNED', assignmentId: null },
+      currentOwnership: { objectId: 'f-1', ownerTeamId: null,
+        ownerTeamName: null, ownershipStatus: null, sourceKind: null, resolvedAt: null },
+      ownershipChanged: false, campaignExceptionStatus: null,
     }] });
     renderAs(ADMIN, <CampaignLinkedFindings campaignId="c-1" />);
     expect(await screen.findByText('Linked findings (1, 1 open)')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'F-1' })).toHaveAttribute('href', '/findings/F-1');
-    expect(screen.getByText('Pending migration')).toBeInTheDocument();
+    expect(screen.getByText('Unowned')).toBeInTheDocument();
     expect(list).toHaveBeenCalledWith('c-1', { limit: 200, includeHidden: true });
   });
 });

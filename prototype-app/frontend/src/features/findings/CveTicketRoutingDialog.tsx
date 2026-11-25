@@ -12,10 +12,9 @@ import type { CveTicketTarget, TicketChoice } from './useCveTicketRouting';
 type Draft = { group: string; reason: string };
 
 /**
- * Shared ticket confirmation for a CVE and its components. With canonical routing it shows one row per routing batch,
+ * Shared ticket confirmation for a CVE and its components. It shows one row per routing batch,
  * the findings that cannot be routed and the excluded ones, lets the user override a batch's group with a reason, and
  * creates with the preview's hash. A 409 TICKET_ROUTING_CHANGED replaces the preview and needs a new confirmation.
- * Without canonical routing it creates exactly as before, without a hash.
  */
 export function CveTicketRoutingDialog({ target, open, onClose, onCreated }: {
   target: CveTicketTarget; open: boolean; onClose: () => void; onCreated: (tickets: FindingTicketResponse[]) => void;
@@ -77,8 +76,7 @@ export function CveTicketRoutingDialog({ target, open, onClose, onCreated }: {
     }
   };
 
-  const canonical = preview?.canonical === true;
-  const routable = !canonical || (!!preview?.routingHash && preview.batches.length > 0);
+  const routable = !!preview?.routingHash && preview.batches.length > 0;
   const canCreate = preview !== null && !pending && !query.isFetching && editing === null
     && routable && (!routingChanged || (acknowledgedHash !== null && acknowledgedHash === preview.routingHash));
 
@@ -109,7 +107,7 @@ export function CveTicketRoutingDialog({ target, open, onClose, onCreated }: {
     </div>
   );
 
-  const unroutableConflict = canonical && preview.unroutable.some((item) => item.bucket === 'CONFLICT');
+  const unroutableConflict = !!preview && preview.unroutable.some((item) => item.bucket === 'CONFLICT');
 
   return (
     <Dialog isOpen={open} title="Create tickets" onClose={onClose} busy={pending} busyMessage="Creating the tickets…"
@@ -118,10 +116,7 @@ export function CveTicketRoutingDialog({ target, open, onClose, onCreated }: {
       {query.isError && <div className="notice error" role="alert">The routing preview could not be loaded.</div>}
       {routingChanged && <div className="notice warning" role="alert">Routing changed; review and confirm again</div>}
       {error && <div className="notice error" role="alert">{error}</div>}
-      {preview && !canonical && (
-        <p>Ticket routing for this CVE follows the existing behaviour. The tickets go to the active ticketing system with their usual assignment groups.</p>
-      )}
-      {canonical && preview && (
+      {preview && (
         <>
           <ul className="ticket-routing-batches">
             {preview.batches.map((batch) => {

@@ -105,7 +105,6 @@ export type OwnershipReviewItem = {
 };
 
 export type OwnershipCoverage = {
-  authorityState: 'CANONICAL' | 'LEGACY_PENDING_MIGRATION';
   owned: number;
   unowned: number;
   conflict: number;
@@ -119,26 +118,10 @@ export type OwnershipExceptionType = 'DEFERRED' | 'FALSE_POSITIVE' | 'ACCEPTED_R
 
 /** Suppressed findings by current owner team (teamId null = no owner team) and exception type. */
 export type OwnershipExceptionsByTeam = {
-  authorityState: 'CANONICAL' | 'LEGACY_PENDING_MIGRATION';
   rows: Array<{ teamId: string | null; teamName: string | null; exceptionType: OwnershipExceptionType; count: number }>;
 };
 
 export type OwnershipEncryptionStatus = { ready: boolean; reason: string | null };
-
-export type OwnershipAuthorityState = 'LEGACY' | 'DARK' | 'CANONICAL';
-
-/** Domains the hub can switch. */
-export type OwnershipSwitchDomain = 'CORE' | 'CLOUD_BOM' | 'AI_GRID';
-
-export type OwnershipQualification = {
-  domain: string;
-  state: OwnershipAuthorityState;
-  passed: boolean;
-  blockers: string[];
-  checks: Record<string, number>;
-  comparison: { match: number; mismatch: number; legacyOnly: number; canonicalOnly: number; bothEmpty: number };
-  reportHash: string;
-};
 
 export * from './identitySourceTypes';
 
@@ -196,7 +179,6 @@ export type CloudOwnershipSource = {
   provider: 'AWS' | 'GCP';
   deploymentEnabled: boolean;
   configured: boolean;
-  domainState: OwnershipAuthorityState;
   paused: boolean;
   pauseReason: string | null;
   intervalValid: boolean;

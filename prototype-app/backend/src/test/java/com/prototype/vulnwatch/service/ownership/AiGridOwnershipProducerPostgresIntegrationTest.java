@@ -57,7 +57,6 @@ class AiGridOwnershipProducerPostgresIntegrationTest {
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
         keys.provision(tenant.getId());
-        authority("AI_GRID", "DARK");
         enter();
         payments = teams.createTeam("Payments", null, null, "admin").id();
         identity = teams.createTeam("Identity", null, null, "admin").id();
@@ -67,7 +66,6 @@ class AiGridOwnershipProducerPostgresIntegrationTest {
     void clear() {
         TenantContext.clear();
         TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_kill_switches WHERE tenant_id = ?", tenant.getId()));
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -111,7 +109,6 @@ class AiGridOwnershipProducerPostgresIntegrationTest {
 
     @Test
     void legacyDomainPublishesNothing() {
-        authority("AI_GRID", "LEGACY");
         enter();
         UUID run = UUID.randomUUID();
         artifact("{\"tags\":{\"owner\":\"Payments\"}}", run, Instant.now());
@@ -129,7 +126,6 @@ class AiGridOwnershipProducerPostgresIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT team_id FROM ownership_assignment WHERE subject_id = ?", UUID.class, subjectOf(a)))
                 .as("evidence only while AI_GRID is DARK").isNull();
 
-        authority("AI_GRID", "CANONICAL");
         enter();
         resolution.resolveSubject(subjectOf(a), "test");
         assertThat(jdbc.queryForObject("SELECT team_id FROM ownership_assignment WHERE subject_id = ?", UUID.class, subjectOf(a)))
@@ -312,14 +308,6 @@ class AiGridOwnershipProducerPostgresIntegrationTest {
         return jdbc.queryForObject("SELECT count(*) FROM " + table, Integer.class);
     }
 
-    private void authority(String domain, String state) {
-        boolean canonical = "CANONICAL".equals(state);
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, ?, CASE WHEN ? THEN now() END, 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state, accepted_by = EXCLUDED.accepted_by,
-                       accepted_at = EXCLUDED.accepted_at""", tenant.getId(), domain, state, canonical ? "test" : null, canonical));
-    }
 
     private void enter() {
         TenantContext.clear();

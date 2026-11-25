@@ -67,10 +67,6 @@ class FindingAssigneePostgresIntegrationTest {
     @BeforeEach
     void setUp() {
         tenant = newTenant();
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, 'CORE', 'CANONICAL', 'test', now(), 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state""", tenant.getId()));
         enter(tenant);
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("analyst-1", "n/a",
                 List.of(new SimpleGrantedAuthority("ROLE_SECURITY_ANALYST"))));
@@ -90,7 +86,6 @@ class FindingAssigneePostgresIntegrationTest {
     void clear() {
         SecurityContextHolder.clearContext();
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test

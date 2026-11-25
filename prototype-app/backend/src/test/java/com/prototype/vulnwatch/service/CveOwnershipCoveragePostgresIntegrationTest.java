@@ -57,7 +57,6 @@ class CveOwnershipCoveragePostgresIntegrationTest {
     @BeforeEach
     void setUp() {
         tenant = newTenant();
-        authority(tenant, "CORE", "CANONICAL");
         enter(tenant);
         vulnerability = vulnerability();
     }
@@ -65,7 +64,6 @@ class CveOwnershipCoveragePostgresIntegrationTest {
     @AfterEach
     void clear() {
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -86,7 +84,6 @@ class CveOwnershipCoveragePostgresIntegrationTest {
         teams.renameTeam(payments, "Payments Engineering", teams.team(payments).orElseThrow().version(), "admin");
 
         CveOwnershipCoverage result = coverage.coverage(tenant, vulnerability.getExternalId());
-        assertThat(result.canonical()).isTrue();
         assertThat(result.buckets()).hasSize(2);
         CoverageBucket renamed = bucket(result, "TEAM", payments);
         assertThat(renamed.teamName()).isEqualTo("Payments Engineering");
@@ -120,24 +117,6 @@ class CveOwnershipCoveragePostgresIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM findings WHERE ownership_subject_id IS NULL", Integer.class)).isEqualTo(1);
     }
 
-    @Test
-    void legacyDomainShowsPendingMigrationNotUnowned() {
-        UUID payments = teams.createTeam("Payments", null, null, "admin").id();
-        UUID a = host();
-        own(a, payments);
-        finding(a, "OPEN", null);
-        authority(tenant, "CORE", "LEGACY");
-
-        CveOwnershipCoverage result = coverage.coverage(tenant, vulnerability.getExternalId());
-
-        assertThat(result.canonical()).isFalse();
-        assertThat(result.buckets()).hasSize(1);
-        CoverageBucket only = result.buckets().get(0);
-        assertThat(only.bucket()).isEqualTo("PENDING_MIGRATION");
-        assertThat(only.teamId()).isNull();
-        assertThat(only.teamName()).isNull();
-        assertThat(only.openFindings()).isEqualTo(1);
-    }
 
     @Test
     void liveStaleOwnerClaimCountsInStaleCount() {
@@ -182,7 +161,6 @@ class CveOwnershipCoveragePostgresIntegrationTest {
         own(a, payments);
         finding(a, "OPEN", null);
         Tenant elsewhere = newTenant();
-        authority(elsewhere, "CORE", "CANONICAL");
         enter(elsewhere);
 
         CveOwnershipCoverage foreign = coverage.coverage(elsewhere, vulnerability.getExternalId());
@@ -190,7 +168,6 @@ class CveOwnershipCoveragePostgresIntegrationTest {
         assertThat(foreign.staleCount()).isZero();
         assertThatThrownBy(() -> coverage.coverage(elsewhere, "CVE-2099-NOSUCH"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(404));
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", elsewhere.getId()));
     }
 
     @Test
@@ -225,7 +202,7 @@ class CveOwnershipCoveragePostgresIntegrationTest {
         System.out.println("COVERAGE_SLO cache=off shape=" + shape + " runs=" + millis + " p95Ms=" + p95);
         if (explain) {
             System.out.println("COVERAGE_EXPLAIN_BEGIN");
-            jdbc.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + OwnershipReadAdapter.coverageSql(true, false), String.class, vulnerability.getExternalId())
+            jdbc.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + OwnershipReadAdapter.coverageSql(false), String.class, vulnerability.getExternalId())
                     .forEach(System.out::println);
             System.out.println("COVERAGE_EXPLAIN_END");
         }
@@ -234,7 +211,6 @@ class CveOwnershipCoveragePostgresIntegrationTest {
     }
 
     static void assertSeededShape(CveOwnershipCoverage result, CveCoverageSeed.Shape shape) {
-        assertThat(result.canonical()).isTrue();
         assertThat(result.buckets().stream().mapToInt(CoverageBucket::occurrences).sum()).isEqualTo(shape.occurrences());
         List<CoverageBucket> teamBuckets = result.buckets().stream().filter(b -> b.bucket().equals("TEAM")).toList();
         assertThat(teamBuckets).as("one bucket per owning team").hasSize(20);
@@ -308,12 +284,6 @@ class CveOwnershipCoveragePostgresIntegrationTest {
         return vulnerabilities.save(v);
     }
 
-    private void authority(Tenant in, String domain, String state) {
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, 'test', now(), 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state""", in.getId(), domain, state));
-    }
 
     private void enter(Tenant in) {
         TenantContext.clear();

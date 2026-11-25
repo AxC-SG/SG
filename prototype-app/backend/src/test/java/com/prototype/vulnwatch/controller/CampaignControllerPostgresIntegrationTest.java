@@ -253,7 +253,7 @@ class CampaignControllerPostgresIntegrationTest {
                 .andExpect(jsonPath("$.items.length()").value(2))
                 .andExpect(jsonPath("$.items[0].addSource").value("CREATE"))
                 .andExpect(jsonPath("$.items[0].outcome").value("OPEN"))
-                .andExpect(jsonPath("$.items[0].currentOwnership.authorityState").value("LEGACY_PENDING_MIGRATION"))
+                .andExpect(jsonPath("$.items[0].currentOwnership.authorityState").doesNotExist())
                 .andReturn();
         String cursor = objectMapper.readTree(first.getResponse().getContentAsString()).path("nextCursor").asText();
         mockMvc.perform(asAnalyst(authedGet("/api/campaigns/" + campaignId + "/members?limit=2&cursor=" + cursor)))

@@ -538,7 +538,7 @@ public class AiGridApiService {
 
     private AiOwnershipReadService owners;
 
-    /** F1: system finding rows show the canonical owner team when the AI read wave is on. */
+    /** F1: system finding rows show the canonical owner team. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setOwners(AiOwnershipReadService value) { this.owners = value; }
 

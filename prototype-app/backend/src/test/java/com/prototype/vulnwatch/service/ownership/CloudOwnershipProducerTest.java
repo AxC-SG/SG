@@ -57,12 +57,12 @@ class CloudOwnershipProducerTest {
 
     @Test
     void savingAnOutOfRangeConnectorIntervalIsRejectedOnlyWhileTheProducerIsEnabled() {
-        CloudOwnershipSourceService on = new CloudOwnershipSourceService(null, null, null, null, null, null, true);
+        CloudOwnershipSourceService on = new CloudOwnershipSourceService(null, null, null, null, null, true);
         org.springframework.web.server.ResponseStatusException rejected = org.junit.jupiter.api.Assertions.assertThrows(
                 org.springframework.web.server.ResponseStatusException.class, () -> on.requireValidConnectorInterval(5));
         assertThat(rejected.getStatusCode().value()).isEqualTo(400);
         on.requireValidConnectorInterval(60);
         on.requireValidConnectorInterval(null);
-        new CloudOwnershipSourceService(null, null, null, null, null, null, false).requireValidConnectorInterval(5);
+        new CloudOwnershipSourceService(null, null, null, null, null, false).requireValidConnectorInterval(5);
     }
 }

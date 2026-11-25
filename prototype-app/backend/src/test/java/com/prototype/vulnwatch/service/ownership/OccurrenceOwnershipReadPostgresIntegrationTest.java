@@ -56,8 +56,6 @@ class OccurrenceOwnershipReadPostgresIntegrationTest {
         Tenant created = tenantService.createTenant(slug, slug, "ENTERPRISE", null);
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
-        authority("CORE", "CANONICAL");
-        authority("CLOUD_BOM", "DARK");
         enter();
         payments = teams.createTeam("Payments", null, null, "admin").id();
         identity = teams.createTeam("Identity", null, null, "admin").id();
@@ -72,7 +70,6 @@ class OccurrenceOwnershipReadPostgresIntegrationTest {
     @AfterEach
     void clear() {
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -88,11 +85,9 @@ class OccurrenceOwnershipReadPostgresIntegrationTest {
         assertThat(reads.forOccurrences(OccurrenceTable.INVENTORY_COMPONENTS, List.of(webRow))).as("DARK reads nothing").isEmpty();
         assertThat(reads.identityCoverage(software)).isEmpty();
 
-        authority("CLOUD_BOM", "CANONICAL");
         enter();
         Map<UUID, Summary> owners = reads.forOccurrences(OccurrenceTable.INVENTORY_COMPONENTS, List.of(webRow, dbRow, unlinked));
         assertThat(owners.get(webRow).ownerTeamId()).isEqualTo(payments);
-        assertThat(owners.get(webRow).authorityDomain()).isEqualTo("CLOUD_BOM");
         assertThat(owners.get(dbRow).ownerTeamName()).isEqualTo("Identity");
         assertThat(owners.get(unlinked).ownershipStatus()).isEqualTo("UNOWNED");
 
@@ -127,14 +122,6 @@ class OccurrenceOwnershipReadPostgresIntegrationTest {
         return id;
     }
 
-    private void authority(String domain, String state) {
-        boolean canonical = "CANONICAL".equals(state);
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, ?, CASE WHEN ? THEN now() END, 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state, accepted_by = EXCLUDED.accepted_by,
-                       accepted_at = EXCLUDED.accepted_at""", tenant.getId(), domain, state, canonical ? "test" : null, canonical));
-    }
 
     private void enter() {
         TenantContext.clear();

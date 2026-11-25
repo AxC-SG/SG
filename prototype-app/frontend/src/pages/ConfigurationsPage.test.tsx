@@ -33,7 +33,7 @@ describe('ConfigurationsPage', () => {
     vi.spyOn(api, 'getAuthContext').mockResolvedValue(TENANT_ADMIN_CONTEXT);
     vi.spyOn(api, 'getRiskPolicy').mockResolvedValue(defaultRiskPolicy());
     vi.spyOn(api, 'getOwnershipCoverage').mockResolvedValue({
-      authorityState: 'LEGACY_PENDING_MIGRATION', owned: 0, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0,
+      owned: 0, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0,
     });
     vi.spyOn(api, 'listSuppressionRules').mockResolvedValue([]);
     vi.spyOn(api, 'listVulnerabilitySourceFilterConfigs').mockResolvedValue([]);
@@ -280,7 +280,7 @@ describe('ConfigurationsPage', () => {
 
   it('persists a reviewed investigation when the rule runs investigation', async () => {
     mockRuleRunApis();
-    vi.spyOn(api, 'previewTickets').mockResolvedValue(preview({ canonical: false, batches: [], routingHash: null }));
+    vi.spyOn(api, 'previewTickets').mockResolvedValue(preview());
     const cveListItem = {
       externalId: 'CVE-2026-9999',
       severity: 'CRITICAL',
@@ -296,14 +296,8 @@ describe('ConfigurationsPage', () => {
       totalItems: 201,
       totalPages: 2,
     } as never));
-    vi.spyOn(cveWorkbenchApi, 'createServiceNowIncident').mockResolvedValue([
-      {
-        incidentNumber: 'INC000200',
-        sysId: 'sys-200',
-        url: 'https://example.service-now.com/nav_to.do?uri=incident.do?sys_id=sys-200',
-        status: 'created',
-        message: 'created',
-      },
+    vi.spyOn(cveWorkbenchApi, 'createCveTickets').mockResolvedValue([
+      { provider: 'servicenow', providerName: 'ServiceNow', ticketKey: 'INC000200', status: 'created' },
     ] as never);
     vi.spyOn(cveWorkbenchApi, 'createManualFindings').mockResolvedValue({
       message: 'created',
@@ -322,7 +316,7 @@ describe('ConfigurationsPage', () => {
     await waitFor(() => {
       expect(cveWorkbenchApi.saveRunbook).toHaveBeenCalled();
       expect(cveWorkbenchApi.generateInvestigationSummary).toHaveBeenCalled();
-      expect(cveWorkbenchApi.createServiceNowIncident).toHaveBeenCalled();
+      expect(cveWorkbenchApi.createCveTickets).toHaveBeenCalledWith('CVE-2026-9999', expect.objectContaining({ routingHash: 'hash-1' }));
     });
     expect(listOrgSpecificCves).toHaveBeenCalledTimes(2);
     expect(listOrgSpecificCves).toHaveBeenNthCalledWith(1, expect.objectContaining({ page: 0, size: 200, includeAll: true }));
@@ -331,7 +325,6 @@ describe('ConfigurationsPage', () => {
 
   function preview(overrides: Partial<TicketPreview> = {}): TicketPreview {
     return {
-      canonical: true,
       batches: [{ bucket: 'TEAM', teamId: 'team-1', teamName: 'Payments', assignmentGroup: 'SN-PAY', routingSource: 'TEAM_MAPPING', findingIds: ['f1'] }],
       unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: 'hash-1', expiresAt: null, ...overrides,
     };
@@ -387,17 +380,6 @@ describe('ConfigurationsPage', () => {
     expect(await screen.findByText(/1 skipped/)).toBeInTheDocument();
   });
 
-  it('ruleRunLegacyPreviewKeepsCurrentPayload', async () => {
-    vi.spyOn(api, 'previewTickets').mockResolvedValue(preview({ canonical: false, batches: [], routingHash: null }));
-    const create = vi.spyOn(cveWorkbenchApi, 'createCveTickets');
-    const legacy = vi.spyOn(cveWorkbenchApi, 'createServiceNowIncident').mockResolvedValue([
-      { incidentNumber: 'INC1', sysId: 's', url: 'u', status: 'created', message: 'ok' },
-    ] as never);
-    await runTicketRule();
-    await waitFor(() => expect(legacy).toHaveBeenCalledTimes(1));
-    expect(legacy.mock.calls[0]![1]).not.toHaveProperty('routingHash');
-    expect(create).not.toHaveBeenCalled();
-  });
 
   function suppressionRule(overrides: Partial<SuppressionRule> = {}): SuppressionRule {
     return {

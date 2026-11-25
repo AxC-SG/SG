@@ -172,24 +172,23 @@ function tonedBorder(color: string, strength = 26): string {
   return `color-mix(in srgb, ${color} ${strength}%, var(--dp-border))`;
 }
 
-const PENDING_MIGRATION = 'Pending migration';
+const OWNER_UNAVAILABLE = 'Owner unavailable';
 
 /**
  * The owner named on remediation steps and in the export: the CVE's owner-coverage buckets (Release 3 C2), never a
- * hardcoded role or a free-text per-asset label. Not canonical, or not loaded, reads "Pending migration".
+ * hardcoded role or a free-text per-asset label. Not loaded, or no bucket yet, reads "Owner unavailable".
  */
 function ownerCoverageLabel(coverage?: CveOwnershipCoverage | null): string {
-  if (!coverage || !coverage.canonical || coverage.buckets.length === 0) return PENDING_MIGRATION;
+  if (!coverage || coverage.buckets.length === 0) return OWNER_UNAVAILABLE;
   const names = coverage.buckets.map((b) => {
     if (b.bucket === 'TEAM') return b.teamName || 'Unnamed team';
     if (b.bucket === 'CONFLICT') return 'Conflict';
-    if (b.bucket === 'UNOWNED') return 'Unowned';
-    return PENDING_MIGRATION;
+    return 'Unowned';
   });
   return Array.from(new Set(names)).join(', ');
 }
 
-function buildDeterministicSummary(input: InvestigationSummaryInput, owner: string = PENDING_MIGRATION): InvestigationSummaryResponse {
+function buildDeterministicSummary(input: InvestigationSummaryInput, owner: string = OWNER_UNAVAILABLE): InvestigationSummaryResponse {
   const { summary, affectedAssets, falsePositiveRows, eolRows, createdFindings = [] } = input;
   const totalAffected = affectedAssets.length;
   const falsePositives = falsePositiveRows.filter((r) => r.falsePositive).length;
@@ -311,7 +310,7 @@ function buildDeterministicSummary(input: InvestigationSummaryInput, owner: stri
 async function generateSummaryRequest(
   input: InvestigationSummaryInput,
   mode: SummaryMode,
-  owner: string = PENDING_MIGRATION
+  owner: string = OWNER_UNAVAILABLE
 ): Promise<{ summary?: InvestigationSummaryResponse; rawText?: string; error?: string }> {
   // Deterministic mode: compute entirely on the frontend — no API call, instant result.
   if (mode === 'deterministic') {
@@ -425,16 +424,16 @@ async function exportWordDocument(
         ...externalAssets.map((asset) => [asset.hostname, asset.ipAddress || '—', asset.os || '—', asset.environment || '—']),
       ]),
       new Paragraph({ text: 'Owner Coverage', heading: HeadingLevel.HEADING_2 }),
-      coverage && coverage.canonical && coverage.buckets.length > 0
+      coverage && coverage.buckets.length > 0
         ? buildTable([
             ['Owner', 'Assets', 'Open findings'],
             ...coverage.buckets.map((b) => [
-              b.bucket === 'TEAM' ? (b.teamName || 'Unnamed team') : b.bucket === 'CONFLICT' ? 'Conflict' : b.bucket === 'UNOWNED' ? 'Unowned' : PENDING_MIGRATION,
+              b.bucket === 'TEAM' ? (b.teamName || 'Unnamed team') : b.bucket === 'CONFLICT' ? 'Conflict' : 'Unowned',
               String(b.assets),
               String(b.openFindings),
             ]),
           ])
-        : new Paragraph(PENDING_MIGRATION),
+        : new Paragraph(OWNER_UNAVAILABLE),
       new Paragraph({ text: 'Internal Assets', heading: HeadingLevel.HEADING_2 }),
       new Paragraph(`Internal asset count: ${internalAssetCount}`),
       new Paragraph({ text: 'False Positives', heading: HeadingLevel.HEADING_2 }),

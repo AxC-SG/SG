@@ -76,9 +76,6 @@ class OwnershipExceptionJourneysPostgresIntegrationTest {
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
         keys.provision(tenant.getId());
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, 'CORE', 'CANONICAL', 'test', now(), 'test')""", tenant.getId()));
         enter();
         payments = teams.createTeam("Payments", null, null, "admin").id();
         platform = teams.createTeam("Platform", null, null, "admin").id();
@@ -96,7 +93,6 @@ class OwnershipExceptionJourneysPostgresIntegrationTest {
     void clear() {
         SecurityContextHolder.clearContext();
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     /** Journey 16 (and 17): the owner changes while the finding is suppressed; expiry reopens it under the current owner. */

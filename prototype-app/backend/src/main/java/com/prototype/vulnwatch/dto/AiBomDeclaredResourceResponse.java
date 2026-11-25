@@ -26,7 +26,7 @@ public record AiBomDeclaredResourceResponse(
         Instant lastDeclaredAt,
         /**
          * The linked artifact's ownership, read at request time and never stored on the BOM row (Release 3 F1, D5).
-         * Null while the AI read wave is off; an unlinked resource is Unowned with a reason.
+         * Null only without the AI ownership reader; an unlinked resource is Unowned with a reason.
          */
         com.prototype.vulnwatch.aisecurity.service.AiSecurityApiService.OwnershipEnvelope ownership
 ) {

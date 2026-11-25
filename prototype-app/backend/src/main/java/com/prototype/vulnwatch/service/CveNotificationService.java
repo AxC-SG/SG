@@ -2,7 +2,6 @@ package com.prototype.vulnwatch.service;
 
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
-import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Consumer;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.CveNotificationRow;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -155,14 +154,11 @@ public class CveNotificationService {
         Integer known = jdbc.queryForObject("SELECT count(*) FROM vulnerabilities WHERE external_id = ?", Integer.class, cveId);
         if (known == null || known == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "CVE not found");
 
-        OwnershipReadAdapter.CveNotificationTargets targets = readAdapter.cveNotificationTargets(Consumer.CAMPAIGNS, cveId, ASSET_NAME_CAP);
-        if (!targets.canonical()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "OWNERSHIP_NOT_CANONICAL: notifications from owner teams need canonical CORE ownership");
-        }
         Map<UUID, CveNotificationRow> teams = new HashMap<>();
         int unowned = 0;
         int conflict = 0;
-        for (CveNotificationRow row : targets.rows()) {
+        List<CveNotificationRow> targets = readAdapter.cveNotificationTargets(cveId, ASSET_NAME_CAP);
+        for (CveNotificationRow row : targets) {
             switch (row.bucket()) {
                 case "TEAM" -> teams.put(row.teamId(), row);
                 case "CONFLICT" -> conflict += row.openFindings();
@@ -180,7 +176,7 @@ public class CveNotificationService {
         recipients.sort(Comparator.comparing(NotificationRecipient::teamName, String.CASE_INSENSITIVE_ORDER)
                 .thenComparing(r -> r.teamId().toString()));
         List<UUID> withoutChannel = recipients.stream().filter(r -> r.channel() == null).map(NotificationRecipient::teamId).toList();
-        String hash = hash(cveId, recipients, targets.rows());
+        String hash = hash(cveId, recipients, targets);
         return new Read(new NotificationPreview(List.copyOf(recipients), unowned, conflict, withoutChannel, hash), teams);
     }
 

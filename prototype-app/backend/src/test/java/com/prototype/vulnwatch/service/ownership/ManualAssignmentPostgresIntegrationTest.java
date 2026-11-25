@@ -57,7 +57,6 @@ class ManualAssignmentPostgresIntegrationTest {
         Tenant created = tenantService.createTenant(slug, slug, "ENTERPRISE", null);
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
-        authority("CORE", "CANONICAL");
         enter();
         payments = teams.createTeam("Payments", null, null, "admin").id();
         identity = teams.createTeam("Identity", null, null, "admin").id();
@@ -66,7 +65,6 @@ class ManualAssignmentPostgresIntegrationTest {
     @AfterEach
     void clear() {
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -129,16 +127,6 @@ class ManualAssignmentPostgresIntegrationTest {
                 Integer.class)).isEqualTo(1);
     }
 
-    @Test
-    void legacyAndDarkDomainsRejectCanonicalManualWrites() {
-        UUID host = inventory.subjectForAsset(asset()).orElseThrow();
-        for (String state : java.util.List.of("LEGACY", "DARK")) {
-            authority("CORE", state);
-            enter();
-            assertThatThrownBy(() -> assignments.assign(host, "HOST", payments, "x", null, null, "admin", null))
-                    .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(409));
-        }
-    }
 
     private UUID owner(UUID subject) {
         return jdbc.queryForObject("SELECT owner_team_id FROM ownership_effective_assignment WHERE subject_id = ?", UUID.class, subject);
@@ -171,12 +159,6 @@ class ManualAssignmentPostgresIntegrationTest {
         return id;
     }
 
-    private void authority(String domain, String state) {
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, 'test', now(), 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state""", tenant.getId(), domain, state));
-    }
 
     private void enter() {
         TenantContext.clear();

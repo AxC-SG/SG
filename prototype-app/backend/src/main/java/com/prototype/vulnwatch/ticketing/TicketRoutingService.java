@@ -3,9 +3,6 @@ package com.prototype.vulnwatch.ticketing;
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.security.tenantkey.TenantDataCipher;
 import com.prototype.vulnwatch.service.ownership.FindingSubjectAdapterRegistry;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domain;
-import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
-import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Consumer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
@@ -28,9 +25,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Server-derived ticket routing (Phase 0B §4.9). On the canonical path (the finding's domain is CANONICAL and the
- * tenant is in {@code app.ownership.read-waves.tickets}) the assignment group comes from the finding's current owner,
- * read live from {@code ownership_effective_assignment} in the caller's transaction:
+ * Server-derived ticket routing (Phase 0B §4.9). The assignment group comes from the finding's current owner, read
+ * live from {@code ownership_effective_assignment} in the caller's transaction:
  *
  * <ul>
  *   <li>OWNED, team has {@code ticket_assignment_group} → that group ({@code TEAM_MAPPING});</li>
@@ -99,11 +95,8 @@ public class TicketRoutingService {
 
     public record Excluded(UUID findingId, String displayId, String reason) { }
 
-    /**
-     * {@code canonical} false means today's (legacy) routing applies and no hash is needed. {@code tenantDefault} is the
-     * explicit default on the active connector, or null.
-     */
-    public record Preview(boolean canonical, List<Batch> batches, List<Unroutable> unroutable, List<Excluded> excluded,
+    /** {@code tenantDefaultGroup} is the explicit default on the active connector, or null. */
+    public record Preview(List<Batch> batches, List<Unroutable> unroutable, List<Excluded> excluded,
                           String tenantDefaultGroup, String routingHash, Instant expiresAt) { }
 
     /** A computed plan: the preview plus the live owner of every eligible finding, for the attempt audit. */
@@ -124,30 +117,22 @@ public class TicketRoutingService {
     }
 
     private final JdbcTemplate jdbc;
-    private final OwnershipReadAdapter reads;
     private final TicketingProviderRegistry registry;
     private final TenantDataCipher cipher;
     private final FindingSubjectAdapterRegistry findingSubjects;
 
-    public TicketRoutingService(JdbcTemplate jdbc, OwnershipReadAdapter reads, TicketingProviderRegistry registry, TenantDataCipher cipher,
+    public TicketRoutingService(JdbcTemplate jdbc, TicketingProviderRegistry registry, TenantDataCipher cipher,
                                 FindingSubjectAdapterRegistry findingSubjects) {
         this.jdbc = jdbc;
-        this.reads = reads;
         this.registry = registry;
         this.cipher = cipher;
         this.findingSubjects = findingSubjects;
     }
 
-    /** True when every given finding kind routes canonically for the current tenant. */
-    public boolean canonical(List<String> findingKinds) {
-        if (findingKinds.isEmpty()) return reads.canonical(Consumer.TICKETS, Domain.CORE);
-        return findingKinds.stream().distinct().allMatch(kind -> reads.canonical(Consumer.TICKETS, OwnershipReadAdapter.domainForFindingKind(kind)));
-    }
-
     /**
-     * The routing plan for these findings. On the canonical path it first links eligible findings that have no subject
-     * yet (link on demand), so a finding the maintenance job has not reached is routed to its owner rather than the
-     * tenant default; preview and create both run this, so their hashes agree. Otherwise it writes nothing.
+     * The routing plan for these findings. It first links eligible findings that have no subject yet (link on demand),
+     * so a finding the maintenance job has not reached is routed to its owner rather than the tenant default; preview
+     * and create both run this, so their hashes agree.
      */
     public Plan plan(Tenant tenant, List<UUID> findingIds, Choice choice) {
         validate(choice);
@@ -155,12 +140,9 @@ public class TicketRoutingService {
         if (rows.size() != findingIds.stream().distinct().count()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Finding not found");
         }
-        boolean canonical = canonical(rows.stream().map(r -> (String) r.get("finding_kind")).toList());
-        if (canonical) {
-            List<UUID> unlinked = rows.stream().filter(r -> r.get("ownership_subject_id") == null && exclusion(r) == null)
-                    .map(r -> (UUID) r.get("id")).toList();
-            if (findingSubjects.linkFindings(unlinked) > 0) rows = rows(findingIds);
-        }
+        List<UUID> unlinked = rows.stream().filter(r -> r.get("ownership_subject_id") == null && exclusion(r) == null)
+                .map(r -> (UUID) r.get("id")).toList();
+        if (findingSubjects.linkFindings(unlinked) > 0) rows = rows(findingIds);
         List<Excluded> excluded = new ArrayList<>();
         List<Map<String, Object>> eligible = new ArrayList<>();
         for (Map<String, Object> row : rows) {
@@ -171,7 +153,7 @@ public class TicketRoutingService {
                 eligible.add(row);
             }
         }
-        return plan(tenant, choice, canonical, eligible, excluded);
+        return plan(tenant, choice, eligible, excluded);
     }
 
     /** Why a finding gets no ticket ({@code CLOSED} or {@code ALREADY_TICKETED}), or null when it is eligible. */
@@ -195,11 +177,8 @@ public class TicketRoutingService {
                 """, array(findingIds));
     }
 
-    private Plan plan(Tenant tenant, Choice choice, boolean canonical, List<Map<String, Object>> eligible, List<Excluded> excluded) {
-        String tenantDefault = canonical ? tenantDefaultGroup(tenant) : null;
-        if (!canonical) {
-            return new Plan(new Preview(false, List.of(), List.of(), excluded, null, null, null), Map.of());
-        }
+    private Plan plan(Tenant tenant, Choice choice, List<Map<String, Object>> eligible, List<Excluded> excluded) {
+        String tenantDefault = tenantDefaultGroup(tenant);
 
         Map<UUID, Target> targets = new LinkedHashMap<>();
         for (Map<String, Object> row : eligible) {
@@ -267,7 +246,7 @@ public class TicketRoutingService {
         Instant expires = Instant.now().plus(HASH_TTL);
         String digest = digest(batches, unroutable, excluded, targets, choice);
         String hash = sign(tenant, expires, digest);
-        return new Plan(new Preview(true, batches, unroutable, excluded, tenantDefault, hash, expires), targets);
+        return new Plan(new Preview(batches, unroutable, excluded, tenantDefault, hash, expires), targets);
     }
 
     /**
@@ -275,7 +254,6 @@ public class TicketRoutingService {
      * batches, assignments and choice. Throws {@link RoutingChangedException} with the fresh preview otherwise.
      */
     public void requireCurrent(Tenant tenant, Plan fresh, String routingHash, Choice choice) {
-        if (!fresh.preview().canonical()) return;
         String digest = digest(fresh.preview().batches(), fresh.preview().unroutable(), fresh.preview().excluded(), fresh.targets(), choice);
         if (!valid(tenant, routingHash, digest, Instant.now())) {
             throw new RoutingChangedException(routingHash == null || routingHash.isBlank()

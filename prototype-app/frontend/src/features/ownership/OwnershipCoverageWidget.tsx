@@ -21,7 +21,6 @@ export function OwnershipCoverageWidget() {
   const [consumer, setConsumer] = useState<OwnershipCoverageConsumer>('INVENTORY');
   const coverage = useOwnershipCoverageQuery(consumer);
   const data = coverage.data;
-  const canonical = data?.authorityState === 'CANONICAL';
   return (
     <section className="panel" aria-label="Ownership coverage">
       <div className="panel-header">
@@ -45,13 +44,8 @@ export function OwnershipCoverageWidget() {
       >
         {data && (
           <>
-            {!canonical && (
-              <p className="panel-caption">
-                These counts are what the canonical model resolves today. Owners shown elsewhere still come from the legacy model.
-              </p>
-            )}
             <div className="ownership-stat-grid">
-              <StatCard title="Owned" value={data.owned} caption={canonical ? 'Canonical ownership' : 'Not yet authoritative'} />
+              <StatCard title="Owned" value={data.owned} caption="Resolved owner team" />
               <StatCard title="Unowned" value={data.unowned} tone={data.unowned > 0 ? 'warn' : 'neutral'} caption="Resolved, no owner team" />
               <StatCard title="Conflict" value={data.conflict} tone={data.conflict > 0 ? 'critical' : 'neutral'} caption="Competing owners" />
               <StatCard title="Not linked yet" value={data.unlinked} caption="No ownership subject" />

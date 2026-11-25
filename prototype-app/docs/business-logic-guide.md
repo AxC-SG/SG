@@ -314,7 +314,7 @@ path needs a signed preview hash; the CVE workbench does not provide one yet, so
 [integration review](ownership-release-2-integration-review.md) and
 [qualification runbook](ownership-release-2-qualification.md) define current limits and recovery boundaries.
 
-**What users see.** Asset and finding responses carry the canonical team only when the tenant's read wave is on and the domain is CANONICAL. Otherwise rows show `LEGACY_PENDING_MIGRATION` and today's owner label. Findings gain an Ownership Status column; owner-team and status filters appear once findings ownership is canonical.
+**What users see.** Asset and finding responses always carry the effective owner team; a row with no ownership subject or claim is Unowned, and free-text owner fields are evidence only. Findings show an Ownership Status column with owner-team and status filters. (Since the November 25, 2026 cleanup there is one ownership model: no per-domain LEGACY/DARK/CANONICAL switch and no read waves.)
 
 ---
 

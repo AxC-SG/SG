@@ -52,9 +52,6 @@ class ServiceNowOwnershipProducerPostgresIntegrationTest {
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
         keys.provision(tenant.getId());
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, updated_by) VALUES (?, 'CORE', 'DARK', 'test')""",
-                tenant.getId()));
         enter();
         payments = teams.createTeam("Payments", null, null, "admin").id();
         identity = teams.createTeam("Identity", null, null, "admin").id();
@@ -65,7 +62,6 @@ class ServiceNowOwnershipProducerPostgresIntegrationTest {
     void clear() {
         TenantContext.clear();
         TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_kill_switches WHERE tenant_id = ?", tenant.getId()));
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -185,15 +181,6 @@ class ServiceNowOwnershipProducerPostgresIntegrationTest {
         }
     }
 
-    @Test
-    void aLegacyDomainPublishesNothing() {
-        ci("sn-web", "Payments");
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
-        Result result = producer.publish(tenant.getId(), Instant.now().minusSeconds(1), true, false);
-        enter();
-        assertThat(result.pauseReason()).isEqualTo("DOMAIN_LEGACY");
-        assertThat(count("ownership_claim")).isZero();
-    }
 
     @Test
     void aPausedSourcePublishesNothing() {

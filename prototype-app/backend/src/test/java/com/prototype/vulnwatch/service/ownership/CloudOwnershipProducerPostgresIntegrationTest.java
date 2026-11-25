@@ -62,8 +62,6 @@ class CloudOwnershipProducerPostgresIntegrationTest {
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
         keys.provision(tenant.getId());
-        authority("CORE", "CANONICAL");
-        authority("CLOUD_BOM", "DARK");
         enter();
         payments = teams.createTeam("Payments", null, null, "admin").id();
         identity = teams.createTeam("Identity", null, null, "admin").id();
@@ -78,7 +76,6 @@ class CloudOwnershipProducerPostgresIntegrationTest {
     void clear() {
         TenantContext.clear();
         TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_kill_switches WHERE tenant_id = ?", tenant.getId()));
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -95,7 +92,6 @@ class CloudOwnershipProducerPostgresIntegrationTest {
         UUID account = subjects.find("CLOUD_ACCOUNT", "aws:" + ACCOUNT, "").orElseThrow().id();
         assertThat(subjects.currentParent(subjectOf(web))).contains(account);
 
-        authority("CLOUD_BOM", "CANONICAL");
         enter();
         resolution.resolveSubject(subjectOf(web), "test");
         assertThat(ownerOf(web)).isEqualTo(payments);
@@ -103,7 +99,6 @@ class CloudOwnershipProducerPostgresIntegrationTest {
 
     @Test
     void reobservesUnchangedValuesThenFollowsAChangeAndEndsAClearedKey() {
-        authority("CLOUD_BOM", "CANONICAL");
         UUID web = ec2("i-web", "us-east-1", "{\"team\":\"Payments\"}");
         producer.publish(tenant.getId(), aws(scope("us-east-1")));
         enter();
@@ -159,7 +154,6 @@ class CloudOwnershipProducerPostgresIntegrationTest {
 
     @Test
     void projectLabelsClaimTheProjectAndAFailedReadChangesNothing() {
-        authority("CLOUD_BOM", "CANONICAL");
         UUID vm = gce("vm-1", "proj-1", "{}");
         producer.publish(tenant.getId(), gcp(List.of(new AccountRead("proj-1", Map.of("team", "payments")))));
         enter();
@@ -259,7 +253,6 @@ class CloudOwnershipProducerPostgresIntegrationTest {
 
     @Test
     void awsAccountTagsClaimTheAccountSubjectAndResourcesWithoutTagsInheritIt() {
-        authority("CLOUD_BOM", "CANONICAL");
         UUID web = ec2("i-web", "us-east-1", "{}");
         Run run = new Run(Provider.AWS, Instant.now().minusSeconds(5), List.of(scope("us-east-1")),
                 List.of(new AccountRead(ACCOUNT, Map.of("Team", "Payments"))));
@@ -345,14 +338,6 @@ class CloudOwnershipProducerPostgresIntegrationTest {
         jdbc.update("UPDATE assets SET last_cmdb_sync_at = ? WHERE id = ?", Timestamp.from(Instant.now().minusSeconds(3600)), asset);
     }
 
-    private void authority(String domain, String state) {
-        boolean canonical = "CANONICAL".equals(state);
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, ?, CASE WHEN ? THEN now() END, 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state, accepted_by = EXCLUDED.accepted_by,
-                       accepted_at = EXCLUDED.accepted_at""", tenant.getId(), domain, state, canonical ? "test" : null, canonical));
-    }
 
     private UUID subjectOf(UUID asset) {
         return jdbc.queryForObject("SELECT ownership_subject_id FROM assets WHERE id = ?", UUID.class, asset);

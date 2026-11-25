@@ -60,10 +60,6 @@ class OwnershipDashboardsPostgresIntegrationTest {
         Tenant created = tenantService.createTenant(slug, slug, "ENTERPRISE", null);
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, 'CORE', 'CANONICAL', 'test', now(), 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state""", tenant.getId()));
         TenantContext.clear();
         TenantContext.setCurrentTenantId(tenant.getId());
         TenantContext.setCurrentSchemaName(tenant.getSchemaName());
@@ -82,7 +78,6 @@ class OwnershipDashboardsPostgresIntegrationTest {
     @AfterEach
     void clear() {
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -103,7 +98,6 @@ class OwnershipDashboardsPostgresIntegrationTest {
         assertThat(apps.unowned()).isEqualTo(1);
         assertThat(all.owned()).isEqualTo(1);
         assertThat(all.unowned()).isEqualTo(2);
-        assertThat(hosts.authorityState()).isEqualTo("CANONICAL");
     }
 
     @Test
@@ -118,10 +112,8 @@ class OwnershipDashboardsPostgresIntegrationTest {
         assertThat(reads.coverage(Consumer.FINDINGS, null, null).owned()).as("default kind is VULNERABILITY").isEqualTo(1);
         assertThat(reads.coverage(Consumer.CAMPAIGNS, null, "VULNERABILITY").owned()).isEqualTo(1);
         assertThat(reads.coverage(Consumer.TICKETS, null, "VULNERABILITY").owned()).isEqualTo(1);
-        // CRYPTO findings belong to CLOUD_BOM, which is not canonical here: legacy state, still counted.
-        Coverage crypto = reads.coverage(Consumer.FINDINGS, null, "CRYPTO");
-        assertThat(crypto.authorityState()).isEqualTo("LEGACY_PENDING_MIGRATION");
-        assertThat(reads.coverage(Consumer.AI, null, null).authorityState()).isEqualTo("LEGACY_PENDING_MIGRATION");
+        // The CRYPTO finding sits on the same host subject, so it is counted as owned too.
+        assertThat(reads.coverage(Consumer.FINDINGS, null, "CRYPTO").owned()).isEqualTo(1);
     }
 
     @Test
@@ -142,7 +134,6 @@ class OwnershipDashboardsPostgresIntegrationTest {
 
         ExceptionsByTeam result = reads.exceptionsByTeam();
 
-        assertThat(result.authorityState()).isEqualTo("CANONICAL");
         assertThat(result.rows()).extracting(ExceptionTeamRow::teamId, ExceptionTeamRow::exceptionType, ExceptionTeamRow::count)
                 .containsExactlyInAnyOrder(
                         org.assertj.core.groups.Tuple.tuple(payments, "FALSE_POSITIVE", 1L),
@@ -152,17 +143,6 @@ class OwnershipDashboardsPostgresIntegrationTest {
         assertThat(result.rows()).filteredOn(r -> payments.equals(r.teamId())).extracting(ExceptionTeamRow::teamName).containsOnly("Payments");
     }
 
-    @Test
-    void exceptionsByTeamIsLegacyWhileTheWaveIsNotCanonical() {
-        TenantContext.runAsPlatform(() -> jdbc.update("UPDATE platform.ownership_domain_authority SET state = 'LEGACY' WHERE tenant_id = ?", tenant.getId()));
-        UUID a = asset("HOST", "a");
-        finding(a, "SUPPRESSED", "VULNERABILITY", "DEFERRED");
-
-        ExceptionsByTeam result = reads.exceptionsByTeam();
-
-        assertThat(result.authorityState()).isEqualTo("LEGACY_PENDING_MIGRATION");
-        assertThat(result.rows()).isEmpty();
-    }
 
     private UUID asset(String type, String name) {
         UUID id = UUID.randomUUID();

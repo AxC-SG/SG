@@ -49,17 +49,15 @@ public class AiGridCoverageService {
 
     private AiOwnershipReadService owners;
 
-    /** F1: AI Grid owner text reads the canonical team when the AI read wave is on; absent means legacy. */
+    /** F1: AI Grid owner text is the effective team; without the read service (unit wiring) every owner is UNOWNED. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setOwners(AiOwnershipReadService value) { this.owners = value; }
 
-    private boolean canonicalOwners() { return owners != null && owners.canonical(); }
-
     private String ownerLabel(String alias) {
-        return owners != null && owners.canonical() ? owners.labelSql(alias, true) : "coalesce(nullif(" + alias + ".owner_name, ''), 'UNOWNED')";
+        return owners == null ? "'UNOWNED'" : owners.labelSql(alias);
     }
 
-    private String ownerJoin(String alias) { return owners == null ? "" : owners.join(alias, owners.canonical()); }
+    private String ownerJoin(String alias) { return owners == null ? "" : owners.join(alias); }
 
     public AiGridCoverageService(NamedParameterJdbcTemplate jdbc, TenantSchemaExecutionService tenantExecution) {
         this.jdbc = jdbc;

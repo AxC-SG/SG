@@ -59,7 +59,6 @@ class InvestigationOwnershipPostgresIntegrationTest {
     @BeforeEach
     void setUp() {
         tenant = newTenant();
-        authority(tenant, "CORE", "CANONICAL");
         enter(tenant);
         team = teams.createTeam("Payments", null, null, "admin").id();
         vulnerability = vulnerability();
@@ -70,7 +69,6 @@ class InvestigationOwnershipPostgresIntegrationTest {
     void clear() {
         SecurityContextHolder.clearContext();
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -339,12 +337,6 @@ class InvestigationOwnershipPostgresIntegrationTest {
         return vulnerabilities.save(v);
     }
 
-    private void authority(Tenant in, String domain, String state) {
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, 'test', now(), 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state""", in.getId(), domain, state));
-    }
 
     private void enter(Tenant in) {
         TenantContext.clear();

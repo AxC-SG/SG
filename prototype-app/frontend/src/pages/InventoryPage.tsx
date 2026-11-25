@@ -27,7 +27,7 @@ import {
 import type { InventoryViewKey } from '../features/inventory/types';
 import { OwnerFilters } from '../features/ownership/OwnerFilters';
 import { EMPTY_OWNER_FILTER, type OwnerFilterValue } from '../features/ownership/ownerFilterValue';
-import { isCanonicalOwnership, lacksResolvedOwner, resolvedOwnerLabel } from '../features/ownership/resolvedOwnership';
+import { hasResolvedOwnership, lacksResolvedOwner, resolvedOwnerLabel } from '../features/ownership/resolvedOwnership';
 
 const PAGE_SIZE = 50;
 
@@ -138,20 +138,13 @@ function hostEnvironment(record: HostInventoryRecord): string {
   return record.detail.host.environment ?? record.asset.environment ?? 'Unknown';
 }
 
-/** Resolved owner once inventory ownership is canonical; until then the pre-cutover raw-field fallback. */
+/** The resolved owner; raw owner fields are evidence only. A row without an envelope reads Unowned. */
 function hostOwner(record: HostInventoryRecord): string {
-  if (isCanonicalOwnership(record.asset.ownership)) return resolvedOwnerLabel(record.asset.ownership);
-  return legacyHostOwner(record) ?? 'Unassigned';
-}
-
-function legacyHostOwner(record: HostInventoryRecord): string | undefined {
-  return record.detail.host.ownerEmail ?? record.asset.ownerTeam ?? record.asset.ownerEmail;
+  return hasResolvedOwnership(record.asset.ownership) ? resolvedOwnerLabel(record.asset.ownership) : 'Unowned';
 }
 
 function hostLacksOwner(record: HostInventoryRecord): boolean {
-  return isCanonicalOwnership(record.asset.ownership)
-    ? lacksResolvedOwner(record.asset.ownership)
-    : legacyHostOwner(record) === undefined;
+  return !hasResolvedOwnership(record.asset.ownership) || lacksResolvedOwner(record.asset.ownership);
 }
 
 function hostSourceSystems(record: HostInventoryRecord): string[] {
@@ -274,7 +267,7 @@ function matchesQuickFilter(record: HostInventoryRecord, filter: HostQuickFilter
 function matchesOwnerFilter(record: HostInventoryRecord, filter: OwnerFilterValue): boolean {
   if (filter.ownerTeamId === '' && filter.ownershipStatus === '') return true;
   const ownership = record.asset.ownership;
-  if (!isCanonicalOwnership(ownership)) return false;
+  if (!hasResolvedOwnership(ownership)) return false;
   if (filter.ownerTeamId !== '' && ownership.ownerTeamId !== filter.ownerTeamId) return false;
   return filter.ownershipStatus === '' || ownership.ownershipStatus === filter.ownershipStatus;
 }
@@ -288,10 +281,8 @@ function matchesSearch(record: HostInventoryRecord, query: string): boolean {
     record.asset.name,
     record.asset.identifier,
     record.detail.host.environment ?? record.asset.environment,
-    // Once the owner is resolved, raw owner values are evidence and no longer match an owner search.
-    ...(isCanonicalOwnership(record.asset.ownership)
-      ? [resolvedOwnerLabel(record.asset.ownership)]
-      : [record.asset.ownerTeam, record.detail.host.ownerEmail ?? record.asset.ownerEmail]),
+    // Raw owner values are evidence and never match an owner search.
+    hostOwner(record),
     record.detail.host.supportGroup,
     record.operatingSystem,
     ...record.detail.software.map((software) => software.displayName),
@@ -326,7 +317,7 @@ function HostRow({
       <td>{record.detail.host.environment ?? record.asset.environment ?? '-'}</td>
       <td>{record.operatingSystem}</td>
       <td>
-        {isCanonicalOwnership(record.asset.ownership) ? resolvedOwnerLabel(record.asset.ownership) : legacyHostOwner(record) ?? '-'}
+        {hostOwner(record)}
       </td>
       <td>{record.detail.host.supportGroup ?? '-'}</td>
       <td>{record.deployedSoftwareCount.toLocaleString()}</td>
@@ -470,7 +461,6 @@ export function InventoryPage(_: Props) {
     setSearchParams
   ]);
 
-  const anyCanonicalOwner = React.useMemo(() => hostRecords.some((record) => isCanonicalOwnership(record.asset.ownership)), [hostRecords]);
 
   const filteredRecords = React.useMemo(
     () => hostRecords.filter((record) => {
@@ -726,7 +716,7 @@ export function InventoryPage(_: Props) {
             placeholder="hostname, OS, software..."
           />
         </label>
-        <OwnerFilters value={ownerFilter} onChange={setOwnerFilter} offered={anyCanonicalOwner} notCanonical={false} />
+        <OwnerFilters value={ownerFilter} onChange={setOwnerFilter} />
         <button
           type="button"
           className="btn btn-secondary inventory-refresh-btn"
@@ -915,7 +905,7 @@ export function InventoryPage(_: Props) {
                   <th>Environment</th>
                   <th>OS</th>
                   <th>Owner</th>
-                  <th>{anyCanonicalOwner ? 'Support Group (evidence · CMDB)' : 'Support Group'}</th>
+                  <th>Support Group (evidence · CMDB)</th>
                   <th>Software</th>
                   <th>Applicable CVEs</th>
                   <th>Open Findings</th>

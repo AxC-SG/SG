@@ -14,7 +14,6 @@ import {
   canConfigureIdentitySource,
   canConfigureOwnershipProducer,
   canImportDirectory,
-  canManageOwnershipAuthority,
   canManageOwnershipEncryption,
   canMapGroups,
   canPauseIdentitySource,
@@ -31,8 +30,8 @@ const VIEW_PARAM = 'view';
 
 /**
  * Ownership & Directory hub (plan §9.1), the Configurations Ownership section. Release 1 covers teams and aliases,
- * manual and CSV people/groups, review and the core cutover. Release 2 adds the Sources view (ServiceNow identity
- * sources) and the Mappings view (group-to-team mappings, Phase 0B contract §1.8); Entra and Okta follow. The legacy rule editor was removed in the §15.5 cleanup.
+ * manual and CSV people/groups and review. Release 2 adds the Sources view (ServiceNow identity
+ * sources) and the Mappings view (group-to-team mappings, Phase 0B contract §1.8); Entra and Okta follow. The legacy rule editor and the domain cutover controls were removed in the §15.5 cleanup.
  */
 export function OwnershipDirectoryHub() {
   const actor = useActor();
@@ -68,7 +67,7 @@ export function OwnershipDirectoryHub() {
       <SegmentedControl<OwnershipHubView> ariaLabel="Ownership & Directory views" value={view} onChange={select} options={options} />
       <div className="ownership-hub-view">
         {view === 'overview' && (
-          <OverviewPanel canManageEncryption={canManageOwnershipEncryption(actor)} canManageAuthority={canManageOwnershipAuthority(actor)} />
+          <OverviewPanel canManageEncryption={canManageOwnershipEncryption(actor)} />
         )}
         {view === 'teams' && <TeamsPanel canWrite={canWriteTeams(actor)} />}
         {view === 'people' && <PeoplePanel canWrite={canWriteDirectory(actor)} />}

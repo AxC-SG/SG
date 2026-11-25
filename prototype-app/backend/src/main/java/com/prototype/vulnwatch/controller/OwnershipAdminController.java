@@ -5,10 +5,6 @@ import com.prototype.vulnwatch.service.AuditEventService;
 import com.prototype.vulnwatch.service.RequestActorService;
 import com.prototype.vulnwatch.service.TenantContext;
 import com.prototype.vulnwatch.service.ownership.AiGridOwnershipSourceService;
-import com.prototype.vulnwatch.service.ownership.FindingSubjectAdapterRegistry;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService;
-import com.prototype.vulnwatch.service.ownership.OwnershipCutoverService;
-import com.prototype.vulnwatch.service.ownership.OwnershipCutoverService.Qualification;
 import com.prototype.vulnwatch.service.ownership.OwnershipReviewService;
 import com.prototype.vulnwatch.service.ownership.OwnershipReviewService.ReviewItem;
 import com.prototype.vulnwatch.service.ownership.TeamNamespaceService;
@@ -46,27 +42,20 @@ public class OwnershipAdminController {
 
     public record EncryptionStatus(boolean ready, String reason) { }
 
-    public record AuthorityRequest(String state, String reportHash) { }
-
     private final TeamNamespaceService teams;
     private final OwnershipReviewService reviews;
     private final TenantKeyRegistry keys;
     private final RequestActorService actors;
     private final AuditEventService audit;
-    private final OwnershipCutoverService cutover;
-    private final FindingSubjectAdapterRegistry findingAdapters;
     private final AiGridOwnershipSourceService aiGridSource;
 
     public OwnershipAdminController(TeamNamespaceService teams, OwnershipReviewService reviews, TenantKeyRegistry keys,
-                                    RequestActorService actors, AuditEventService audit, OwnershipCutoverService cutover,
-                                    FindingSubjectAdapterRegistry findingAdapters, AiGridOwnershipSourceService aiGridSource) {
+                                    RequestActorService actors, AuditEventService audit, AiGridOwnershipSourceService aiGridSource) {
         this.teams = teams;
         this.reviews = reviews;
         this.keys = keys;
         this.actors = actors;
         this.audit = audit;
-        this.cutover = cutover;
-        this.findingAdapters = findingAdapters;
         this.aiGridSource = aiGridSource;
     }
 
@@ -163,40 +152,6 @@ public class OwnershipAdminController {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Tenant encryption is not available in this environment");
         }
         return encryption();
-    }
-
-    @GetMapping("/authority/{domain}/qualification")
-    @PreAuthorize("@ownershipAuthorization.can('MANAGE_AUTHORITY')")
-    public Qualification qualification(@PathVariable String domain) {
-        return cutover.qualify(domain(domain));
-    }
-
-    /** §3.6 dark comparison of the finding adapters: v2 must change no effective owner before the CLOUD_BOM switch. */
-    @GetMapping("/finding-adapters/report")
-    @PreAuthorize("@ownershipAuthorization.can('MANAGE_AUTHORITY')")
-    public FindingSubjectAdapterRegistry.DarkReport findingAdapterReport() {
-        return findingAdapters.darkReport();
-    }
-
-    /** LEGACY→DARK, DARK→LEGACY (no-go) or DARK→CANONICAL (go; requires the reviewed {@code reportHash}). */
-    @PostMapping("/authority/{domain}")
-    @PreAuthorize("@ownershipAuthorization.can('MANAGE_AUTHORITY')")
-    public Qualification transition(@PathVariable String domain, @RequestBody AuthorityRequest req) {
-        OwnershipAuthorityService.State target;
-        try {
-            target = OwnershipAuthorityService.State.valueOf(req.state() == null ? "" : req.state().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ex) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown authority state");
-        }
-        return cutover.transition(domain(domain), target, req.reportHash(), actor());
-    }
-
-    private static OwnershipAuthorityService.Domain domain(String value) {
-        try {
-            return OwnershipAuthorityService.Domain.valueOf(value.toUpperCase(Locale.ROOT).replace('-', '_'));
-        } catch (IllegalArgumentException ex) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Unknown ownership domain");
-        }
     }
 
     private String actor() {

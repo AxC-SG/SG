@@ -114,7 +114,9 @@ class GovernedExportsPostgresIntegrationTest {
         String token = login(member("READ_ONLY_AUDITOR", tenant));
         MvcResult result = mvc.perform(get("/api/ownership/exceptions-by-team").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk()).andReturn();
-        assertThat(json.readTree(result.getResponse().getContentAsString()).has("authorityState")).isTrue();
+        com.fasterxml.jackson.databind.JsonNode body = json.readTree(result.getResponse().getContentAsString());
+        assertThat(body.has("rows")).isTrue();
+        assertThat(body.has("authorityState")).isFalse();
     }
 
     @Test

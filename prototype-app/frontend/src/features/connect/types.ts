@@ -242,7 +242,7 @@ export type CreateFindingTicketRequest = {
   assignmentGroup?: string;
   notes?: string;
   solutionInfo?: string;
-  /** Canonical routing (Phase 0B §4.9): the preview's hash is required on the canonical path. */
+  /** Ticket routing (Phase 0B §4.9): the preview's hash is required on every create. */
   routingHash?: string;
   selectedAssignmentGroup?: string;
   assignmentGroupOverride?: string;
@@ -268,8 +268,6 @@ export type TicketPreviewRequest = {
 };
 
 export type TicketPreview = {
-  /** False while the tickets read wave is off: today's behaviour applies and nothing is routed. */
-  canonical: boolean;
   batches: Array<{
     bucket: TicketRoutingBucket; teamId: string | null; teamName: string | null; assignmentGroup: string | null;
     routingSource: TicketRoutingSource; findingIds: string[];

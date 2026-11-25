@@ -105,9 +105,9 @@ describe('AiBomDeclaredResourcesPage', () => {
     vi.spyOn(api, 'listAiBomSetupActions').mockResolvedValue([]);
     vi.spyOn(api, 'listAiBomDeclaredResources').mockResolvedValue([
       buildResource({ id: 'linked', name: 'linked-model', deploymentState: 'LINKED', linkedArtifactId: 'artifact-1', ownership: {
-        authorityState: 'CANONICAL', authorityDomain: 'AI_GRID', ownershipStatus: 'OWNED', ownerTeam: 'Payments' } }),
+        ownershipStatus: 'OWNED', ownerTeam: 'Payments' } }),
       buildResource({ id: 'unlinked', name: 'unlinked-model', ownership: {
-        authorityState: 'CANONICAL', authorityDomain: 'AI_GRID', ownershipStatus: 'UNOWNED', reason: 'not linked to an AI artifact' } }),
+        ownershipStatus: 'UNOWNED', reason: 'not linked to an AI artifact' } }),
     ]);
     renderWithProviders(<AiBomDeclaredResourcesPage />);
     expect(await screen.findByText('linked-model')).toBeInTheDocument();

@@ -10,7 +10,7 @@ describe('ownership dashboard widgets', () => {
 
   it('widgetShowsUnownedNotNullChecks', async () => {
     vi.spyOn(api, 'getOwnershipCoverage').mockResolvedValue({
-      authorityState: 'CANONICAL', owned: 5, unowned: 0, conflict: 0, unlinked: 3, refreshing: 0
+      owned: 5, unowned: 0, conflict: 0, unlinked: 3, refreshing: 0
     });
     renderWithProviders(<OwnershipCoverageWidget />);
     const unowned = (await screen.findByText('Unowned')).closest('.stat-card') as HTMLElement;
@@ -23,18 +23,16 @@ describe('ownership dashboard widgets', () => {
 
   it('coverage widget asks the server for the selected consumer', async () => {
     const spy = vi.spyOn(api, 'getOwnershipCoverage').mockResolvedValue({
-      authorityState: 'LEGACY_PENDING_MIGRATION', owned: 0, unowned: 1, conflict: 0, unlinked: 0, refreshing: 0
+      owned: 0, unowned: 1, conflict: 0, unlinked: 0, refreshing: 0
     });
     renderWithProviders(<OwnershipCoverageWidget />);
     await screen.findByText('Unowned');
-    expect(screen.getByText(/legacy model/i)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Coverage consumer'), { target: { value: 'AI' } });
     await waitFor(() => expect(spy).toHaveBeenLastCalledWith('AI', {}));
   });
 
   it('exceptions widget groups by current owner team and type, with an unowned bucket', async () => {
     vi.spyOn(api, 'getOwnershipExceptionsByTeam').mockResolvedValue({
-      authorityState: 'CANONICAL',
       rows: [
         { teamId: 't1', teamName: 'Payments', exceptionType: 'DEFERRED', count: 2 },
         { teamId: 't1', teamName: 'Payments', exceptionType: 'FALSE_POSITIVE', count: 1 },
@@ -47,9 +45,4 @@ describe('ownership dashboard widgets', () => {
     expect(screen.getByText('No owner team').closest('tr')).toHaveTextContent(/No owner team\s*0\s*0\s*4/);
   });
 
-  it('exceptions widget says so while ownership is not canonical', async () => {
-    vi.spyOn(api, 'getOwnershipExceptionsByTeam').mockResolvedValue({ authorityState: 'LEGACY_PENDING_MIGRATION', rows: [] });
-    renderWithProviders(<ExceptionsByTeamWidget />);
-    expect(await screen.findByText(/once finding ownership is canonical/i)).toBeInTheDocument();
-  });
 });
