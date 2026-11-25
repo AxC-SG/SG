@@ -267,7 +267,7 @@ removal, the security penetration test, PII purge) belong to cleanup (§16.7) or
 | Identity: Entra and Okta journeys | `EntraDirectorySyncPostgresIntegrationTest`, `OktaDirectorySyncPostgresIntegrationTest` (`oneEmailAcrossEntraAndOktaIsOnePersonWithTwoIdentities`), `DirectoryLinkingPostgresIntegrationTest` (`twoIdentitiesOfOneSourceSharingAnEmailNeverMergeIntoOnePerson`), the Entra source browser journey | Automated against mocks and fakes; a real Entra tenant and Okta org are OPEN |
 | Producers: AI Grid claims | `AiGridOwnershipProducerPostgresIntegrationTest` (exact team or alias, unmapped values as review items, anomaly hold, nothing published while LEGACY) | Automated |
 | AI inventory: one assignment model | `AiSubjectAdapterPostgresIntegrationTest`, `AiGridOwnerAuthorityPostgresIntegrationTest` (canonical confirm creates a manual claim, no `owner_group`), `AiOwnershipReadWavePostgresIntegrationTest`, the AI artifact assignment browser journey | Automated |
-| AI findings: registered target, multi-target conflict, no runtime | `Release3JourneysPostgresIntegrationTest#journey14_…` (posture to PRIMARY artifact, exposure to AFFECTED system, CONFLICT read, runtime endpoints 410), `FindingSubjectAdapterPostgresIntegrationTest` | Automated; journey 14 found and fixed a false Unowned (commit `9859852a`) |
+| AI findings: registered target, multi-target conflict, no runtime | `Release3JourneysPostgresIntegrationTest#journey14_…` (posture to PRIMARY artifact, exposure to AFFECTED system, CONFLICT read, runtime endpoints 410), `FindingSubjectAdapterPostgresIntegrationTest` | Automated; journey 14 found and fixed a false Unowned (commit `92e98df2`) |
 | Exceptions | `Release3JourneysPostgresIntegrationTest#journey15_…`, `#journey18_…`, `OwnershipExceptionJourneysPostgresIntegrationTest#journey16_…`, `FindingExceptionWorkflowControllerPostgresIntegrationTest#ownerChangeAfterFalsePositiveKeepsExceptionAndSnapshot`, `FindingExceptionPolicyPostgresIntegrationTest`, `CampaignExceptionLifecyclePostgresIntegrationTest`, the finding false-positive browser journey | Automated |
 | Suppression rules | `SuppressionRuleOwnershipPredicatePostgresIntegrationTest` (ownership predicates rejected, non-ownership lifecycle unchanged) | Automated; the shared matcher surviving legacy removal is a cleanup (§16.7) gate |
 | CVE investigation | `InvestigationOwnershipPostgresIntegrationTest`, `OwnershipExceptionJourneysPostgresIntegrationTest#journey20_…`, `Release3JourneysPostgresIntegrationTest#journey19_…`, `CveOwnershipCoveragePostgresIntegrationTest`, the workbench-to-tickets browser journey | Automated |
@@ -314,10 +314,10 @@ to the opener (`e2e/journey-a11y.mjs`).
 
 **Run on November 24, 2026:** 6/6 journey files passed in both themes (findings 83, cve 122, connect 156, inventory 124,
 governance 168, experience 264 checks), with no unexpected API call. Axe found one new Release 3 violation, heading order
-on the Ownership and Owner coverage cards, fixed in `4babbd9f`. The workbench asset table keeps its existing `label`,
+on the Ownership and Owner coverage cards, fixed in `3ab81fce`. The workbench asset table keeps its existing `label`,
 `select-name` and `empty-table-header` entries, which the baseline already lists for the dedicated assets route.
 Before this work every journey file failed, because recent endpoints had no fixtures; those fixtures were added in
-`1df5f61e`.
+`d6a538a3`.
 
 **Not run here (OPEN):** the pinned-image screenshot comparison and the full route sweep. Docker is not available on this
 machine and visual baselines are only comparable inside `mcr.microsoft.com/playwright:v<pinned>`, so the run used a local
@@ -395,22 +395,22 @@ tests named above cover it.
 
 Findings and their disposition:
 
-1. **Medium, fixed (`c08ee72c`).** Two identities from one source with the same email (Okta allows it) were linked to one
+1. **Medium, fixed (`e4db362d`).** Two identities from one source with the same email (Okta allows it) were linked to one
    person, so the second inherited the first one's groups and the person's fields flipped every sync. The second identity
    is now AMBIGUOUS with reason `EMAIL_SHARED_IN_SOURCE`, an admin resolve to that person returns 409, and tenant V90 adds
    a partial unique index on `external_identity (tenant_id, source_id, user_id)`. Test:
    `DirectoryLinkingPostgresIntegrationTest#twoIdentitiesOfOneSourceSharingAnEmailNeverMergeIntoOnePerson`.
-2. **Low, fixed (`f2ad9f79`).** Any ticket creator, including PLATFORM_OWNER, could override routing. An override now
+2. **Low, fixed (`0631ea9b`).** Any ticket creator, including PLATFORM_OWNER, could override routing. An override now
    needs TENANT_ADMIN, INVENTORY_ADMIN or SECURITY_ANALYST (403 otherwise), and the dialog hides it. INVENTORY_ADMIN
    cannot reach the ticket endpoints; that is an approved deviation (phase-0C §0.2a).
-3. **Low, fixed in code, not run (`75cb04ab`).** An AI Grid or cloud anomaly approval now carries a digest of the held run's changes
+3. **Low, fixed in code, not run (`46767260`).** An AI Grid or cloud anomaly approval now carries a digest of the held run's changes
    (in the kill-switch reason, no migration); the next run consumes it only if it proposes the same changes, otherwise the approval is
    discarded and the gate judges the run again. Tests: `anApprovalIsBoundToTheHeldRunAndNotToWhateverComesNext` in the AI Grid and
    cloud producer ITs. Written and compiled; not executed. An exact match means an approval can lapse if data shifts before the next run.
-4. **Low, fixed in code, not run (`4b772c37`).** `OutboundHostPolicy` keeps Okta host approvals per thread and the client clears them after every
+4. **Low, fixed in code, not run (`ca25edd6`).** `OutboundHostPolicy` keeps Okta host approvals per thread and the client clears them after every
    exchange, so no other request sees them. Test: `OutboundHostPolicyTest#anOktaApprovalBelongsToTheRequestsThreadAndEndsWithIt`. Written and
    compiled; not executed.
-5. **Low, fixed in code, not run (`ada76374`).** The Okta client now fails a 429 whose reset (or Retry-After) is beyond the back-off cap, as Entra does.
+5. **Low, fixed in code, not run (`69139bcd`).** The Okta client now fails a 429 whose reset (or Retry-After) is beyond the back-off cap, as Entra does.
    Test: `OktaDirectoryClientTest#rateLimitResetHonored` (updated). Written and compiled; not executed.
 6. **Low, accepted.** The routing hash does not cover the override reason (the contract allows this), and the override
    group is free text. The reason is still recorded on every attempt and finding event.
