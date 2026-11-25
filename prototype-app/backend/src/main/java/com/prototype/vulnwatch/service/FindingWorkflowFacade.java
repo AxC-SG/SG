@@ -603,7 +603,6 @@ public class FindingWorkflowFacade {
                                     FindingStatus.SUPPRESSED.name(),
                                     null,
                                     null,
-                                    null,
                                     buildSuppressionReason(reason, justification),
                                     expiresAt,
                                     userId,

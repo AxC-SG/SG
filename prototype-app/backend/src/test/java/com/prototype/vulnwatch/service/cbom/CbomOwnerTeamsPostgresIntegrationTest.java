@@ -181,16 +181,16 @@ class CbomOwnerTeamsPostgresIntegrationTest {
     }
 
     @Test
-    void theTicketNoteNamesTheCurrentOwnerTeamAndFallsBackToTheLegacyLabel() {
+    void theTicketNoteNamesTheCurrentOwnerTeamAndNoLegacyLabelWhenNotCanonical() {
         UUID finding = crypto(host(payments, "Legacy Ops"), "OPEN", null, false);
-        jdbc.update("UPDATE findings SET owner_group = 'Legacy Ops', assigned_to = 'alice' WHERE id = ?", finding);
+        jdbc.update("UPDATE findings SET assigned_to = 'alice' WHERE id = ?", finding);
 
         String canonical = remediation.template(finding).notes();
         assertThat(canonical).contains("ScoutGrid owner team: Payments").contains("ScoutGrid assignee: alice").doesNotContain("Legacy Ops");
 
         authority("CLOUD_BOM", "DARK");
         enter();
-        assertThat(remediation.template(finding).notes()).contains("ScoutGrid owner team: Legacy Ops").doesNotContain("Payments");
+        assertThat(remediation.template(finding).notes()).doesNotContain("Payments").doesNotContain("Legacy Ops");
     }
 
     // ----- helpers ------------------------------------------------------------------------------------------

@@ -300,7 +300,7 @@ public class OwnershipReadAdapter {
     /**
      * One aggregate row of a CVE's affected-owner coverage. {@code outcome} is null on the bucket's totals row and a
      * {@link com.prototype.vulnwatch.service.CampaignOutcomeClassifier} outcome name on its per-outcome rows (where
-     * {@code findings} is the outcome's count). {@code label} is the legacy owner label on PENDING_MIGRATION rows only.
+     * {@code findings} is the outcome's count). {@code label} is always null: free-text owner labels no longer exist.
      */
     public record CveCoverageRow(String bucket, UUID teamId, String label, String outcome, int assets, int occurrences,
                                  int openFindings, int findings, int stale) { }
@@ -310,7 +310,7 @@ public class OwnershipReadAdapter {
 
     private static final String COVERAGE_FINDINGS = """
             WITH fx AS (
-                SELECT f.status, f.closed_reason, f.exception_type, f.owner_group, f.asset_id, f.component_id, f.ownership_subject_id AS sid
+                SELECT f.status, f.closed_reason, f.exception_type, f.asset_id, f.component_id, f.ownership_subject_id AS sid
                   FROM findings f
                   JOIN vulnerabilities v ON v.id = f.vulnerability_id
                  WHERE v.external_id = ? AND f.finding_kind = 'VULNERABILITY'
@@ -350,7 +350,7 @@ public class OwnershipReadAdapter {
 
     private static final String COVERAGE_LEGACY_TAIL = """
             , classified AS (
-                SELECT 'PENDING_MIGRATION'::text AS bucket, NULL::uuid AS team_id, fx.owner_group AS label, false AS stale,
+                SELECT 'PENDING_MIGRATION'::text AS bucket, NULL::uuid AS team_id, NULL::text AS label, false AS stale,
                        fx.status, fx.asset_id, fx.component_id, %s AS outcome
                   FROM fx
             )""".formatted(COVERAGE_OUTCOME);
@@ -540,14 +540,14 @@ public class OwnershipReadAdapter {
         Map<Domain, Boolean> canonicalByDomain = canonicalByDomain(consumer);
         if (!canonicalByDomain.containsValue(true)) {
             // Nothing canonical yet: skip the effective walk and return the legacy labels only.
-            return order(ids, jdbc.query("SELECT id, finding_kind, owner_group FROM findings WHERE id = ANY (?::uuid[])",
-                    (rs, row) -> legacy(rs.getObject(1, UUID.class), domainForFindingKind(rs.getString(2)).name(), rs.getString(3)),
+            return order(ids, jdbc.query("SELECT id, finding_kind FROM findings WHERE id = ANY (?::uuid[])",
+                    (rs, row) -> legacy(rs.getObject(1, UUID.class), domainForFindingKind(rs.getString(2)).name(), null),
                     array(ids)));
         }
         List<Summary> rows = jdbc.query("""
                 SELECT f.id, f.finding_kind, f.ownership_subject_id, e.owner_team_id, t.name, e.ownership_status, e.ownership_origin_subject_id,
                        e.ownership_assignment_id, e.ownership_source_kind, e.ownership_resolved_at, e.ownership_stale, e.inheritance_depth,
-                       f.owner_group
+                       NULL::text
                   FROM findings f
                   LEFT JOIN ownership_effective_assignment e ON e.subject_id = f.ownership_subject_id
                   LEFT JOIN team t ON t.id = e.owner_team_id

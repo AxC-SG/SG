@@ -81,7 +81,7 @@ public class AiOwnershipReadService {
 
     /**
      * Owner labels of AI findings under the AI wave: the finding's effective team name, CONFLICT or UNOWNED. Empty while
-     * the wave or AI_GRID authority is off, so callers keep the legacy {@code owner_group}.
+     * the wave or AI_GRID authority is off, so callers show no owner label.
      */
     public Map<UUID, String> findingOwnerLabels(List<UUID> findingIds) {
         if (findingIds.isEmpty() || !canonical()) return Map.of();

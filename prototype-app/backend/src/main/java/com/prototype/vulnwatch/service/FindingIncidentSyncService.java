@@ -240,7 +240,6 @@ public class FindingIncidentSyncService {
                 null,
                 null,
                 null,
-                null,
                 SYNC_ACTOR));
         finding.setStatus(FindingStatus.RESOLVED);
         finding.setIncidentPushedStatus(FindingStatus.RESOLVED.name());

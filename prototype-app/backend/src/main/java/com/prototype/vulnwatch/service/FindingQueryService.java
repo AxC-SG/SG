@@ -90,7 +90,7 @@ public class FindingQueryService {
         int safeSize = Math.max(1, Math.min(200, size));
         Pageable pageable = PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "updatedAt"));
 
-        Specification<Finding> specification = FindingFilterSpecifications.byFilter(tenant, filter, legacyOwnerLabels(tenant));
+        Specification<Finding> specification = FindingFilterSpecifications.byFilter(tenant, filter);
         Page<Finding> findings = tenantSchemaExecutionService.run(tenant, () -> findingRepository.findAll(specification, pageable));
         // Affected-resource summaries are loaded once for this already-paginated page, not
         // per finding and never via a join into the specification above.
@@ -147,7 +147,7 @@ public class FindingQueryService {
     }
 
     public List<Finding> listEntitiesByTenantFilter(Tenant tenant, FindingsFilter filter) {
-        Specification<Finding> specification = FindingFilterSpecifications.byFilter(tenant, filter, legacyOwnerLabels(tenant));
+        Specification<Finding> specification = FindingFilterSpecifications.byFilter(tenant, filter);
         return tenantSchemaExecutionService.run(
                 tenant,
                 () -> findingRepository.findAll(specification, Sort.by(Sort.Direction.DESC, "updatedAt"))
@@ -271,11 +271,6 @@ public class FindingQueryService {
         return toResponse(finding, affectedAiResources, null);
     }
 
-    /** The free-text owner and support-group filters apply only while the findings wave is off (F2). */
-    private boolean legacyOwnerLabels(Tenant tenant) {
-        return ownershipReads == null || !tenantSchemaExecutionService.run(tenant, ownershipReads::findingsCanonical);
-    }
-
     /**
      * Ownership compatibility adapter (ownership plan §15.3 step 4, §15.4): batch-reads the domain-aware ownership
      * envelope for already-paginated finding IDs. Empty when the adapter is absent; chunks at the adapter's bound.
@@ -355,8 +350,6 @@ public class FindingQueryService {
                 findingsScore,
                 finding.getSuppressedByRuleId(),
                 finding.getSuppressedByRuleName(),
-                // Canonical rows report the live team name and never persist it; legacy rows keep the free-text label.
-                canonicalOwnership ? ownership.ownerTeamName() : finding.getOwnerGroup(),
                 finding.getConsecutiveMisses(),
                 finding.getAutoCloseEligibleAt(),
                 finding.getClosedAt(),

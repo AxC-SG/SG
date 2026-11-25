@@ -127,7 +127,6 @@ class CveOwnershipCoveragePostgresIntegrationTest {
         UUID a = host();
         own(a, payments);
         finding(a, "OPEN", null);
-        jdbc.update("UPDATE findings SET owner_group = 'Legacy Payments Group'");
         authority(tenant, "CORE", "LEGACY");
 
         CveOwnershipCoverage result = coverage.coverage(tenant, vulnerability.getExternalId());
@@ -137,7 +136,7 @@ class CveOwnershipCoveragePostgresIntegrationTest {
         CoverageBucket only = result.buckets().get(0);
         assertThat(only.bucket()).isEqualTo("PENDING_MIGRATION");
         assertThat(only.teamId()).isNull();
-        assertThat(only.teamName()).isEqualTo("Legacy Payments Group");
+        assertThat(only.teamName()).isNull();
         assertThat(only.openFindings()).isEqualTo(1);
     }
 

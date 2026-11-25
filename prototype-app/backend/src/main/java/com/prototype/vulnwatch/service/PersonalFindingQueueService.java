@@ -35,13 +35,6 @@ public class PersonalFindingQueueService {
     private final AppUserRepository appUserRepository;
     private final RequestActorService requestActorService;
     private final ObjectMapper objectMapper;
-    private com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter ownershipReads;
-
-    /** Absent in narrow unit tests, where the findings wave is off by definition. */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setOwnershipReads(com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter ownershipReads) {
-        this.ownershipReads = ownershipReads;
-    }
 
     public PersonalFindingQueueService(
             FindingAnalyticsService findingAnalyticsService,
@@ -79,7 +72,6 @@ public class PersonalFindingQueueService {
     public FindingQueueDefinitionResponse createQueue(Tenant tenant, FindingQueueUpsertRequest request) {
         AppUser owner = requireCurrentUser();
         FindingsFilter filter = requireFilter(request.filter());
-        rejectLegacyOwnerKeysWhenCanonical(filter);
         String title = requireTitle(request.title());
         String queueKey = normalizeQueueKey(title);
         validateUniqueness(tenant, owner, queueKey, title, null);
@@ -107,7 +99,6 @@ public class PersonalFindingQueueService {
         AppUser owner = requireCurrentUser();
         PersonalFindingQueue queue = requireEditablePersonalQueue(tenant, owner, queueRef);
         FindingsFilter filter = requireFilter(request.filter());
-        rejectLegacyOwnerKeysWhenCanonical(filter);
         String title = requireTitle(request.title());
         String queueKey = normalizeQueueKey(title);
         validateUniqueness(tenant, owner, queueKey, title, queue.getId());
@@ -191,11 +182,6 @@ public class PersonalFindingQueueService {
     private FindingQueueDefinitionResponse toPersonalResponse(Tenant tenant, PersonalFindingQueue queue, boolean isDefault) {
         FindingsFilter filter = readFilter(queue.getFilterJson());
         List<String> warnings = List.of();
-        if (filter.hasLegacyOwnerLabels() && findingsCanonical()) {
-            // A stored legacy key is shown as ignored, never applied as text (F3).
-            filter = filter.withoutLegacyOwnerLabels();
-            warnings = List.of(FindingQueueResolutionService.LEGACY_OWNER_FILTER_IGNORED);
-        }
         FindingSummaryResponse summary = findingAnalyticsService.getSummary(tenant, filter);
         return new FindingQueueDefinitionResponse(
                 queue.getId(),
@@ -283,24 +269,6 @@ public class PersonalFindingQueueService {
         return PERSONAL_KEY_PREFIX + queue.getId();
     }
 
-    private boolean findingsCanonical() {
-        return ownershipReads != null && ownershipReads.findingsCanonical();
-    }
-
-    /**
-     * While findings ownership is canonical a queue is saved by {@code ownerTeamId} and {@code ownershipStatus}; the
-     * free-text {@code ownerGroup} and {@code supportGroup} are input errors (400). A state conflict on a workflow write
-     * is the separate 409 of F8.
-     */
-    private void rejectLegacyOwnerKeysWhenCanonical(FindingsFilter filter) {
-        if (!findingsCanonical()) return;
-        String field = trimToNull(filter.ownerGroup()) != null ? "ownerGroup" : trimToNull(filter.supportGroup()) != null ? "supportGroup" : null;
-        if (field != null) {
-            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
-                    "Queue filter '" + field + "' is not supported once findings ownership is canonical; use ownerTeamId and ownershipStatus");
-        }
-    }
-
     private FindingsFilter requireFilter(FindingsFilter filter) {
         if (filter == null) {
             throw new IllegalArgumentException("Queue filter is required");
@@ -318,13 +286,11 @@ public class PersonalFindingQueueService {
                 trimToNull(filter.vulnerabilityId()),
                 trimToNull(filter.packageName()),
                 trimToNull(filter.ecosystem()),
-                trimToNull(filter.ownerGroup()),
                 trimToNull(filter.assignedTo()),
                 filter.unassignedOnly(),
                 filter.incidentLinked(),
                 trimToNull(filter.dueDateBand()),
                 trimToNull(filter.assetName()),
-                trimToNull(filter.supportGroup()),
                 filter.patchAvailable(),
                 trimToNull(filter.suppressedUntilBand()),
                 filter.assetType(),

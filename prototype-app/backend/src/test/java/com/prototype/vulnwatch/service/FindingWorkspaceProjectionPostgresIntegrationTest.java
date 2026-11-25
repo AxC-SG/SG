@@ -136,15 +136,15 @@ class FindingWorkspaceProjectionPostgresIntegrationTest {
                 java.util.List.of("CRITICAL"),
                 java.util.List.of("OPEN"),
                 null, null, null, null, null, null,
-                null, null, null, null, null, null, null,
-                null, null, null, null, null, null
+                null, null, null, null, null, null,
+                null, null, null, null, null
         );
         var unassignedCritical = new com.prototype.vulnwatch.dto.FindingsFilter(
                 java.util.List.of("CRITICAL"),
                 java.util.List.of("OPEN"),
                 null, null, null, null, null, null,
-                null, null, null, null, null, null, Boolean.TRUE,
-                null, null, null, null, null, null
+                null, null, null, null, null, Boolean.TRUE,
+                null, null, null, null, null
         );
 
         // Exercise direct callers with no thread-bound tenant: each projection read
@@ -168,8 +168,8 @@ class FindingWorkspaceProjectionPostgresIntegrationTest {
     void groupCountsCoverTheWholeWorkspaceAndGroupSelectionFiltersTheList() {
         var noFilter = new com.prototype.vulnwatch.dto.FindingsFilter(
                 null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null
+                null, null, null, null, null, null,
+                null, null, null, null, null, null
         );
 
         var severityGroups = findingAnalyticsService.groupCounts(tenant, noFilter, "severity");
@@ -182,7 +182,7 @@ class FindingWorkspaceProjectionPostgresIntegrationTest {
         var criticalGroup = new com.prototype.vulnwatch.dto.FindingsFilter(
                 null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null,
+                null, null, null, null, null,
                 "severity", "CRITICAL",
                 // findingKind: null keeps every kind, matching the inclusive default.
                 null
@@ -208,18 +208,18 @@ class FindingWorkspaceProjectionPostgresIntegrationTest {
         long startedAt = System.nanoTime();
         findingListProjectionService.queryPage(tenant, new com.prototype.vulnwatch.dto.FindingsFilter(
                 null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null
+                null, null, null, null, null, null, null, null, null, null, null
         ), null, 25);
         long firstPageMs = (System.nanoTime() - startedAt) / 1_000_000L;
 
         var firstPage = findingListProjectionService.queryPage(tenant, new com.prototype.vulnwatch.dto.FindingsFilter(
                 null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null
+                null, null, null, null, null, null, null, null, null, null, null
         ), null, 25);
         startedAt = System.nanoTime();
         findingListProjectionService.queryPage(tenant, new com.prototype.vulnwatch.dto.FindingsFilter(
                 null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null
+                null, null, null, null, null, null, null, null, null, null, null
         ), firstPage.nextCursor(), 25);
         long laterPageMs = (System.nanoTime() - startedAt) / 1_000_000L;
 

@@ -210,7 +210,7 @@ class JiraTicketingProviderTest {
     }
 
     @Test
-    void aRoutedFindingNamesTheMappedGroupAsTextAndNotTheFreeTextOwnerGroup() throws Exception {
+    void aRoutedFindingNamesTheMappedGroupAsText() throws Exception {
         givenConfig(config(true, null, "Task", null));
         givenCreateResponse("{\"id\":\"1\",\"key\":\"SEC-1\"}");
 
@@ -224,7 +224,6 @@ class JiraTicketingProviderTest {
         String body = fields.toString();
         assertTrue(fields.path("summary").asText().endsWith(" — Payments Support"), body);
         assertTrue(body.contains("Assignment group: Payments Support"), body);
-        assertFalse(body.contains("AI Platform Team"), body);
         assertFalse(body.contains("caller-group"), body);
     }
 
@@ -242,11 +241,10 @@ class JiraTicketingProviderTest {
         String body = objectMapper.readTree(String.valueOf(captor.getValue().getBody())).path("fields").toString();
         assertTrue(body.contains("Owner team: Payments Platform"), body);
         assertTrue(body.contains("Assignment group: Payments Support"), body);
-        assertFalse(body.contains("AI Platform Team"), "a routed ticket never falls back to the free-text owner group: " + body);
     }
 
     @Test
-    void aRoutedTeamWithNoGroupDoesNotFallBackToTheLegacyOwnerGroup() throws Exception {
+    void aRoutedTeamWithNoGroupShowsNoAssignmentGroup() throws Exception {
         givenConfig(config(true, null, "Task", null));
         givenCreateResponse("{\"id\":\"1\",\"key\":\"SEC-1\"}");
 
@@ -259,18 +257,6 @@ class JiraTicketingProviderTest {
         String body = objectMapper.readTree(String.valueOf(captor.getValue().getBody())).path("fields").toString();
         assertTrue(body.contains("Owner team: Payments Platform"), body);
         assertFalse(body.contains("Owner group"), body);
-        assertFalse(body.contains("AI Platform Team"), body);
-    }
-
-    @Test
-    void aLegacyFindingStillShowsTheOwnerGroupText() throws Exception {
-        givenConfig(config(true, null, "Task", null));
-        givenCreateResponse("{\"id\":\"1\",\"key\":\"SEC-1\"}");
-
-        JsonNode fields = captureCreatePayload().path("fields");
-
-        assertTrue(fields.toString().contains("Owner group: AI Platform Team"), fields.toString());
-        assertFalse(fields.path("summary").asText().contains(" — "), fields.toString());
     }
 
     private JsonNode captureCreatePayload() throws Exception {
@@ -404,7 +390,6 @@ class JiraTicketingProviderTest {
         when(finding.getDisplayId()).thenReturn("F-AI000000001");
         when(finding.getTitle()).thenReturn("Weak attached guardrail");
         when(finding.getSeverityOverride()).thenReturn("HIGH");
-        when(finding.getOwnerGroup()).thenReturn("AI Platform Team");
         when(finding.getPolicyId()).thenReturn("AWS_BEDROCK_WEAK_GUARDRAIL");
         return finding;
     }

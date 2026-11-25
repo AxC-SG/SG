@@ -153,7 +153,7 @@ class FindingControllerTest {
                         false,
                         10,
                         new FindingsFilter(null, null, null, null, null, null, null, null,
-                                null, null, null, null, null, null, null, null, null, null, null, null, null),
+                                null, null, null, null, null, null, null, null, null, null, null),
                         new FindingSummaryResponse(10, 3, 2, 4, 1, 0)
                 )
         ));
@@ -214,7 +214,7 @@ class FindingControllerTest {
         when(workspaceService.getWorkspace()).thenReturn(tenant);
         when(findingQueueService.resolve(eq("critical-open"), any()))
                 .thenReturn(new FindingQueueResolutionService.Resolution(new FindingsFilter(List.of("CRITICAL"), List.of("OPEN"), null, null,
-                        null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null), List.of()));
+                        null, null, null, null, null, null, null, null, null, null, null, null, null, null, null), List.of()));
         when(findingQueryService.listByTenantPage(eq(tenant), eq(0), eq(25), any()))
                 .thenReturn(new FindingPageResponse(List.of(), 0, 25, 0L, 0, null));
 
@@ -240,7 +240,7 @@ class FindingControllerTest {
                         true,
                         3,
                         new FindingsFilter(List.of("CRITICAL"), List.of("OPEN"), null, null, null, null, null, null,
-                                null, null, null, null, null, null, null, null, null, null, null, null, null),
+                                null, null, null, null, null, null, null, null, null, null, null),
                         new FindingSummaryResponse(3, 1, 0, 0, 0, 0)
                 )
         );
@@ -251,7 +251,7 @@ class FindingControllerTest {
                                 "My Queue",
                                 "Saved view",
                                 new FindingsFilter(List.of("CRITICAL"), List.of("OPEN"), null, null, null, null, null, null,
-                                        null, null, null, null, null, null, null, null, null, null, null, null, null),
+                                        null, null, null, null, null, null, null, null, null, null, null),
                                 null,
                                 "critical-open",
                                 true
@@ -320,7 +320,7 @@ class FindingControllerTest {
         when(findingQueryService.toResponse(updated)).thenReturn(responseFor(findingId, FindingStatus.RESOLVED));
 
         FindingWorkflowUpdateRequest req = new FindingWorkflowUpdateRequest(
-                "RESOLVED", null, null, null, null, null, "analyst@example.com");
+                "RESOLVED", null, null, null, null, "analyst@example.com");
 
         mockMvc.perform(put("/api/findings/{id}/workflow", findingId)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -367,29 +367,6 @@ class FindingControllerTest {
                 .andExpect(jsonPath("$.updated").value(2))
                 .andExpect(jsonPath("$.failed").value(0))
                 .andExpect(jsonPath("$.rejected").isEmpty());
-    }
-
-    @Test
-    void bulkWorkflowReportsRowsRefusedForACanonicalOwnerGroup() throws Exception {
-        UUID id1 = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
-        UUID principal = UUID.fromString("dddddddd-dddd-dddd-dddd-dddddddddddd");
-        when(findingWorkflowService.updateWorkflowBulkOutcomeByIds(eq(List.of(id1)), org.mockito.ArgumentMatchers.argThat(update ->
-                principal.equals(update.assigneePrincipalId()) && "Group".equals(update.ownerGroup()))))
-                .thenReturn(new com.prototype.vulnwatch.service.FindingWorkflowService.BulkOutcome(0,
-                        List.of(new com.prototype.vulnwatch.dto.FindingBulkWorkflowResponse.RowRejection(id1, 409, "OWNER_GROUP_CANONICAL"))));
-
-        FindingBulkWorkflowRequest req = new FindingBulkWorkflowRequest(
-                List.of(id1), null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, principal, "Group");
-
-        mockMvc.perform(post("/api/findings/bulk-workflow")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(req)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.updated").value(0))
-                .andExpect(jsonPath("$.failed").value(1))
-                .andExpect(jsonPath("$.rejected[0].findingId").value(id1.toString()))
-                .andExpect(jsonPath("$.rejected[0].status").value(409));
     }
 
     @Test
@@ -453,7 +430,6 @@ class FindingControllerTest {
                 null,
                 null,
                 status,
-                null,
                 null,
                 null,
                 null,

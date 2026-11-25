@@ -167,8 +167,7 @@ class CampaignExceptionLifecyclePostgresIntegrationTest {
     // ----- helpers ------------------------------------------------------------------------------------------
 
     private UUID createCampaign() {
-        UUID id = campaigns.create(tenant, new CampaignCreateRequest("Lifecycle", null, List.of(cve), null, null, null, null, false, List.of(), List.of(), null,
-                null, null), "analyst").summary().id();
+        UUID id = campaigns.create(tenant, new CampaignCreateRequest("Lifecycle", null, List.of(cve), null, null, null, null, false, List.of(), List.of(), null), "analyst").summary().id();
         enter();
         return id;
     }

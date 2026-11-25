@@ -701,7 +701,7 @@ class Release3TenantIsolationPostgresIntegrationTest {
                 VALUES (?, ?, ?, 'NOTIFY_EXPORT', ?, 1, 'seed', 'admin')""", UUID.randomUUID(), s.investigation, cve, s.team);
         jdbc.update("INSERT INTO finding_exception_policy (finding_kind, severity, max_days) VALUES ('VULNERABILITY', 'HIGH', 45)");
         s.campaign = campaigns.create(tenant, new CampaignCreateRequest("Isolation " + s.tag, null, List.of(cve), null, null, null, null, false,
-                List.of(), List.of(), null, null, null), "admin").summary().id();
+                List.of(), List.of(), null), "admin").summary().id();
         enter(tenant);
         approvedExpiredIn(tenant, s, s.finding);
         s.entraSource = sources.create(new EntraSourceRequest("Entra " + s.tag, GUID, GUID, "s3cret-" + s.tag, null, null, null), "admin").id();

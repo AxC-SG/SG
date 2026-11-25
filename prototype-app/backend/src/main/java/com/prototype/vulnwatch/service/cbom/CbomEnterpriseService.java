@@ -36,9 +36,9 @@ public class CbomEnterpriseService {
             "department", "a.department", "ownerTeam", "a.owner_team", "environment", "a.environment",
             "businessCriticality", "a.business_criticality", "supportGroup", "a.support_group");
 
-    /** {@code ownerGroup} and the free-text {@code assignedTo} are rejected with 400 (Phase 0B §4.2, §4.12). */
+    /** The free-text {@code assignedTo} is rejected with 400 (Phase 0B §4.2, §4.12). */
     public record PqcCampaignRequest(String name, String summary, Instant dueAt, UUID assigneePrincipalId,
-            String environment, UUID assetId, String launchNote, com.fasterxml.jackson.databind.JsonNode ownerGroup,
+            String environment, UUID assetId, String launchNote,
             com.fasterxml.jackson.databind.JsonNode assignedTo) { }
 
     /**
@@ -75,7 +75,6 @@ public class CbomEnterpriseService {
     public CampaignDetailResponse createPqcCampaign(Tenant tenant, PqcCampaignRequest request, String actor) {
         if (request == null || request.name() == null || request.name().isBlank()) throw new IllegalArgumentException("name is required");
         if (request.dueAt() == null) throw new IllegalArgumentException("dueAt is required for a PQC migration campaign");
-        if (request.ownerGroup() != null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Campaigns do not set ownership; ownerGroup is not accepted");
         if (request.assignedTo() != null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "assignedTo is not accepted; use assigneePrincipalId");
         List<Object> args = new ArrayList<>();
         StringBuilder sql = new StringBuilder("""
@@ -94,7 +93,7 @@ public class CbomEnterpriseService {
         }
         return remediation.createCampaign(tenant, new CampaignFromFindingsRequest(request.name(),
                 request.summary() == null ? "Post-quantum migration of quantum-vulnerable cryptography" : request.summary(),
-                ids, request.dueAt(), request.assigneePrincipalId(), request.launchNote(), request.ownerGroup(), request.assignedTo()), actor);
+                ids, request.dueAt(), request.assigneePrincipalId(), request.launchNote(), request.assignedTo()), actor);
     }
 
     public PqcProgress pqcProgress() {

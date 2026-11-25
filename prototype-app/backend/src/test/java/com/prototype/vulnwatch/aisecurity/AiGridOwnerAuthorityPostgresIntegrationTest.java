@@ -84,7 +84,7 @@ class AiGridOwnerAuthorityPostgresIntegrationTest {
     }
 
     @Test
-    void canonicalConfirmCreatesManualClaimAndNoOwnerGroup() {
+    void canonicalConfirmCreatesManualClaim() {
         UUID artifact = artifact("{\"tags\":{}}");
         UUID finding = finding(artifact);
         aiSubjects.registerArtifacts(100);
@@ -117,7 +117,6 @@ class AiGridOwnerAuthorityPostgresIntegrationTest {
         var legacy = jdbc.queryForMap("SELECT owner_name, owner_state FROM ai_security_artifacts WHERE id = ?", artifact);
         assertThat(legacy.get("owner_name")).isNull();
         assertThat(legacy.get("owner_state")).isNotEqualTo("CONFIRMED");
-        assertThat(jdbc.queryForObject("SELECT owner_group FROM findings WHERE id = ?", String.class, finding)).isNull();
         assertThat(count("ai_grid_owner_history")).isZero();
 
         // The legacy confirm path writes nothing once canonical.
@@ -148,19 +147,6 @@ class AiGridOwnerAuthorityPostgresIntegrationTest {
         assertThat(count("ai_grid_coverage_gaps WHERE status = 'OPEN' AND state = 'UNRESOLVED_OWNER'")).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT artifact_id FROM ai_grid_coverage_gaps WHERE status = 'OPEN'", UUID.class)).isEqualTo(untagged);
         assertThat(count("ai_grid_owner_history")).isZero();
-    }
-
-    @Test
-    void canonicalFindingCreationLeavesOwnerGroupNull() {
-        UUID artifact = artifact("{\"tags\":{}}");
-        jdbc.update("UPDATE ai_security_artifacts SET owner_name = 'Leftover Team', owner_state = 'CONFIRMED' WHERE id = ?", artifact);
-        authority("CANONICAL");
-        enter();
-        findingService.reconcile(tenant, new AiGridFindingService.AssessmentResult(UUID.randomUUID(), UUID.randomUUID(), "POLICY", "1.0.0",
-                "Policy", "HIGH", "ENABLED", "FAIL", "REASON", artifact, "fp-" + UUID.randomUUID(), Map.of(), "ARTIFACT"));
-        enter();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM findings WHERE finding_kind = 'AI_POSTURE'", Integer.class)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT owner_group FROM findings WHERE finding_kind = 'AI_POSTURE'", String.class)).isNull();
     }
 
     @Test

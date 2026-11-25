@@ -24,13 +24,11 @@ public class FindingsFilterRequest {
     private String packageName;
     private String ecosystem;
     private String queueKey;
-    private String ownerGroup;
     private String assignedTo;
     private Boolean unassignedOnly;
     private Boolean incidentLinked;
     private String dueDateBand;
     private String assetName;
-    private String supportGroup;
     private List<String> assetType;
     /**
      * Finding kinds to include. Absent means every kind, so the All Findings view stays
@@ -70,13 +68,11 @@ public class FindingsFilterRequest {
                 vulnerabilityId,
                 packageName,
                 ecosystem,
-                ownerGroup,
                 assignedTo,
                 unassignedOnly,
                 incidentLinked,
                 dueDateBand,
                 assetName,
-                supportGroup,
                 null,
                 null,
                 assetType, groupField, groupValue, findingKind,
@@ -258,14 +254,6 @@ public class FindingsFilterRequest {
         this.queueKey = queueKey;
     }
 
-    public String getOwnerGroup() {
-        return ownerGroup;
-    }
-
-    public void setOwnerGroup(String ownerGroup) {
-        this.ownerGroup = ownerGroup;
-    }
-
     public String getAssignedTo() {
         return assignedTo;
     }
@@ -304,14 +292,6 @@ public class FindingsFilterRequest {
 
     public void setAssetName(String assetName) {
         this.assetName = assetName;
-    }
-
-    public String getSupportGroup() {
-        return supportGroup;
-    }
-
-    public void setSupportGroup(String supportGroup) {
-        this.supportGroup = supportGroup;
     }
 
     public List<String> getFindingKind() {

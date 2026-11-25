@@ -111,8 +111,8 @@ class CveOwnershipCoverageAuthorizationPostgresIntegrationTest {
             UUID id = UUID.randomUUID();
             jdbc.update("""
                     INSERT INTO findings (id, tenant_id, created_at, updated_at, creation_source, display_id, matched_by, risk_score, confidence_score, status,
-                        finding_kind, asset_id, vulnerability_id, owner_group)
-                    VALUES (?, ?, now(), now(), 'AUTOMATIC', ?, 'TEST', 5.0, 1.0, 'OPEN', 'VULNERABILITY', ?, ?, 'Legacy Group')""",
+                        finding_kind, asset_id, vulnerability_id)
+                    VALUES (?, ?, now(), now(), 'AUTOMATIC', ?, 'TEST', 5.0, 1.0, 'OPEN', 'VULNERABILITY', ?, ?)""",
                     id, tenant.getId(), "K-" + id.toString().substring(0, 8), asset, saved.getId());
             return saved.getExternalId();
         } finally {

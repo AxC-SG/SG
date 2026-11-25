@@ -32,7 +32,7 @@ import org.springframework.web.client.RestTemplate;
 
 /**
  * Phase 0B §4.9 / §5.1 (E12): on the canonical routing path the ServiceNow payload carries exactly the routed group and
- * never {@code App-Sec Manager} or the finding's free-text {@code owner_group}; the legacy path is unchanged.
+ * never {@code App-Sec Manager}; an unrouted ticket uses the tenant default.
  */
 class ServiceNowRoutedGroupTest {
 
@@ -59,26 +59,20 @@ class ServiceNowRoutedGroupTest {
     }
 
     @Test
-    void aRoutedFindingTicketSendsTheMappedGroupNotTheOwnerGroupOrTheDefault() throws Exception {
+    void aRoutedFindingTicketSendsTheMappedGroupNotTheDefault() throws Exception {
         expectIncident();
-        provider.createForFinding(tenant, finding("Legacy Owner Group"),
+        provider.createForFinding(tenant, finding(),
                 new TicketRequest(null, null, null, null, null, "caller-group", null, null, "Payments Support"));
         JsonNode payload = sent();
         assertThat(payload.path("assignment_group").asText()).isEqualTo("Payments Support");
-        assertThat(sentBodies.get(0)).doesNotContain("App-Sec Manager").doesNotContain("Legacy Owner Group").doesNotContain("caller-group");
+        assertThat(sentBodies.get(0)).doesNotContain("App-Sec Manager").doesNotContain("caller-group");
         server.verify();
     }
 
     @Test
-    void aLegacyFindingTicketKeepsTheOwnerGroupThenTheDefault() throws Exception {
+    void anUnroutedFindingTicketUsesTheTenantDefault() throws Exception {
         expectIncident();
-        provider.createForFinding(tenant, finding("Legacy Owner Group"), TicketRequest.empty());
-        assertThat(sent().path("assignment_group").asText()).isEqualTo("Legacy Owner Group");
-
-        sentBodies.clear();
-        server.reset();
-        expectIncident();
-        provider.createForFinding(tenant, finding(null), TicketRequest.empty());
+        provider.createForFinding(tenant, finding(), TicketRequest.empty());
         assertThat(sent().path("assignment_group").asText()).isEqualTo("App-Sec Manager");
     }
 
@@ -116,13 +110,12 @@ class ServiceNowRoutedGroupTest {
         return mapper.readTree(sentBodies.get(0));
     }
 
-    private static Finding finding(String ownerGroup) {
+    private static Finding finding() {
         Finding finding = mock(Finding.class);
         when(finding.getDisplayId()).thenReturn("F-1");
         when(finding.getTitle()).thenReturn("Weak guardrail");
         when(finding.getSeverityOverride()).thenReturn("HIGH");
         when(finding.getRiskScore()).thenReturn(8.0);
-        when(finding.getOwnerGroup()).thenReturn(ownerGroup);
         return finding;
     }
 }

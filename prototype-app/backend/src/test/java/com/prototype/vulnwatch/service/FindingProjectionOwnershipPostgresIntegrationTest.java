@@ -87,11 +87,11 @@ class FindingProjectionOwnershipPostgresIntegrationTest {
     @Test
     void projectionCarriesOwnerTeamAndStatus() {
         UUID payments = teams.createTeam("Payments", null, null, "admin").id();
-        UUID owned = finding(ownedHost(payments), "Legacy Group A");
-        UUID unowned = finding(host(), "Legacy Group B");
+        UUID owned = finding(ownedHost(payments));
+        UUID unowned = finding(host());
         cache.expandBatch(100);
 
-        var rows = projection.loadRows(tenant, filter(null, null, null));
+        var rows = projection.loadRows(tenant, filter(null));
         assertThat(rows).filteredOn(r -> r.findingId().equals(owned)).singleElement().satisfies(r -> {
             assertThat(r.ownerTeamId()).isEqualTo(payments);
             assertThat(r.ownershipStatus()).isEqualTo("OWNED");
@@ -103,31 +103,18 @@ class FindingProjectionOwnershipPostgresIntegrationTest {
     }
 
     @Test
-    void ownerGroupFilterIgnoredWhenWaveOn() {
-        UUID payments = teams.createTeam("Payments", null, null, "admin").id();
-        UUID a = finding(ownedHost(payments), "Legacy Group A");
-        UUID b = finding(host(), "Legacy Group B");
-        cache.expandBatch(100);
-
-        List<UUID> ids = projection.queryPage(tenant, filter("Legacy Group A", null, null), null, 50).findingIds();
-        assertThat(ids).as("the free-text owner group no longer narrows the list").containsExactlyInAnyOrder(a, b);
-        assertThat(projection.queryPage(tenant, filter(null, null, "no-such-support-group"), null, 50).findingIds())
-                .as("nor does the support group").containsExactlyInAnyOrder(a, b);
-    }
-
-    @Test
     void teamRenameKeepsFilterResults() {
         UUID payments = teams.createTeam("Payments", null, null, "admin").id();
-        UUID owned = finding(ownedHost(payments), null);
-        finding(host(), null);
+        UUID owned = finding(ownedHost(payments));
+        finding(host());
         cache.expandBatch(100);
-        assertThat(projection.queryPage(tenant, filter(null, payments, null), null, 50).findingIds()).containsExactly(owned);
-        assertThat(projection.groupCounts(tenant, filter(null, null, null), "owner")).extracting(b -> b.key()).contains("Payments");
+        assertThat(projection.queryPage(tenant, filter(payments), null, 50).findingIds()).containsExactly(owned);
+        assertThat(projection.groupCounts(tenant, filter(null), "owner")).extracting(b -> b.key()).contains("Payments");
 
         jdbc.update("UPDATE team SET name = 'Payments Platform' WHERE id = ?", payments);
-        assertThat(projection.queryPage(tenant, filter(null, payments, null), null, 50).findingIds())
+        assertThat(projection.queryPage(tenant, filter(payments), null, 50).findingIds())
                 .as("the filter is by stable team ID").containsExactly(owned);
-        assertThat(projection.groupCounts(tenant, filter(null, null, null), "owner")).extracting(b -> b.key())
+        assertThat(projection.groupCounts(tenant, filter(null), "owner")).extracting(b -> b.key())
                 .as("the group label follows the rename").contains("Payments Platform").doesNotContain("Payments");
     }
 
@@ -158,11 +145,11 @@ class FindingProjectionOwnershipPostgresIntegrationTest {
 
         UUID team = perfTeams.get(3);
         long start = System.nanoTime();
-        var page = projection.queryPage(tenant, filter(null, team, null), null, 50);
+        var page = projection.queryPage(tenant, filter(team), null, 50);
         long millis = (System.nanoTime() - start) / 1_000_000;
         assertThat(page.findingIds()).isNotEmpty();
 
-        List<String> plan = projection.explainFirstPage(tenant, filter(null, team, null), 50);
+        List<String> plan = projection.explainFirstPage(tenant, filter(team), 50);
         System.out.println("FINDINGS_OWNER_FILTER_PLAN ms=" + millis + "\n" + String.join("\n", plan));
         String text = String.join("\n", plan);
         assertThat(text).as("the owner filter drives from the cache's team index").contains("ownership_effective_cache_team_idx");
@@ -171,9 +158,9 @@ class FindingProjectionOwnershipPostgresIntegrationTest {
 
     // ---------------------------------------------------------------------------------------------------------
 
-    private FindingsFilter filter(String ownerGroup, UUID teamId, String supportGroup) {
-        return new FindingsFilter(null, null, null, null, null, null, null, null, null, null, null, null, ownerGroup, null, null, null, null,
-                null, supportGroup, null, null, null, null, null, null, null, null, teamId, null);
+    private FindingsFilter filter(UUID teamId) {
+        return new FindingsFilter(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, teamId, null);
     }
 
     private UUID host() {
@@ -190,14 +177,14 @@ class FindingProjectionOwnershipPostgresIntegrationTest {
         return subject;
     }
 
-    private UUID finding(UUID subject, String ownerGroup) {
+    private UUID finding(UUID subject) {
         UUID asset = jdbc.queryForObject("SELECT id FROM assets WHERE ownership_subject_id = ?", UUID.class, subject);
         UUID id = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO findings (id, tenant_id, created_at, updated_at, creation_source, display_id, matched_by, risk_score, confidence_score, status,
                     finding_kind, asset_id, ownership_subject_id, vulnerability_id, owner_group)
                 VALUES (?, ?, now(), now(), 'AUTOMATIC', ?, 'TEST', 5.0, 1.0, 'OPEN', 'VULNERABILITY', ?, ?, ?, ?)""",
-                id, tenant.getId(), "S-" + id.toString().substring(0, 8), asset, subject, vulnerability.getId(), ownerGroup);
+                id, tenant.getId(), "S-" + id.toString().substring(0, 8), asset, subject, vulnerability.getId());
         return id;
     }
 

@@ -149,7 +149,7 @@ public class LegacyGithubSyncRunBackfillService {
             repo = sourceReference.substring(sourceReference.indexOf('/') + 1);
         }
 
-        String ownerGroup = owner.isBlank() ? "github" : owner.toLowerCase(Locale.ROOT);
+        String githubOwner = owner.isBlank() ? "github" : owner.toLowerCase(Locale.ROOT);
         String assetType = upload.getAsset() != null && upload.getAsset().getType() != null
                 ? upload.getAsset().getType().name()
                 : null;
@@ -164,7 +164,7 @@ public class LegacyGithubSyncRunBackfillService {
 
         return new LegacyGithubUploadDescriptor(
                 syncType,
-                ownerGroup,
+                githubOwner,
                 reference,
                 assetType,
                 upload.getUploadedAt(),
@@ -181,10 +181,10 @@ public class LegacyGithubSyncRunBackfillService {
         Instant groupEnd = group.completedAt().plus(LEGACY_DEDUPE_WINDOW);
         return persistedRuns.stream()
                 .filter(run -> safe(run.getSyncType()).equalsIgnoreCase(group.syncType()))
-                .anyMatch(run -> overlaps(groupStart, groupEnd, run, group.ownerGroup()));
+                .anyMatch(run -> overlaps(groupStart, groupEnd, run, group.githubOwner()));
     }
 
-    private boolean overlaps(Instant groupStart, Instant groupEnd, SyncRun run, String ownerGroup) {
+    private boolean overlaps(Instant groupStart, Instant groupEnd, SyncRun run, String githubOwner) {
         Instant runStart = run.getStartedAt();
         Instant runEnd = run.getCompletedAt() == null ? runStart : run.getCompletedAt();
         if (runStart == null) {
@@ -197,7 +197,7 @@ public class LegacyGithubSyncRunBackfillService {
             return false;
         }
         String scope = extractScope(run.getMetadataJson());
-        return scope.isBlank() || scope.toLowerCase(Locale.ROOT).contains(ownerGroup.toLowerCase(Locale.ROOT));
+        return scope.isBlank() || scope.toLowerCase(Locale.ROOT).contains(githubOwner.toLowerCase(Locale.ROOT));
     }
 
     private SyncRun toSyncRun(Tenant tenant, LegacyGithubRunGroup group) {
@@ -292,7 +292,7 @@ public class LegacyGithubSyncRunBackfillService {
 
     private record LegacyGithubUploadDescriptor(
             String syncType,
-            String ownerGroup,
+            String githubOwner,
             String sourceReference,
             String assetType,
             Instant uploadedAt,
@@ -306,7 +306,7 @@ public class LegacyGithubSyncRunBackfillService {
 
     private static final class LegacyGithubRunGroup {
         private final String syncType;
-        private final String ownerGroup;
+        private final String githubOwner;
         private Instant startedAt;
         private Instant completedAt;
         private final Set<String> sourceReferences = new LinkedHashSet<>();
@@ -320,7 +320,7 @@ public class LegacyGithubSyncRunBackfillService {
 
         private LegacyGithubRunGroup(LegacyGithubUploadDescriptor first) {
             this.syncType = first.syncType();
-            this.ownerGroup = first.ownerGroup();
+            this.githubOwner = first.githubOwner();
             add(first);
         }
 
@@ -328,7 +328,7 @@ public class LegacyGithubSyncRunBackfillService {
             if (!syncType.equalsIgnoreCase(descriptor.syncType())) {
                 return false;
             }
-            if (!ownerGroup.equalsIgnoreCase(descriptor.ownerGroup())) {
+            if (!githubOwner.equalsIgnoreCase(descriptor.githubOwner())) {
                 return false;
             }
             return !descriptor.uploadedAt().isAfter(completedAt.plus(LEGACY_GITHUB_GROUP_WINDOW));
@@ -365,8 +365,8 @@ public class LegacyGithubSyncRunBackfillService {
             return syncType;
         }
 
-        private String ownerGroup() {
-            return ownerGroup;
+        private String githubOwner() {
+            return githubOwner;
         }
 
         private Instant startedAt() {
@@ -409,10 +409,10 @@ public class LegacyGithubSyncRunBackfillService {
 
         private String scope() {
             if (sourceReferences.isEmpty()) {
-                return ownerGroup + "/*";
+                return githubOwner + "/*";
             }
             if (imageRepositories.isEmpty()) {
-                return ownerGroup + "/*";
+                return githubOwner + "/*";
             }
             return String.join(", ", sourceReferences);
         }

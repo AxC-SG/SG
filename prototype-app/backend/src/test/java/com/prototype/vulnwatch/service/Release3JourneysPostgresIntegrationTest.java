@@ -390,7 +390,7 @@ class Release3JourneysPostgresIntegrationTest {
         assertThat(count("ownership_assignment")).isEqualTo(assignmentsBefore);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_subject WHERE source_object_id IN (?, ?)", Integer.class,
                 vulnerability.toString(), cve)).isZero();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM findings WHERE vulnerability_id = ? AND (owner_group IS NOT NULL OR assignee_principal_id IS NOT NULL)",
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM findings WHERE vulnerability_id = ? AND assignee_principal_id IS NOT NULL",
                 Integer.class, vulnerability)).isZero();
     }
 
@@ -428,7 +428,7 @@ class Release3JourneysPostgresIntegrationTest {
                 .satisfies(r -> assertThat(r.teamName()).isEqualTo("Payments Engineering"));
 
         CampaignCreateRequest campaignRequest = new CampaignCreateRequest("Journey 21", null, List.of(cve), null,
-                Instant.now().plusSeconds(86_400), null, null, false, List.of(), List.of(), null, null, null);
+                Instant.now().plusSeconds(86_400), null, null, false, List.of(), List.of(), null);
         CampaignPreviewResponse campaignPreview = campaigns.preview(tenant, campaignRequest);
         assertThat(campaignPreview.excluded()).as("excluded under its exception type").containsEntry("FALSE_POSITIVE", 1L);
         UUID campaign = campaigns.create(tenant, campaignRequest, "analyst").summary().id();
@@ -517,7 +517,7 @@ class Release3JourneysPostgresIntegrationTest {
             var legacyRead = aiArtifacts.artifact(tenant, artifact).ownership();
             enter();
             assertThat(legacyRead).isEqualTo(new AiSecurityApiService.OwnershipEnvelope("LEGACY_PENDING_MIGRATION", "AI_GRID", null, null, null));
-            assertThat(aiReads.findingOwnerLabels(List.of(finding))).as("readers keep the legacy owner_group").isEmpty();
+            assertThat(aiReads.findingOwnerLabels(List.of(finding))).as("readers show no owner label").isEmpty();
             assertThat(jdbc.queryForList("SELECT id, team_id, status FROM ownership_claim ORDER BY id"))
                     .as("no canonical claim is discarded").isEqualTo(claimsBeforeRollback);
             assertThat(assignedTeam(subject)).isEqualTo(payments);

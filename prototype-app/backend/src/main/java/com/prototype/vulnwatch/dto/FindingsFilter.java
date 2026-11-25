@@ -20,13 +20,11 @@ public record FindingsFilter(
         String vulnerabilityId,
         String packageName,
         String ecosystem,
-        String ownerGroup,
         String assignedTo,
         Boolean unassignedOnly,
         Boolean incidentLinked,
         String dueDateBand,
         String assetName,
-        String supportGroup,
         Boolean patchAvailable,
         String suppressedUntilBand,
         List<String> assetType,
@@ -73,15 +71,15 @@ public record FindingsFilter(
     public FindingsFilter(
             List<String> severity, List<String> status, List<String> decisionState, List<String> creationSource,
             List<String> matchMethod, List<String> vexStatus, List<String> vexFreshness, List<String> vexProvider,
-            Double minConfidence, String vulnerabilityId, String packageName, String ecosystem, String ownerGroup,
+            Double minConfidence, String vulnerabilityId, String packageName, String ecosystem,
             String assignedTo, Boolean unassignedOnly, Boolean incidentLinked, String dueDateBand, String assetName,
-            String supportGroup, Boolean patchAvailable, String suppressedUntilBand, List<String> assetType,
+            Boolean patchAvailable, String suppressedUntilBand, List<String> assetType,
             String groupField, String groupValue, List<String> findingKind, List<String> affectedAiResourceId,
             Boolean hasAffectedAiResource, UUID ownerTeamId, String ownershipStatus
     ) {
         this(severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness, vexProvider, minConfidence,
-                vulnerabilityId, packageName, ecosystem, ownerGroup, assignedTo, unassignedOnly, incidentLinked, dueDateBand,
-                assetName, supportGroup, patchAvailable, suppressedUntilBand, assetType, groupField, groupValue, findingKind,
+                vulnerabilityId, packageName, ecosystem, assignedTo, unassignedOnly, incidentLinked, dueDateBand,
+                assetName, patchAvailable, suppressedUntilBand, assetType, groupField, groupValue, findingKind,
                 affectedAiResourceId, hasAffectedAiResource, ownerTeamId, ownershipStatus, null, null, null, null);
     }
 
@@ -95,33 +93,19 @@ public record FindingsFilter(
     public FindingsFilter(
             List<String> severity, List<String> status, List<String> decisionState, List<String> creationSource,
             List<String> matchMethod, List<String> vexStatus, List<String> vexFreshness, List<String> vexProvider,
-            Double minConfidence, String vulnerabilityId, String packageName, String ecosystem, String ownerGroup,
+            Double minConfidence, String vulnerabilityId, String packageName, String ecosystem,
             String assignedTo, Boolean unassignedOnly, Boolean incidentLinked, String dueDateBand, String assetName,
-            String supportGroup, Boolean patchAvailable, String suppressedUntilBand, List<String> assetType,
+            Boolean patchAvailable, String suppressedUntilBand, List<String> assetType,
             String groupField, String groupValue, List<String> findingKind, List<String> affectedAiResourceId,
             Boolean hasAffectedAiResource
     ) {
         this(severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness, vexProvider, minConfidence,
-                vulnerabilityId, packageName, ecosystem, ownerGroup, assignedTo, unassignedOnly, incidentLinked, dueDateBand,
-                assetName, supportGroup, patchAvailable, suppressedUntilBand, assetType, groupField, groupValue, findingKind,
+                vulnerabilityId, packageName, ecosystem, assignedTo, unassignedOnly, incidentLinked, dueDateBand,
+                assetName, patchAvailable, suppressedUntilBand, assetType, groupField, groupValue, findingKind,
                 affectedAiResourceId, hasAffectedAiResource, null, null, null, null, null, null);
     }
 
     /** True when the canonical ownership filters are set. */
-    /** True when the free-text {@code ownerGroup} or {@code supportGroup} key is set (Release 3 F3: legacy owner keys). */
-    public boolean hasLegacyOwnerLabels() {
-        return (ownerGroup != null && !ownerGroup.isBlank()) || (supportGroup != null && !supportGroup.isBlank());
-    }
-
-    /** This filter without the free-text {@code ownerGroup} and {@code supportGroup} keys; every other key is kept. */
-    public FindingsFilter withoutLegacyOwnerLabels() {
-        return new FindingsFilter(severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness,
-                vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, null, assignedTo, unassignedOnly,
-                incidentLinked, dueDateBand, assetName, null, patchAvailable, suppressedUntilBand, assetType, groupField,
-                groupValue, findingKind, affectedAiResourceId, hasAffectedAiResource, ownerTeamId, ownershipStatus,
-                exceptionType, exceptionState, suppressionRuleId, expiringWithinDays);
-    }
-
     public boolean hasOwnershipFilter() {
         return ownerTeamId != null || (ownershipStatus != null && !ownershipStatus.isBlank());
     }
@@ -139,18 +123,16 @@ public record FindingsFilter(
         String vulnerabilityId,
         String packageName,
         String ecosystem,
-        String ownerGroup,
         String assignedTo,
         Boolean unassignedOnly,
         Boolean incidentLinked,
         String dueDateBand,
         String assetName,
-        String supportGroup,
         Boolean patchAvailable,
         String suppressedUntilBand,
         List<String> assetType
     ) {
-        this(severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness, vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, ownerGroup, assignedTo, unassignedOnly, incidentLinked, dueDateBand, assetName, supportGroup, patchAvailable, suppressedUntilBand, assetType, null, null, null, null, null);
+        this(severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness, vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, assignedTo, unassignedOnly, incidentLinked, dueDateBand, assetName, patchAvailable, suppressedUntilBand, assetType, null, null, null, null, null);
     }
 
     /** Backward-compatible constructor for call sites predating the AI-resource filters. */
@@ -167,13 +149,11 @@ public record FindingsFilter(
             String vulnerabilityId,
             String packageName,
             String ecosystem,
-            String ownerGroup,
             String assignedTo,
             Boolean unassignedOnly,
             Boolean incidentLinked,
             String dueDateBand,
             String assetName,
-            String supportGroup,
             Boolean patchAvailable,
             String suppressedUntilBand,
             List<String> assetType,
@@ -183,8 +163,8 @@ public record FindingsFilter(
     ) {
         this(
                 severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness,
-                vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, ownerGroup, assignedTo,
-                unassignedOnly, incidentLinked, dueDateBand, assetName, supportGroup, patchAvailable,
+                vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, assignedTo,
+                unassignedOnly, incidentLinked, dueDateBand, assetName, patchAvailable,
                 suppressedUntilBand, assetType, groupField, groupValue, findingKind, null, null
         );
     }
@@ -203,20 +183,18 @@ public record FindingsFilter(
             String vulnerabilityId,
             String packageName,
             String ecosystem,
-            String ownerGroup,
             String assignedTo,
             Boolean unassignedOnly,
             Boolean incidentLinked,
             String dueDateBand,
             String assetName,
-            String supportGroup,
             Boolean patchAvailable,
             String suppressedUntilBand
     ) {
         this(
                 severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness,
-                vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, ownerGroup, assignedTo,
-                unassignedOnly, incidentLinked, dueDateBand, assetName, supportGroup, patchAvailable,
+                vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, assignedTo,
+                unassignedOnly, incidentLinked, dueDateBand, assetName, patchAvailable,
                 suppressedUntilBand, null
         );
     }

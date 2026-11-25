@@ -27,8 +27,7 @@ public record FindingBulkWorkflowRequest(
         String exceptionType,
         String targetDecisionState,
         String compensatingControl,
-        UUID assigneePrincipalId,
-        String ownerGroup
+        UUID assigneePrincipalId
 ) {
     public FindingBulkWorkflowRequest(
             List<UUID> findingIds, Boolean applyToFiltered, List<String> severity, List<String> status,
@@ -38,7 +37,7 @@ public record FindingBulkWorkflowRequest(
             String actor, String exceptionType, String targetDecisionState, String compensatingControl) {
         this(findingIds, applyToFiltered, severity, status, decisionState, matchMethod, vexStatus, vexFreshness,
                 vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, workflowStatus, assignedTo, dueAt,
-                suppressionReason, suppressedUntil, actor, exceptionType, targetDecisionState, compensatingControl, null, null);
+                suppressionReason, suppressedUntil, actor, exceptionType, targetDecisionState, compensatingControl, null);
     }
 
     public FindingBulkWorkflowRequest(
@@ -49,6 +48,6 @@ public record FindingBulkWorkflowRequest(
             String actor) {
         this(findingIds, applyToFiltered, severity, status, decisionState, matchMethod, vexStatus, vexFreshness,
                 vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, workflowStatus, assignedTo, dueAt,
-                suppressionReason, suppressedUntil, actor, null, null, null, null, null);
+                suppressionReason, suppressedUntil, actor, null, null, null, null);
     }
 }

@@ -74,7 +74,6 @@ public class FindingListProjectionService {
             String vulnerabilityId,
             String packageName,
             String ecosystem,
-            String ownerGroup,
             String assignedTo,
             String incidentId,
             Instant dueAt,

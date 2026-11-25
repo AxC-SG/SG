@@ -50,8 +50,7 @@ public final class CampaignDtos {
     }
 
     /**
-     * Plan §8.7: one of {@code cveIds} or {@code findingIds}. {@code ownerGroup} and {@code supportGroup} are accepted
-     * only so a request naming them can be rejected with 400; a campaign never sets ownership.
+     * Plan §8.7: one of {@code cveIds} or {@code findingIds}. A campaign never sets ownership.
      */
     public record CampaignCreateRequest(
             String name,
@@ -64,15 +63,13 @@ public final class CampaignDtos {
             Boolean includeExcepted,
             List<CampaignNotifyGroupRequest> notifyGroups,
             List<CampaignWatchlistEntryRequest> watchlist,
-            String launchNote,
-            JsonNode ownerGroup,
-            JsonNode supportGroup
+            String launchNote
     ) {
     }
 
     /**
-     * A campaign over canonical findings without CVEs (for example CRYPTO findings). {@code ownerGroup} and the old
-     * free-text {@code assignedTo} are rejected with 400; the assignee is a tenant principal.
+     * A campaign over canonical findings without CVEs (for example CRYPTO findings). The old
+     * free-text {@code assignedTo} is rejected with 400; the assignee is a tenant principal.
      */
     public record CampaignFromFindingsRequest(
             String name,
@@ -81,12 +78,11 @@ public final class CampaignDtos {
             Instant dueAt,
             UUID assigneePrincipalId,
             String launchNote,
-            JsonNode ownerGroup,
             JsonNode assignedTo
     ) {
         public CampaignFromFindingsRequest(String name, String summary, List<UUID> findingIds, Instant dueAt,
                                            UUID assigneePrincipalId, String launchNote) {
-            this(name, summary, findingIds, dueAt, assigneePrincipalId, launchNote, null, null);
+            this(name, summary, findingIds, dueAt, assigneePrincipalId, launchNote, null);
         }
     }
 

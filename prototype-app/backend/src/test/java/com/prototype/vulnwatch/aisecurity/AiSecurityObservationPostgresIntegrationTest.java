@@ -651,11 +651,6 @@ class AiSecurityObservationPostgresIntegrationTest {
                       join findings finding on finding.id = subject.finding_id
                      where finding.policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
                     """, Map.of(), Integer.class));
-            assertNull(jdbc.queryForObject("""
-                    select owner_group from findings
-                     where finding_kind = 'AI_POSTURE'
-                       and policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
-                    """, Map.of(), String.class));
             assertEquals(2, jdbc.queryForObject("""
                     select completed_scope_count from ai_grid_run_metrics where run_id = :runId
                     """, Map.of("runId", runId), Integer.class));
@@ -914,7 +909,7 @@ class AiSecurityObservationPostgresIntegrationTest {
                 """,
                 Map.of(), UUID.class));
         tenantExecution.run(tenant, () -> findingWorkflowService.updateWorkflow(findingId,
-                new FindingWorkflowUpdateRequest("SUPPRESSED", null, null, null,
+                new FindingWorkflowUpdateRequest("SUPPRESSED", null, null,
                         "Approved investigation window", Instant.now().plus(1, ChronoUnit.DAYS),
                         "integration-reviewer")));
 

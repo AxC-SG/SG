@@ -199,7 +199,6 @@ public class CampaignService {
     /** Creates a campaign over existing findings in this tenant; unknown IDs are rejected. */
     public CampaignDetailResponse createFromFindings(Tenant tenant, CampaignFromFindingsRequest request, String actor) {
         if (request == null || isBlank(request.name())) throw badRequest("name is required");
-        if (request.ownerGroup() != null) throw badRequest("Campaigns do not set ownership; ownerGroup is not accepted");
         if (request.assignedTo() != null) throw badRequest("assignedTo is not accepted; use assigneePrincipalId");
         Spec spec = new Spec(request.name().trim(), trimToNull(request.summary()), request.dueAt(), CampaignScopeKind.FINDINGS, List.of(),
                 findingIds(request.findingIds()), request.assigneePrincipalId(), null, false, List.of(), List.of(), request.launchNote());
@@ -245,9 +244,6 @@ public class CampaignService {
 
     private static Spec specFor(CampaignCreateRequest request) {
         if (request == null || isBlank(request.name())) throw badRequest("name is required");
-        if (request.ownerGroup() != null || request.supportGroup() != null) {
-            throw badRequest("Campaigns do not set ownership; ownerGroup and supportGroup are not accepted");
-        }
         List<String> cves = nullSafe(request.cveIds()).stream().filter(Objects::nonNull).map(String::trim).filter(v -> !v.isEmpty())
                 .distinct().toList();
         boolean byFindings = request.findingIds() != null && !request.findingIds().isEmpty();

@@ -87,7 +87,7 @@ class FindingWorkflowServiceTest {
         when(findingRepository.findById(missingId)).thenReturn(Optional.empty());
 
         FindingWorkflowUpdateRequest req = new FindingWorkflowUpdateRequest(
-                "RESOLVED", null, null, null, null, null, null);
+                "RESOLVED", null, null, null, null, null);
 
         assertThrows(EntityNotFoundException.class, () -> service.updateWorkflow(missingId, req));
     }
@@ -104,7 +104,7 @@ class FindingWorkflowServiceTest {
         when(findingEventRepository.save(any(FindingEvent.class))).thenAnswer(inv -> inv.getArgument(0));
 
         FindingWorkflowUpdateRequest req = new FindingWorkflowUpdateRequest(
-                "RESOLVED", "analyst@example.com", null, null, null, null, "analyst@example.com");
+                "RESOLVED", "analyst@example.com", null, null, null, "analyst@example.com");
 
         Finding result = service.updateWorkflow(findingId, req);
 
@@ -128,7 +128,7 @@ class FindingWorkflowServiceTest {
         Finding finding = openFinding();
 
         service.updateWorkflow(finding.getId(), new FindingWorkflowUpdateRequest(
-                null, null, null, null, null, null, "analyst", null, "under_investigation", null));
+                null, null, null, null, null, "analyst", null, "under_investigation", null));
 
         assertEquals(FindingDecisionState.UNDER_INVESTIGATION, finding.getDecisionState());
         assertEquals(FindingStatus.OPEN, finding.getStatus());
@@ -139,7 +139,7 @@ class FindingWorkflowServiceTest {
         Finding finding = openFinding();
 
         assertThrows(IllegalArgumentException.class, () -> service.updateWorkflow(finding.getId(),
-                new FindingWorkflowUpdateRequest(null, null, null, null, null, null, "analyst", null, "MAYBE", null)));
+                new FindingWorkflowUpdateRequest(null, null, null, null, null, "analyst", null, "MAYBE", null)));
     }
 
     @Test
@@ -147,7 +147,7 @@ class FindingWorkflowServiceTest {
         Finding finding = openFinding();
 
         service.updateWorkflow(finding.getId(), new FindingWorkflowUpdateRequest(
-                "SUPPRESSED", null, null, null, "Scanner misread the banner", null, "analyst", "FALSE_POSITIVE", null, null));
+                "SUPPRESSED", null, null, "Scanner misread the banner", null, "analyst", "FALSE_POSITIVE", null, null));
 
         verify(exceptionPolicy).check(finding, FindingExceptionType.FALSE_POSITIVE, null,
                 SuppressionMutationSource.DIRECT_TENANT_ADMIN, null);
@@ -162,7 +162,7 @@ class FindingWorkflowServiceTest {
         Instant until = Instant.now().plusSeconds(86400);
 
         service.updateWorkflow(finding.getId(), new FindingWorkflowUpdateRequest(
-                "SUPPRESSED", null, null, null, "later", until, "analyst"));
+                "SUPPRESSED", null, null, "later", until, "analyst"));
 
         verify(exceptionPolicy).check(finding, FindingExceptionType.DEFERRED, until,
                 SuppressionMutationSource.DIRECT_TENANT_ADMIN, null);
@@ -182,10 +182,10 @@ class FindingWorkflowServiceTest {
         Instant until = Instant.now().plusSeconds(86400);
 
         assertThrows(IllegalArgumentException.class, () -> service.updateWorkflow(finding.getId(),
-                new FindingWorkflowUpdateRequest("SUPPRESSED", null, null, null, "risk", until, "analyst",
+                new FindingWorkflowUpdateRequest("SUPPRESSED", null, null, "risk", until, "analyst",
                         "ACCEPTED_RISK", null, null)));
         assertThrows(IllegalArgumentException.class, () -> service.updateWorkflow(finding.getId(),
-                new FindingWorkflowUpdateRequest("SUPPRESSED", null, null, null, "risk", null, "analyst",
+                new FindingWorkflowUpdateRequest("SUPPRESSED", null, null, "risk", null, "analyst",
                         "ACCEPTED_RISK", null, "WAF rule")));
         verify(mutations, never()).suppress(any(), any(), any(), any(), any(), any(), any(), any(), any());
         assertEquals(FindingStatus.OPEN, finding.getStatus());
@@ -290,8 +290,8 @@ class FindingWorkflowServiceTest {
 
     // ── Release 3 F8: application principal assignee and owner-group rules ──────────────────────────────
 
-    private static FindingWorkflowUpdateRequest assign(UUID principal, String ownerGroup) {
-        return new FindingWorkflowUpdateRequest(null, null, ownerGroup, null, null, null, "analyst", null, null, null, principal);
+    private static FindingWorkflowUpdateRequest assign(UUID principal) {
+        return new FindingWorkflowUpdateRequest(null, null, null, null, null, "analyst", null, null, null, principal);
     }
 
     private Finding tenantFinding(Tenant tenant) {
@@ -306,13 +306,6 @@ class FindingWorkflowServiceTest {
         return tenant;
     }
 
-    private OwnershipReadAdapter canonicalCore(boolean canonical) {
-        OwnershipReadAdapter reads = mock(OwnershipReadAdapter.class);
-        org.mockito.Mockito.lenient().when(reads.canonical(OwnershipReadAdapter.Consumer.FINDINGS, com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domain.CORE)).thenReturn(canonical);
-        service.setOwnershipReads(reads);
-        return reads;
-    }
-
     @Test
     void assigneeMustBeActiveMember() {
         Tenant tenant = tenantWithId();
@@ -325,7 +318,7 @@ class FindingWorkflowServiceTest {
         org.springframework.jdbc.core.JdbcTemplate jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
         service.setMembershipJdbc(jdbc);
 
-        assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> service.updateWorkflow(finding.getId(), assign(principal, null)));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> service.updateWorkflow(finding.getId(), assign(principal)));
 
         verify(findingRepository, never()).save(any(Finding.class));
         verify(jdbc, never()).update(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.<Object[]>any());
@@ -335,75 +328,16 @@ class FindingWorkflowServiceTest {
     void assigneeDoesNotChangeOwnership() {
         Tenant tenant = tenantWithId();
         Finding finding = tenantFinding(tenant);
-        finding.setOwnerGroup("Legacy Group");
         UUID principal = UUID.randomUUID();
         service.setOwnershipRules(mock(InvestigationOwnershipRules.class));
         org.springframework.jdbc.core.JdbcTemplate jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
         service.setMembershipJdbc(jdbc);
-        canonicalCore(true);
-
-        service.updateWorkflow(finding.getId(), assign(principal, null));
+        service.updateWorkflow(finding.getId(), assign(principal));
 
         assertEquals(principal, finding.getAssigneePrincipalId());
-        assertEquals("Legacy Group", finding.getOwnerGroup());
         // The only statement is the assignee column on this finding: no subject, claim or assignment is touched.
         verify(jdbc).update("UPDATE findings SET assignee_principal_id = ? WHERE id = ?", principal, finding.getId());
         org.mockito.Mockito.verifyNoMoreInteractions(jdbc);
-    }
-
-    @Test
-    void ownerGroupRejectedForCanonicalFinding() {
-        Finding finding = tenantFinding(tenantWithId());
-        canonicalCore(true);
-
-        org.springframework.web.server.ResponseStatusException rejected = assertThrows(org.springframework.web.server.ResponseStatusException.class,
-                () -> service.updateWorkflow(finding.getId(), assign(null, "New Group")));
-
-        assertEquals(org.springframework.http.HttpStatus.CONFLICT, rejected.getStatusCode());
-        assertNull(finding.getOwnerGroup());
-        verify(findingRepository, never()).save(any(Finding.class));
-    }
-
-    @Test
-    void ownerGroupStillAcceptedForLegacyDomain() {
-        Finding finding = tenantFinding(tenantWithId());
-        canonicalCore(false);
-
-        service.updateWorkflow(finding.getId(), assign(null, "  New Group "));
-
-        assertEquals("New Group", finding.getOwnerGroup());
-    }
-
-    @Test
-    void mixedBulkOwnerGroupRejectsCanonicalRowsWithoutHalfApplying() {
-        Tenant tenant = tenantWithId();
-        Finding canonical = tenantFinding(tenant);
-        canonical.setFindingKind("VULNERABILITY");
-        Finding legacy = openFinding();
-        legacy.setTenant(tenant);
-        legacy.setFindingKind("AI_POSTURE");
-        UUID principal = UUID.randomUUID();
-        InvestigationOwnershipRules rules = mock(InvestigationOwnershipRules.class);
-        service.setOwnershipRules(rules);
-        service.setMembershipJdbc(mock(org.springframework.jdbc.core.JdbcTemplate.class));
-        OwnershipReadAdapter reads = mock(OwnershipReadAdapter.class);
-        when(reads.canonical(OwnershipReadAdapter.Consumer.FINDINGS, com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domain.CORE)).thenReturn(true);
-        when(reads.canonical(OwnershipReadAdapter.Consumer.FINDINGS, com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domain.AI_GRID)).thenReturn(false);
-        service.setOwnershipReads(reads);
-
-        var outcome = service.updateWorkflowBulkOutcome(List.of(canonical, legacy), assign(principal, "Group B"));
-
-        assertEquals(1, outcome.updated());
-        assertEquals(1, outcome.rejected().size());
-        assertEquals(canonical.getId(), outcome.rejected().get(0).findingId());
-        assertEquals(409, outcome.rejected().get(0).status());
-        // Nothing from the request reached the canonical row: no group and no assignee.
-        assertNull(canonical.getOwnerGroup());
-        assertNull(canonical.getAssigneePrincipalId());
-        assertEquals("Group B", legacy.getOwnerGroup());
-        assertEquals(principal, legacy.getAssigneePrincipalId());
-        // The assignee is validated once for the request, not once per row.
-        verify(rules, org.mockito.Mockito.times(1)).requireActiveMember(tenant.getId(), principal, "assigneePrincipalId");
     }
 
     @Test
@@ -415,7 +349,7 @@ class FindingWorkflowServiceTest {
         org.springframework.jdbc.core.JdbcTemplate jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
         service.setMembershipJdbc(jdbc);
 
-        service.updateWorkflow(finding.getId(), assign(principal, null));
+        service.updateWorkflow(finding.getId(), assign(principal));
 
         org.mockito.Mockito.verifyNoInteractions(jdbc);
         verify(findingEventRepository, never()).save(any(FindingEvent.class));

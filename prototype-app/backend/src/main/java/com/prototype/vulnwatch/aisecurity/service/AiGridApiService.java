@@ -551,12 +551,12 @@ public class AiGridApiService {
         Map<UUID, String> labels = owners.findingOwnerLabels(rows.stream().map(SystemFinding::id).toList());
         if (labels.isEmpty()) return rows;
         return rows.stream().map(row -> new SystemFinding(row.id(), row.findingKind(), row.title(), row.severity(), row.status(),
-                labels.getOrDefault(row.id(), row.ownerGroup()), row.dueAt(), row.lastObservedAt())).toList();
+                labels.get(row.id()), row.dueAt(), row.lastObservedAt())).toList();
     }
 
     private List<SystemFinding> systemFindingRows(UUID systemId) {
         return jdbc.query("""
-                select distinct f.id,f.finding_kind,f.title,f.severity_override,f.status,f.owner_group,
+                select distinct f.id,f.finding_kind,f.title,f.severity_override,f.status,
                        f.due_at,f.last_observed_at
                   from findings f join finding_subjects fs on fs.finding_id=f.id
                  where (fs.subject_type='AI_SYSTEM' and fs.subject_id=:id)
@@ -566,8 +566,8 @@ public class AiGridApiService {
                         join ai_grid_system_memberships m on m.system_revision_id=r.id where s.id=:id))
                  order by f.last_observed_at desc,f.id
                 """, Map.of("id", systemId), (rs, n) -> new SystemFinding(rs.getObject(1, UUID.class),
-                rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6),
-                rs.getTimestamp(7) == null ? null : rs.getTimestamp(7).toInstant(), rs.getTimestamp(8).toInstant()));
+                rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), null,
+                rs.getTimestamp(6) == null ? null : rs.getTimestamp(6).toInstant(), rs.getTimestamp(7).toInstant()));
     }
 
     public int reviseMembership(Tenant tenant, UUID systemId, UUID artifactId, String decision,
@@ -689,7 +689,7 @@ public class AiGridApiService {
                         org.springframework.http.HttpStatus.CONFLICT,
                         "The exposure has no finding to mark as a false positive");
                 findingWorkflow.getObject().updateWorkflow(findingId,
-                        new com.prototype.vulnwatch.dto.FindingWorkflowUpdateRequest("SUPPRESSED", null, null, null,
+                        new com.prototype.vulnwatch.dto.FindingWorkflowUpdateRequest("SUPPRESSED", null, null,
                                 reason, null, actor, "FALSE_POSITIVE", null, null));
             }
             jdbc.update("""
@@ -780,7 +780,7 @@ public class AiGridApiService {
     public record GraphEdge(UUID id, UUID sourceArtifactId, UUID targetArtifactId, String relationshipType,
                             Instant validFrom, Instant validUntil) {}
     public record SystemFinding(UUID id, String findingKind, String title, String severity, String status,
-                                String ownerGroup, Instant dueAt, Instant lastObservedAt) {}
+                                String ownerTeam, Instant dueAt, Instant lastObservedAt) {}
     public record ExposureSummary(UUID id, String correlationId, String correlationVersion, String title,
                                   String severity, String state, String status, double confidence,
                                   UUID rootCauseArtifactId, Instant firstObservedAt, Instant lastObservedAt,

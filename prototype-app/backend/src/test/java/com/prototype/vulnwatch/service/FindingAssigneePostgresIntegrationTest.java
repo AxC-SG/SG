@@ -104,14 +104,14 @@ class FindingAssigneePostgresIntegrationTest {
         enter(tenant);
         UUID finding = finding("VULNERABILITY", null);
 
-        workflow.updateWorkflow(finding, assign(active, null));
+        workflow.updateWorkflow(finding, assign(active));
         assertThat(assignee(finding)).isEqualTo(active);
 
-        assertThatThrownBy(() -> workflow.updateWorkflow(finding, assign(suspendedMember, null)))
+        assertThatThrownBy(() -> workflow.updateWorkflow(finding, assign(suspendedMember)))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(400));
-        assertThatThrownBy(() -> workflow.updateWorkflow(finding, assign(inactiveUser, null)))
+        assertThatThrownBy(() -> workflow.updateWorkflow(finding, assign(inactiveUser)))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(400));
-        assertThatThrownBy(() -> workflow.updateWorkflow(finding, assign(otherTenantMember, null)))
+        assertThatThrownBy(() -> workflow.updateWorkflow(finding, assign(otherTenantMember)))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(404));
         assertThat(assignee(finding)).as("a refused assignee leaves the previous one").isEqualTo(active);
     }
@@ -126,7 +126,7 @@ class FindingAssigneePostgresIntegrationTest {
         UUID principal = member(tenant, "ACTIVE", "ACTIVE");
         Map<String, Object> before = ownershipState(finding);
 
-        workflow.updateWorkflow(finding, assign(principal, null));
+        workflow.updateWorkflow(finding, assign(principal));
 
         assertThat(assignee(finding)).isEqualTo(principal);
         assertThat(ownershipState(finding)).isEqualTo(before);
@@ -136,44 +136,17 @@ class FindingAssigneePostgresIntegrationTest {
     }
 
     @Test
-    void ownerGroupRejectedForCanonicalFinding() {
-        UUID finding = finding("VULNERABILITY", null);
-
-        assertThatThrownBy(() -> workflow.updateWorkflow(finding, assign(null, "Security Operations")))
-                .isInstanceOfSatisfying(ResponseStatusException.class, e -> {
-                    assertThat(e.getStatusCode().value()).isEqualTo(409);
-                    assertThat(e.getReason()).startsWith("OWNER_GROUP_CANONICAL");
-                });
-        assertThat(jdbc.queryForObject("SELECT owner_group FROM findings WHERE id = ?", String.class, finding)).isNull();
-    }
-
-    @Test
-    void ownerGroupStillAcceptedForLegacyDomain() {
-        // An AI finding's domain (AI_GRID) is still legacy here.
-        UUID finding = finding("AI_POSTURE", null);
-
-        workflow.updateWorkflow(finding, assign(null, "Security Operations"));
-
-        assertThat(jdbc.queryForObject("SELECT owner_group FROM findings WHERE id = ?", String.class, finding)).isEqualTo("Security Operations");
-    }
-
-    @Test
-    void mixedBulkRejectsCanonicalRowsAndAppliesNothingToThemHalfWay() {
-        UUID canonical = finding("VULNERABILITY", null);
-        UUID legacy = finding("AI_POSTURE", null);
+    void bulkAssigneeAppliesToEveryRow() {
+        UUID first = finding("VULNERABILITY", null);
+        UUID second = finding("AI_POSTURE", null);
         UUID principal = member(tenant, "ACTIVE", "ACTIVE");
 
-        BulkOutcome outcome = workflow.updateWorkflowBulkOutcomeByIds(List.of(canonical, legacy), assign(principal, "Security Operations"));
+        BulkOutcome outcome = workflow.updateWorkflowBulkOutcomeByIds(List.of(first, second), assign(principal));
 
-        assertThat(outcome.updated()).isEqualTo(1);
-        assertThat(outcome.rejected()).singleElement().satisfies(rejection -> {
-            assertThat(rejection.findingId()).isEqualTo(canonical);
-            assertThat(rejection.status()).isEqualTo(409);
-        });
-        assertThat(assignee(canonical)).isNull();
-        assertThat(jdbc.queryForObject("SELECT owner_group FROM findings WHERE id = ?", String.class, canonical)).isNull();
-        assertThat(assignee(legacy)).isEqualTo(principal);
-        assertThat(jdbc.queryForObject("SELECT owner_group FROM findings WHERE id = ?", String.class, legacy)).isEqualTo("Security Operations");
+        assertThat(outcome.updated()).isEqualTo(2);
+        assertThat(outcome.rejected()).isEmpty();
+        assertThat(assignee(first)).isEqualTo(principal);
+        assertThat(assignee(second)).isEqualTo(principal);
     }
 
     @Test
@@ -181,7 +154,7 @@ class FindingAssigneePostgresIntegrationTest {
         UUID canonical = finding("VULNERABILITY", null);
         UUID principal = member(tenant, "ACTIVE", "ACTIVE");
 
-        BulkOutcome outcome = workflow.updateWorkflowBulkOutcomeByIds(List.of(canonical), assign(principal, null));
+        BulkOutcome outcome = workflow.updateWorkflowBulkOutcomeByIds(List.of(canonical), assign(principal));
 
         assertThat(outcome.updated()).isEqualTo(1);
         assertThat(outcome.rejected()).isEmpty();
@@ -194,15 +167,15 @@ class FindingAssigneePostgresIntegrationTest {
         // by the exception policy, and a valid false positive is stored with its type by CanonicalSuppressionMutationService.
         UUID id = finding("VULNERABILITY", null);
 
-        workflow.updateWorkflowBulkOutcomeByIds(List.of(id), new FindingWorkflowUpdateRequest("SUPPRESSED", null, null, null, "Scanner misread",
+        workflow.updateWorkflowBulkOutcomeByIds(List.of(id), new FindingWorkflowUpdateRequest("SUPPRESSED", null, null, "Scanner misread",
                 null, "analyst", "FALSE_POSITIVE", null, null, null));
 
         assertThat(jdbc.queryForObject("SELECT status || ':' || exception_type FROM findings WHERE id = ?", String.class, id))
                 .isEqualTo("SUPPRESSED:FALSE_POSITIVE");
     }
 
-    private static FindingWorkflowUpdateRequest assign(UUID principal, String ownerGroup) {
-        return new FindingWorkflowUpdateRequest(null, null, ownerGroup, null, null, null, "analyst", null, null, null, principal);
+    private static FindingWorkflowUpdateRequest assign(UUID principal) {
+        return new FindingWorkflowUpdateRequest(null, null, null, null, null, "analyst", null, null, null, principal);
     }
 
     private UUID assignee(UUID finding) {
