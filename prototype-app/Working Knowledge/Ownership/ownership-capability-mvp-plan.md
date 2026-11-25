@@ -1,6 +1,6 @@
 # Scoutgrid Identity and Ownership MVP Execution Plan
 
-Status: implementation in progress. Release 1 and Release 2 are built and merged to main (PR #136, `877e7ff7`); Release 3 is built on `feat/ownership-release-3` and not release-qualified; cleanup is partly done on `feat/ownership-cleanup` (legacy rule engine, AI Grid legacy owner path and `findings.owner_group` removed; compatibility adapter and read-wave flags remain; not release-qualified; see Implementation status)  
+Status: implementation in progress. Release 1 and Release 2 are built and merged to main (PR #136, `877e7ff7`); Release 3 is built on `feat/ownership-release-3` and not release-qualified; the cleanup code is done on `feat/ownership-cleanup` (legacy rule engine, AI Grid legacy owner path and storage, `findings.owner_group`, the per-domain authority and cutover, and the read-wave flags removed; not release-qualified; see Implementation status)  
 Audience: product, architecture, backend, frontend, security, SRE, QA and connector teams  
 Related target-state plan: `docs/ownership-capability-final-plan.md`
 
@@ -74,59 +74,67 @@ The Release 3 scope below is kept for reference.
   Vuln Repo CVE assets and Configurations create CVE tickets without one; only the single-finding ticket dialog sends it.
 - The final consumer wave: AI Grid consumers and the remaining dashboards and exports.
 
-**Cleanup and general availability (§16.7), partly done on `feat/ownership-cleanup`; not release-qualified.**
+**Cleanup and general availability (§16.7): code done on `feat/ownership-cleanup`; not release-qualified.**
 
-Removed so far (tenant data is disposable test data, so no data migration was written):
+Removed (tenant data is disposable test data, so no data migration was written):
 
 - Legacy ownership-rule engine: `OwnershipRuleService`, `OwnershipRuleController`, DTOs, entity, repository and the
   Configurations rule UI. Tenant V91 drops `ownership_rules`.
-- AI Grid legacy owner path: `AiGridOwnerAuthority` and the legacy owner-confirm, rule reader and `owner_group` stamps
-  are gone; AI Grid owner assignment is canonical-only. The R2 owner-routing gate and run metrics read the canonical
-  effective status only.
-- `findings.owner_group` end to end: entity field, repository count, response and request DTO fields, free-text
-  `ownerGroup` and `supportGroup` findings filter keys (and the legacy-owner-filter ignore/reject logic), the workflow
-  owner-group edit and its 409, projection refresh and column, campaign `ownerGroup`/`supportGroup` request fields and
-  their 400 checks, ServiceNow and Jira ticket fallbacks to the finding owner group (a ticket now uses the routed group
-  or the tenant default), AI Grid and demo-dataset reads and writes. Tenant V92 drops `findings.owner_group`, the
-  projection column and its index.
-- Frontend: the Owner Group column, the owner-group edit on Finding detail, the `ownerGroup`/`supportGroup` request
-  parameters and types. Support group stays as a read-only "Support Group (evidence)" column with no filter.
-- Packaged schema heads are now platform V31 and tenant V92; the next tenant migration is V93.
+- AI Grid legacy owner path: `AiGridOwnerAuthority` and the legacy owner-confirm, rule reader and `owner_group` stamps.
+  `PUT /ai-artifacts/{id}/owner` takes `{teamId, reason}` with an `Idempotency-Key` and is a manual assignment on the
+  artifact subject. Tenant V94 drops the AI artifact owner columns (`owner_name`, `owner_state`, `owner_source`,
+  `owner_confidence`, `owner_confidence_method`, `owner_confidence_method_version`, `owner_updated_at`) and
+  `ai_grid_owner_history`; the artifact API no longer returns them and the unused frontend confirm call is gone. The AI
+  Grid coverage tables keep `owner_name`, which is filled from the canonical owner when coverage is materialized.
+- `findings.owner_group` end to end: entity, DTOs, free-text `ownerGroup`/`supportGroup` filters, the workflow
+  owner-group edit, projection column, campaign request fields, ServiceNow and Jira fallbacks (a ticket uses the routed
+  group or the tenant default), AI Grid and demo-dataset reads and writes. Tenant V92 drops the column, the projection
+  column and its index; platform V32 drops the leftover `public.finding_list_projection.owner_group`.
+- The per-consumer read-wave flags (`app.ownership.read-waves.*`), the per-domain LEGACY/DARK/CANONICAL authority,
+  its cutover qualification and switch, and the `LEGACY_PENDING_MIGRATION` state and bucket. Every reader uses the
+  effective assignment and every producer publishes. Platform V33 drops `platform.ownership_domain_authority`; tenant
+  V93 clears `LEGACY_PENDING_MIGRATION` from campaign owner-at-add snapshots and narrows the check constraint.
+  `OwnershipReadAdapter` remains as the canonical read envelope only.
+- The always-empty `warnings` (queue/page responses) and `rejected` (bulk workflow responses) fields.
+- Frontend: the Owner Group column, the owner-group edit on Finding detail, the request parameters and types, and the
+  pending-migration labels. Support group stays as a read-only "Support Group (evidence)" column with no filter.
+- Packaged schema heads are platform V33 and tenant V94; the next migrations are platform V34 and tenant V95.
 
-Still present (deliberately kept, not yet removed):
+Guard: `LegacyOwnershipRemovalTest` (backend unit suite, so it runs in the default `mvn verify` gate) scans shipped
+backend code and configuration and shipped frontend code (applied migrations and tests excluded) and fails on any
+legacy ownership term: owner group, ownership rules, pending migration, domain authority, cutover, read waves, AI
+Grid owner authority, history and columns. It was shown to fail on a reintroduced `ownerGroup`.
 
-- The compatibility adapter `OwnershipReadAdapter` with the per-consumer read-wave flags
-  (`app.ownership.read-waves.*`), the per-domain LEGACY/DARK/CANONICAL authority gating of readers, and the
-  `LEGACY_PENDING_MIGRATION` / `PENDING_MIGRATION` state and bucket. When a domain is not canonical the readers still
-  report that state, but with no owner label (the label source `owner_group` no longer exists). Removing them touches
-  campaigns, CVE coverage, CBOM portfolio, AI Grid, ticket routing and about 25 integration tests and was judged too
-  large and risky to do in the same step.
-- Asset and CI free-text owner columns (`assets.owner_team`, `owner_email`) as the non-canonical inventory display, and
-  asset/CI `support_group` as read-only CMDB evidence (used by the ServiceNow ownership producer).
-- `public.finding_list_projection` in the platform baseline (`postgres_reset/V1__platform_schema.sql`) still declares
-  an `owner_group` column; it is a leftover table in the platform schema that no code reads (the projection is per
-  tenant). Dropping it needs a platform migration (V32) and was not done.
-- The `warnings` plumbing on queue/page responses and the `rejected` list on bulk workflow responses stay in the contract
-  and are now always empty.
-- Frontend: the `LEGACY_PENDING_MIGRATION` authority state and "pending migration" labels remain, matching the backend.
+Kept deliberately: asset and CI free-text `owner_team`/`owner_email` as non-canonical inventory display, and asset/CI
+`support_group` as read-only CMDB evidence (used by the ServiceNow ownership producer).
 
-Verification actually run for this cleanup step (not a release qualification):
+Fixed while finishing the cleanup:
 
-- Backend unit: `mvn -o test` passed, 1986 tests, 0 failures, 5 skipped.
-- Backend Postgres ITs: `mvn -o -Ppostgres-it verify -Dpostgres.test.db-prefix=cleanup_` ran 1356 tests. Three classes
-  the cleanup had left stale (`CryptoRemediationPostgresIntegrationTest`, `CampaignLedgerPostgresIntegrationTest`,
-  `FindingProjectionOwnershipPostgresIntegrationTest`) were fixed and re-run alone: 18 tests, 0 failures. The full suite
-  was not re-run after those three fixes. The only remaining failure in the full run is
-  `OwnershipIdentitySourcePostgresIntegrationTest` (20 errors, application context fails to load in
-  `DirectorySyncScheduler`: the mock provider's `kind()` is null). It fails the same way without this cleanup.
-  `ExecutorSigtermPostgresIntegrationTest`, which also failed in the earlier baseline, passed in this run.
-- Frontend: `npm run typecheck` clean; `npx eslint` clean on the changed files; `npm run test:unit` 1423 passed, 1 failed
-  (`src/styles/ui2/scope.test.ts`, caused by an uncommitted change in `src/styles/ui2/findings.css` that is not part of
-  this cleanup).
+- Grouping findings by `owner` no longer falls back to the free-text asset `owner_team`/`owner_email`. The projection
+  (cursor) path groups by the canonical owner team; offset (JPA) paging refuses `groupField=owner` with 400 "requires
+  cursor paging", as it already refused the owner team and ownership status filters (the UI pages by cursor).
+- The findings list's owner team and status columns and the `owner` grouping read `ownership_effective_cache` only when
+  the cache is enabled, and the live `ownership_effective_assignment` view otherwise. Before, they always read the
+  cache, which is off by default, so every linked finding showed no owner team and no status.
+  Test: `FindingProjectionOwnershipLiveViewPostgresIntegrationTest`.
+- Fifteen integration test methods still asserted the removed LEGACY/DARK behaviour (for example "a LEGACY domain
+  registers nothing", "DARK reads nothing") or relied on the removed cutover call to set the tenant context. Those
+  whose premise can no longer occur were deleted; the others keep their canonical assertions. The frontend AI exposures
+  test still expected "Pending migration" and failed on the branch tip.
 
-The full writer and reader scan for the remaining terms is therefore not yet clean. Cleanup is irreversible and still
-needs sign-off. There is no live customer, so cleanup needs no customer data plan; that changes only if a real customer
-goes live before cleanup.
+Verification run locally on the final working tree (not a release qualification):
+
+- Backend unit: 1982 tests, 0 failures, with JaCoCo and SpotBugs checks passing.
+- Backend PostgreSQL ITs: the full `-Ppostgres-it verify` ran 1326 tests; its only 7 failures were stale LEGACY/DARK
+  tests (listed above), which were then fixed. A re-run of the 14 affected or touched classes passed (83 tests). The
+  full suite was not re-run after that last fix.
+- Frontend: `npm run typecheck` clean; `npm run test:unit` 146 files, 1398 tests passed. `npm run lint` exits 2 on
+  unused entries in `eslint-suppressions.json` plus two warnings in untouched files; the branch tip fails the same way.
+- Static migration checks (`check-migrations.py`, `check-tenant-ddl.py`) pass with V94.
+- Browser journeys and visual and accessibility checks were not run.
+
+Cleanup is irreversible (V91–V94, platform V32–V33). There is no live customer, so it needs no customer data plan;
+that changes only if a real customer goes live first.
 
 **Gaps inside Release 2**
 
