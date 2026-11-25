@@ -277,19 +277,9 @@ Deterministic investigation/remediation/upgrade paths remain available with expl
 
 ---
 
-## Ownership Rules
+## Ownership Rules (removed)
 
-`OwnershipRule` entities define conditions for auto-assigning findings to users or groups. This is the legacy model. It stays in force, and editable as "Legacy rules" in the Ownership & Directory hub, until a tenant's CORE domain cuts over to canonical ownership (below); it is then removed in the ownership cleanup. AI Grid's ownership step also reads these rules.
-
-**Evaluation:**
-1. Rules are ordered by `executionOrder` (then `createdAt`)
-2. Each rule's `conditionJson` (`{"logic":"AND"|"OR","conditions":[...]}`; field + operator + value) is evaluated against the finding by the same matcher used for suppression rules and the findings score
-3. First matching rule sets `finding.ownerGroup` to the rule's `userGroup`
-4. Re-evaluated when findings are created or when ownership rules are updated
-
-**Operators** (from `FindingsScoreService`): `=`, `!=`, `>`, `<`, `>=`, `<=` (numeric), `contains`, `not contains`, `exact match`, `is`, `is not`.
-
-**Fields:** table + column attributes of the finding and its related asset/vulnerability/component, as in the Findings Score and Suppression editors.
+The legacy `OwnershipRule` engine, which wrote the free-text `finding.ownerGroup`, was removed (tenant V91 drops `ownership_rules`; tenant V92 drops `findings.owner_group`). Ownership is the canonical effective assignment from claims and assignments.
 
 ## Canonical Ownership (Release 1)
 
@@ -466,7 +456,7 @@ Collection of execution events, logs, and curated activity summaries is deferred
 `AiGridPipelineService.processCompleteScope()` runs, in order:
 
 1. **Snapshot** (`AiGridSnapshotService`) — commits an immutable, redacted, hash-deduped snapshot of discovered artifacts; derives versioned **facts** from it (the sole input to policy evaluation).
-2. **Ownership** (`AiGridOwnershipService`) — resolves CONFIRMED / INFERRED (via `ownership_rules` — the same table used by Configurations → Ownership) / CANDIDATE (tag heuristic) / UNOWNED. Tags never get promoted to authoritative on their own.
+2. **Ownership** (`AiGridOwnershipService`) — resolves CONFIRMED / INFERRED / CANDIDATE (tag heuristic) / UNOWNED. Tags never get promoted to authoritative on their own.
 3. **System grouping** (`AiGridSystemService`) — derives agent-rooted "AI systems" via bounded breadth-first search (depth 6, fan-out 100) over provider relationships; tracks revisions and split/merge/successor/retirement lineage across scans.
 4. **Policy assessment** (`AiGridAssessmentService`) — evaluates each artifact against every policy the tenant has selected REQUIRED/ENABLED/PREVIEW for (via `AiGridPredicateEngine`, a JSON predicate evaluator over facts, with per-tenant scope conditions/exceptions/parameters), producing PASS/FAIL/NO_DECISION/ERROR/NOT_APPLICABLE persistence decisions. Customer reporting derives four states from those values: PASS and FAIL are direct; OUT_OF_SCOPE, CAPABILITY_UNAVAILABLE, and NOT_APPLICABLE become NOT_ASSESSED; incomplete/stale evidence and collection errors become UNKNOWN. The derivation lives in `AiGridFindingService.AssessmentResult.deriveAssessmentState` and is reused by the latest per-policy state-summary API.
 5. **Exposure correlation** (`AiGridExposureService`) — an R2-generation bounded graph-traversal engine running six correlation handlers (external sensitive-data access, excessive tool privilege, untrusted autonomous execution, external MCP sensitive access, MCP weak-auth execution, and sensitive retrieval control gap). Hypotheses are promoted to a **validated exposure** only when every supporting fact is exact, evidence-graded, and still fresh; `AiGridExposureFreshnessService` (60s cadence) demotes validated exposures whose supporting evidence has expired.

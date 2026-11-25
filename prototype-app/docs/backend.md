@@ -397,18 +397,7 @@ Requires `ROLE_PLATFORM_OWNER` (plus `TENANT_ADMIN`/`INVENTORY_ADMIN`/`SECURITY_
 
 All write endpoints require `TENANT_ADMIN`. `SuppressionRule` entity. States: DRAFT, APPROVED, IN_REVIEW, REJECTED, EXPIRED. Types: CVE, FINDING.
 
-**OwnershipRuleController — `/api/ownership-rules`**
-
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/` | List ownership rules |
-| POST | `/` | Create rule (`PLATFORM_OWNER`/`TENANT_ADMIN`) |
-| PUT | `/{id}` | Update rule |
-| DELETE | `/{id}` | Delete rule |
-| POST | `/apply` | Apply all rules |
-| POST | `/{id}/apply` | Apply a specific rule |
-
-`OwnershipRule` entity. Conditions stored as JSONB. Evaluated by priority to auto-assign findings. This is the legacy model; it stays until each tenant's CORE ownership cutover. The UI shows it as "Legacy rules" in the Ownership & Directory hub.
+The legacy `OwnershipRuleController` (`/api/ownership-rules`) was removed with the rule engine (tenant V91).
 
 **Ownership and directory controllers (ownership MVP Release 1)**
 
@@ -964,7 +953,7 @@ Four-stage weekly pipeline (Sunday):
 
 ### Ownership Rule Evaluation
 
-`OwnershipRuleService` (`applyOwnerGroupToFinding`, `applyToAll`, `applyRule`) evaluates `ownership_rules` by priority when findings are created or updated. First matching rule assigns ownership. Evaluated server-side, not stored as a trigger. Legacy until the CORE ownership cutover.
+The legacy `OwnershipRuleService` was removed (tenant V91); ownership comes only from canonical claims and assignments.
 
 ### Canonical Ownership (Release 1)
 

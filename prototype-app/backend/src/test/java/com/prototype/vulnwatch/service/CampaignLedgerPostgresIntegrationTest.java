@@ -396,15 +396,12 @@ class CampaignLedgerPostgresIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT delivery_state || '|' || target_address FROM campaign_delivery_attempts WHERE campaign_id = ?"
                 + " AND target_type = 'TEAM'", String.class, second)).isEqualTo("QUEUED|payments@example.test");
 
-        // Custom recipients need TENANT_ADMIN or SECURITY_ANALYST; a request naming an owner is rejected.
+        // Custom recipients need TENANT_ADMIN or SECURITY_ANALYST.
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("owner", "n/a",
                 List.of(new SimpleGrantedAuthority("ROLE_INVENTORY_ADMIN"))));
         assertThatThrownBy(() -> create(cveRequest("No role", false, List.of(
                 new CampaignNotifyGroupRequest(null, null, "Desk", "desk@example.test", null, null, false)))))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(403));
-        CampaignCreateRequest named = new CampaignCreateRequest("Owner", null, List.of(cve), null, null, null, null, null, null, null, null);
-        assertThatThrownBy(() -> campaigns.create(tenant, named, "analyst"))
-                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(400));
     }
 
     // ----- helpers ------------------------------------------------------------------------------------------
