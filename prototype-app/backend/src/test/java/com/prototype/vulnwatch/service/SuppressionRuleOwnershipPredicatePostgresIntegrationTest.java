@@ -113,7 +113,7 @@ class SuppressionRuleOwnershipPredicatePostgresIntegrationTest {
         migrations.provisionNewTenant(tenant);
         tenant = tenants.resolveTenantUuid(tenant.getId());
         Tenant owned = tenant;
-        new FindingWorkspaceSeedSupport(assetRepository, uploads, components, vulnerabilities, findings, scoped)
+        new FindingWorkspaceSeedSupport(assetRepository, uploads, components, vulnerabilities, findings, scoped, jdbc)
                 .seedCriticalWorkspace(owned, 1, 0);
         scoped.run(owned, () -> jdbc.update("UPDATE assets SET owner_team = 'Payments'"));
 

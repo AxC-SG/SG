@@ -26,7 +26,8 @@ public record FindingResponse(
         double riskScore,
         double confidenceScore,
         String matchedBy,
-        String assignedTo,
+        /** Display name of the assignee principal ({@code assigneePrincipalId}), a workspace member. */
+        String assigneeName,
         Instant dueAt,
         String suppressionReason,
         Instant suppressedUntil,

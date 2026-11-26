@@ -25,7 +25,7 @@ describe('Findings HTTP behavior contract', () => {
       queueKey: ' personal:production ', severity: ['CRITICAL', 'HIGH'], status: ['OPEN', 'RESOLVED'],
       creationSource: ['MANUAL', 'AUTOMATIC'], assetType: ['HOST', 'CONTAINER_IMAGE'],
       assetName: ' prod/payments & gateway ', packageName: ' @scope/runtime+client ',
-      assignedTo: ' analyst@example.test ',
+      assigneePrincipalId: 'p-1',
       unassignedOnly: false, incidentLinked: true, dueDateBand: 'overdue',
       cursor: ` ${cursor} `, limit: 25,
     });
@@ -38,7 +38,7 @@ describe('Findings HTTP behavior contract', () => {
     expect(params.getAll('assetType')).toEqual(['HOST', 'CONTAINER_IMAGE']);
     expect(Object.fromEntries(params)).toMatchObject({
       queueKey: 'personal:production', assetName: 'prod/payments & gateway', packageName: '@scope/runtime+client',
-      assignedTo: 'analyst@example.test', unassignedOnly: 'false',
+      assigneePrincipalId: 'p-1', unassignedOnly: 'false',
       incidentLinked: 'true', dueDateBand: 'overdue', cursor, limit: '25',
     });
   });

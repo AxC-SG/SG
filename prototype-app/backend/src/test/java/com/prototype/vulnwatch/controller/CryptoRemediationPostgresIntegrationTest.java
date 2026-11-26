@@ -119,7 +119,7 @@ class CryptoRemediationPostgresIntegrationTest {
             assertEquals("UNOWNED", row.path("ownerAtAdd").path("status").asText(), "no occurrence subject, so no owner");
         });
         assertEquals(0L, (long) inTenant(() -> jdbc.queryForObject(
-                "select count(*) from findings where finding_kind = 'CRYPTO' and assigned_to is not null", Long.class)),
+                "select count(*) from findings where finding_kind = 'CRYPTO' and assignee_principal_id is not null", Long.class)),
                 "launch writes no assignee or owner onto the findings");
     }
 

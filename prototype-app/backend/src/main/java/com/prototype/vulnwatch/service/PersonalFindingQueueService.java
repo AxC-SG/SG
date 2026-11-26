@@ -284,7 +284,7 @@ public class PersonalFindingQueueService {
                 trimToNull(filter.vulnerabilityId()),
                 trimToNull(filter.packageName()),
                 trimToNull(filter.ecosystem()),
-                trimToNull(filter.assignedTo()),
+                filter.assigneePrincipalId(),
                 filter.unassignedOnly(),
                 filter.incidentLinked(),
                 trimToNull(filter.dueDateBand()),

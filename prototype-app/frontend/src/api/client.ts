@@ -1237,7 +1237,7 @@ function buildFindingsSearchParams(params?: FindingsFilterModel): URLSearchParam
   if (params?.vulnerabilityId && params.vulnerabilityId.trim().length > 0) searchParams.set('vulnerabilityId', params.vulnerabilityId.trim());
   if (params?.packageName && params.packageName.trim().length > 0) searchParams.set('packageName', params.packageName.trim());
   if (params?.ecosystem && params.ecosystem.trim().length > 0) searchParams.set('ecosystem', params.ecosystem.trim());
-  if (params?.assignedTo && params.assignedTo.trim().length > 0) searchParams.set('assignedTo', params.assignedTo.trim());
+  if (params?.assigneePrincipalId) searchParams.set('assigneePrincipalId', params.assigneePrincipalId);
   if (params?.unassignedOnly != null) searchParams.set('unassignedOnly', String(params.unassignedOnly));
   if (params?.incidentLinked != null) searchParams.set('incidentLinked', String(params.incidentLinked));
   if (params?.dueDateBand) searchParams.set('dueDateBand', params.dueDateBand);

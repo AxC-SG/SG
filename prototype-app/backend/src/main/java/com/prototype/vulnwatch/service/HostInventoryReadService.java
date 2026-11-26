@@ -41,6 +41,10 @@ public class HostInventoryReadService {
     private final BomEvidenceReadService bomEvidenceReadService;
     private final OwnershipReadAdapter ownershipReads;
 
+    /** Resolves assignee display names; absent in narrow unit tests, where names read as null. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.prototype.vulnwatch.service.ownership.OwnershipPrincipalService principals;
+
     public HostInventoryReadService(
             CiRepository ciRepository,
             CiAliasRepository ciAliasRepository,
@@ -104,13 +108,15 @@ public class HostInventoryReadService {
         }
         var bomEvidence = bomEvidenceReadService.summarizeForHost(tenant, assetId);
         OwnershipReadAdapter.Summary ownership = ownershipReads.forAssets(List.of(assetId)).stream().findFirst().orElse(null);
+        Map<UUID, String> assigneeNames = principals == null ? Map.of() : principals.displayNames(
+                findings.stream().map(Finding::getAssigneePrincipalId).filter(java.util.Objects::nonNull).toList());
 
         return new HostAssetDetailResponse(
                 summary,
                 bomEvidence,
                 aliases.stream().map(this::toAliasResponse).toList(),
                 software.stream().map(this::toSoftwareResponse).toList(),
-                findings.stream().map(finding -> toFindingResponse(finding)).toList(),
+                findings.stream().map(finding -> toFindingResponse(finding, assigneeNames)).toList(),
                 applicableCves,
                 ownership
         );
@@ -261,7 +267,7 @@ public class HostInventoryReadService {
         );
     }
 
-    private HostFindingResponse toFindingResponse(Finding finding) {
+    private HostFindingResponse toFindingResponse(Finding finding, java.util.Map<java.util.UUID, String> assigneeNames) {
         return new HostFindingResponse(
                 finding.getId(),
                 finding.getDisplayId(),
@@ -274,7 +280,7 @@ public class HostInventoryReadService {
                 finding.getRiskScore(),
                 finding.getConfidenceScore(),
                 finding.getMatchedBy(),
-                finding.getAssignedTo(),
+                finding.getAssigneePrincipalId() == null ? null : assigneeNames.get(finding.getAssigneePrincipalId()),
                 finding.getCreationSource() == null ? null : finding.getCreationSource().name(),
                 finding.getDueAt(),
                 finding.getFirstObservedAt(),

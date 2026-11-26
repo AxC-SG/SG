@@ -28,7 +28,7 @@ import org.springframework.test.context.DynamicPropertySource;
 /**
  * Real-PostgreSQL proof for the effective-ownership cache (plan §7.5, design §7): it converges to the live walk after
  * assignment and topology changes, invalidates by path in bounded pages, never fans assignments out to descendants,
- * feeds filters/coverage with an explicit refreshing count, gates the authority switch and stays tenant-scoped.
+ * feeds filters/coverage with an explicit refreshing count and stays tenant-scoped.
  */
 @PostgresIntegrationTest
 class OwnershipEffectiveCachePostgresIntegrationTest {

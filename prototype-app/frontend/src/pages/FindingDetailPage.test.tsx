@@ -660,7 +660,7 @@ describe('FindingDetailPage', () => {
       ...FINDING,
       assigneePrincipalId: 'p-0',
       ownership: { displayName: 'Payments', ownershipStatus: 'OWNED', ownerTeam: 'Payments',
-        supportGroup: 'CMDB Support', ownerEmail: 'owner@example.com' },
+        supportGroup: 'CMDB Support' },
     };
     renderWithFinding(canonical, TENANT_ADMIN);
 
@@ -682,6 +682,31 @@ describe('FindingDetailPage', () => {
     fireEvent.change(screen.getByLabelText('Assignee'), { target: { value: 'p-1' } });
     await waitFor(() => expect(update).toHaveBeenCalledWith(`/findings/${FINDING.id}/workflow`, expect.objectContaining({
       method: 'PUT', body: expect.stringContaining('"assigneePrincipalId":"p-1"') })));
+  });
+
+  it('shows only what the ownership envelope carries: who assigned the owner, and the support group as evidence', async () => {
+    vi.spyOn(api, 'listOwnershipPrincipals').mockResolvedValue([]);
+    renderWithFinding({
+      ...FINDING,
+      ownership: { displayName: 'Payments', ownershipStatus: 'OWNED', ownerTeam: 'Payments', sourceSystem: 'SERVICENOW',
+        supportGroup: 'CMDB Support', supportGroupRole: 'EVIDENCE' },
+    }, TENANT_ADMIN);
+
+    const panel = (await screen.findByText('Owner Team')).closest('.fd3-kv-table') as HTMLElement;
+    expect(within(panel).getByText('SERVICENOW')).toBeInTheDocument();
+    const evidence = screen.getByText('Observed ownership evidence').closest('details') as HTMLElement;
+    expect(within(evidence).getByText(/observed in the CMDB/)).toBeInTheDocument();
+    // Fields the server never sends are not shown as empty rows.
+    for (const label of ['Owner Email', 'Managed By', 'Department', 'Asset Assigned To', 'Last Ownership Sync']) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
+    }
+  });
+
+  it('hides the evidence section when there is no observed support group', async () => {
+    vi.spyOn(api, 'listOwnershipPrincipals').mockResolvedValue([]);
+    renderWithFinding({ ...FINDING, ownership: { displayName: 'Unowned', ownershipStatus: 'UNOWNED' } }, TENANT_ADMIN);
+    expect(await screen.findByText('Owner Team')).toBeInTheDocument();
+    expect(screen.queryByText('Observed ownership evidence')).not.toBeInTheDocument();
   });
 
 });

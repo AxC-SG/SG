@@ -41,6 +41,9 @@ import org.springframework.test.context.DynamicPropertySource;
 @PostgresIntegrationTest
 class FindingWorkspaceProjectionPostgresIntegrationTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate seedJdbc;
+
     private static final LocalPostgresTestDatabase.DatabaseConfig DATABASE =
             LocalPostgresTestDatabase.provision("finding_workspace_projection");
 
@@ -95,7 +98,8 @@ class FindingWorkspaceProjectionPostgresIntegrationTest {
                     inventoryComponentRepository,
                     vulnerabilityRepository,
                     findingRepository,
-                    tenantSchemaExecutionService
+                    tenantSchemaExecutionService,
+                    seedJdbc
             );
             seedSupport.seedCriticalWorkspace(tenant, 90, 40);
         }
@@ -200,7 +204,8 @@ class FindingWorkspaceProjectionPostgresIntegrationTest {
                 inventoryComponentRepository,
                 vulnerabilityRepository,
                 findingRepository,
-                tenantSchemaExecutionService
+                tenantSchemaExecutionService,
+                seedJdbc
         );
         seedSupport.seedCriticalWorkspace(tenant, 250, 100);
         findingListProjectionService.refreshTenant(tenant);

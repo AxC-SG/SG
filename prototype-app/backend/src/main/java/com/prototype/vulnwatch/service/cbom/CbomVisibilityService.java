@@ -376,9 +376,10 @@ public class CbomVisibilityService {
         List<FindingEvidence> findings = jdbc.query("""
                 SELECT r.id, r.rule_id, r.rule_version, r.severity, r.risk_class, r.title, r.detail, r.evidence::text,
                        r.recommendation, r.status, r.evidence_state, r.first_seen_at, r.last_seen_at,
-                       f.id, f.display_id, f.status, f.assigned_to, f.due_at, f.suppressed_until
+                       f.id, f.display_id, f.status, assignee.display_name, f.due_at, f.suppressed_until
                   FROM cbom_risk_findings r
                   LEFT JOIN findings f ON f.finding_kind = 'CRYPTO' AND f.fingerprint = 'cbom:' || r.id::text
+                  LEFT JOIN platform.app_users assignee ON assignee.id = f.assignee_principal_id
                  WHERE r.cbom_component_id = ?
                  ORDER BY CASE r.severity WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END, r.rule_id
                 """, (rs, row) -> new FindingEvidence(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),

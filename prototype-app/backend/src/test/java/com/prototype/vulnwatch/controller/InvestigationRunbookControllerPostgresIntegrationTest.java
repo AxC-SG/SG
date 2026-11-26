@@ -52,7 +52,6 @@ class InvestigationRunbookControllerPostgresIntegrationTest {
                      "producedBy": "ANALYST", "confidence": null, "completedAt": null}
                   ],
                   "logEntries": [],
-                  "leadAnalyst": "alice",
                   "agentConfidence": {}
                 }
                 """;
@@ -62,7 +61,7 @@ class InvestigationRunbookControllerPostgresIntegrationTest {
                         .content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.cveExternalId").value("CVE-2024-11111"))
-                .andExpect(jsonPath("$.leadAnalyst").value("alice"))
+                .andExpect(jsonPath("$.leadName").doesNotExist())
                 .andExpect(jsonPath("$.taskStates[0].taskId").value("review-asset-inventory"))
                 .andExpect(jsonPath("$.taskStates[0].producedBy").value("ANALYST"));
     }
@@ -70,7 +69,7 @@ class InvestigationRunbookControllerPostgresIntegrationTest {
     @Test
     void putRunbookIsIdempotent() throws Exception {
         String body = """
-                {"taskStates": [], "logEntries": [], "leadAnalyst": "bob", "agentConfidence": {}}
+                {"taskStates": [], "logEntries": [], "agentConfidence": {}}
                 """;
 
         mockMvc.perform(authedPut("/api/cve-detail/CVE-2024-22222/investigation/runbook")
@@ -78,15 +77,27 @@ class InvestigationRunbookControllerPostgresIntegrationTest {
                         .content(body))
                 .andExpect(status().isOk());
 
-        // Second PUT with updated lead analyst — should update, not create duplicate.
+        // Second PUT with an updated task state: it updates the record, never creates a duplicate.
         String update = """
-                {"taskStates": [], "logEntries": [], "leadAnalyst": "carol", "agentConfidence": {}}
+                {"taskStates": [{"taskId": "review-asset-inventory", "state": "DONE", "producedBy": "ANALYST",
+                  "confidence": null, "completedAt": null}], "logEntries": [], "agentConfidence": {}}
                 """;
         mockMvc.perform(authedPut("/api/cve-detail/CVE-2024-22222/investigation/runbook")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(update))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.leadAnalyst").value("carol"));
+                .andExpect(jsonPath("$.taskStates[0].taskId").value("review-asset-inventory"));
+    }
+
+    @Test
+    void putRunbookRejectsAFreeTextLead() throws Exception {
+        // Tenant V96: the lead is a workspace member (leadPrincipalId); free text is no longer stored.
+        mockMvc.perform(authedPut("/api/cve-detail/CVE-2024-33333/investigation/runbook")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"taskStates": [], "logEntries": [], "leadAnalyst": "alice", "agentConfidence": {}}
+                                """))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

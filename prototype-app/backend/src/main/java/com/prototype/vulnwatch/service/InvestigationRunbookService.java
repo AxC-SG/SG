@@ -40,6 +40,10 @@ public class InvestigationRunbookService {
     private final ObjectMapper objectMapper;
     private final InvestigationOwnershipRules ownershipRules;
 
+    /** Resolves the lead's display name; absent in narrow unit tests, where it reads as null. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.prototype.vulnwatch.service.ownership.OwnershipPrincipalService principals;
+
     public InvestigationRunbookService(
             InvestigationRunbookRepository repository,
             TenantService tenantService,
@@ -63,6 +67,10 @@ public class InvestigationRunbookService {
     /** Idempotent full replacement (upsert). */
     public InvestigationRunbookResponse saveRunbook(
             String cveExternalId, InvestigationRunbookRequest request) {
+        if (request != null && request.leadAnalyst() != null) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "leadAnalyst is not accepted; use leadPrincipalId");
+        }
         UUID tenantId = TenantContext.getCurrentTenantId();
         Tenant tenant = tenantService.requireTenantUuid(tenantId);
 
@@ -85,9 +93,6 @@ public class InvestigationRunbookService {
             ownershipRules.requireMaySetLeadOrTeam(runbook.getLeadPrincipalId(), cveExternalId);
             ownershipRules.requireActiveLead(tenantId, request.leadPrincipalId());
             runbook.setLeadPrincipalId(request.leadPrincipalId());
-        }
-        if (request.leadAnalyst() != null && request.leadPrincipalId() == null) {
-            runbook.setLeadAnalyst(request.leadAnalyst());
         }
         if (request.agentConfidence() != null) {
             runbook.setAgentConfidenceJson(toJson(request.agentConfidence()));
@@ -174,7 +179,7 @@ public class InvestigationRunbookService {
                 r.getCveExternalId(),
                 parseTaskStates(r.getTaskStatesJson()),
                 parseLogEntries(r.getLogEntriesJson()),
-                r.getLeadAnalyst(),
+                principals == null ? null : principals.displayName(r.getLeadPrincipalId()),
                 parseStringMap(r.getAgentConfidenceJson()),
                 parseObjectMap(r.getAgentSuggestionsJson()),
                 r.getCreatedAt(),

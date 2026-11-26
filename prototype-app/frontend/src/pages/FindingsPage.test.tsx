@@ -46,7 +46,8 @@ function buildFinding(overrides: Partial<Finding> = {}): Finding {
     riskScore: 9.1,
     confidenceScore: 0.95,
     matchedBy: 'CPE',
-    assignedTo: 'analyst@example.com',
+    assigneePrincipalId: 'p-analyst',
+    assigneeName: 'Ana Analyst',
     dueAt: '2026-05-15T00:00:00Z',
     evidence: '{}',
     firstObservedAt: '2026-04-01T00:00:00Z',
@@ -66,10 +67,6 @@ const FILTER_VALUES: FindingFilterValues = {
   vexStatuses: [],
   vexFreshness: [],
   vexProviders: [],
-  owners: [],
-  supportGroups: [],
-  assignedTo: [],
-  ownershipSources: [],
 };
 
 const RISK_POLICY: RiskPolicy = {
@@ -161,7 +158,7 @@ const FINDING_QUEUES: FindingQueueDefinition[] = [
     editable: true,
     isDefault: true,
     matchingCount: 1,
-    filter: { severity: ['CRITICAL'], status: ['OPEN'], assignedTo: 'analyst@example.com' },
+    filter: { severity: ['CRITICAL'], status: ['OPEN'], assigneePrincipalId: 'p-analyst' },
     summary: FINDING_SUMMARY,
   },
 ];
@@ -265,7 +262,7 @@ describe('FindingsPage', () => {
     const { listFindings, coverage } = mockFindingsWorkspace();
     coverage.mockResolvedValue({ owned: 1, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });
     listFindings.mockResolvedValue(pageOf([buildFinding({
-      ownership: { displayName: 'Payments', ownerTeam: 'Payments', authority: 'CANONICAL', ownershipStatus: 'OWNED', ownerTeamId: 'team-pay', sourceSystem: 'SERVICENOW' },
+      ownership: { displayName: 'Payments', ownerTeam: 'Payments', ownershipStatus: 'OWNED', ownerTeamId: 'team-pay', sourceSystem: 'SERVICENOW' },
     })]));
     vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([
       { id: 'team-pay', name: 'Payments', parentTeamId: null, ticketAssignmentGroup: null, status: 'ACTIVE', version: 1 },
@@ -288,7 +285,7 @@ describe('FindingsPage', () => {
     const { listFindings, coverage } = mockFindingsWorkspace();
     coverage.mockResolvedValue({ owned: 1, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });
     listFindings.mockResolvedValue(pageOf([buildFinding({
-      ownership: { displayName: 'Payments', ownerTeam: 'Payments', authority: 'CANONICAL', ownershipStatus: 'OWNED', ownerTeamId: 'team-pay', sourceSystem: 'SERVICENOW', supportGroup: 'Support Desk' },
+      ownership: { displayName: 'Payments', ownerTeam: 'Payments', ownershipStatus: 'OWNED', ownerTeamId: 'team-pay', sourceSystem: 'SERVICENOW', supportGroup: 'Support Desk' },
     })]));
     vi.spyOn(api, 'listOwnershipTeams').mockResolvedValue([]);
     renderWithProviders(<FindingsPage />, { route: '/findings?queue=all-findings' });
@@ -776,9 +773,26 @@ describe('FindingsPage', () => {
 
     await waitFor(() => expect(bulk).toHaveBeenCalledTimes(1));
     expect(bulk.mock.calls[0]![0]).toMatchObject({ assigneePrincipalId: 'p-7' });
-    expect(bulk.mock.calls[0]![0].assignedTo).toBeUndefined();
+    expect(bulk.mock.calls[0]![0]).not.toHaveProperty('assignedTo');
   });
 
+
+  it('shows the assignee member by name and filters the list by the chosen member', async () => {
+    const { listFindings } = mockFindingsWorkspace();
+    vi.spyOn(api, 'listOwnershipPrincipals').mockResolvedValue([{ id: 'p-9', displayName: 'Bea Member' }]);
+    vi.spyOn(api, 'getOwnershipPrincipal').mockResolvedValue({ id: 'p-9', displayName: 'Bea Member' });
+    renderWithProviders(<FindingsPage />, { route: '/findings?queue=all-findings' });
+
+    expect(await screen.findByText('Ana Analyst', { selector: '.fpl-assigned' })).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle('Filter Assigned To'));
+    const picker = await screen.findByLabelText('Assigned to');
+    await screen.findByRole('option', { name: 'Bea Member' });
+    fireEvent.change(picker, { target: { value: 'p-9' } });
+
+    await waitFor(() => expect(listFindings).toHaveBeenLastCalledWith(expect.objectContaining({ assigneePrincipalId: 'p-9' })));
+    expect(listFindings.mock.calls[listFindings.mock.calls.length - 1]![0]).not.toHaveProperty('assignedTo');
+    expect(await screen.findByRole('button', { name: 'Remove filter Assigned: Bea Member' })).toBeInTheDocument();
+  });
 
   it('explains a bulk exception the tenant policy only allows as a request', async () => {
     const { listFindings } = mockFindingsWorkspace();

@@ -40,13 +40,13 @@ import org.springframework.web.server.ResponseStatusException;
 /**
  * Real-PostgreSQL proof for Ownership Release 3 F1: the AI Grid readers
  * (artifact lists and detail, the exposure action queue, coverage OWNER, the R2 routing gate, system findings and
- * the run metrics) read the canonical team once AI_GRID is CANONICAL, and fall back to the legacy text otherwise.
- * Wave-off behavior is proved by {@link AiGridOwnerAuthorityPostgresIntegrationTest}, which runs with the wave empty.
+ * the run metrics) read the canonical effective team. Manual assignment through the common flow is proved by
+ * {@link AiGridOwnerAssignmentPostgresIntegrationTest}.
  */
 @PostgresIntegrationTest
-class AiOwnershipReadWavePostgresIntegrationTest {
+class AiOwnershipReadPostgresIntegrationTest {
 
-    private static final LocalPostgresTestDatabase.DatabaseConfig DATABASE = LocalPostgresTestDatabase.provision("ai_owner_read_wave");
+    private static final LocalPostgresTestDatabase.DatabaseConfig DATABASE = LocalPostgresTestDatabase.provision("ai_owner_read");
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
@@ -93,7 +93,7 @@ class AiOwnershipReadWavePostgresIntegrationTest {
     }
 
     @Test
-    void waveOnCanonicalReturnsTeamId() {
+    void readersReturnTheCanonicalTeamId() {
         UUID owned = artifact("owned");
         UUID unowned = artifact("unowned");
         UUID finding = finding(owned);
@@ -138,7 +138,7 @@ class AiOwnershipReadWavePostgresIntegrationTest {
     }
 
     @Test
-    void metricsUseCanonicalStatusWhenWaveOn() {
+    void metricsUseTheCanonicalStatus() {
         UUID owned = artifact("metric-owned");
         UUID unowned = artifact("metric-unowned");
         UUID run = UUID.randomUUID();

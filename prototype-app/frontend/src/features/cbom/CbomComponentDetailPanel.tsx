@@ -148,7 +148,7 @@ export function CbomComponentDetailPanel({ componentId, applicationName, onClose
                           <td>{titleCase(finding.status)}</td>
                           <td>{finding.canonical ? (
                             <><Link to={pathForFindingDetail(finding.canonical.id)}>{finding.canonical.displayId}</Link>
-                              <div className="panel-caption">{titleCase(finding.canonical.status)}{finding.canonical.assignedTo ? ` · ${finding.canonical.assignedTo}` : ''}
+                              <div className="panel-caption">{titleCase(finding.canonical.status)}{finding.canonical.assigneeName ? ` · ${finding.canonical.assigneeName}` : ''}
                                 {finding.canonical.dueAt ? ` · due ${formatDate(finding.canonical.dueAt)}` : ''}</div></>
                           ) : <span className="panel-caption">Not yet in the queue</span>}</td>
                           <td>{finding.lastSeenAt ? timeAgo(finding.lastSeenAt) : '—'}</td>

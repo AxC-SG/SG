@@ -32,7 +32,7 @@ import org.springframework.test.context.DynamicPropertySource;
 /**
  * Real-PostgreSQL proof that CBOM remediation reads owner teams by stable ID and the shared outcome rules (Phase 0B
  * §3.7, §4.5, §4.8, §4.12): PQC campaign progress, the remediation queue and SLA, the owner-team portfolio and the
- * ticket note's owner line, each with CLOUD_BOM canonical and with it still dark.
+ * ticket note's owner line, each from the canonical effective owner.
  */
 @PostgresIntegrationTest
 class CbomOwnerTeamsPostgresIntegrationTest {
@@ -107,7 +107,7 @@ class CbomOwnerTeamsPostgresIntegrationTest {
         UUID owned = crypto(host(payments, "Legacy Ops"), "OPEN", null, false);
         UUID unlinked = crypto(host(null, null), "OPEN", null, false);
         jdbc.update("UPDATE findings SET due_at = now() - interval '2 days'");
-        jdbc.update("UPDATE findings SET assigned_to = 'alice' WHERE id = ?", owned);
+        jdbc.update("UPDATE findings SET assignee_principal_id = ? WHERE id = ?", member("alice"), owned);
 
         var queue = remediation.queue();
         assertThat(queue.overdue()).extracting(i -> i.findingId() + "|" + i.ownership().ownerTeamName() + "|" + i.ownership().ownershipStatus())
@@ -153,13 +153,27 @@ class CbomOwnerTeamsPostgresIntegrationTest {
     @Test
     void theTicketNoteNamesTheCurrentOwnerTeamAndNoLegacyLabel() {
         UUID finding = crypto(host(payments, "Legacy Ops"), "OPEN", null, false);
-        jdbc.update("UPDATE findings SET assigned_to = 'alice' WHERE id = ?", finding);
+        jdbc.update("UPDATE findings SET assignee_principal_id = ? WHERE id = ?", member("alice"), finding);
 
         String canonical = remediation.template(finding).notes();
         assertThat(canonical).contains("ScoutGrid owner team: Payments").contains("ScoutGrid assignee: alice").doesNotContain("Legacy Ops");
     }
 
     // ----- helpers ------------------------------------------------------------------------------------------
+
+    /** An active member of the tenant with this display name: the assignee is a principal (tenant V96). */
+    private UUID member(String displayName) {
+        UUID user = UUID.randomUUID();
+        TenantContext.runAsPlatform(() -> {
+            jdbc.update("""
+                    INSERT INTO platform.app_users (id, external_subject, email, display_name, status, platform_owner, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, 'ACTIVE', false, now(), now())""", user, user.toString(), user + "@example.test", displayName);
+            jdbc.update("""
+                    INSERT INTO platform.tenant_memberships (id, tenant_id, user_id, role, status, created_at, updated_at)
+                    VALUES (?, ?, ?, 'SECURITY_ANALYST', 'ACTIVE', now(), now())""", UUID.randomUUID(), tenant.getId(), user);
+        });
+        return user;
+    }
 
     private UUID host(UUID team, String legacyOwnerTeam) {
         UUID id = UUID.randomUUID();

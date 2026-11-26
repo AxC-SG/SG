@@ -261,7 +261,7 @@ describe('ConfigurationsPage', () => {
       cveExternalId: 'CVE-2026-9999',
       taskStates: [],
       logEntries: [],
-      leadAnalyst: 'Automation',
+      leadName: null,
       agentConfidence: {},
       agentSuggestions: {},
       createdAt: null,

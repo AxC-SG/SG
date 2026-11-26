@@ -134,7 +134,7 @@ describe('HostAssetDetailPage', () => {
       ...buildHostDetail({ ownerEmail: 'legacy-owner@example.test', supportGroup: 'SN-NET-OPS' }),
       findings: [{
         id: 'finding-1', displayId: 'F-1', vulnerabilityId: 'CVE-2022-1', packageName: 'chrome', packageVersion: '1', severity: 'HIGH',
-        status: 'OPEN', decisionState: 'AFFECTED', riskScore: 5, confidenceScore: 0.9, assignedTo: 'ada',
+        status: 'OPEN', decisionState: 'AFFECTED', riskScore: 5, confidenceScore: 0.9, assigneeName: 'ada',
         creationSource: 'AUTOMATIC', lastObservedAt: '2024-01-01T00:00:00Z',
       }],
       ownership: { objectId: 'asset-1', ownerTeamId: 'team-1', ownerTeamName: 'Payments',
@@ -178,7 +178,6 @@ describe('HostAssetDetailPage', () => {
           decisionState: 'AFFECTED',
           riskScore: 8.2,
           confidenceScore: 0.9,
-          assignedTo: undefined,
           creationSource: 'AUTOMATIC',
           lastObservedAt: '2024-01-01T00:00:00Z',
         },
@@ -193,7 +192,8 @@ describe('HostAssetDetailPage', () => {
     expect(screen.getByText('CVE-2022-32114')).toBeInTheDocument();
     expect(screen.getByText('chrome')).toBeInTheDocument();
     expect(screen.getByText('90.0.4430.212')).toBeInTheDocument();
-    expect(screen.getByText('Unassigned')).toBeInTheDocument();
+    // Without a resolved owner the Owner cell reads Unowned; it never falls back to the finding's assignee.
+    expect(screen.getByText('Unowned')).toBeInTheDocument();
     expect(screen.getByText('No ownership source')).toBeInTheDocument();
     expect(screen.getByText('Automatic')).toBeInTheDocument();
   });

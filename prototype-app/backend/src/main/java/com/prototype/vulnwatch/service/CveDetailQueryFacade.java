@@ -663,7 +663,6 @@ public class CveDetailQueryFacade {
         dto.id = investigation.getId();
         dto.cveId = investigation.getVulnerability().getExternalId();
         dto.status = investigation.getStatus();
-        dto.assignedTo = investigation.getAssignedTo();
         dto.leadPrincipalId = investigation.getLeadPrincipalId();
         dto.coordinatingTeamId = investigation.getCoordinatingTeamId();
         dto.priority = investigation.getPriority();

@@ -35,10 +35,7 @@ public class Investigation {
     @Enumerated(EnumType.STRING)
     private InvestigationStatus status = InvestigationStatus.OPEN;
 
-    @Column(name = "assigned_to", length = 100)
-    private String assignedTo;
-
-    /** Lead principal (platform.app_users); {@code assignedTo} stays as legacy history text. */
+    /** Lead principal (platform.app_users): an active workspace member. */
     @Column(name = "lead_principal_id")
     private java.util.UUID leadPrincipalId;
 
@@ -151,14 +148,6 @@ public class Investigation {
 
     public void setStatus(InvestigationStatus status) {
         this.status = status;
-    }
-
-    public String getAssignedTo() {
-        return assignedTo;
-    }
-
-    public void setAssignedTo(String assignedTo) {
-        this.assignedTo = assignedTo;
     }
 
     public InvestigationPriority getPriority() {

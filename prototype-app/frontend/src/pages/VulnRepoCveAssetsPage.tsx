@@ -6,12 +6,11 @@ import {
   loadPersistedInvestigationRunbookState,
   buildPersistedInvestigationSoftwareRows,
 } from '../features/cve-workbench/investigation-context';
-import { useCveDetailQuery } from '../features/cve-workbench/queries';
+import { useCveDetailQuery, useRunbookQuery } from '../features/cve-workbench/queries';
 import { cveWorkbenchApi } from '../features/cve-workbench/api';
 import { useFindingsQuery } from '../features/findings/queries';
 import type { Finding } from '../features/findings/types';
 import type { ExistingFindingBehavior, FindingCreationMode } from '../features/cve-workbench/types';
-import { ownershipAssignedTo, ownershipSupportGroup } from '../features/cve-workbench/vendor-helpers';
 import { CveTicketRoutingDialog } from '../features/findings/CveTicketRoutingDialog';
 import type { CveTicketTarget } from '../features/findings/useCveTicketRouting';
 import { countCreatedTickets } from '../features/findings/ticketRouting';
@@ -88,6 +87,9 @@ export function VulnRepoCveAssetsPage() {
   // Release 3 F9: while inventory ownership is canonical the raw support group is evidence and the owner filter is a team.
   const ownerTeams = useOwnershipTeamsQuery('', 'ACTIVE', true);
   const [filterPriority, setFilterPriority] = React.useState('All');
+
+  // The investigation lead, a workspace member, names the ticket assignee for "Assign to lead analyst".
+  const runbookQuery = useRunbookQuery(cveId ?? null);
 
   // Load investigation assets from localStorage
   const persistedRunbookState = React.useMemo(
@@ -250,8 +252,8 @@ export function VulnRepoCveAssetsPage() {
     });
   };
 
-  // Routing comes from ownership, so there is no support-group choice; a stale selection falls back to unassigned.
-  const ownershipChoice = cfgAssignment === 'Assign by support group' ? 'Leave unassigned' : cfgAssignment;
+  // Ticket routing comes from canonical ownership, so the only choices are the lead analyst or no assignee.
+  const ownershipChoice = cfgAssignment === 'Assign to lead analyst' ? cfgAssignment : 'Leave unassigned';
 
   const openConfigModal = () => {
     if (selectedIds.size === 0) {
@@ -347,9 +349,6 @@ export function VulnRepoCveAssetsPage() {
           assetType: sw.assetType,
           packageName: sw.packageName,
           packageVersion: sw.version ?? undefined,
-          // Legacy routing only: with canonical routing the dialog's preview decides the group.
-          assignmentGroup: ownershipChoice === 'Assign by support group' ? ownershipSupportGroup(sw) : undefined,
-          assignedTo: ownershipChoice === 'Assign by asset owner' ? ownershipAssignedTo(sw) : undefined,
         }));
         // The routing dialog previews and confirms these exact components before any ticket is created.
         setTicketTarget({
@@ -366,7 +365,7 @@ export function VulnRepoCveAssetsPage() {
             taskSlaDueDate: cfgDueDate || undefined,
             notes: justification,
             solutionInfo: detailQuery.data?.fixes?.map((fix) => fix.summary).join('\n'),
-            assignedTo: ownershipChoice === 'Assign to lead analyst' ? persistedRunbookState?.leadAnalyst || actor?.userId || undefined : undefined,
+            assignedTo: ownershipChoice === 'Assign to lead analyst' ? runbookQuery.data?.leadName || actor?.userId || undefined : undefined,
             affectedAssets,
           },
         });
@@ -653,7 +652,6 @@ export function VulnRepoCveAssetsPage() {
                 onChange={(e) => setCfgAssignment(e.target.value)}
               >
                 <option>Assign to lead analyst</option>
-                <option>Assign by asset owner</option>
                 <option>Leave unassigned</option>
               </select>
             </div>

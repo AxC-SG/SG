@@ -702,7 +702,8 @@ Analyst-visible finding records. One row per `(component, vulnerability)` pair t
 | `risk_score` | `double precision` | NOT NULL |
 | `severity_override` | `varchar(16)` | |
 | `due_at` | `timestamptz` | |
-| `assigned_to` / `assigned_by` | `varchar(255)` | |
+| `assignee_principal_id` | `uuid` | The assignee, a workspace member (FK `platform.app_users`); tenant V96 dropped the free-text `assigned_to` |
+| `assigned_by` | `varchar(255)` | |
 | `assigned_at` | `timestamptz` | |
 | `evidence` | `jsonb` | |
 | `first_observed_at` / `last_observed_at` | `timestamptz` | |
@@ -730,13 +731,14 @@ Added in V44 (tenant migration line). Legacy migrations V3/V4 had created equiva
 | `vex_status` / `vex_freshness` / `vex_provider` | `varchar` | |
 | `confidence_score` / `risk_score` | `double precision` | `risk_score` NOT NULL |
 | `vulnerability_id`, `package_name`, `ecosystem` | `varchar` | |
-| `assigned_to`, `incident_id`, `asset_name`, `support_group` | `varchar` | |
+| `assignee_principal_id` | `uuid` | Copied from `findings` (tenant V96) |
+| `incident_id`, `asset_name`, `support_group` | `varchar` | |
 | `due_at`, `suppressed_until` | `timestamptz` | |
 | `patch_available` | `boolean` | NOT NULL |
 | `created_at` / `updated_at` / `first_observed_at` | `timestamptz` | |
 | `tenant_id` | `uuid` | NOT NULL; FK → `platform.tenants(id)` |
 
-Indexes cover `(status, due_at)`, `(assigned_to, status)`, `(incident_id, status)`, `(suppressed_until, status)`, `(updated_at, finding_id)`, `(severity, status)`, `(support_group, status)`, `(patch_available, status)`.
+Indexes cover `(status, due_at)`, `(assignee_principal_id, status)`, `(incident_id, status)`, `(suppressed_until, status)`, `(updated_at, finding_id)`, `(severity, status)`, `(support_group, status)`, `(patch_available, status)`.
 
 ---
 
@@ -1187,7 +1189,7 @@ Manual applicability assessment records attached to a CVE. Fields include `vulne
 
 ### `investigations` / `investigation_activities` / `investigation_attachments`
 
-Investigation lifecycle for a CVE within a tenant. Activities are append-only event log entries. Attachments reference `storage_path` for uploaded files.
+Investigation lifecycle for a CVE within a tenant. The lead is `lead_principal_id`, a workspace member (tenant V96 dropped the free-text `assigned_to`). Activities are append-only event log entries. Attachments reference `storage_path` for uploaded files.
 
 ---
 
@@ -1226,7 +1228,7 @@ Ownership MVP Release 1 (PR #71). The [plan](ownership-capability-mvp-plan.md) �
 | `ownership_effective_cache`, `ownership_cache_invalidation` | Cached effective result per subject, with a GIN-indexed `inheritance_path`, and its change queue. Written only by `OwnershipEffectiveCacheService`; used only when `APP_OWNERSHIP_EFFECTIVE_CACHE_ENABLED=true`. |
 | `ownership_effective_for(subject)`, `ownership_effective_assignment` | Function and `security_invoker` view that walk up to 6 parents to apply inheritance (PostgreSQL 15+). Inheritance is applied only here. |
 
-**Tenant V23 — projection columns** (`tenant/V23__ownership_projection_columns.sql`): `(tenant_id, id)` unique keys on `assets` and `findings`; `assets.ownership_subject_id`; `findings.ownership_subject_id` and `findings.assignee_principal_id` (FK to `platform.app_users`; tenant membership is checked by the writer); `owner_team_id_at_request`, `ownership_assignment_id_at_request`, `owner_team_id_at_decision` and `ownership_assignment_id_at_decision` on `finding_suppression_requests`; `owner_team_id` and `ownership_assignment_id` on `finding_events`. Only `ownership_subject_id` is populated today, by the cutover linking step once CORE leaves LEGACY.
+**Tenant V23 — projection columns** (`tenant/V23__ownership_projection_columns.sql`): `(tenant_id, id)` unique keys on `assets` and `findings`; `assets.ownership_subject_id`; `findings.ownership_subject_id` and `findings.assignee_principal_id` (FK to `platform.app_users`; tenant membership is checked by the writer); `owner_team_id_at_request`, `ownership_assignment_id_at_request`, `owner_team_id_at_decision` and `ownership_assignment_id_at_decision` on `finding_suppression_requests`; `owner_team_id` and `ownership_assignment_id` on `finding_events`. `ownership_subject_id` is populated by the ownership maintenance job's linking step; `assignee_principal_id` by the finding workflow (tenant V96 dropped the free-text `assigned_to`).
 
 Schema reset and baseline adoption clone tables but not functions, triggers or views, so a reset tenant lacks `ownership_effective_for`, `ownership_effective_assignment` and the append-only trigger. Normal provisioning through the tenant Flyway line is unaffected.
 
@@ -1331,7 +1333,7 @@ Tables below were added after the sections above were written and are documented
 
 **`investigation_runbook`** (tenant schema) — Per-CVE analyst runbook state: task states, agent suggestions, false-positive overrides, log entries, lead analyst, agent confidence and run metadata.
 
-- Columns: `id` uuid*, `tenant_id` uuid*, `cve_external_id` varchar(50)*, `task_states` jsonb* = '[]', `agent_suggestions` jsonb* = '{}', `fp_overrides` jsonb* = '[]', `log_entries` jsonb* = '[]', `lead_analyst` varchar(100), `agent_confidence` jsonb, `agent_run_meta` jsonb, `created_at` timestamptz*, `updated_at` timestamptz*
+- Columns: `id` uuid*, `tenant_id` uuid*, `cve_external_id` varchar(50)*, `task_states` jsonb* = '[]', `agent_suggestions` jsonb* = '{}', `fp_overrides` jsonb* = '[]', `log_entries` jsonb* = '[]', `lead_principal_id` uuid (the lead, a workspace member; tenant V96 dropped `lead_analyst`), `agent_confidence` jsonb, `agent_run_meta` jsonb, `created_at` timestamptz*, `updated_at` timestamptz*
 - PK: `id`
 - Unique: `tenant_id, cve_external_id`
 - FK: `tenant_id` → `tenants.id`

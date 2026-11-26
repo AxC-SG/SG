@@ -171,7 +171,7 @@ class CveOwnershipCoverageCachePostgresIntegrationTest {
         jdbc.execute("ANALYZE");
 
         CveOwnershipCoverage cached = coverage.coverage(tenant, vulnerability.getExternalId());
-        CveOwnershipCoveragePostgresIntegrationTest.assertSeededShape(cached, shape);
+        CveCoverageSeed.assertSeededShape(cached, shape);
 
         List<Long> millis = new ArrayList<>();
         for (int i = 0; i < CveCoverageSeed.runs(); i++) {

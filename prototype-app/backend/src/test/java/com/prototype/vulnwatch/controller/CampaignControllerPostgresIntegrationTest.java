@@ -36,6 +36,9 @@ import org.springframework.test.web.servlet.MvcResult;
 @PostgresControllerIntegrationTest
 class CampaignControllerPostgresIntegrationTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate seedJdbc;
+
     private static final LocalPostgresTestDatabase.DatabaseConfig DATABASE =
             LocalPostgresTestDatabase.provision("campaign_controller");
 
@@ -88,7 +91,8 @@ class CampaignControllerPostgresIntegrationTest {
                 inventoryComponentRepository,
                 vulnerabilityRepository,
                 findingRepository,
-                tenantSchemaExecutionService
+                tenantSchemaExecutionService,
+                seedJdbc
         ).seedCriticalWorkspace(tenant, 3, 1);
     }
 

@@ -473,7 +473,7 @@ export type AiGridPolicyExecutionResult = AiAssessmentProcessing & {
   evaluatedPolicies: number;
 };
 
-/** What the artifact detail sends: no legacy display name (the page supplies it from the legacy owner fields). */
+/** The artifact's ownership envelope: the effective assignment. It has no display name; the page supplies the artifact's. */
 export type AiOwnershipEnvelope = Omit<OwnershipSummary, 'displayName' | 'inheritanceDepth'> & {
   /** Where the winning claim came from (for example MANUAL, CMDB). */
   ownerSource?: string | null;
@@ -512,7 +512,7 @@ export type AiSecurityArtifact = {
   piiLastScannedAt: string | null;
   attachmentState: 'ROOT' | 'ATTACHED' | 'UNATTACHED_REQUIRED' | 'STANDALONE_OPTIONAL';
   systemIds: string[];
-  /** Owner model of this artifact (Release 3 E5). `CANONICAL` once AI_GRID has switched; absent on list rows. */
+  /** The artifact's effective owner (Release 3 E5); absent on list rows. */
   ownership?: AiOwnershipEnvelope | null;
 };
 
@@ -1021,7 +1021,7 @@ export type AiExposurePriority = {
   criticalityPoints: number; recencyPoints: number; activityPoints: number; confidence: number;
   rootCauseArtifactId: string; breakpoint: string; owner: string; provider: string;
   accountId: string; lastObservedAt: string;
-  /** The owner as an envelope; render it, not the legacy `owner` string. */
+  /** The owner as an envelope; render it rather than the `owner` label, which is the same team as text. */
   ownership?: AiOwnershipEnvelope | null;
 };
 

@@ -625,8 +625,8 @@ public class AiSecurityApiService {
     }
 
     /**
-     * Which owner model this artifact reads from (Release 3 E5). Canonical: the effective team. Anything else: a
-     * legacy-pending-migration marker, so the page keeps the legacy owner fields and the confirm control.
+     * The artifact's effective owner (Release 3 E5), with the containing system named when the owner is inherited from
+     * one, so the detail can link to it.
      */
     private OwnershipEnvelope ownershipEnvelope(UUID artifactId) {
         if (ownershipRead == null) return null;
@@ -641,14 +641,14 @@ public class AiSecurityApiService {
                 (UUID) systems.get(0).get("root_artifact_id")) : envelope;
     }
 
-    /** List rows carry the same envelope as the detail (F1); legacy rows keep their legacy fields untouched. */
+    /** List rows carry the same envelope as the detail (F1). */
     private List<ArtifactResponse> withListOwnership(List<ArtifactResponse> items) {
         if (ownershipRead == null || items.isEmpty()) return items;
         Map<UUID, OwnershipEnvelope> envelopes = ownershipRead.envelopes(items.stream().map(ArtifactResponse::id).toList());
         return items.stream().map(a -> a.withOwnership(envelopes.get(a.id()))).toList();
     }
 
-    /** The owner team / status filter of an AI list, or an empty string; 409 until the AI wave is canonical. */
+    /** The owner team / status filter of an AI list, or an empty string; 409 when the ownership read service is absent. */
     private String ownerFilterSql(String alias, UUID teamId, String status, MapSqlParameterSource params) {
         if (teamId == null && (status == null || status.isBlank())) return "";
         if (ownershipRead == null) throw new ResponseStatusException(HttpStatus.CONFLICT, "AI ownership is not available");

@@ -43,9 +43,10 @@ public class CryptoRemediationService {
             String assignmentGroup, String routingSource, String overrideReason, UUID batchId) { }
 
     /**
-     * {@code assignedTo} is the workflow assignee. {@code ownership} is the owner envelope (Phase 0B §4.5).
+     * {@code assigneeName} is the workflow assignee's display name (a workspace member). {@code ownership} is the owner
+     * envelope (Phase 0B §4.5).
      */
-    public record QueueItem(UUID findingId, String displayId, String title, String severity, String status, String assignedTo,
+    public record QueueItem(UUID findingId, String displayId, String title, String severity, String status, String assigneeName,
             OwnershipReadAdapter.Summary ownership, Instant dueAt, String workflowSubstate, String verificationStatus, String targetState,
             Instant verificationRequestedAt, boolean overdue) { }
 
@@ -102,9 +103,10 @@ public class CryptoRemediationService {
     /** The provider-neutral ticket a CRYPTO finding produces: exact evidence, rule reasoning, target and verification steps. */
     public TicketRequest template(UUID findingId) {
         Map<String, Object> finding = jdbc.queryForMap("""
-                SELECT f.display_id, f.title, f.severity_override, f.due_at, f.assigned_to, f.target_state,
+                SELECT f.display_id, f.title, f.severity_override, f.due_at, assignee.display_name AS assignee_name, f.target_state,
                        f.evidence::text AS evidence, f.finding_kind, a.name AS asset_name, a.environment
-                  FROM findings f LEFT JOIN assets a ON a.id = f.asset_id WHERE f.id = ?
+                  FROM findings f LEFT JOIN assets a ON a.id = f.asset_id
+                  LEFT JOIN platform.app_users assignee ON assignee.id = f.assignee_principal_id WHERE f.id = ?
                 """, findingId);
         if (!"CRYPTO".equals(finding.get("finding_kind"))) {
             throw new IllegalArgumentException("Crypto ticket templates are only available for CRYPTO findings");
@@ -140,7 +142,7 @@ public class CryptoRemediationService {
                 + (component == null ? "" : " — " + component) + (asset == null ? "" : " (" + asset + ")");
         // Assignee and assignment group are provider-native identifiers, so they stay with the provider's own derivation.
         // The owner is the finding's current owner team, read live (Phase 0B §4.9, §4.12).
-        line(notes, "ScoutGrid assignee", (String) finding.get("assigned_to"));
+        line(notes, "ScoutGrid assignee", (String) finding.get("assignee_name"));
         line(notes, "ScoutGrid owner team", ownerLabel(findingId));
         return new TicketRequest(truncate(title, 240), severity, null, dueDate, null, null,
                 truncate(notes.toString(), 8000), truncate(solution.toString(), 8000));
@@ -185,7 +187,7 @@ public class CryptoRemediationService {
         List<SeveritySla> sla = jdbc.query("SELECT " + SEVERITY + """
                 , count(*), count(*) FILTER (WHERE f.due_at < now()),
                        count(*) FILTER (WHERE f.due_at >= now() AND f.due_at < now() + interval '7 days'),
-                       count(*) FILTER (WHERE f.assigned_to IS NULL),
+                       count(*) FILTER (WHERE f.assignee_principal_id IS NULL),
                 """ + unowned + " FROM findings f" + join + """
                  WHERE f.finding_kind = 'CRYPTO' AND f.status = 'OPEN'
                  GROUP BY 1
@@ -196,10 +198,10 @@ public class CryptoRemediationService {
     }
 
     private static final String QUEUE_SELECT = """
-            SELECT f.id, f.display_id, f.title, f.severity_override, f.status, f.assigned_to, f.due_at,
+            SELECT f.id, f.display_id, f.title, f.severity_override, f.status, assignee.display_name, f.due_at,
                    f.workflow_substate, f.verification_status, f.target_state, f.verification_requested_at,
                    f.due_at IS NOT NULL AND f.due_at < now()
-              FROM findings f""";
+              FROM findings f LEFT JOIN platform.app_users assignee ON assignee.id = f.assignee_principal_id""";
 
     private static QueueItem item(java.sql.ResultSet rs) throws java.sql.SQLException {
         return new QueueItem(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
@@ -213,7 +215,7 @@ public class CryptoRemediationService {
         Map<UUID, OwnershipReadAdapter.Summary> byId = new java.util.HashMap<>();
         ownership.forFindings(items.stream().map(QueueItem::findingId).toList())
                 .forEach(summary -> byId.put(summary.objectId(), summary));
-        return items.stream().map(i -> new QueueItem(i.findingId(), i.displayId(), i.title(), i.severity(), i.status(), i.assignedTo(),
+        return items.stream().map(i -> new QueueItem(i.findingId(), i.displayId(), i.title(), i.severity(), i.status(), i.assigneeName(),
                 byId.get(i.findingId()), i.dueAt(), i.workflowSubstate(), i.verificationStatus(), i.targetState(),
                 i.verificationRequestedAt(), i.overdue())).toList();
     }

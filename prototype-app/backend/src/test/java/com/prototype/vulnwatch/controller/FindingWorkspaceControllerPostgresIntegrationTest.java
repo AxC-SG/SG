@@ -44,6 +44,9 @@ import org.springframework.test.web.servlet.MvcResult;
 @PostgresControllerIntegrationTest
 class FindingWorkspaceControllerPostgresIntegrationTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate seedJdbc;
+
     private static final LocalPostgresTestDatabase.DatabaseConfig DATABASE =
             LocalPostgresTestDatabase.provision("finding_workspace_controller");
 
@@ -202,7 +205,8 @@ class FindingWorkspaceControllerPostgresIntegrationTest {
                 inventoryComponentRepository,
                 vulnerabilityRepository,
                 findingRepository,
-                tenantSchemaExecutionService
+                tenantSchemaExecutionService,
+                seedJdbc
         );
         seedWorkspace = seedSupport.seedCriticalWorkspace(tenant, 90, 40);
     }

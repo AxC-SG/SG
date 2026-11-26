@@ -32,6 +32,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 @ExtendWith(MockitoExtension.class)
 class FindingQueueServiceTest {
 
+    private static final UUID ALEX = UUID.fromString("aaaaaaaa-0000-0000-0000-00000000a1e7");
+
     @Mock private FindingAnalyticsService findingAnalyticsService;
     @Mock private PersonalFindingQueueRepository personalFindingQueueRepository;
     @Mock private FindingQueuePreferenceRepository findingQueuePreferenceRepository;
@@ -93,7 +95,7 @@ class FindingQueueServiceTest {
         personal.setTitle("My Critical");
         personal.setFilterJson(new ObjectMapper().writeValueAsString(new FindingsFilter(
                 List.of("CRITICAL"), List.of("OPEN"), null, null, null, null, null, null,
-                null, null, null, null, "alex@example.com", null, null, null, null, null, null
+                null, null, null, null, ALEX, null, null, null, null, null, null
         )));
         when(personalFindingQueueRepository.findByTenantIdAndOwnerUserIdOrderByDisplayOrderAscCreatedAtAsc(tenant.getId(), user.getId()))
                 .thenReturn(List.of(personal));
@@ -150,12 +152,12 @@ class FindingQueueServiceTest {
         FindingsFilter effective = findingQueueService.resolveEffectiveFilter(
                 "critical-open",
                 new FindingsFilter(List.of("CRITICAL"), null, null, null, null, null, null, null,
-                        null, null, null, null, "alex@example.com", null, null, null, null, null, null)
+                        null, null, null, null, ALEX, null, null, null, null, null, null)
         );
 
         assertEquals(List.of("CRITICAL"), effective.severity());
         assertEquals(List.of("OPEN"), effective.status());
-        assertEquals("alex@example.com", effective.assignedTo());
+        assertEquals(ALEX, effective.assigneePrincipalId());
     }
 
     @Test

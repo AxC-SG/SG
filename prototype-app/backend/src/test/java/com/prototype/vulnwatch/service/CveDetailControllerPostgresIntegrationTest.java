@@ -152,14 +152,14 @@ class CveDetailControllerPostgresIntegrationTest {
         mockMvc.perform(authedPut("/api/cve-detail/{cveId}/investigation/runbook", cveId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"leadAnalyst":"workbench-analyst","agentConfidence":{},"logEntries":[],
+                                {"agentConfidence":{},"logEntries":[],
                                  "taskStates":[{"taskId":"review-asset-inventory","state":"DONE","producedBy":"ANALYST"}]}
                                 """))
                 .andExpect(status().isOk());
         mockMvc.perform(authedPost("/api/cve-detail/{cveId}/investigation/submit", cveId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"status":"IN_PROGRESS","assignedTo":"workbench-analyst","notes":"Inventory verified"}
+                                {"status":"IN_PROGRESS","notes":"Inventory verified"}
                                 """))
                 .andExpect(status().isOk());
 
@@ -201,7 +201,6 @@ class CveDetailControllerPostgresIntegrationTest {
         // Re-read independently of the write responses, as after a browser reload.
         mockMvc.perform(authedGet("/api/cve-detail/{cveId}/investigation/runbook", cveId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.leadAnalyst").value("workbench-analyst"))
                 .andExpect(jsonPath("$.taskStates[0].state").value("DONE"));
         mockMvc.perform(authedGet("/api/cve-detail/{cveId}", cveId))
                 .andExpect(status().isOk())
@@ -312,7 +311,6 @@ class CveDetailControllerPostgresIntegrationTest {
                         .content("""
                                 {
                                   "priority": "HIGH",
-                                  "assignedTo": "analyst-a",
                                   "notes": "triage started"
                                 }
                                 """))
@@ -328,7 +326,6 @@ class CveDetailControllerPostgresIntegrationTest {
                         .content("""
                                 {
                                   "priority": "MEDIUM",
-                                  "assignedTo": "analyst-b",
                                   "notes": "handoff"
                                 }
                                 """))
@@ -336,6 +333,16 @@ class CveDetailControllerPostgresIntegrationTest {
                 .andExpect(jsonPath("$.cveId").value(cveId))
                 .andExpect(jsonPath("$.status").value("IN_PROGRESS"))
                 .andExpect(jsonPath("$.priority").value("MEDIUM"));
+
+        // Tenant V96: the lead is a workspace member (leadPrincipalId); a free-text assignee is rejected.
+        mockMvc.perform(post("/api/cve-detail/{cveId}/investigation/submit", cveId)
+                        .header("X-API-Key", "test-api-key")
+                        .header("X-User-ID", "test-user")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"priority": "LOW", "assignedTo": "analyst-c"}
+                                """))
+                .andExpect(status().isBadRequest());
 
         mockMvc.perform(post("/api/cve-detail/{cveId}/assessment/submit", cveId)
                         .header("X-API-Key", "test-api-key")

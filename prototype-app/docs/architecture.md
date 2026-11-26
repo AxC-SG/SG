@@ -5,7 +5,7 @@ Last updated: 2026-11-17 (ownership Release 2 and central vulnerability MVP inte
 Ownership Release 2 is integrated as a **lab-only, release-blocked candidate** on the current AWS/CI/CD baseline.
 The combined platform schema head is V21; tenant schema and binary compatibility move to V30. Discovery schedulers obey the injected
 API/worker/schema-migrator policy; existing infrastructure and CI/CD release boundaries are retained. Ownership
-producers and read waves remain disabled by default, but campaign ledger writes/reconciliation and recipient encryption
+producers remain disabled by default, but campaign ledger writes/reconciliation and recipient encryption
 are independent behavior changes. V26 removes pre-existing campaign recipient emails and no deployed tenant-key wrapper
 exists. See the [integration review](ownership-release-2-integration-review.md) for verification, accepted lab limitations
 and the required forward-schema recovery procedure. This candidate does not qualify live providers or authorize deploys.
@@ -145,7 +145,7 @@ Full mechanics: [business-logic-guide.md](business-logic-guide.md#ai-security--a
 
 Built but off by default (PR #71). Sources publish **claims** about who owns a **subject** (an asset, and in later releases occurrences and AI resources). `OwnershipResolver` picks one direct result per subject by fixed precedence (manual, ServiceNow, cloud account/project, AI Grid, cloud tag, Entra/Okta); the `ownership_effective_assignment` view applies inheritance up to 6 parent hops. Owners are always **teams**; people and groups come from a manual or CSV directory whose PII is encrypted with per-tenant data keys (`security/tenantkey/`, `enc:t1:`, HMAC blind indexes).
 
-Each tenant moves each domain (`CORE`, `CLOUD_BOM`, `AI_GRID`) from LEGACY to DARK (link and compare) to CANONICAL (reads switch, irreversible through the API). Until then, read paths return `LEGACY_PENDING_MIGRATION` (the legacy rule engine and the free-text finding owner label are removed). Release 1 cuts over CORE only. Per-consumer read waves, the effective-owner cache and the ServiceNow producer are separate switches, all off by default. The plan is [ownership-capability-mvp-plan.md](ownership-capability-mvp-plan.md) and the as-built record is [ownership-phase-0a-design.md](ownership-phase-0a-design.md).
+There is one ownership model (cleanup, November 25, 2026): every reader uses the effective assignment, and there is no per-domain authority switch or read wave. The legacy rule engine and the free-text finding owner label are removed. The effective-owner cache and the ServiceNow, cloud and AI Grid producers are separate switches, all off by default. The plan is [ownership-capability-mvp-plan.md](ownership-capability-mvp-plan.md) and the as-built record is [ownership-phase-0a-design.md](ownership-phase-0a-design.md).
 
 ## Multi-Tenant Architecture
 

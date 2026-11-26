@@ -84,10 +84,6 @@ export function defaultFindingFilterValues(
     vexStatuses: [],
     vexFreshness: [],
     vexProviders: [],
-    owners: [],
-    supportGroups: [],
-    assignedTo: [],
-    ownershipSources: [],
     ...overrides,
   };
 }

@@ -28,8 +28,9 @@ public record CveInvestigationSummaryRequest(
             String patchVersions
     ) {}
 
+    /** {@code leadName} is the display name of the investigation lead, a workspace member. */
     public record Investigation(
-            String leadAnalyst
+            String leadName
     ) {}
 
     public record RunbookResult(

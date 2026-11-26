@@ -150,7 +150,7 @@ public class FindingProjectionQueryService {
                 return jdbcTemplate.query("""
                         SELECT finding_id, severity, status, decision_state, creation_source, match_method,
                                vex_status, vex_freshness, vex_provider, confidence_score, vulnerability_id,
-                               package_name, ecosystem, assigned_to, incident_id, due_at,
+                               package_name, ecosystem, assignee_principal_id, incident_id, due_at,
                                asset_name, support_group, patch_available, suppressed_until, risk_score,
                                updated_at, created_at, first_observed_at,
                         """ + ownerColumns + """
@@ -251,11 +251,14 @@ public class FindingProjectionQueryService {
         appendEqualsIgnoreCase(where, params, "vulnerabilityId", "vulnerability_id", filter.vulnerabilityId(), true);
         appendEqualsIgnoreCase(where, params, "packageName", "package_name", filter.packageName(), false);
         appendEqualsIgnoreCase(where, params, "ecosystem", "ecosystem", filter.ecosystem(), false);
-        appendLikeIgnoreCase(where, params, "assignedTo", "assigned_to", filter.assignedTo());
+        if (filter.assigneePrincipalId() != null) {
+            where.append(" AND assignee_principal_id = :assigneePrincipalId");
+            params.addValue("assigneePrincipalId", filter.assigneePrincipalId());
+        }
         if (filter.unassignedOnly() != null) {
             where.append(Boolean.TRUE.equals(filter.unassignedOnly())
-                    ? " AND (assigned_to IS NULL OR trim(assigned_to) = '')"
-                    : " AND (assigned_to IS NOT NULL AND trim(assigned_to) <> '')");
+                    ? " AND assignee_principal_id IS NULL"
+                    : " AND assignee_principal_id IS NOT NULL");
         }
         if (filter.incidentLinked() != null) {
             where.append(Boolean.TRUE.equals(filter.incidentLinked())
@@ -500,7 +503,7 @@ public class FindingProjectionQueryService {
                 rs.getString("vulnerability_id"),
                 rs.getString("package_name"),
                 rs.getString("ecosystem"),
-                rs.getString("assigned_to"),
+                rs.getObject("assignee_principal_id", UUID.class),
                 rs.getString("incident_id"),
                 rs.getTimestamp("due_at") == null ? null : rs.getTimestamp("due_at").toInstant(),
                 rs.getString("asset_name"),

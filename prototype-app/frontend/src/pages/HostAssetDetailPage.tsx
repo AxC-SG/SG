@@ -419,8 +419,8 @@ function buildFindingRows(findings: HostAssetDetail['findings'], returnTo: strin
           content: (
             <>
               {/* A finding takes its owner from this host; the owner is shown from the ownership envelope. */}
-              <div className="fpl-cell-main">{hasResolvedOwnership(ownership) ? resolvedOwnerLabel(ownership) : finding.assignedTo ?? 'Unassigned'}</div>
-              <div className="fpl-cell-sub">{canonicalHostOwner ? (finding.assignedTo ? `Assigned to ${finding.assignedTo}` : 'Owner team') : 'No ownership source'}</div>
+              <div className="fpl-cell-main">{hasResolvedOwnership(ownership) ? resolvedOwnerLabel(ownership) : 'Unowned'}</div>
+              <div className="fpl-cell-sub">{canonicalHostOwner ? (finding.assigneeName ? `Assigned to ${finding.assigneeName}` : 'Owner team') : 'No ownership source'}</div>
             </>
           )
         },

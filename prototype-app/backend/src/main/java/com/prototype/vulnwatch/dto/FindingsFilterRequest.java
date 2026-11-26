@@ -1,5 +1,7 @@
 package com.prototype.vulnwatch.dto;
 
+import java.util.UUID;
+
 import com.prototype.vulnwatch.service.FindingQueueResolutionService;
 import java.util.List;
 
@@ -24,7 +26,8 @@ public class FindingsFilterRequest {
     private String packageName;
     private String ecosystem;
     private String queueKey;
-    private String assignedTo;
+    /** The assignee principal (a workspace member); exact match. */
+    private UUID assigneePrincipalId;
     private Boolean unassignedOnly;
     private Boolean incidentLinked;
     private String dueDateBand;
@@ -68,7 +71,7 @@ public class FindingsFilterRequest {
                 vulnerabilityId,
                 packageName,
                 ecosystem,
-                assignedTo,
+                assigneePrincipalId,
                 unassignedOnly,
                 incidentLinked,
                 dueDateBand,
@@ -254,12 +257,12 @@ public class FindingsFilterRequest {
         this.queueKey = queueKey;
     }
 
-    public String getAssignedTo() {
-        return assignedTo;
+    public UUID getAssigneePrincipalId() {
+        return assigneePrincipalId;
     }
 
-    public void setAssignedTo(String assignedTo) {
-        this.assignedTo = assignedTo;
+    public void setAssigneePrincipalId(UUID assigneePrincipalId) {
+        this.assigneePrincipalId = assigneePrincipalId;
     }
 
     public Boolean getUnassignedOnly() {

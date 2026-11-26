@@ -44,8 +44,6 @@ public interface InvestigationRepository extends JpaRepository<Investigation, Lo
 
     Page<Investigation> findByTenantIdAndStatus(UUID tenantId, Investigation.InvestigationStatus status, Pageable pageable);
 
-    Page<Investigation> findByTenantIdAndAssignedTo(UUID tenantId, String assignedTo, Pageable pageable);
-
     long countByTenantIdAndStatus(UUID tenantId, Investigation.InvestigationStatus status);
 
     default Optional<Investigation> findByIdAndTenantId(Long id, Long tenantId) {
@@ -66,10 +64,6 @@ public interface InvestigationRepository extends JpaRepository<Investigation, Lo
 
     default Page<Investigation> findByTenantIdAndStatus(Long tenantId, Investigation.InvestigationStatus status, Pageable pageable) {
         return findByTenantIdAndStatus(toTenantUuid(tenantId), status, pageable);
-    }
-
-    default Page<Investigation> findByTenantIdAndAssignedTo(Long tenantId, String assignedTo, Pageable pageable) {
-        return findByTenantIdAndAssignedTo(toTenantUuid(tenantId), assignedTo, pageable);
     }
 
     default long countByTenantIdAndStatus(Long tenantId, Investigation.InvestigationStatus status) {

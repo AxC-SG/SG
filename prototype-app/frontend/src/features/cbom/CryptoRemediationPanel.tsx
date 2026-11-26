@@ -142,7 +142,7 @@ function QueueTable({ title, id, items, empty, selected, onToggle, showTarget = 
                   )}
                   <td><Link to={pathForFindingDetail(item.findingId)}>{item.displayId}</Link> {item.title}</td>
                   <td><span className={`status-badge ${severityBadgeClass(item.severity)}`}>{item.severity ?? 'UNKNOWN'}</span></td>
-                  <td>{item.assignedTo ?? 'Unassigned'}</td>
+                  <td>{item.assigneeName ?? 'Unassigned'}</td>
                   <td>{campaignOwnerLabel(item.ownership)}</td>
                   <td>{formatDate(item.dueAt)}{item.overdue ? ' (overdue)' : ''}</td>
                   <td>{showTarget ? item.targetState ?? '—' : titleCase(item.workflowSubstate ?? item.status)}</td>

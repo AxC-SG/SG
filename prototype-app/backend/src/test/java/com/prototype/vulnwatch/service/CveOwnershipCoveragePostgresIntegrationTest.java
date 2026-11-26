@@ -207,20 +207,8 @@ class CveOwnershipCoveragePostgresIntegrationTest {
                     .forEach(System.out::println);
             System.out.println("COVERAGE_EXPLAIN_END");
         }
-        assertSeededShape(last, shape);
+        CveCoverageSeed.assertSeededShape(last, shape);
         return p95;
-    }
-
-    static void assertSeededShape(CveOwnershipCoverage result, CveCoverageSeed.Shape shape) {
-        assertThat(result.buckets().stream().mapToInt(CoverageBucket::occurrences).sum()).isEqualTo(shape.occurrences());
-        List<CoverageBucket> teamBuckets = result.buckets().stream().filter(b -> b.bucket().equals("TEAM")).toList();
-        assertThat(teamBuckets).as("one bucket per owning team").hasSize(20);
-        assertThat(teamBuckets.stream().mapToInt(CoverageBucket::assets).sum()).isEqualTo(shape.hosts() - shape.unownedHosts() - shape.conflictHosts());
-        CoverageBucket conflict = result.buckets().stream().filter(b -> b.bucket().equals("CONFLICT")).findFirst().orElseThrow();
-        assertThat(conflict.assets()).isEqualTo(shape.conflictHosts());
-        CoverageBucket unowned = result.buckets().stream().filter(b -> b.bucket().equals("UNOWNED")).findFirst().orElseThrow();
-        assertThat(unowned.assets()).isEqualTo(shape.unownedHosts());
-        assertThat(result.buckets()).hasSize(22);
     }
 
     private CoverageBucket bucket(CveOwnershipCoverage result, String kind, UUID team) {
