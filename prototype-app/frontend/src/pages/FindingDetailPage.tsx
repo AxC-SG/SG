@@ -1,11 +1,17 @@
+import { SUPPRESSION_KIND_LABEL, hasExpiry, suppressionKind } from '../features/findings/suppressionKind';
 import { CryptoTicketAttempts } from '../features/findings/CryptoTicketAttempts';
 import { FindingCreateTicketAction } from '../features/findings/FindingCreateTicketAction';
+import { FindingTicketDialog } from '../features/findings/FindingTicketDialog';
+import { canCreateFindingTicket } from '../features/findings/ticketRouting';
 import { OwnerChangedSinceTicketNote } from '../features/findings/OwnerChangedSinceTicketNote';
 import { CryptoVerificationDialog, type CryptoVerificationMode } from '../features/findings/CryptoVerificationDialog';
+import { ExceptionRequestDialog } from '../features/findings/ExceptionRequestDialog';
+import { ExceptionSummaryPanel } from '../features/findings/ExceptionSummaryPanel';
+import { isExceptionRequestRequired } from '../features/findings/exceptionPolicy';
 import React from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import type { Finding } from '../features/findings/types';
+import type { ExceptionType, Finding } from '../features/findings/types';
 import { pathForCbomComponent, pathForVulnRepoView, pathForInventoryHostAsset, pathForInventoryViewWithSearch, type VulnerabilityIntelRouteView } from '../app/routes';
 import { ApiError, apiRequest, api } from '../api/client';
 import { AsyncSection } from '../components/AsyncSection';
@@ -15,11 +21,13 @@ import { canRunSecurityWorkflow, hasRole } from '../features/auth/roles';
 import { PageFreshnessStatus, latestFreshnessValue } from '../components/PageFreshnessStatus';
 import { cveWorkbenchApi } from '../features/cve-workbench/api';
 import type { AiSolutionApiResponse } from '../features/cve-workbench/api';
-import type { CveDetail, ServiceNowIncidentResponse, CreateServiceNowIncidentRequest } from '../features/cve-workbench/types';
+import type { CveDetail } from '../features/cve-workbench/types';
 import type { HostAssetSummary } from '../features/inventory/api-types';
 import { useRiskPolicyQuery } from '../features/cve-workbench/queries';
 import { computeFindingPriorityScore, riskScoreLabel } from '../lib/riskScoring';
 import { useActor } from '../features/auth/context';
+import { findingOwnershipStatus } from '../features/ownership/resolvedOwnership';
+import { ApplicationPrincipalPicker } from '../features/ownership/ApplicationPrincipalPicker';
 import { FixContextPanel } from '../features/fix-intelligence/FixContextPanel';
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
@@ -58,11 +66,7 @@ function statusLabel(f: Finding): string {
   if (f.status === 'RESOLVED') return 'Resolved';
   if (f.status === 'AUTO_CLOSED') return 'Closed';
   if (f.status === 'SUPPRESSED') {
-    if (f.suppressedByRuleId) return 'Suppressed';
-    const r = (f.suppressionReason ?? '').toUpperCase();
-    if (r.includes('FALSE_POSITIVE')) return 'False Positive';
-    if (r.includes('DUPLICATE')) return 'Duplicate';
-    return 'Deferred';
+    return SUPPRESSION_KIND_LABEL[suppressionKind(f)];
   }
   if (f.status === 'OPEN' && f.decisionState === 'UNDER_INVESTIGATION') return 'Under Investigation';
   if (f.status === 'OPEN') return 'Open';
@@ -190,7 +194,10 @@ function FixDescriptionDetail({ description }: { description: string }) {
 
 // ─── main component ───────────────────────────────────────────────────────────
 
-type ActionType = 'create-incident' | 'defer' | 'resolve' | 'under-investigation' | 'false-positive' | 'reopen';
+type ActionType = 'defer' | 'resolve' | 'under-investigation' | 'false-positive' | 'accept-risk' | 'reopen';
+
+/** A direct exception the tenant policy refused; the request flow carries its values over. */
+type PolicyRequest = { type: ExceptionType; reason: string; expiry: string };
 
 function isAccessOrMissing(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 403 || error.status === 404);
@@ -216,13 +223,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
 
   // ── local state ────────────────────────────────────────────────────────────
   const [currentFinding, setCurrentFinding] = React.useState<Finding | null>(finding);
-  const [assignedTo, setAssignedTo] = React.useState(finding?.assignedTo ?? '');
-  const [editingAssignee, setEditingAssignee] = React.useState(false);
-  const [assigneeSaving, setAssigneeSaving] = React.useState(false);
-
-  const [assignmentGroup, setAssignmentGroup] = React.useState(finding?.ownerGroup ?? '');
-  const [editingGroup, setEditingGroup] = React.useState(false);
-  const [groupSaving, setGroupSaving] = React.useState(false);
+  const [principalError, setPrincipalError] = React.useState('');
 
   const [actionModal, setActionModal] = React.useState<ActionType | null>(null);
   const [actionLoading, setActionLoading] = React.useState(false);
@@ -243,12 +244,11 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
   const [verificationMode, setVerificationMode] = React.useState<CryptoVerificationMode | null>(null);
   const [verificationMessage, setVerificationMessage] = React.useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [fpJustification, setFpJustification] = React.useState('');
-  const [incidentPriority, setIncidentPriority] = React.useState('3');
-  const [incidentAssignedTo, setIncidentAssignedTo] = React.useState('');
-  const [incidentAssignmentGroup, setIncidentAssignmentGroup] = React.useState('');
-  const [incidentDueDate, setIncidentDueDate] = React.useState('');
-  const [incidentNotes, setIncidentNotes] = React.useState('');
-  const [incidentResult, setIncidentResult] = React.useState<ServiceNowIncidentResponse[] | null>(null);
+  const [riskJustification, setRiskJustification] = React.useState('');
+  const [policyRequest, setPolicyRequest] = React.useState<PolicyRequest | null>(null);
+  const [exceptionState, setExceptionState] = React.useState<string | undefined>();
+  const queryClient = useQueryClient();
+  const [ticketDialogOpen, setTicketDialogOpen] = React.useState(false);
 
   const [activeTab, setActiveTab] = React.useState<'overview' | 'affected-assets'>('overview');
 
@@ -265,8 +265,6 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
   React.useEffect(() => {
     if (!lookedUpFinding) return;
     setCurrentFinding((current) => current ?? lookedUpFinding);
-    setAssignedTo((current) => current || (lookedUpFinding.assignedTo ?? ''));
-    setAssignmentGroup((current) => current || (lookedUpFinding.ownerGroup ?? ''));
   }, [lookedUpFinding]);
 
   const isCryptoFinding = currentFinding?.findingKind === 'CRYPTO';
@@ -286,7 +284,8 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
     queryKey: ['finding-suppression-requests', currentFinding?.id],
     queryFn: async () => (await api.listFindingSuppressionRequests())
       .filter(request => request.findingId === currentFinding?.id),
-    enabled: Boolean(isCryptoFinding && currentFinding?.id && canMutateFinding),
+    // Crypto always lists its requests; any other kind does once a request exists or the policy asked for one.
+    enabled: Boolean((isCryptoFinding || exceptionState === 'REQUESTED' || policyRequest) && currentFinding?.id && canMutateFinding),
   });
   // A crypto finding's vulnerabilityId is a CBOM rule id, so it must not drive CVE lookups.
   const findingVulnId = isCryptoFinding ? undefined : currentFinding?.vulnerabilityId;
@@ -385,29 +384,21 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
   const overdue = isOverdue(currentFinding.dueAt) && currentFinding.status === 'OPEN';
 
   // ── assignee save ──────────────────────────────────────────────────────────
-  async function saveAssignee() {
-    setAssigneeSaving(true);
+  /** Release 3 F8: a finding is assigned to an application principal, never to free text. */
+  async function saveAssigneePrincipal(principalId: string | null) {
+    if (!principalId) return;
+    setPrincipalError('');
     try {
-      await updateWorkflow(currentFinding!.id, { assignedTo: assignedTo.trim() || null, actor: actor?.principal });
-      setCurrentFinding(f => f ? { ...f, assignedTo: assignedTo.trim() || undefined } : f);
-      setEditingAssignee(false);
-    } catch { /**/ }
-    finally { setAssigneeSaving(false); }
-  }
-
-  async function saveAssignmentGroup() {
-    setGroupSaving(true);
-    try {
-      await updateWorkflow(currentFinding!.id, { ownerGroup: assignmentGroup.trim() || null, actor: actor?.principal });
-      setCurrentFinding(f => f ? { ...f, ownerGroup: assignmentGroup.trim() || undefined } : f);
-      setEditingGroup(false);
-    } catch { /**/ }
-    finally { setGroupSaving(false); }
+      await updateWorkflow(currentFinding!.id, { assigneePrincipalId: principalId, actor: actor?.principal });
+      setCurrentFinding(f => f ? { ...f, assigneePrincipalId: principalId } : f);
+    } catch (error) {
+      setPrincipalError(error instanceof Error ? error.message : 'The assignee could not be saved.');
+    }
   }
 
   // ── modal helpers ──────────────────────────────────────────────────────────
   function openModal(t: ActionType) {
-    setActionModal(t); setActionError(''); setActionDone(''); setIncidentResult(null);
+    setActionModal(t); setActionError(''); setActionDone('');
   }
   function openCryptoSuppression(mode: 'REQUEST' | 'DIRECT') {
     setSuppressionMode(mode);
@@ -415,9 +406,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
   }
   function closeModal() {
     setActionModal(null); setActionError(''); setActionDone('');
-    setDeferReason(''); setDeferExpiry(''); setCompensatingControl(''); setFpJustification('');
-    setIncidentPriority('3'); setIncidentAssignedTo(''); setIncidentAssignmentGroup('');
-    setIncidentDueDate(''); setIncidentNotes(''); setIncidentResult(null);
+    setDeferReason(''); setDeferExpiry(''); setCompensatingControl(''); setFpJustification(''); setRiskJustification('');
   }
   async function applyWorkflow(payload: Record<string, unknown>, successMsg: string) {
     setActionLoading(true); setActionError('');
@@ -429,8 +418,11 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
         if (payload.status) updates.status = payload.status as Finding['status'];
         if (payload.decisionState) updates.decisionState = payload.decisionState as Finding['decisionState'];
         if (payload.suppressionReason) updates.suppressionReason = payload.suppressionReason as string;
+        if (payload.status === 'SUPPRESSED' && payload.suppressedUntil == null) updates.suppressedUntil = undefined;
         if (payload.suppressedUntil) updates.suppressedUntil = payload.suppressedUntil as string;
+        if (payload.status === 'SUPPRESSED') updates.exceptionType = (payload.exceptionType as Finding['exceptionType']) ?? 'DEFERRED';
         if (payload.status === 'OPEN') {
+          updates.exceptionType = undefined;
           updates.suppressedByRuleId = undefined;
           updates.suppressedByRuleName = undefined;
           updates.suppressionReason = undefined;
@@ -439,7 +431,19 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
         return { ...f, ...updates };
       });
       setActionDone(successMsg);
-    } catch (e) { setActionError(String(e)); }
+    } catch (e) {
+      if (payload.status === 'SUPPRESSED' && isExceptionRequestRequired(e)) {
+        // Tenant policy allows this exception only through an approved request: hand the values to the request flow.
+        setPolicyRequest({
+          type: (payload.exceptionType as ExceptionType | undefined) ?? 'DEFERRED',
+          reason: String(payload.suppressionReason ?? ''),
+          expiry: typeof payload.suppressedUntil === 'string' ? payload.suppressedUntil.slice(0, 10) : '',
+        });
+        closeModal();
+      } else {
+        setActionError(String(e));
+      }
+    }
     finally { setActionLoading(false); }
   }
 
@@ -471,8 +475,9 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
     }
     await applyWorkflow({
       status: 'SUPPRESSED',
+      exceptionType: 'DEFERRED',
       suppressionReason: deferReason || 'DEFERRED',
-      suppressedUntil: deferExpiry ? new Date(deferExpiry).toISOString() : undefined,
+      suppressedUntil: new Date(deferExpiry).toISOString(),
       actor: actor?.principal,
     }, 'Finding deferred successfully.');
   }
@@ -490,9 +495,20 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
   async function handleFalsePositive() {
     await applyWorkflow({
       status: 'SUPPRESSED',
-      suppressionReason: `FALSE_POSITIVE${fpJustification ? ': ' + fpJustification : ''}`,
+      exceptionType: 'FALSE_POSITIVE',
+      suppressionReason: fpJustification.trim(),
       actor: actor?.principal,
     }, 'Finding marked as False Positive.');
+  }
+  async function handleAcceptRisk() {
+    await applyWorkflow({
+      status: 'SUPPRESSED',
+      exceptionType: 'ACCEPTED_RISK',
+      suppressionReason: riskJustification.trim(),
+      suppressedUntil: new Date(deferExpiry).toISOString(),
+      compensatingControl: compensatingControl.trim(),
+      actor: actor?.principal,
+    }, 'Risk accepted.');
   }
   async function handleUnderInvestigation() {
     await applyWorkflow({ status: 'OPEN', decisionState: 'UNDER_INVESTIGATION', actor: actor?.principal }, 'Status updated to Under Investigation.');
@@ -500,50 +516,17 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
   async function handleReopen() {
     await applyWorkflow({ status: 'OPEN', actor: actor?.principal }, 'Finding re-opened successfully.');
   }
-  async function handleCreateIncident() {
-    setActionLoading(true); setActionError('');
-    const f = currentFinding!;
-    try {
-      const payload: CreateServiceNowIncidentRequest = {
-        findingTitle: `${f.vulnerabilityId} — Vulnerability Remediation`,
-        severity: f.severity,
-        cvssScore: undefined,
-        inKev: f.inKev,
-        priority: incidentPriority,
-        dueDate: incidentDueDate || undefined,
-        assignedTo: incidentAssignedTo.trim() || undefined,
-        notes: incidentNotes.trim() || undefined,
-        affectedAssets: [{
-          componentId: f.componentId,
-          assetName: f.assetName,
-          assetIdentifier: f.assetIdentifier,
-          assetType: f.assetType,
-          packageName: f.packageName,
-          packageVersion: f.packageVersion,
-          assignmentGroup: incidentAssignmentGroup.trim() || undefined,
-        }],
-      };
-      const results = await cveWorkbenchApi.createServiceNowIncident(f.vulnerabilityId, payload);
-      setIncidentResult(results);
-      if (results[0]?.incidentNumber) {
-        setCurrentFinding(f => f ? { ...f, incidentId: results[0]!.incidentNumber } : f);
-      }
-      setActionDone('Incident created successfully.');
-    } catch (e) { setActionError(String(e)); }
-    finally { setActionLoading(false); }
-  }
-
   // ── modal render ───────────────────────────────────────────────────────────
   function renderModal() {
     if (!actionModal) return null;
     const TITLES: Record<ActionType, string> = {
-      'create-incident': 'Create ServiceNow Incident',
       'defer': isCryptoFinding
         ? (suppressionMode === 'DIRECT' ? 'Suppress Cryptographic Finding' : 'Request Cryptographic Suppression')
         : 'Defer Finding',
       'resolve': 'Resolve Finding',
       'under-investigation': 'Mark Under Investigation',
       'false-positive': 'Mark as False Positive',
+      'accept-risk': 'Accept Risk',
       'reopen': 'Re-open Finding',
     };
     return (
@@ -555,54 +538,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
           </div>
           <div className="fd3-modal-body">
             {actionError && <div className="notice error" role="alert" style={{ marginBottom: 12 }}>{actionError}</div>}
-            {actionDone && !incidentResult && <div className="notice success" role="status" style={{ marginBottom: 12 }}>{actionDone}</div>}
-
-            {actionModal === 'create-incident' && !actionDone && (
-              <div className="fd3-form">
-                <div className="fd3-form-row">
-                  <label>Finding</label>
-                  <span className="fd3-form-readonly mono">{currentFinding!.displayId || currentFinding!.id} · {currentFinding!.vulnerabilityId}</span>
-                </div>
-                <div className="fd3-form-row">
-                  <label htmlFor="fd3-incident-priority">Priority</label>
-                  <select id="fd3-incident-priority" value={incidentPriority} onChange={e => setIncidentPriority(e.target.value)} className="fd3-form-select">
-                    <option value="1">1 - Critical</option>
-                    <option value="2">2 - High</option>
-                    <option value="3">3 - Moderate</option>
-                    <option value="4">4 - Low</option>
-                  </select>
-                </div>
-                <div className="fd3-form-row">
-                  <label htmlFor="fd3-incident-assignee">Assigned To</label>
-                  <input id="fd3-incident-assignee" className="fd3-form-input" value={incidentAssignedTo} onChange={e => setIncidentAssignedTo(e.target.value)} placeholder="username or email" />
-                </div>
-                <div className="fd3-form-row">
-                  <label htmlFor="fd3-incident-group">Assignment Group</label>
-                  <input id="fd3-incident-group" className="fd3-form-input" value={incidentAssignmentGroup} onChange={e => setIncidentAssignmentGroup(e.target.value)} placeholder="Security Operations" />
-                </div>
-                <div className="fd3-form-row">
-                  <label htmlFor="fd3-incident-due">Due Date</label>
-                  <input id="fd3-incident-due" type="date" className="fd3-form-input" value={incidentDueDate} onChange={e => setIncidentDueDate(e.target.value)} />
-                </div>
-                <div className="fd3-form-row">
-                  <label htmlFor="fd3-incident-notes">Notes</label>
-                  <textarea id="fd3-incident-notes" className="fd3-form-textarea" rows={3} value={incidentNotes} onChange={e => setIncidentNotes(e.target.value)} placeholder="Remediation context…" />
-                </div>
-              </div>
-            )}
-
-            {actionModal === 'create-incident' && incidentResult && (
-              <div className="fd3-incident-result">
-                {incidentResult.map((r, i) => (
-                  <div key={i} className={`fd3-incident-card${r.status === 'created' ? '' : ' fd3-incident-card--error'}`}>
-                    {r.status === 'created'
-                      ? <><strong>✓ Incident Created:</strong> {r.incidentNumber}</>
-                      : <><strong>✗ Error:</strong> {r.message}</>
-                    }
-                  </div>
-                ))}
-              </div>
-            )}
+            {actionDone && <div className="notice success" role="status" style={{ marginBottom: 12 }}>{actionDone}</div>}
 
             {actionModal === 'defer' && !actionDone && (
               <div className="fd3-form">
@@ -656,6 +592,27 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
               </div>
             )}
 
+            {actionModal === 'accept-risk' && !actionDone && (
+              <div className="fd3-form">
+                <p className="fd3-form-desc">Accept the risk of this finding until an expiry date. An accepted risk needs a justification and a compensating control, and reopens when it expires.</p>
+                <div className="fd3-form-row">
+                  <label htmlFor="fd3-accept-justification">Justification</label>
+                  <textarea id="fd3-accept-justification" className="fd3-form-textarea" rows={3} value={riskJustification}
+                    onChange={e => setRiskJustification(e.target.value)} placeholder="Why is this risk acceptable?" />
+                </div>
+                <div className="fd3-form-row">
+                  <label htmlFor="fd3-accept-control">Compensating control</label>
+                  <textarea id="fd3-accept-control" className="fd3-form-textarea" rows={3} value={compensatingControl}
+                    onChange={e => setCompensatingControl(e.target.value)}
+                    placeholder="Describe the control that reduces risk during this exception period." />
+                </div>
+                <div className="fd3-form-row">
+                  <label htmlFor="fd3-accept-expiry">Expires</label>
+                  <input id="fd3-accept-expiry" type="date" className="fd3-form-input" value={deferExpiry} onChange={e => setDeferExpiry(e.target.value)} />
+                </div>
+              </div>
+            )}
+
             {actionModal === 'reopen' && !actionDone && (
               <p className="fd3-form-desc">Re-open this finding and set its status back to <strong>Open</strong>. Any previous deferral or suppression will be cleared.</p>
             )}
@@ -666,21 +623,23 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
               : <>
                   <button type="button" className="btn btn-secondary" onClick={closeModal} disabled={actionLoading}>Cancel</button>
                   <button type="button" className="btn btn-primary"
-                    disabled={actionLoading || (actionModal === 'defer' && isCryptoFinding && (!deferReason || !deferExpiry || !compensatingControl.trim()))}
+                    disabled={actionLoading || (actionModal === 'defer' && !deferExpiry) || (actionModal === 'defer' && isCryptoFinding && (!deferReason || !compensatingControl.trim()))
+                      || (actionModal === 'false-positive' && !fpJustification.trim())
+                      || (actionModal === 'accept-risk' && (!riskJustification.trim() || !deferExpiry || !compensatingControl.trim()))}
                     onClick={() => {
-                      if (actionModal === 'create-incident') void handleCreateIncident();
-                      else if (actionModal === 'defer') void handleDefer();
+                      if (actionModal === 'defer') void handleDefer();
                       else if (actionModal === 'resolve') void handleResolve();
                       else if (actionModal === 'under-investigation') void handleUnderInvestigation();
                       else if (actionModal === 'false-positive') void handleFalsePositive();
+                      else if (actionModal === 'accept-risk') void handleAcceptRisk();
                       else if (actionModal === 'reopen') void handleReopen();
                     }}>
                     {actionLoading ? 'Working…'
-                      : actionModal === 'create-incident' ? 'Create Incident'
                       : actionModal === 'defer' ? (isCryptoFinding ? (suppressionMode === 'DIRECT' ? 'Suppress' : 'Submit Request') : 'Defer')
                       : actionModal === 'resolve' ? 'Resolve'
                       : actionModal === 'under-investigation' ? 'Set Under Investigation'
                       : actionModal === 'reopen' ? 'Re-open'
+                      : actionModal === 'accept-risk' ? 'Accept Risk'
                       : 'Mark False Positive'}
                   </button>
                 </>
@@ -739,7 +698,9 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
           <span className="fd3-readonly-note" role="note">Read-only access: workflow actions are not available.</span>
         ) : (
         <div className="fd3-actions" role="group" aria-label="Finding actions">
-          <button type="button" className="fd3-action-btn fd3-action-btn--incident" onClick={() => openModal('create-incident')}>+ Create Incident</button>
+          {canCreateFindingTicket(actor, currentFinding.status, currentFinding.incidentId) && (
+            <button type="button" className="fd3-action-btn fd3-action-btn--incident" onClick={() => setTicketDialogOpen(true)}>+ Create Incident</button>
+          )}
           {currentFinding.status === 'OPEN' && (
             <>
               <button type="button" className="fd3-action-btn" onClick={() => openModal('under-investigation')}>Under Investigation</button>
@@ -758,6 +719,9 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
               )}
               <button type="button" className="fd3-action-btn" onClick={() => openModal('resolve')}>Resolve</button>
               {!isCryptoFinding && <button type="button" className="fd3-action-btn fd3-action-btn--fp" onClick={() => openModal('false-positive')}>False Positive</button>}
+              <button type="button" className="fd3-action-btn" onClick={() => isCryptoFinding
+                ? setPolicyRequest({ type: 'ACCEPTED_RISK', reason: '', expiry: '' })
+                : openModal('accept-risk')}>Accept Risk</button>
             </>
           )}
           {currentFinding.status !== 'OPEN' && (
@@ -766,6 +730,23 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
         </div>
         )}
       </div>
+
+      {policyRequest && (
+        <ExceptionRequestDialog
+          findingId={currentFinding.id}
+          type={policyRequest.type}
+          initialReason={policyRequest.reason}
+          initialExpiry={policyRequest.expiry}
+          onClose={() => setPolicyRequest(null)}
+          onSubmitted={() => {
+            void queryClient.invalidateQueries({ queryKey: ['finding-exception', currentFinding.id] });
+            void suppressionRequestsQuery.refetch();
+          }}
+        />
+      )}
+
+      <FindingTicketDialog findingId={currentFinding.id} isOpen={ticketDialogOpen} onClose={() => setTicketDialogOpen(false)}
+        onCreated={() => void api.getFinding(currentFinding.id).then(setCurrentFinding)} />
 
       <FindingCreateTicketAction
         findingId={currentFinding.id}
@@ -794,7 +775,20 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
         refreshLabel="Loading supporting investigation context while keeping the finding visible…"
       />
 
-      {isCryptoFinding && canMutateFinding && (
+      <div style={{ marginBottom: 16 }}>
+        <ExceptionSummaryPanel
+          findingId={currentFinding.id}
+          finding={currentFinding}
+          canViewDetail={canMutateFinding}
+          currentOwner={currentFinding.ownership
+            ? { label: currentFinding.ownership.displayName, status: currentFinding.ownership.ownershipStatus ?? null }
+            : null}
+          target={isCryptoFinding ? <span className="mono">{currentFinding.assetName || currentFinding.packageName}</span> : undefined}
+          onStateChange={setExceptionState}
+        />
+      </div>
+
+      {(isCryptoFinding || exceptionState === 'REQUESTED' || policyRequest) && canMutateFinding && (
         <div className="fd3-panel" style={{ marginBottom: 16 }}>
           <div className="fd3-panel-title">Suppression governance</div>
           <div className="fd3-panel-body">
@@ -817,7 +811,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                     <p style={{ margin: 0 }}><strong>Compensating control:</strong> {request.compensatingControl}</p>
                     <p className="fd3-muted" style={{ margin: '4px 0 0' }}>Requested expiry: {fmtDt(request.proposedSuppressedUntil)}</p>
                     {request.decisionReason && <p style={{ margin: '4px 0 0' }}><strong>Decision:</strong> {request.decisionReason}</p>}
-                    {isTenantAdmin && request.status === 'PENDING' && (
+                    {isTenantAdmin && (request.status === 'REQUESTED' || request.status === 'PENDING') && (
                       <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
                         <button type="button" className="btn btn-primary" disabled={decisionLoadingId === request.id}
                           onClick={() => void decideSuppression(request.id, 'APPROVE')}>Approve</button>
@@ -829,7 +823,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                 ))}
               </div>
             ) : (
-              <p className="fd3-muted" style={{ margin: 0 }}>No suppression requests exist for this cryptographic finding.</p>
+              <p className="fd3-muted" style={{ margin: 0 }}>{isCryptoFinding ? 'No suppression requests exist for this cryptographic finding.' : 'No suppression requests exist for this finding.'}</p>
             )}
           </div>
         </div>
@@ -887,8 +881,8 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                     ? <span className={overdue ? 'fd3-overdue' : undefined}>{fmtDate(currentFinding.dueAt)}{overdue && ' ⚠'}</span>
                     : <span className="fd3-muted">—</span>}
                 </KVRow>
-                {currentFinding.status === 'SUPPRESSED' && !currentFinding.suppressedByRuleId && !((currentFinding.suppressionReason ?? '').toUpperCase().includes('FALSE_POSITIVE')) && (
-                  <KVRow label="Deferral Date">{fmtDate(currentFinding.suppressedUntil)}</KVRow>
+                {currentFinding.status === 'SUPPRESSED' && !currentFinding.suppressedByRuleId && hasExpiry(suppressionKind(currentFinding)) && (
+                  <KVRow label={suppressionKind(currentFinding) === 'ACCEPTED_RISK' ? 'Risk Acceptance Expiry' : 'Deferral Date'}>{fmtDate(currentFinding.suppressedUntil)}</KVRow>
                 )}
                 {currentFinding.suppressedByRuleName && (
                   <KVRow label="Suppression Rule">
@@ -898,44 +892,12 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                 {currentFinding.suppressedByRuleName && currentFinding.suppressionReason && (
                   <KVRow label="Suppression Reason">{currentFinding.suppressionReason}</KVRow>
                 )}
-                <KVRow label="Assigned To">
-                  {editingAssignee ? (
-                    <span className="fd3-assign-wrap">
-                      <input autoFocus className="fd3-assign-input"
-                        value={assignedTo} onChange={e => setAssignedTo(e.target.value)}
-                        onKeyDown={e => { if (e.key === 'Enter') void saveAssignee(); if (e.key === 'Escape') setEditingAssignee(false); }}
-                        placeholder="username or email" />
-                      <button className="fd3-assign-save" onClick={() => void saveAssignee()} disabled={assigneeSaving}>
-                        {assigneeSaving ? '…' : '✓'}
-                      </button>
-                      <button className="fd3-assign-cancel" onClick={() => { setAssignedTo(currentFinding.assignedTo ?? ''); setEditingAssignee(false); }}>✕</button>
-                    </span>
-                  ) : (
-                    <span className="fd3-assign-display" onClick={() => setEditingAssignee(true)}>
-                      {currentFinding.assignedTo || <span className="fd3-muted">Unassigned</span>}
-                      <span className="fd3-assign-edit-icon">✏</span>
-                    </span>
-                  )}
-                </KVRow>
-                <KVRow label="Assignment Group">
-                  {editingGroup ? (
-                    <span className="fd3-assign-wrap">
-                      <input autoFocus className="fd3-assign-input"
-                        value={assignmentGroup} onChange={e => setAssignmentGroup(e.target.value)}
-                        onKeyDown={e => { if (e.key === 'Enter') void saveAssignmentGroup(); if (e.key === 'Escape') setEditingGroup(false); }}
-                        placeholder="e.g. Security Operations" />
-                      <button className="fd3-assign-save" onClick={() => void saveAssignmentGroup()} disabled={groupSaving}>
-                        {groupSaving ? '…' : '✓'}
-                      </button>
-                      <button className="fd3-assign-cancel" onClick={() => setEditingGroup(false)}>✕</button>
-                    </span>
-                  ) : (
-                    <span className="fd3-assign-display" onClick={() => setEditingGroup(true)}>
-                      {assignmentGroup || <span className="fd3-muted">—</span>}
-                      <span className="fd3-assign-edit-icon">✏</span>
-                    </span>
-                  )}
-                </KVRow>
+                  <KVRow label="Assignee">
+                    <ApplicationPrincipalPicker label="Assignee" value={currentFinding.assigneePrincipalId ?? null}
+                      onChange={(id) => void saveAssigneePrincipal(id)} clearable={false}
+                      unclearableHint="An assignee can be changed to another member but not removed." />
+                    {principalError && <div className="notice error" role="alert">{principalError}</div>}
+                  </KVRow>
                 {currentFinding.incidentId && (
                   <KVRow label="Incident ID">
                     <span className="mono fd3-incident-link">{currentFinding.incidentId}</span>
@@ -1095,17 +1057,22 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
             {ownership && (
               <Panel title="Asset Ownership">
                 <div className="fd3-kv-table">
-                  <KVRow label="Owner">{ownership.displayName || 'Unassigned'}</KVRow>
-                  <KVRow label="Owner Team">{ownership.ownerTeam || '—'}</KVRow>
-                  <KVRow label="Owner Email">{ownership.ownerEmail || '—'}</KVRow>
-                  <KVRow label="Managed By">{ownership.managedBy || '—'}</KVRow>
-                  <KVRow label="Department">{ownership.department || '—'}</KVRow>
-                  <KVRow label="Support Group">{ownership.supportGroup || '—'}</KVRow>
-                  <KVRow label="Asset Assigned To">{ownership.assignedTo || '—'}</KVRow>
-                  <KVRow label="Source">{ownershipSource}</KVRow>
-                  <KVRow label="Authority">{ownership.authority || '—'}</KVRow>
-                  <KVRow label="Last Ownership Sync">{fmtDt(currentFinding.ownershipSyncedAt)}</KVRow>
+                  <KVRow label="Owner Team">{ownership.ownerTeam || findingOwnershipStatus(ownership).label}</KVRow>
+                  <KVRow label="Status">{findingOwnershipStatus(ownership).label}</KVRow>
                 </div>
+                <details className="fd3-details">
+                  <summary>Observed ownership evidence</summary>
+                  <p className="fd3-muted">Raw values from {ownershipSource}. They do not decide the owner.</p>
+                  <div className="fd3-kv-table">
+                    <KVRow label="Owner Email">{ownership.ownerEmail || '—'}</KVRow>
+                    <KVRow label="Managed By">{ownership.managedBy || '—'}</KVRow>
+                    <KVRow label="Department">{ownership.department || '—'}</KVRow>
+                    <KVRow label="Support Group">{ownership.supportGroup || '—'}</KVRow>
+                    <KVRow label="Asset Assigned To">{ownership.assignedTo || '—'}</KVRow>
+                    <KVRow label="Source">{ownershipSource}</KVRow>
+                    <KVRow label="Last Ownership Sync">{fmtDt(currentFinding.ownershipSyncedAt)}</KVRow>
+                  </div>
+                </details>
               </Panel>
             )}
 

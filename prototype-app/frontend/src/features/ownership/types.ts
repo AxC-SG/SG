@@ -105,7 +105,6 @@ export type OwnershipReviewItem = {
 };
 
 export type OwnershipCoverage = {
-  authorityState: 'CANONICAL' | 'LEGACY_PENDING_MIGRATION';
   owned: number;
   unowned: number;
   conflict: number;
@@ -113,78 +112,18 @@ export type OwnershipCoverage = {
   refreshing: number;
 };
 
+export type OwnershipCoverageConsumer = 'INVENTORY' | 'FINDINGS' | 'CAMPAIGNS' | 'TICKETS' | 'AI';
+
+export type OwnershipExceptionType = 'DEFERRED' | 'FALSE_POSITIVE' | 'ACCEPTED_RISK';
+
+/** Suppressed findings by current owner team (teamId null = no owner team) and exception type. */
+export type OwnershipExceptionsByTeam = {
+  rows: Array<{ teamId: string | null; teamName: string | null; exceptionType: OwnershipExceptionType; count: number }>;
+};
+
 export type OwnershipEncryptionStatus = { ready: boolean; reason: string | null };
 
-export type OwnershipAuthorityState = 'LEGACY' | 'DARK' | 'CANONICAL';
-
-/** Domains the hub can switch; AI_GRID is refused by the server. */
-export type OwnershipSwitchDomain = 'CORE' | 'CLOUD_BOM';
-
-export type OwnershipQualification = {
-  domain: string;
-  state: OwnershipAuthorityState;
-  passed: boolean;
-  blockers: string[];
-  checks: Record<string, number>;
-  comparison: { match: number; mismatch: number; legacyOnly: number; canonicalOnly: number; bothEmpty: number };
-  reportHash: string;
-};
-
-// ── Identity sources (Phase 0B contract §1.1–§1.7) ───────────────────────────────────────────────────────────────
-
-export type IdentitySourceState = 'DISABLED' | 'ENABLED' | 'PAUSED' | 'ERROR';
-
-export type IdentitySourceTable = 'sys_user' | 'sys_user_group' | 'sys_user_grmember';
-
-/** Credentials are write-only: the server reports only whether they exist. */
-export type IdentitySource = {
-  id: string;
-  kind: 'MANUAL' | 'CSV' | 'SERVICENOW' | 'ENTRA' | 'OKTA';
-  displayName: string;
-  instanceUrl: string | null;
-  authType: 'BASIC' | 'BEARER' | null;
-  hasCredentials: boolean;
-  filters: Partial<Record<IdentitySourceTable, string>>;
-  schedule: string | null;
-  state: IdentitySourceState;
-  health: 'UNKNOWN' | 'HEALTHY' | 'DEGRADED' | 'FAILING';
-  lastSuccessAt: string | null;
-  lastError: string | null;
-  version: number;
-};
-
-/** A null secret keeps the stored one; the server refuses that when the URL, auth type or username changes. */
-export type IdentitySourceRequest = {
-  displayName: string;
-  instanceUrl: string;
-  authType: 'BASIC' | 'BEARER';
-  username: string | null;
-  secret: string | null;
-  filters: Partial<Record<IdentitySourceTable, string>>;
-  schedule: string | null;
-  version?: number;
-};
-
-export type IdentitySourceTableCheck = { table: IdentitySourceTable; outcome: 'READABLE' | 'DENIED'; rowCount: number | null };
-
-export type IdentitySourceConnectionTest = {
-  succeeded: boolean;
-  failure: string | null;
-  message: string;
-  tables: IdentitySourceTableCheck[];
-};
-
-/** Samples carry full names and emails for tenant admins only (§1.6); they are shown, never stored. */
-export type IdentitySourcePreview = {
-  succeeded: boolean;
-  failure: string | null;
-  message: string;
-  tables: Array<{ table: IdentitySourceTable; outcome: 'READABLE' | 'DENIED'; rowCount: number | null; samples: Array<Record<string, string>> }>;
-  previewToken: string | null;
-  expiresAt: string | null;
-};
-
-export type IdentitySourceSyncRequest = { runId: string; complete: boolean };
+export * from './identitySourceTypes';
 
 // ── Group-to-team mappings (Phase 0B contract §1.8) ──────────────────────────────────────────────────────────────
 
@@ -240,7 +179,6 @@ export type CloudOwnershipSource = {
   provider: 'AWS' | 'GCP';
   deploymentEnabled: boolean;
   configured: boolean;
-  domainState: OwnershipAuthorityState;
   paused: boolean;
   pauseReason: string | null;
   intervalValid: boolean;
@@ -267,3 +205,6 @@ export type AwsOrganizationsRoleTest = {
   accountId: string | null;
   accountName: string | null;
 };
+
+/** An active workspace member offered by pickers (finding assignee, investigation lead); display name only. */
+export type OwnershipPrincipal = { id: string; displayName: string };

@@ -53,7 +53,6 @@ class OwnershipTenantStampPostgresIntegrationTest {
     void clear() {
         TenantContext.clear();
         if (tenant != null) {
-            TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
         }
     }
 
@@ -63,9 +62,6 @@ class OwnershipTenantStampPostgresIntegrationTest {
         Tenant other = newTenant();
         keys.provision(tenant.getId());
         pointTenantDefaultsAt(tenant, other);
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, 'CORE', 'CANONICAL', 'test', now(), 'test')""", tenant.getId()));
 
         enter(tenant);
         UUID payments = teams.createTeam("Payments", null, null, "admin").id();

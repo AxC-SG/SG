@@ -61,6 +61,33 @@ class CveInvestigationAiSummaryContainmentTest {
         assertSame(summary, direct.generateAiSummary("CVE-2026-0001", Map.of()));
     }
 
+    @Test void summaryIgnoresClientSuppliedOwner() {
+        var asset = java.util.UUID.randomUUID();
+        var unreadable = java.util.UUID.randomUUID();
+        var reads = mock(com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.class);
+        when(reads.forAssets(anyList())).thenReturn(List.of(
+                new com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Summary(asset, null,
+                        java.util.UUID.randomUUID(), "Payments Platform", "OWNED", null, null, null, null, null, null),
+                new com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Summary(unreadable, null,
+                        null, null, "UNOWNED", null, null, null, null, null, null)));
+        var direct = service(new GenerativeAssistancePolicy(new MockEnvironment().withProperty("app.environment", "test")));
+        ReflectionTestUtils.setField(direct, "ownershipReads", reads);
+        Map<String, Object> raw = Map.of("affectedAssets", List.of(
+                Map.of("id", asset.toString(), "hostname", "web-1", "externalFacing", true, "owner", "Client Free Text"),
+                Map.of("id", unreadable.toString(), "hostname", "web-2", "externalFacing", true, "owner", "Client Free Text"),
+                Map.of("hostname", "web-3", "externalFacing", true, "owner", "Client Free Text")));
+
+        String payload = direct.buildStructuredPayload("CVE-2026-0001", raw, summary).toString();
+
+        assertFalse(payload.contains("Client Free Text"), payload);
+        assertTrue(payload.contains("owner=Payments Platform"), payload);
+        assertTrue(payload.contains("owner=Unowned"), payload);
+        // An asset without an ID has no owner to read.
+        assertTrue(payload.contains("owner=" + CveInvestigationAiSummaryService.OWNER_UNAVAILABLE), payload);
+        // With no coverage service the header says so, rather than inventing buckets.
+        assertTrue(payload.contains("owner_coverage={status=Unavailable}"), payload);
+    }
+
     private CveInvestigationAiSummaryService enabled() {
         when(deterministic.generateSummary("CVE-2026-0001", Map.of())).thenReturn(summary);
         return service(new GenerativeAssistancePolicy(new MockEnvironment().withProperty("app.environment", "test")

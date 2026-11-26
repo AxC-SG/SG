@@ -35,12 +35,25 @@ public final class OutboundHostPolicy {
             "gcp=cloudasset.googleapis.com,compute.googleapis.com,osconfig.googleapis.com,cloudresourcemanager.googleapis.com",
             "aws=organizations.us-east-1.amazonaws.com",
             "intune=graph.microsoft.com,login.microsoftonline.com",
+            "entra-directory=graph.microsoft.com,login.microsoftonline.com",
             "csaf-microsoft=msrc.microsoft.com",
             "csaf-redhat=security.access.redhat.com",
             "csaf-cisa=www.cisa.gov"
     );
 
+    /** Okta's own domains. A tenant's org URL must be a host under one of them, or be listed under {@code okta=} in the additional hosts. */
+    private static final java.util.List<String> OKTA_DOMAINS = java.util.List.of("okta.com", "oktapreview.com", "okta-emea.com");
+    private static final java.util.regex.Pattern DNS_LABEL = java.util.regex.Pattern.compile("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?");
+
     private final Map<String, Set<String>> allowedHosts;
+    private final Set<String> additionalOktaHosts;
+    /**
+     * Okta org hosts that {@link #validateOkta} approved for the calling thread's current request: the only non-allowlisted
+     * hosts the transport may connect to on that thread. The transport is blocking, so validation, request creation and the
+     * pinned DNS resolution run on one thread; another thread, or another tenant's request, never sees the approval.
+     * Callers end the request with {@link #clearOktaApprovals}.
+     */
+    private final ThreadLocal<Set<String>> approvedOktaHosts = ThreadLocal.withInitial(HashSet::new);
     private final Function<String, InetAddress[]> resolver;
 
     public OutboundHostPolicy(String configuredAllowlist) {
@@ -62,10 +75,11 @@ public final class OutboundHostPolicy {
     }
 
     OutboundHostPolicy(String configuredAllowlist, String additionalAllowlist, Function<String, InetAddress[]> resolver) {
+        Map<String, Set<String>> additional = parseAllowlist(additionalAllowlist == null ? "" : additionalAllowlist);
         this.allowedHosts = mergeAllowlists(
                 parseAllowlist(configuredAllowlist == null || configuredAllowlist.isBlank()
-                        ? DEFAULT_ALLOWLIST : configuredAllowlist),
-                parseAllowlist(additionalAllowlist == null ? "" : additionalAllowlist));
+                        ? DEFAULT_ALLOWLIST : configuredAllowlist), additional);
+        this.additionalOktaHosts = additional.getOrDefault("okta", Set.of());
         this.resolver = resolver;
     }
 
@@ -76,6 +90,7 @@ public final class OutboundHostPolicy {
                         + "euvd=example.test;servicenow=example.test;jira=example.test;sbom-endpoint=example.test;gcp=cloudasset.googleapis.com,compute.googleapis.com,osconfig.googleapis.com,cloudresourcemanager.googleapis.com;"
                         + "aws=organizations.us-east-1.amazonaws.com;"
                         + "intune=graph.microsoft.com,login.microsoftonline.com;"
+                        + "entra-directory=graph.microsoft.com,login.microsoftonline.com;"
                         + "csaf-test=example.test;paced=example.test;euvd=example.test,euvdservices.enisa.europa.eu");
     }
 
@@ -91,6 +106,33 @@ public final class OutboundHostPolicy {
                 });
     }
 
+    /**
+     * Whether {@code host} (already lower case, no port) is a host under Okta's domains: it ends, on a label boundary, in
+     * {@code .okta.com}, {@code .oktapreview.com} or {@code .okta-emea.com} with at least one valid label before the
+     * suffix. {@code okta.com} itself, {@code evil-okta.com} and {@code okta.com.evil.test} are not.
+     */
+    public static boolean isOktaDomainHost(String host) {
+        if (host == null || isIpLiteral(host)) return false;
+        for (String domain : OKTA_DOMAINS) {
+            String suffix = "." + domain;
+            if (host.length() > suffix.length() && host.endsWith(suffix)) {
+                String prefix = host.substring(0, host.length() - suffix.length());
+                return java.util.Arrays.stream(prefix.split("\\.", -1)).allMatch(label -> DNS_LABEL.matcher(label).matches());
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether {@code host} may be an Okta org host: a host under Okta's domains, or exactly a host listed under
+     * {@code okta=} in HTTP_OUTBOUND_ADDITIONAL_ALLOWED_HOSTS (a custom domain). Call with the lower-case URI host.
+     */
+    public boolean isOktaOrgHost(String host) {
+        if (host == null) return false;
+        String normalized = host.toLowerCase(Locale.ROOT);
+        return isOktaDomainHost(normalized) || additionalOktaHosts.contains(normalized);
+    }
+
     public void validate(String providerKey, URI uri) {
         String host = validateCommon(uri);
         Set<String> providerHosts = allowedHosts.getOrDefault(normalizeProvider(providerKey), Set.of());
@@ -100,13 +142,41 @@ public final class OutboundHostPolicy {
         resolveAndValidate(host);
     }
 
+    /**
+     * Per-request egress check for one Okta source: HTTPS on port 443, no user info, no IP literal, a host equal to the
+     * source's stored org host that is itself an Okta org host ({@link #isOktaOrgHost}), and a resolution to public
+     * addresses only. A paging link to any other host fails here. On success the host is approved for the transport,
+     * whose own checks (and its pinned DNS resolution) accept no other host outside the allowlists. The approval belongs to the
+     * calling thread's request only (see {@link #clearOktaApprovals}).
+     */
+    public void validateOkta(URI uri, String configuredOrgHost) {
+        String host = validateCommon(uri);
+        if (configuredOrgHost == null || !host.equals(configuredOrgHost.toLowerCase(Locale.ROOT))) {
+            throw new IllegalArgumentException("Outbound hostname is not the source's Okta org host");
+        }
+        if (!isOktaOrgHost(host)) {
+            throw new IllegalArgumentException("Outbound hostname is not an Okta org host");
+        }
+        resolveChecked(host);
+        approvedOktaHosts.get().add(host);
+    }
+
+    /** Ends the calling thread's Okta approvals; call in a {@code finally} after each Okta exchange. */
+    public void clearOktaApprovals() {
+        approvedOktaHosts.remove();
+    }
+
     /** Validates clients that do not have a provider-specific policy at the call site. */
     public void validateAny(URI uri) {
         String host = validateCommon(uri);
-        if (allowedHosts.values().stream().noneMatch(hosts -> hosts.contains(host))) {
+        if (!isKnownHost(host)) {
             throw new IllegalArgumentException("Outbound hostname is not allowlisted");
         }
         resolveAndValidate(host);
+    }
+
+    private boolean isKnownHost(String host) {
+        return allowedHosts.values().stream().anyMatch(hosts -> hosts.contains(host)) || approvedOktaHosts.get().contains(host);
     }
 
     private String validateCommon(URI uri) {
@@ -132,9 +202,13 @@ public final class OutboundHostPolicy {
 
     /** The transport must use these exact checked addresses, rather than resolve again. */
     public InetAddress[] resolveForConnection(String host) {
-        if (host == null || allowedHosts.values().stream().noneMatch(hosts -> hosts.contains(host.toLowerCase(Locale.ROOT)))) {
+        if (host == null || !isKnownHost(host.toLowerCase(Locale.ROOT))) {
             throw new IllegalArgumentException("Outbound hostname is not allowlisted");
         }
+        return resolveChecked(host);
+    }
+
+    private InetAddress[] resolveChecked(String host) {
         InetAddress[] addresses = resolver.apply(host);
         if (addresses == null || addresses.length == 0 || Arrays.stream(addresses).anyMatch(OutboundHostPolicy::isBlockedAddress)) {
             throw new IllegalArgumentException("Outbound hostname resolves to a blocked address");

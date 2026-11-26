@@ -6,9 +6,7 @@ import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.dto.CampaignDtos.CampaignDetailResponse;
 import com.prototype.vulnwatch.dto.CampaignDtos.CampaignFromFindingsRequest;
 import com.prototype.vulnwatch.service.CampaignService;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domain;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
-import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Consumer;
 import com.prototype.vulnwatch.ticketing.TicketRef;
 import com.prototype.vulnwatch.ticketing.TicketRequest;
 import com.prototype.vulnwatch.ticketing.TicketingService;
@@ -45,8 +43,7 @@ public class CryptoRemediationService {
             String assignmentGroup, String routingSource, String overrideReason, UUID batchId) { }
 
     /**
-     * {@code assignedTo} is the workflow assignee. {@code ownership} is the owner envelope under the findings read wave
-     * (Phase 0B §4.5): the team by ID when canonical, otherwise the legacy label with no ownership query.
+     * {@code assignedTo} is the workflow assignee. {@code ownership} is the owner envelope (Phase 0B §4.5).
      */
     public record QueueItem(UUID findingId, String displayId, String title, String severity, String status, String assignedTo,
             OwnershipReadAdapter.Summary ownership, Instant dueAt, String workflowSubstate, String verificationStatus, String targetState,
@@ -54,10 +51,9 @@ public class CryptoRemediationService {
 
     /**
      * {@code unassigned} counts open findings with no workflow assignee. {@code unowned} counts those without an owner
-     * team (Unowned or Conflict) and is null while CLOUD_BOM findings are not canonical, because legacy labels cannot be
-     * counted as owners.
+     * team (Unowned or Conflict).
      */
-    public record SeveritySla(String severity, int open, int overdue, int dueWithin7Days, int unassigned, Integer unowned) { }
+    public record SeveritySla(String severity, int open, int overdue, int dueWithin7Days, int unassigned, int unowned) { }
 
     public record RemediationQueue(Instant observedAt, List<QueueItem> verificationQueue, List<QueueItem> overdue,
             List<SeveritySla> slaBySeverity) { }
@@ -143,8 +139,7 @@ public class CryptoRemediationService {
         String title = "[Crypto][" + (severity == null ? "UNKNOWN" : severity) + "] " + finding.get("title")
                 + (component == null ? "" : " — " + component) + (asset == null ? "" : " (" + asset + ")");
         // Assignee and assignment group are provider-native identifiers, so they stay with the provider's own derivation.
-        // The owner is the finding's current owner team, read live under the tickets read wave (Phase 0B §4.9, §4.12); with
-        // the wave off it is the legacy owner label, as before.
+        // The owner is the finding's current owner team, read live (Phase 0B §4.9, §4.12).
         line(notes, "ScoutGrid assignee", (String) finding.get("assigned_to"));
         line(notes, "ScoutGrid owner team", ownerLabel(findingId));
         return new TicketRequest(truncate(title, 240), severity, null, dueDate, null, null,
@@ -185,9 +180,8 @@ public class CryptoRemediationService {
                  WHERE f.finding_kind = 'CRYPTO' AND f.status = 'OPEN' AND f.due_at < now()
                  ORDER BY f.due_at, f.display_id LIMIT 200
                 """, (rs, row) -> item(rs)));
-        boolean canonical = ownership.canonical(Consumer.FINDINGS, Domain.CLOUD_BOM);
-        String unowned = canonical ? "count(*) FILTER (WHERE e.ownership_status IS DISTINCT FROM 'OWNED')" : "NULL";
-        String join = canonical ? " LEFT JOIN ownership_effective_assignment e ON e.subject_id = f.ownership_subject_id" : "";
+        String unowned = "count(*) FILTER (WHERE e.ownership_status IS DISTINCT FROM 'OWNED')";
+        String join = " LEFT JOIN ownership_effective_assignment e ON e.subject_id = f.ownership_subject_id";
         List<SeveritySla> sla = jdbc.query("SELECT " + SEVERITY + """
                 , count(*), count(*) FILTER (WHERE f.due_at < now()),
                        count(*) FILTER (WHERE f.due_at >= now() AND f.due_at < now() + interval '7 days'),
@@ -195,8 +189,7 @@ public class CryptoRemediationService {
                 """ + unowned + " FROM findings f" + join + """
                  WHERE f.finding_kind = 'CRYPTO' AND f.status = 'OPEN'
                  GROUP BY 1
-                """, (rs, row) -> new SeveritySla(rs.getString(1), rs.getInt(2), rs.getInt(3), rs.getInt(4), rs.getInt(5),
-                        rs.getObject(6) == null ? null : ((Number) rs.getObject(6)).intValue()));
+                """, (rs, row) -> new SeveritySla(rs.getString(1), rs.getInt(2), rs.getInt(3), rs.getInt(4), rs.getInt(5), rs.getInt(6)));
         List<SeveritySla> ordered = new ArrayList<>(sla);
         ordered.sort(java.util.Comparator.comparingInt(s -> rank(s.severity())));
         return new RemediationQueue(Instant.now(), verification, overdue, ordered);
@@ -218,19 +211,18 @@ public class CryptoRemediationService {
     private List<QueueItem> withOwnership(List<QueueItem> items) {
         if (items.isEmpty()) return items;
         Map<UUID, OwnershipReadAdapter.Summary> byId = new java.util.HashMap<>();
-        ownership.forFindings(Consumer.FINDINGS, items.stream().map(QueueItem::findingId).toList())
+        ownership.forFindings(items.stream().map(QueueItem::findingId).toList())
                 .forEach(summary -> byId.put(summary.objectId(), summary));
         return items.stream().map(i -> new QueueItem(i.findingId(), i.displayId(), i.title(), i.severity(), i.status(), i.assignedTo(),
                 byId.get(i.findingId()), i.dueAt(), i.workflowSubstate(), i.verificationStatus(), i.targetState(),
                 i.verificationRequestedAt(), i.overdue())).toList();
     }
 
-    /** The owner shown in a ticket: the current owner team, Unowned or Conflict when canonical, else the legacy label. */
+    /** The owner shown in a ticket: the current owner team, Unowned or Ownership conflict. */
     private String ownerLabel(UUID findingId) {
-        List<OwnershipReadAdapter.Summary> summaries = ownership.forFindings(Consumer.TICKETS, List.of(findingId));
+        List<OwnershipReadAdapter.Summary> summaries = ownership.forFindings(List.of(findingId));
         if (summaries.isEmpty()) return null;
         OwnershipReadAdapter.Summary summary = summaries.get(0);
-        if (!"CANONICAL".equals(summary.authorityState())) return summary.legacyOwnerLabel();
         if ("OWNED".equals(summary.ownershipStatus())) return summary.ownerTeamName();
         return "CONFLICT".equals(summary.ownershipStatus()) ? "Ownership conflict" : "Unowned";
     }

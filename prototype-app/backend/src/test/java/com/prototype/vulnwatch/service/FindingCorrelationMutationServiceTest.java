@@ -44,7 +44,6 @@ class FindingCorrelationMutationServiceTest {
     @Mock private ImpactEvaluationService impactEvaluationService;
     @Mock private VexAssertionMatchService vexAssertionMatchService;
     @Mock private FindingSlaService findingSlaService;
-    @Mock private OwnershipRuleService ownershipRuleService;
 
     private FindingCorrelationMutationService service;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -56,7 +55,6 @@ class FindingCorrelationMutationServiceTest {
                 impactEvaluationService,
                 vexAssertionMatchService,
                 findingSlaService,
-                ownershipRuleService,
                 objectMapper
         );
     }
@@ -213,7 +211,6 @@ class FindingCorrelationMutationServiceTest {
         assertEquals(0.92, finding.getConfidenceScore());
         assertNull(finding.getSuppressionReason());
         assertNull(finding.getSuppressedUntil());
-        verify(ownershipRuleService).applyOwnerGroupToFinding(finding);
     }
 
     // ── setEvidenceWithVex ──────────────────────────────────────────────────

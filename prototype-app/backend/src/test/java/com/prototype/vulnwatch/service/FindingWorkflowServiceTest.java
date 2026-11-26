@@ -2,6 +2,7 @@ package com.prototype.vulnwatch.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -13,7 +14,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.Finding;
 import com.prototype.vulnwatch.domain.FindingComment;
 import com.prototype.vulnwatch.domain.FindingCloseReason;
+import com.prototype.vulnwatch.domain.FindingDecisionState;
 import com.prototype.vulnwatch.domain.FindingEvent;
+import com.prototype.vulnwatch.domain.FindingExceptionType;
+import com.prototype.vulnwatch.domain.Tenant;
+import com.prototype.vulnwatch.repo.CbomTenantSettingsRepository;
+import com.prototype.vulnwatch.repo.FindingExceptionPolicyRepository;
 import com.prototype.vulnwatch.domain.FindingStatus;
 import com.prototype.vulnwatch.dto.FindingCommentRequest;
 import com.prototype.vulnwatch.dto.FindingCommentResponse;
@@ -24,6 +30,7 @@ import com.prototype.vulnwatch.repo.FindingCommentRepository;
 import com.prototype.vulnwatch.repo.FindingEventRepository;
 import com.prototype.vulnwatch.repo.FindingRepository;
 import com.prototype.vulnwatch.repo.RiskPolicyRepository;
+import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
 import jakarta.persistence.EntityNotFoundException;
 import java.time.Instant;
 import java.util.List;
@@ -50,7 +57,10 @@ class FindingWorkflowServiceTest {
     @Mock private FindingListProjectionService findingListProjectionService;
     @Mock private TenantWorkRunner tenantWorkRunner;
 
+    @Mock private FindingExceptionPolicyService exceptionPolicy;
+
     private FindingWorkflowService service;
+    private CanonicalSuppressionMutationService mutations;
 
     @BeforeEach
     void setUp() {
@@ -66,7 +76,9 @@ class FindingWorkflowServiceTest {
                 findingListProjectionService,
                 tenantWorkRunner
         );
-        service.setSuppressionMutations(TestSuppressionMutations.create());
+        mutations = TestSuppressionMutations.create();
+        service.setSuppressionMutations(mutations);
+        service.setExceptionPolicy(exceptionPolicy);
     }
 
     @Test
@@ -75,7 +87,7 @@ class FindingWorkflowServiceTest {
         when(findingRepository.findById(missingId)).thenReturn(Optional.empty());
 
         FindingWorkflowUpdateRequest req = new FindingWorkflowUpdateRequest(
-                "RESOLVED", null, null, null, null, null, null);
+                "RESOLVED", null, null, null, null, null);
 
         assertThrows(EntityNotFoundException.class, () -> service.updateWorkflow(missingId, req));
     }
@@ -92,13 +104,91 @@ class FindingWorkflowServiceTest {
         when(findingEventRepository.save(any(FindingEvent.class))).thenAnswer(inv -> inv.getArgument(0));
 
         FindingWorkflowUpdateRequest req = new FindingWorkflowUpdateRequest(
-                "RESOLVED", "analyst@example.com", null, null, null, null, "analyst@example.com");
+                "RESOLVED", "analyst@example.com", null, null, null, "analyst@example.com");
 
         Finding result = service.updateWorkflow(findingId, req);
 
         assertNotNull(result);
         assertEquals(FindingStatus.RESOLVED, result.getStatus());
         verify(findingRepository).save(finding);
+    }
+
+    private Finding openFinding() {
+        Finding finding = new Finding();
+        finding.setStatus(FindingStatus.OPEN);
+        ReflectionTestUtils.setField(finding, "id", UUID.randomUUID());
+        org.mockito.Mockito.lenient().when(findingRepository.findById(finding.getId())).thenReturn(Optional.of(finding));
+        org.mockito.Mockito.lenient().when(findingRepository.save(finding)).thenReturn(finding);
+        org.mockito.Mockito.lenient().when(findingEventRepository.save(any(FindingEvent.class))).thenAnswer(inv -> inv.getArgument(0));
+        return finding;
+    }
+
+    @Test
+    void underInvestigationSetsDecisionState() {
+        Finding finding = openFinding();
+
+        service.updateWorkflow(finding.getId(), new FindingWorkflowUpdateRequest(
+                null, null, null, null, null, "analyst", null, "under_investigation", null));
+
+        assertEquals(FindingDecisionState.UNDER_INVESTIGATION, finding.getDecisionState());
+        assertEquals(FindingStatus.OPEN, finding.getStatus());
+    }
+
+    @Test
+    void unknownDecisionStateIsRejected() {
+        Finding finding = openFinding();
+
+        assertThrows(IllegalArgumentException.class, () -> service.updateWorkflow(finding.getId(),
+                new FindingWorkflowUpdateRequest(null, null, null, null, null, "analyst", null, "MAYBE", null)));
+    }
+
+    @Test
+    void falsePositiveSetsTypeNotReasonPrefix() {
+        Finding finding = openFinding();
+
+        service.updateWorkflow(finding.getId(), new FindingWorkflowUpdateRequest(
+                "SUPPRESSED", null, null, "Scanner misread the banner", null, "analyst", "FALSE_POSITIVE", null, null));
+
+        verify(exceptionPolicy).check(finding, FindingExceptionType.FALSE_POSITIVE, null,
+                SuppressionMutationSource.DIRECT_TENANT_ADMIN, null);
+        verify(mutations).suppress(finding, FindingExceptionType.FALSE_POSITIVE, "Scanner misread the banner", null, null, null,
+                SuppressionMutationSource.DIRECT_TENANT_ADMIN, "analyst", null);
+        assertEquals("Scanner misread the banner", finding.getSuppressionReason());
+    }
+
+    @Test
+    void missingTypeOnSuppressionIsDeferred() {
+        Finding finding = openFinding();
+        Instant until = Instant.now().plusSeconds(86400);
+
+        service.updateWorkflow(finding.getId(), new FindingWorkflowUpdateRequest(
+                "SUPPRESSED", null, null, "later", until, "analyst"));
+
+        verify(exceptionPolicy).check(finding, FindingExceptionType.DEFERRED, until,
+                SuppressionMutationSource.DIRECT_TENANT_ADMIN, null);
+    }
+
+    @Test
+    void acceptedRiskRequiresExpiryAndControl() {
+        FindingExceptionPolicyRepository rows = mock(FindingExceptionPolicyRepository.class);
+        when(rows.findByTenantIdAndFindingKindAndSeverity(any(), any(), any())).thenReturn(Optional.empty());
+        service.setExceptionPolicy(new FindingExceptionPolicyService(rows, mock(CbomTenantSettingsRepository.class),
+                mock(RequestActorService.class)));
+        Finding finding = openFinding();
+        Tenant tenant = new Tenant();
+        tenant.setId(UUID.randomUUID());
+        finding.setTenant(tenant);
+        finding.setFindingKind("VULNERABILITY");
+        Instant until = Instant.now().plusSeconds(86400);
+
+        assertThrows(IllegalArgumentException.class, () -> service.updateWorkflow(finding.getId(),
+                new FindingWorkflowUpdateRequest("SUPPRESSED", null, null, "risk", until, "analyst",
+                        "ACCEPTED_RISK", null, null)));
+        assertThrows(IllegalArgumentException.class, () -> service.updateWorkflow(finding.getId(),
+                new FindingWorkflowUpdateRequest("SUPPRESSED", null, null, "risk", null, "analyst",
+                        "ACCEPTED_RISK", null, "WAF rule")));
+        verify(mutations, never()).suppress(any(), any(), any(), any(), any(), any(), any(), any(), any());
+        assertEquals(FindingStatus.OPEN, finding.getStatus());
     }
 
     @Test
@@ -196,5 +286,72 @@ class FindingWorkflowServiceTest {
         assertEquals(findingId, timeline.findingId());
         assertEquals(0, timeline.events().size());
         assertEquals(0, timeline.comments().size());
+    }
+
+    // ── Release 3 F8: application principal assignee and owner-group rules ──────────────────────────────
+
+    private static FindingWorkflowUpdateRequest assign(UUID principal) {
+        return new FindingWorkflowUpdateRequest(null, null, null, null, null, "analyst", null, null, null, principal);
+    }
+
+    private Finding tenantFinding(Tenant tenant) {
+        Finding finding = openFinding();
+        finding.setTenant(tenant);
+        return finding;
+    }
+
+    private static Tenant tenantWithId() {
+        Tenant tenant = new Tenant();
+        ReflectionTestUtils.setField(tenant, "id", UUID.randomUUID());
+        return tenant;
+    }
+
+    @Test
+    void assigneeMustBeActiveMember() {
+        Tenant tenant = tenantWithId();
+        Finding finding = tenantFinding(tenant);
+        UUID principal = UUID.randomUUID();
+        InvestigationOwnershipRules rules = mock(InvestigationOwnershipRules.class);
+        org.mockito.Mockito.doThrow(new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                "assigneePrincipalId is not an active member of this workspace")).when(rules).requireActiveMember(tenant.getId(), principal, "assigneePrincipalId");
+        service.setOwnershipRules(rules);
+        org.springframework.jdbc.core.JdbcTemplate jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        service.setMembershipJdbc(jdbc);
+
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> service.updateWorkflow(finding.getId(), assign(principal)));
+
+        verify(findingRepository, never()).save(any(Finding.class));
+        verify(jdbc, never()).update(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.<Object[]>any());
+    }
+
+    @Test
+    void assigneeDoesNotChangeOwnership() {
+        Tenant tenant = tenantWithId();
+        Finding finding = tenantFinding(tenant);
+        UUID principal = UUID.randomUUID();
+        service.setOwnershipRules(mock(InvestigationOwnershipRules.class));
+        org.springframework.jdbc.core.JdbcTemplate jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        service.setMembershipJdbc(jdbc);
+        service.updateWorkflow(finding.getId(), assign(principal));
+
+        assertEquals(principal, finding.getAssigneePrincipalId());
+        // The only statement is the assignee column on this finding: no subject, claim or assignment is touched.
+        verify(jdbc).update("UPDATE findings SET assignee_principal_id = ? WHERE id = ?", principal, finding.getId());
+        org.mockito.Mockito.verifyNoMoreInteractions(jdbc);
+    }
+
+    @Test
+    void unchangedAssigneeWritesNothingAndRaisesNoEvent() {
+        Finding finding = tenantFinding(tenantWithId());
+        UUID principal = UUID.randomUUID();
+        finding.setAssigneePrincipalId(principal);
+        service.setOwnershipRules(mock(InvestigationOwnershipRules.class));
+        org.springframework.jdbc.core.JdbcTemplate jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        service.setMembershipJdbc(jdbc);
+
+        service.updateWorkflow(finding.getId(), assign(principal));
+
+        org.mockito.Mockito.verifyNoInteractions(jdbc);
+        verify(findingEventRepository, never()).save(any(FindingEvent.class));
     }
 }

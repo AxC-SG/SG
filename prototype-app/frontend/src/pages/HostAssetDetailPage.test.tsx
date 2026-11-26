@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
 import { renderWithProviders } from '../test/test-utils';
@@ -58,6 +58,20 @@ describe('HostAssetDetailPage', () => {
     expect(screen.getByText(/Last updated/i)).toBeInTheDocument();
   });
 
+  it('hostDetailShowsExceptionCounts', async () => {
+    vi.spyOn(api, 'getHostAssetDetail').mockResolvedValue(buildHostDetail({
+      openFindingCount: 4, suppressedFindingCount: 2, falsePositiveFindingCount: 3, acceptedRiskFindingCount: 1,
+    }));
+    renderWithProviders(<HostAssetDetailPage assetId="asset-1" />);
+
+    const counts = await screen.findByLabelText('Finding exception counts');
+    const value = (label: string) => within(counts).getByText(label).nextSibling;
+    expect(value('Open')).toHaveTextContent('4');
+    expect(value('Suppressed')).toHaveTextContent('2');
+    expect(value('False positive')).toHaveTextContent('3');
+    expect(value('Accepted risk')).toHaveTextContent('1');
+  });
+
   it('renders host identifier below host name', async () => {
     vi.spyOn(api, 'getHostAssetDetail').mockResolvedValue(buildHostDetail());
     renderWithProviders(<HostAssetDetailPage assetId="asset-1" />);
@@ -98,8 +112,6 @@ describe('HostAssetDetailPage', () => {
       ...buildHostDetail({ ownerEmail: 'legacy-owner@example.test', supportGroup: 'SN-NET-OPS' }),
       ownership: {
         objectId: 'asset-1',
-        authorityDomain: 'CORE',
-        authorityState: 'CANONICAL',
         ownerTeamId: 'team-1',
         ownerTeamName: 'Payments',
         ownershipStatus: 'OWNED',
@@ -115,6 +127,35 @@ describe('HostAssetDetailPage', () => {
     expect(screen.getByText('Observed ownership evidence')).toBeInTheDocument();
     expect(screen.getByText('legacy-owner@example.test')).toBeInTheDocument();
     expect(screen.queryByText('Ownership')).not.toBeInTheDocument();
+  });
+
+  it('hostDetailShowsSupportGroupOnlyAsEvidence', async () => {
+    vi.spyOn(api, 'getHostAssetDetail').mockResolvedValue({
+      ...buildHostDetail({ ownerEmail: 'legacy-owner@example.test', supportGroup: 'SN-NET-OPS' }),
+      findings: [{
+        id: 'finding-1', displayId: 'F-1', vulnerabilityId: 'CVE-2022-1', packageName: 'chrome', packageVersion: '1', severity: 'HIGH',
+        status: 'OPEN', decisionState: 'AFFECTED', riskScore: 5, confidenceScore: 0.9, assignedTo: 'ada',
+        creationSource: 'AUTOMATIC', lastObservedAt: '2024-01-01T00:00:00Z',
+      }],
+      ownership: { objectId: 'asset-1', ownerTeamId: 'team-1', ownerTeamName: 'Payments',
+        ownershipStatus: 'OWNED', sourceKind: 'SERVICENOW' },
+    });
+    renderWithProviders(<HostAssetDetailPage assetId="asset-1" />);
+    await screen.findByText('Resolved ownership');
+
+    // The raw support group appears once, inside the evidence panel, which names its source.
+    const evidence = screen.getByText('Observed ownership evidence').closest('.fd3-panel') as HTMLElement;
+    expect(within(evidence).getByText('SN-NET-OPS')).toBeInTheDocument();
+    expect(within(evidence).getByText(/CMDB/)).toBeInTheDocument();
+    expect(screen.getAllByText('SN-NET-OPS')).toHaveLength(1);
+    const resolved = screen.getByText('Resolved ownership').closest('.fd3-panel') as HTMLElement;
+    expect(within(resolved).queryByText(/Support Group/i)).not.toBeInTheDocument();
+
+    // A created finding's owner column is the host's resolved team, never the raw group.
+    fireEvent.click(screen.getByRole('button', { name: /Created findings/ }));
+    await screen.findByText('F-1');
+    expect(screen.getAllByText('Payments').length).toBeGreaterThan(1);
+    expect(screen.getAllByText('SN-NET-OPS')).toHaveLength(1);
   });
 
   it('does not show loading when no assetId is provided', () => {
@@ -138,7 +179,6 @@ describe('HostAssetDetailPage', () => {
           riskScore: 8.2,
           confidenceScore: 0.9,
           assignedTo: undefined,
-          ownerGroup: undefined,
           creationSource: 'AUTOMATIC',
           lastObservedAt: '2024-01-01T00:00:00Z',
         },

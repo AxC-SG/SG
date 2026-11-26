@@ -136,11 +136,16 @@ describe('saved CVE and software scope', () => {
     expect(screen.queryByRole('button', { name: '+ Add CVE' })).not.toBeInTheDocument();
   });
 
-  it('keeps deletes local-only with the not-saved notice', async () => {
+  it('offers no scope removal, because campaign membership is append-only', async () => {
     render(detail());
     await openTab(/Assets/);
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove web-01' }));
-    expect(screen.getByText(/Scope changes on this page are not saved/)).toBeInTheDocument();
+    expect((await screen.findAllByText('web-01')).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Remove web-01' })).not.toBeInTheDocument();
+    await openTab(/Vulnerabilities/);
+    expect(screen.queryByRole('button', { name: /^Remove CVE-/ })).not.toBeInTheDocument();
+    await openTab(/Impacted Products/);
+    expect(screen.queryByRole('button', { name: /^Remove / })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Scope changes on this page are not saved/)).not.toBeInTheDocument();
   });
 });
 

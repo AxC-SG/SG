@@ -9,15 +9,16 @@ import type {
   IdentitySourcePreview,
   IdentitySourceRequest,
   IdentitySourceSyncRequest,
-  OwnershipAuthorityState,
-  OwnershipSwitchDomain,
+  OwnershipCoverageConsumer,
   OwnershipTeamRequest
 } from './types';
 
 // One key root so a write can refresh everything it may affect (teams feed review items and coverage).
 export const ownershipKeys = {
   all: ['ownership'] as const,
-  coverage: (consumer: 'INVENTORY' | 'FINDINGS') => ['ownership', 'coverage', consumer] as const,
+  coverage: (consumer: OwnershipCoverageConsumer, subjectType = '', findingKind = '') =>
+    ['ownership', 'coverage', consumer, subjectType, findingKind] as const,
+  exceptionsByTeam: ['ownership', 'exceptions-by-team'] as const,
   teams: (q: string, status: string) => ['ownership', 'teams', q, status] as const,
   aliases: (teamId: string) => ['ownership', 'aliases', teamId] as const,
   people: (q: string) => ['ownership', 'people', q] as const,
@@ -28,15 +29,21 @@ export const ownershipKeys = {
   identitySources: ['ownership', 'identity-sources'] as const,
   cloudSources: ['ownership', 'cloud-sources'] as const,
   awsOrganizationsRole: ['ownership', 'cloud-sources', 'aws-organizations-role'] as const,
-  mappingGroups: (q: string) => ['ownership', 'group-mappings', q] as const,
-  qualification: (domain: OwnershipSwitchDomain) => ['ownership', 'qualification', domain] as const
+  mappingGroups: (q: string) => ['ownership', 'group-mappings', q] as const
 };
 
 /** Shortest people/group search the server accepts (DirectoryService MIN_PREFIX). */
 export const DIRECTORY_MIN_QUERY = 2;
 
-export function useOwnershipCoverageQuery(consumer: 'INVENTORY' | 'FINDINGS') {
-  return useQuery({ queryKey: ownershipKeys.coverage(consumer), queryFn: () => api.getOwnershipCoverage(consumer) });
+export function useOwnershipCoverageQuery(consumer: OwnershipCoverageConsumer, segment: { subjectType?: string; findingKind?: string } = {}) {
+  return useQuery({
+    queryKey: ownershipKeys.coverage(consumer, segment.subjectType, segment.findingKind),
+    queryFn: () => api.getOwnershipCoverage(consumer, segment)
+  });
+}
+
+export function useOwnershipExceptionsByTeamQuery() {
+  return useQuery({ queryKey: ownershipKeys.exceptionsByTeam, queryFn: () => api.getOwnershipExceptionsByTeam() });
 }
 
 export function useOwnershipTeamsQuery(q: string, status: 'ACTIVE' | 'ARCHIVED' | '', enabled = true) {
@@ -93,10 +100,6 @@ export function useOwnershipReviewQuery(state: 'OPEN' | 'RESOLVED' | 'DISMISSED'
 
 export function useOwnershipEncryptionQuery(enabled: boolean) {
   return useQuery({ queryKey: ownershipKeys.encryption, queryFn: api.getOwnershipEncryption, enabled });
-}
-
-export function useOwnershipQualificationQuery(enabled: boolean, domain: OwnershipSwitchDomain = 'CORE') {
-  return useQuery({ queryKey: ownershipKeys.qualification(domain), queryFn: () => api.getOwnershipQualification(domain), enabled });
 }
 
 function useOwnershipMutation<TArgs, TResult>(fn: (args: TArgs) => Promise<TResult>) {
@@ -158,11 +161,6 @@ export function useCloseReviewItemMutation() {
 
 export function useProvisionEncryptionMutation() {
   return useOwnershipMutation<void, Awaited<ReturnType<typeof api.provisionOwnershipEncryption>>>(() => api.provisionOwnershipEncryption());
-}
-
-export function useAuthorityTransitionMutation(domain: OwnershipSwitchDomain = 'CORE') {
-  return useOwnershipMutation(({ state, reportHash }: { state: OwnershipAuthorityState; reportHash?: string }) =>
-    api.transitionOwnershipAuthority(domain, state, reportHash));
 }
 
 export function useIdentitySourcesQuery() {
@@ -258,4 +256,24 @@ export function useSaveAwsOrganizationsRoleMutation() {
 /** The role's connection test. Not an ownership write, so nothing is invalidated. */
 export function useTestAwsOrganizationsRoleMutation() {
   return useMutation({ mutationFn: (accountId: string | undefined) => api.testAwsOrganizationsRole(accountId) });
+}
+
+/** Active workspace members matching `q` (server caps results at 25); the picker's data source. */
+export function useOwnershipPrincipalsQuery(q: string, enabled = true) {
+  return useQuery({
+    queryKey: ['ownership', 'principals', q] as const,
+    queryFn: () => api.listOwnershipPrincipals({ q: q || undefined, limit: 25 }),
+    placeholderData: keepPreviousData,
+    enabled
+  });
+}
+
+/** Resolves a stored principal ID to a name; an inactive or foreign ID is a 404, shown as unavailable. */
+export function useOwnershipPrincipalQuery(id: string | null) {
+  return useQuery({
+    queryKey: ['ownership', 'principal', id ?? ''] as const,
+    queryFn: () => api.getOwnershipPrincipal(id ?? ''),
+    enabled: Boolean(id),
+    retry: false
+  });
 }

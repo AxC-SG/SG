@@ -62,8 +62,6 @@ class CloudOwnershipProducerPostgresIntegrationTest {
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
         keys.provision(tenant.getId());
-        authority("CORE", "CANONICAL");
-        authority("CLOUD_BOM", "DARK");
         enter();
         payments = teams.createTeam("Payments", null, null, "admin").id();
         identity = teams.createTeam("Identity", null, null, "admin").id();
@@ -78,24 +76,20 @@ class CloudOwnershipProducerPostgresIntegrationTest {
     void clear() {
         TenantContext.clear();
         TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_kill_switches WHERE tenant_id = ?", tenant.getId()));
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
-    void resourceTagsBecomeClaimsThatOwnNothingUntilCloudBomIsCanonical() {
+    void resourceTagsBecomeClaimsThatOwnTheResource() {
         UUID web = ec2("i-web", "us-east-1", "{\"Owner \":\"Payments\",\"Name\":\"web\"}");
         Result result = producer.publish(tenant.getId(), aws(scope("us-east-1")));
         enter();
         assertThat(result.created()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT source_ref || '|' || priority_class || '|' || producer_version FROM ownership_claim", String.class))
                 .isEqualTo("aws:asset:" + web + ":tag:owner|CLOUD_TAG|aws-ownership-1");
-        // CORE is canonical, but an AWS claim must not move a canonical host's owner while CLOUD_BOM is DARK (§2.6).
-        assertThat(ownerOf(web)).isNull();
         // Every resource hangs under its account subject.
         UUID account = subjects.find("CLOUD_ACCOUNT", "aws:" + ACCOUNT, "").orElseThrow().id();
         assertThat(subjects.currentParent(subjectOf(web))).contains(account);
 
-        authority("CLOUD_BOM", "CANONICAL");
         enter();
         resolution.resolveSubject(subjectOf(web), "test");
         assertThat(ownerOf(web)).isEqualTo(payments);
@@ -103,7 +97,6 @@ class CloudOwnershipProducerPostgresIntegrationTest {
 
     @Test
     void reobservesUnchangedValuesThenFollowsAChangeAndEndsAClearedKey() {
-        authority("CLOUD_BOM", "CANONICAL");
         UUID web = ec2("i-web", "us-east-1", "{\"team\":\"Payments\"}");
         producer.publish(tenant.getId(), aws(scope("us-east-1")));
         enter();
@@ -159,7 +152,6 @@ class CloudOwnershipProducerPostgresIntegrationTest {
 
     @Test
     void projectLabelsClaimTheProjectAndAFailedReadChangesNothing() {
-        authority("CLOUD_BOM", "CANONICAL");
         UUID vm = gce("vm-1", "proj-1", "{}");
         producer.publish(tenant.getId(), gcp(List.of(new AccountRead("proj-1", Map.of("team", "payments")))));
         enter();
@@ -221,6 +213,28 @@ class CloudOwnershipProducerPostgresIntegrationTest {
     }
 
     @Test
+    void anApprovalIsBoundToTheHeldRunAndNotToWhateverComesNext() {
+        // STRIDE finding 3: resuming approved the held retag of 120 resources, not a later run's other changes.
+        List<UUID> assets = new java.util.ArrayList<>();
+        for (int i = 0; i < 120; i++) assets.add(ec2("i-" + i, "us-east-1", "{\"team\":\"Payments\"}"));
+        assertThat(producer.publish(tenant.getId(), aws(scope("us-east-1"))).created()).isEqualTo(120);
+        enter();
+        assets.forEach(asset -> touch(asset, "{\"team\":\"Identity\"}"));
+        assertThat(producer.publish(tenant.getId(), aws(scope("us-east-1"))).pauseReason()).isEqualTo("ANOMALY");
+        enter();
+
+        sources.resume(Provider.AWS, "admin");
+        for (int i = 0; i < 120; i++) ec2("j-" + i, "us-east-1", "{\"team\":\"Payments\"}");
+        assets.forEach(asset -> touch(asset, "{\"team\":\"Identity\"}"));
+        Result other = producer.publish(tenant.getId(), aws(scope("us-east-1")));
+        enter();
+        assertThat(other.pauseReason()).as("a run proposing other changes is held again").isEqualTo("ANOMALY");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_claim WHERE status = 'ACTIVE' AND team_id = ?", Integer.class, payments))
+                .isEqualTo(120);
+        assertThat(sources.status(Provider.AWS).paused()).isTrue();
+    }
+
+    @Test
     void switchingAKeyOffEndsItsClaimsAndTheProducerIgnoresIt() {
         ec2("i-web", "us-east-1", "{\"owner\":\"Payments\",\"team\":\"Identity\"}");
         producer.publish(tenant.getId(), aws(scope("us-east-1")));
@@ -237,7 +251,6 @@ class CloudOwnershipProducerPostgresIntegrationTest {
 
     @Test
     void awsAccountTagsClaimTheAccountSubjectAndResourcesWithoutTagsInheritIt() {
-        authority("CLOUD_BOM", "CANONICAL");
         UUID web = ec2("i-web", "us-east-1", "{}");
         Run run = new Run(Provider.AWS, Instant.now().minusSeconds(5), List.of(scope("us-east-1")),
                 List.of(new AccountRead(ACCOUNT, Map.of("Team", "Payments"))));
@@ -323,14 +336,6 @@ class CloudOwnershipProducerPostgresIntegrationTest {
         jdbc.update("UPDATE assets SET last_cmdb_sync_at = ? WHERE id = ?", Timestamp.from(Instant.now().minusSeconds(3600)), asset);
     }
 
-    private void authority(String domain, String state) {
-        boolean canonical = "CANONICAL".equals(state);
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, accepted_by, accepted_at, updated_by)
-                VALUES (?, ?, ?, ?, CASE WHEN ? THEN now() END, 'test')
-                ON CONFLICT (tenant_id, domain) DO UPDATE SET state = EXCLUDED.state, accepted_by = EXCLUDED.accepted_by,
-                       accepted_at = EXCLUDED.accepted_at""", tenant.getId(), domain, state, canonical ? "test" : null, canonical));
-    }
 
     private UUID subjectOf(UUID asset) {
         return jdbc.queryForObject("SELECT ownership_subject_id FROM assets WHERE id = ?", UUID.class, asset);

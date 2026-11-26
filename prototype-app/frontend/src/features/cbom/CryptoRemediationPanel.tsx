@@ -55,7 +55,7 @@ export function CryptoRemediationPanel({ canManage }: { canManage: boolean }) {
                       <tr key={row.severity}>
                         <td><span className={`status-badge ${severityBadgeClass(row.severity)}`}>{row.severity}</span></td>
                         <td>{row.open}</td><td>{row.overdue}</td><td>{row.dueWithin7Days}</td><td>{row.unassigned}</td>
-                        <td>{row.unowned ?? 'Pending migration'}</td>
+                        <td>{row.unowned}</td>
                       </tr>
                     ))}
                   </tbody>

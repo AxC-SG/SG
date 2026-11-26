@@ -24,6 +24,10 @@ public class FindingQueueResolutionService {
         this.personalFindingQueueService = personalFindingQueueService;
     }
 
+    /**
+     * Resolves the queue and ad hoc filters. Free-text owner keys no longer exist on the filter, so a stored queue
+     * that still carries one simply has that key ignored when it is read.
+     */
     @Transactional(readOnly = true)
     public FindingsFilter resolveEffectiveFilter(String queueRef, FindingsFilter adHocFilter) {
         if (!FindingFilterSpecifications.hasText(queueRef)) {
@@ -62,7 +66,6 @@ public class FindingQueueResolutionService {
         requireExact("vulnerabilityId", queueFilter.vulnerabilityId(), adHocFilter.vulnerabilityId(), queueTitle);
         requireExact("packageName", queueFilter.packageName(), adHocFilter.packageName(), queueTitle);
         requireExact("ecosystem", queueFilter.ecosystem(), adHocFilter.ecosystem(), queueTitle);
-        requireExact("ownerGroup", queueFilter.ownerGroup(), adHocFilter.ownerGroup(), queueTitle);
         requireExact("dueDateBand", queueFilter.dueDateBand(), adHocFilter.dueDateBand(), queueTitle);
         requireExact("suppressedUntilBand", queueFilter.suppressedUntilBand(), adHocFilter.suppressedUntilBand(), queueTitle);
         requireBoolean("incidentLinked", queueFilter.incidentLinked(), adHocFilter.incidentLinked(), queueTitle);
@@ -92,13 +95,11 @@ public class FindingQueueResolutionService {
                 coalesceText(adHocFilter.vulnerabilityId(), queueFilter.vulnerabilityId()),
                 coalesceText(adHocFilter.packageName(), queueFilter.packageName()),
                 coalesceText(adHocFilter.ecosystem(), queueFilter.ecosystem()),
-                coalesceText(adHocFilter.ownerGroup(), queueFilter.ownerGroup()),
                 coalesceText(adHocFilter.assignedTo(), queueFilter.assignedTo()),
                 adHocFilter.unassignedOnly() != null ? adHocFilter.unassignedOnly() : queueFilter.unassignedOnly(),
                 adHocFilter.incidentLinked() != null ? adHocFilter.incidentLinked() : queueFilter.incidentLinked(),
                 coalesceText(adHocFilter.dueDateBand(), queueFilter.dueDateBand()),
                 coalesceText(adHocFilter.assetName(), queueFilter.assetName()),
-                coalesceText(adHocFilter.supportGroup(), queueFilter.supportGroup()),
                 adHocFilter.patchAvailable() != null ? adHocFilter.patchAvailable() : queueFilter.patchAvailable(),
                 coalesceText(adHocFilter.suppressedUntilBand(), queueFilter.suppressedUntilBand()),
                 coalesceList(adHocFilter.assetType(), queueFilter.assetType()),
@@ -108,7 +109,11 @@ public class FindingQueueResolutionService {
                 null,
                 null,
                 adHocFilter.ownerTeamId() != null ? adHocFilter.ownerTeamId() : queueFilter.ownerTeamId(),
-                coalesceText(adHocFilter.ownershipStatus(), queueFilter.ownershipStatus())
+                coalesceText(adHocFilter.ownershipStatus(), queueFilter.ownershipStatus()),
+                coalesceList(adHocFilter.exceptionType(), queueFilter.exceptionType()),
+                coalesceList(adHocFilter.exceptionState(), queueFilter.exceptionState()),
+                adHocFilter.suppressionRuleId() != null ? adHocFilter.suppressionRuleId() : queueFilter.suppressionRuleId(),
+                adHocFilter.expiringWithinDays() != null ? adHocFilter.expiringWithinDays() : queueFilter.expiringWithinDays()
         );
     }
 

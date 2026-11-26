@@ -12,6 +12,7 @@ import com.prototype.vulnwatch.domain.BomComponentWorkflow;
 import com.prototype.vulnwatch.domain.BomIngestionRecord;
 import com.prototype.vulnwatch.domain.BomVulnerabilityRelationType;
 import com.prototype.vulnwatch.domain.BomWorkflowStatus;
+import com.prototype.vulnwatch.domain.Finding;
 import com.prototype.vulnwatch.domain.Ci;
 import com.prototype.vulnwatch.domain.ComponentVulnerabilityState;
 import com.prototype.vulnwatch.domain.ImpactState;
@@ -32,6 +33,7 @@ import com.prototype.vulnwatch.repo.BomComponentWorkflowRepository;
 import com.prototype.vulnwatch.repo.BomIngestionRecordRepository;
 import com.prototype.vulnwatch.repo.CiRepository;
 import com.prototype.vulnwatch.repo.ComponentVulnerabilityStateRepository;
+import com.prototype.vulnwatch.repo.FindingRepository;
 import com.prototype.vulnwatch.repo.FixRecordRepository;
 import com.prototype.vulnwatch.repo.OrgCveRecordRepository;
 import com.prototype.vulnwatch.repo.SoftwareInstanceRepository;
@@ -86,6 +88,8 @@ public class CveDetailQueryFacade {
     private final AssetRepository assetRepository;
     private final CiRepository ciRepository;
     private final SoftwareInstanceRepository softwareInstanceRepository;
+    private final FindingRepository findingRepository;
+    private final GovernedExportService governedExports;
 
     public CveDetailQueryFacade(
             VulnerabilityRepository vulnerabilityRepository,
@@ -111,8 +115,11 @@ public class CveDetailQueryFacade {
             BomComponentWorkflowRepository bomComponentWorkflowRepository,
             AssetRepository assetRepository,
             CiRepository ciRepository,
-            SoftwareInstanceRepository softwareInstanceRepository
+            SoftwareInstanceRepository softwareInstanceRepository,
+            FindingRepository findingRepository,
+            GovernedExportService governedExports
     ) {
+        this.governedExports = governedExports;
         this.vulnerabilityRepository = vulnerabilityRepository;
         this.orgCveRecordRepository = orgCveRecordRepository;
         this.componentVulnerabilityStateRepository = componentVulnerabilityStateRepository;
@@ -137,6 +144,7 @@ public class CveDetailQueryFacade {
         this.assetRepository = assetRepository;
         this.ciRepository = ciRepository;
         this.softwareInstanceRepository = softwareInstanceRepository;
+        this.findingRepository = findingRepository;
     }
 
     public ResponseEntity<CveDetailController.CveDetailResponse> getCveDetail(String cveId) {
@@ -259,13 +267,22 @@ public class CveDetailQueryFacade {
                 () -> orgCveRecordRepository.findByVulnerability(vulnerability)
         ).orElse(null);
 
+        // Release 3 F5: role, quota, one audit row and a watermark line, whatever the format. No person columns, one row.
+        boolean json = "json".equalsIgnoreCase(request.format);
+        GovernedExportService.Spec spec = new GovernedExportService.Spec(tenant, "cve_detail.report.exported", "cve", cveId, EXPORT_ROLES, 1,
+                false, request.reason, Map.of("cveId", cveId, "format", json ? "json" : "text"));
+        String watermark = governedExports.begin(spec);
+
         CveDetailController.ExportResponse response = new CveDetailController.ExportResponse();
         response.cveId = cveId;
         response.format = request.format;
-        response.content = generateReport(vulnerability, orgCveRecord, request.format);
+        response.content = generateReport(vulnerability, orgCveRecord, request.format, watermark);
         response.generatedAt = Instant.now();
+        governedExports.record(spec);
         return ResponseEntity.ok(response);
     }
+
+    private static final java.util.Set<String> EXPORT_ROLES = java.util.Set.of("TENANT_ADMIN", "SECURITY_ANALYST", "READ_ONLY_AUDITOR");
 
     private Tenant requestTenant() {
         return tenantService.resolveTenantUuid(requestActorService.currentActor().tenantId());
@@ -647,6 +664,8 @@ public class CveDetailQueryFacade {
         dto.cveId = investigation.getVulnerability().getExternalId();
         dto.status = investigation.getStatus();
         dto.assignedTo = investigation.getAssignedTo();
+        dto.leadPrincipalId = investigation.getLeadPrincipalId();
+        dto.coordinatingTeamId = investigation.getCoordinatingTeamId();
         dto.priority = investigation.getPriority();
         dto.notes = investigation.getNotes();
         dto.createdAt = investigation.getCreatedAt();
@@ -724,12 +743,13 @@ public class CveDetailQueryFacade {
         }
         dto.eolSupportEndDate = state.getComponent().getEolSupportEndDate();
         dto.supportPhase = state.getComponent().getSupportPhase();
+        // Evidence only; ownership is read from the canonical owner (ownership-coverage), never from this value.
         dto.supportGroup = state.getComponent().getAsset() == null ? null : state.getComponent().getAsset().getSupportGroup();
         dto.softwareIdentityId = state.getComponent().getSoftwareIdentity() == null ? null : state.getComponent().getSoftwareIdentity().getId();
         return dto;
     }
 
-    private List<CveDetailController.MatchedSoftwareDto> buildBomCorrelatedMatchedSoftware(
+    List<CveDetailController.MatchedSoftwareDto> buildBomCorrelatedMatchedSoftware(
             Tenant tenant,
             String vulnerabilityKey,
             List<CveDetailController.MatchedSoftwareDto> existingRows
@@ -769,13 +789,14 @@ public class CveDetailQueryFacade {
         Map<UUID, BomIngestionRecord> bomRecordsById = bomIngestionRecordRepository.findAllById(bomIds).stream()
                 .collect(Collectors.toMap(BomIngestionRecord::getId, record -> record));
 
-        Map<UUID, BomWorkflowStatus> workflowStatusByComponentId =
-                bomComponentWorkflowRepository.findByBomComponentIdIn(componentIds).stream()
-                        .collect(Collectors.toMap(
-                                BomComponentWorkflow::getBomComponentId,
-                                BomComponentWorkflow::getWorkflowStatus,
-                                this::preferBomWorkflowStatus
-                        ));
+        List<BomComponentWorkflow> workflows = bomComponentWorkflowRepository.findByBomComponentIdIn(componentIds);
+        Map<UUID, Finding> findingsById = linkedFindings(workflows);
+        Map<UUID, BomWorkflowStatus> workflowStatusByComponentId = workflows.stream()
+                .collect(Collectors.toMap(
+                        BomComponentWorkflow::getBomComponentId,
+                        workflow -> effectiveWorkflowStatus(workflow, findingsById),
+                        this::preferBomWorkflowStatus
+                ));
 
         Set<UUID> assetIds = bomRecordsById.values().stream()
                 .map(BomIngestionRecord::getAssetId)
@@ -885,6 +906,7 @@ public class CveDetailQueryFacade {
         dto.eolDaysRemaining = null;
         dto.eolSupportEndDate = null;
         dto.supportPhase = workflowStatus == null ? null : workflowStatus.name();
+        // Evidence only; ownership is read from the canonical owner (ownership-coverage), never from this value.
         dto.supportGroup = asset != null ? asset.getSupportGroup() : null;
         dto.softwareIdentityId = correlatedInstance != null && correlatedInstance.getSoftwareIdentity() != null
                 ? correlatedInstance.getSoftwareIdentity().getId()
@@ -956,6 +978,19 @@ public class CveDetailQueryFacade {
                 || (!rawVersion.isBlank() && rawVersion.contains(bomVersion))
                 || (!versionEvidence.isBlank() && versionEvidence.contains(bomVersion));
         return versionMatch ? 3 : 1;
+    }
+
+    private Map<UUID, Finding> linkedFindings(List<BomComponentWorkflow> workflows) {
+        Set<UUID> ids = workflows.stream().map(BomComponentWorkflow::getFindingId).filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        return ids.isEmpty() ? Map.of()
+                : findingRepository.findAllById(ids).stream().collect(Collectors.toMap(Finding::getId, finding -> finding));
+    }
+
+    /** The linked finding's exception type decides false positive / accepted risk; a stored legacy value never does. */
+    private BomWorkflowStatus effectiveWorkflowStatus(BomComponentWorkflow workflow, Map<UUID, Finding> findingsById) {
+        Finding finding = workflow.getFindingId() == null ? null : findingsById.get(workflow.getFindingId());
+        return BomWorkflowExceptionStatus.effective(workflow.getWorkflowStatus(), finding);
     }
 
     private BomWorkflowStatus preferBomWorkflowStatus(BomWorkflowStatus left, BomWorkflowStatus right) {
@@ -1106,10 +1141,11 @@ public class CveDetailQueryFacade {
         };
     }
 
-    private String generateReport(Vulnerability vulnerability, OrgCveRecord orgCveRecord, String format) {
+    private String generateReport(Vulnerability vulnerability, OrgCveRecord orgCveRecord, String format, String watermark) {
         if ("json".equalsIgnoreCase(format)) {
             try {
                 Map<String, Object> data = new LinkedHashMap<>();
+                data.put("watermark", watermark);
                 data.put("cveId", vulnerability.getExternalId());
                 data.put("severity", vulnerability.getSeverity());
                 data.put("cvssScore", vulnerability.getCvssScore());
@@ -1119,10 +1155,11 @@ public class CveDetailQueryFacade {
                 return "{}";
             }
         }
-        return "CVE Report: " + vulnerability.getExternalId() + "\n\n"
-                + "Severity: " + vulnerability.getSeverity() + "\n"
+        return watermark + "\n"
+                + "CVE Report: " + vulnerability.getExternalId() + "\n\n"
+                + "Severity: " + GovernedExportService.escapeCell(vulnerability.getSeverity()) + "\n"
                 + "CVSS Score: " + vulnerability.getCvssScore() + "\n"
-                + "Description: " + vulnerability.getDescriptionSnippet() + "\n";
+                + "Description: " + GovernedExportService.escapeCell(vulnerability.getDescriptionSnippet()) + "\n";
     }
 
     private String preferNonBlank(String primary, String fallback) {

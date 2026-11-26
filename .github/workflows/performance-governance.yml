@@ -89,3 +89,45 @@ jobs:
           name: performance-governance-${{ github.run_id }}
           path: ${{ runner.temp }}/performance-governance
           retention-days: 14
+
+  # Pull-request CI runs these classes with a loose ceiling (CveCoverageSeed.budgetMs) because shared runners vary in
+  # speed. This job gates the real ownership latency budget, with the same Postgres service and Maven profile as the
+  # Quality backend-postgres job and none of the certification job's backend settings.
+  ownership-scale:
+    name: Ownership scale latency budgets
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP_PLATFORM_OWNER_BOOTSTRAP_ENABLED: "false"
+    services:
+      postgres:
+        image: postgres:16@sha256:d4d4f1579fcfba19c2257326f6a93f4bcf677a430619f084ced704e18eb428ce
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --shm-size=1g
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: prototype-app/backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven
+      - run: >-
+          mvn -q -Pci-postgres-it
+          -Dpostgres.test.username=postgres
+          -Dpostgres.test.password=postgres
+          -Dit.test=CveOwnershipCoveragePostgresIntegrationTest,CveOwnershipCoverageCachePostgresIntegrationTest,FindingProjectionOwnershipPostgresIntegrationTest
+          -Downership.perf.budget-ms=1000
+          -Downership.perf.runs=20
+          verify

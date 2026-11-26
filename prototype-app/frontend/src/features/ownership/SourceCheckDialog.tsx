@@ -37,7 +37,7 @@ export function SourceCheckDialog({ check, run, canEnable, onClose, onEnabled }:
       title={check.mode === 'test' ? `Connection test: ${check.source.displayName}` : `Preview: ${check.source.displayName}`}
       onClose={onClose}
       busy={busy}
-      busyMessage={run.isPending ? 'Contacting ServiceNow…' : 'Enabling the source…'}
+      busyMessage={run.isPending ? 'Contacting the directory provider…' : 'Enabling the source…'}
       className="confirm-dialog confirm-dialog-content ownership-dialog"
     >
       <div className="ownership-dialog-form">
@@ -65,7 +65,7 @@ export function SourceCheckDialog({ check, run, canEnable, onClose, onEnabled }:
                     <ul>
                       {table.samples.map((sample, index) => (
                         <li key={sample.sys_id ?? index}>
-                          {(SAMPLE_FIELDS[table.table] ?? []).map((field) => sample[field]).filter(Boolean).join(' · ') || sample.sys_id}
+                          {(SAMPLE_FIELDS[table.table] ?? Object.keys(sample)).map((field) => sample[field]).filter(Boolean).join(' · ') || sample.sys_id}
                         </li>
                       ))}
                     </ul>

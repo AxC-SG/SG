@@ -127,6 +127,33 @@ class DirectoryLinkingPostgresIntegrationTest {
     }
 
     @Test
+    void twoIdentitiesOfOneSourceSharingAnEmailNeverMergeIntoOnePerson() {
+        // Okta does not require unique primary emails: the second identity must not take over the first one's person.
+        IdentityObservation first = observe("okta-a", "Ada A", "shared@example.com", null, "E-1", true);
+        assertThat(first.outcome()).isEqualTo(LinkOutcome.CREATED_PERSON);
+
+        IdentityObservation second = observe("okta-b", "Bea B", "shared@example.com", null, "E-2", true);
+        assertThat(second.outcome()).isEqualTo(LinkOutcome.AMBIGUOUS);
+        assertThat(second.userId()).isNull();
+        assertThat(observe("okta-b", "Bea B", "shared@example.com", null, "E-2", true).outcome()).isEqualTo(LinkOutcome.AMBIGUOUS);
+
+        assertThat(directory.user(first.userId()).orElseThrow().displayName()).isEqualTo("Ada A");
+        assertThat(countPeople()).isEqualTo(1);
+        String key = DirectoryService.ambiguousKey(second.identityId());
+        assertThat(openReviews(key)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT details::text FROM ownership_review_item WHERE dedupe_key = ?", String.class, key))
+                .contains("EMAIL_SHARED_IN_SOURCE", first.userId().toString()).doesNotContain("example.com");
+
+        // The admin cannot link it to the same person either (V90 is the database backstop); a new person resolves it.
+        assertConflict(() -> directory.resolveAmbiguousIdentity(second.identityId(), first.userId(), null, "admin"));
+        assertThatThrownBy(() -> jdbc.update("UPDATE external_identity SET user_id = ?, link_status = 'LINKED' WHERE id = ?",
+                first.userId(), second.identityId())).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        IdentityResolution resolved = directory.resolveAmbiguousIdentity(second.identityId(), null, "Bea B", "admin");
+        assertThat(resolved.userId()).isNotEqualTo(first.userId());
+        assertThat(countPeople()).isEqualTo(2);
+    }
+
+    @Test
     void anIdentityMatchingOnlyAnInactivePersonIsAmbiguousRatherThanADuplicate() {
         DirectoryUser former = directory.createUser("Former Person", "former@example.com", null, null, manual, "admin");
         directory.setUserStatus(former.id(), "INACTIVE", former.version(), "admin");

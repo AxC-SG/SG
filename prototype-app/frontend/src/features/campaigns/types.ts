@@ -70,6 +70,8 @@ export type CampaignException = {
   requestedBy: string;
   requestedAt: string;
   decisionDueAt: string | null;
+  /** Set only for an exception with an expiry; the server expires an APPROVED one once it passes. */
+  expiresAt?: string | null;
   decisionedBy: string | null;
   decisionedAt: string | null;
 };
@@ -96,21 +98,18 @@ export type CampaignDeliveryAttempt = {
 /** Server read envelope for a member's current owner (`OwnershipReadAdapter.Summary`). */
 export type CampaignOwnership = {
   objectId: string;
-  authorityDomain: string | null;
-  authorityState: 'CANONICAL' | 'LEGACY_PENDING_MIGRATION' | string;
   ownerTeamId: string | null;
   ownerTeamName: string | null;
   ownershipStatus: 'OWNED' | 'UNOWNED' | 'CONFLICT' | string | null;
   sourceKind: string | null;
   resolvedAt: string | null;
-  legacyOwnerLabel: string | null;
 };
 
 /** Owner recorded when the member was added; a null status is a member added before the ledger (NOT_RECORDED). */
 export type CampaignOwnerAtAdd = {
   teamId: string | null;
   teamName: string | null;
-  status: 'OWNED' | 'UNOWNED' | 'CONFLICT' | 'LEGACY_PENDING_MIGRATION' | null;
+  status: 'OWNED' | 'UNOWNED' | 'CONFLICT' | null;
   assignmentId: string | null;
 };
 
@@ -246,6 +245,8 @@ export type CampaignExceptionRequest = {
   title: string;
   reason: string;
   decisionDueAt?: string | null;
+  /** Must be in the future. */
+  expiresAt?: string | null;
 };
 
 export type CampaignCreateRequest = {
@@ -281,7 +282,6 @@ export type CampaignMember = {
   ownerAtAdd: CampaignOwnerAtAdd;
   currentOwnership: CampaignOwnership | null;
   ownershipChanged: boolean;
-  ownerAssignedSinceLaunch: boolean;
   campaignExceptionStatus: CampaignExceptionStatus | null;
 };
 
@@ -317,5 +317,7 @@ export type CampaignMemberQuery = {
   bucket?: string;
   teamId?: string;
   cursor?: string;
+  /** Server-side search over display ID, title, asset and package. */
+  q?: string;
   limit?: number;
 };

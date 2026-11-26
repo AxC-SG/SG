@@ -73,9 +73,7 @@ public class AiSecurityApiService {
             """;
     private static final String ARTIFACT_SELECT_FIELDS = """
             id, provider, provider_resource_id, artifact_type, native_kind, name,
-            account_id, region, active, attributes_json::text, owner_name, owner_state,
-            owner_source, owner_confidence, owner_confidence_method,
-            owner_confidence_method_version, business_criticality, environment,
+            account_id, region, active, attributes_json::text, business_criticality, environment,
             first_observed_at, last_observed_at, pii_scan_status, pii_source,
             pii_info_types::text, pii_finding_count, pii_last_scanned_at,
             array(select distinct s.id
@@ -134,6 +132,11 @@ public class AiSecurityApiService {
 
     @org.springframework.beans.factory.annotation.Autowired
     public void setDeploymentService(AiAgentDeploymentService service) { this.deploymentService = service; }
+
+    private AiOwnershipReadService ownershipRead;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOwnershipRead(AiOwnershipReadService value) { this.ownershipRead = value; }
 
     public SummaryResponse summary(Tenant tenant) {
         return tenantExecution.run(tenant, () -> {
@@ -311,21 +314,34 @@ public class AiSecurityApiService {
     public PageResponse<ArtifactResponse> knowledgeData(
             Tenant tenant, String provider, String kind, String sourceType, String sensitivity,
             String publicContentAccess, Boolean active, int page, int size) {
+        return knowledgeData(tenant, provider, kind, sourceType, sensitivity, publicContentAccess, active, null, null, page, size);
+    }
+
+    public PageResponse<ArtifactResponse> knowledgeData(
+            Tenant tenant, String provider, String kind, String sourceType, String sensitivity,
+            String publicContentAccess, Boolean active, UUID ownerTeamId, String ownershipStatus, int page, int size) {
         return inventory(tenant, List.of("KNOWLEDGE_BASE", "DATA_SOURCE", "DATA_STORE", "SEARCH_INDEX"), provider,
-                kind, sourceType, sensitivity, publicContentAccess, null, null, null, active, page, size);
+                kind, sourceType, sensitivity, publicContentAccess, null, null, null, active, ownerTeamId, ownershipStatus, page, size);
     }
 
     public PageResponse<ArtifactResponse> mcp(
             Tenant tenant, String provider, String role, String authenticationType, String endpointExposure,
             String synchronizationStatus, Boolean active, int page, int size) {
+        return mcp(tenant, provider, role, authenticationType, endpointExposure, synchronizationStatus, active, null, null, page, size);
+    }
+
+    public PageResponse<ArtifactResponse> mcp(
+            Tenant tenant, String provider, String role, String authenticationType, String endpointExposure,
+            String synchronizationStatus, Boolean active, UUID ownerTeamId, String ownershipStatus, int page, int size) {
         return inventory(tenant, List.of("MCP_GATEWAY", "MCP_TARGET", "MCP_SERVER"), provider,
-                role, null, null, null, authenticationType, endpointExposure, synchronizationStatus, active, page, size);
+                role, null, null, null, authenticationType, endpointExposure, synchronizationStatus, active,
+                ownerTeamId, ownershipStatus, page, size);
     }
 
     private PageResponse<ArtifactResponse> inventory(
             Tenant tenant, List<String> types, String provider, String kind, String sourceType, String sensitivity,
             String publicContentAccess, String authenticationType, String endpointExposure, String synchronizationStatus,
-            Boolean active, int page, int size) {
+            Boolean active, UUID ownerTeamId, String ownershipStatus, int page, int size) {
         int safePage = Math.max(0, page);
         int safeSize = Math.max(1, Math.min(100, size));
         return tenantExecution.run(tenant, () -> {
@@ -341,6 +357,7 @@ public class AiSecurityApiService {
                     .addValue("synchronizationStatus", filterValue("status", synchronizationStatus), Types.VARCHAR)
                     .addValue("active", active, Types.BOOLEAN)
                     .addValue("limit", safeSize, Types.INTEGER).addValue("offset", safePage * safeSize, Types.INTEGER);
+            String ownerFilter = ownerFilterSql("ai_security_artifacts", ownerTeamId, ownershipStatus, params);
             String where = """
                     where artifact_type = any(:types)
                       and (:provider is null or provider = :provider)
@@ -353,9 +370,10 @@ public class AiSecurityApiService {
                       and (:endpointExposure is null or attributes_json ->> 'endpointExposure' = :endpointExposure)
                       and (:synchronizationStatus is null or attributes_json ->> 'status' = :synchronizationStatus)
                       and (:active is null or active = :active)
-                    """;
+                    """ + ownerFilter;
             List<ArtifactResponse> items = jdbc.query("select " + ARTIFACT_SELECT_FIELDS + " from ai_security_artifacts " + where
                     + " order by active desc, last_observed_at desc, id limit :limit offset :offset", params, this::artifact);
+            items = withListOwnership(items);
             return new PageResponse<>(items, safePage, safeSize, count("select count(*) from ai_security_artifacts " + where, params));
         });
     }
@@ -406,6 +424,7 @@ public class AiSecurityApiService {
                      order by active desc, last_observed_at desc, id
                      limit :limit offset :offset
                     """, params, this::artifact);
+            items = withListOwnership(items);
             long total = count("""
                     select count(*) from ai_security_artifacts
                      where (:artifactType is null
@@ -454,6 +473,26 @@ public class AiSecurityApiService {
             int page,
             int size
     ) {
+        return artifactSummaries(tenant, artifactType, nativeKind, provider, subscription, severity, excludeNativeKinds,
+                excludeArtifactTypes, inventoryView, search, null, null, page, size);
+    }
+
+    public PageResponse<ArtifactSummaryResponse> artifactSummaries(
+            Tenant tenant,
+            String artifactType,
+            String nativeKind,
+            String provider,
+            String subscription,
+            String severity,
+            String excludeNativeKinds,
+            String excludeArtifactTypes,
+            String inventoryView,
+            String search,
+            UUID ownerTeamId,
+            String ownershipStatus,
+            int page,
+            int size
+    ) {
         validateArtifactTypeFilter(artifactType);
         if (inventoryView != null && !Set.of("AGENTS", "OTHERS").contains(inventoryView)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown AI inventory view");
@@ -498,7 +537,8 @@ public class AiSecurityApiService {
                     + ("OTHERS".equals(inventoryView) ? " and not " + AiAgentInventoryClassification.versionSql("a")
                             + " and not " + AiAgentInventoryClassification.agentSql("a") : "")
                     + " and (:search is null or position(lower(:search) in lower(a.name)) > 0)"
-                    + (artifactType == null && nativeKind == null ? " and not " + AiAgentInventoryClassification.versionSql("a") : "");
+                    + (artifactType == null && nativeKind == null ? " and not " + AiAgentInventoryClassification.versionSql("a") : "")
+                    + ownerFilterSql("a", ownerTeamId, ownershipStatus, params);
             List<ArtifactSummaryResponse> items = jdbc.query("with roster_page as (select a.* from ai_security_artifacts a "
                     + baseFilter + " order by a.active desc, a.last_observed_at desc, a.id limit :limit offset :offset) " + """
                     select a.id, a.name, a.native_kind, a.provider, a.account_id, a.region,
@@ -547,6 +587,10 @@ public class AiSecurityApiService {
                         .map(a -> new AiAgentDeploymentService.Agent(a.id(), a.nativeKind())).toList(), Instant.now());
                 items = items.stream().map(a -> a.withDeployment(metadata.get(a.id()))).toList();
             }
+            if (ownershipRead != null) {
+                Map<UUID, OwnershipEnvelope> envelopes = ownershipRead.envelopes(items.stream().map(ArtifactSummaryResponse::id).toList());
+                items = items.stream().map(a -> a.withOwnership(envelopes.get(a.id()))).toList();
+            }
             return new PageResponse<>(items, safePage, safeSize, total);
         });
     }
@@ -563,7 +607,7 @@ public class AiSecurityApiService {
                 rs.getLong("high_findings"),
                 rs.getLong("total_findings"),
                 rs.getLong("policies_failed"),
-                rs.getLong("policies_total"), null
+                rs.getLong("policies_total"), null, null
         );
     }
 
@@ -574,10 +618,60 @@ public class AiSecurityApiService {
             if (rows.isEmpty()) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "AI Security artifact not found");
             }
-            ArtifactResponse row = rows.get(0);
+            ArtifactResponse row = rows.get(0).withOwnership(ownershipEnvelope(artifactId));
             return deploymentService == null ? row : row.withDeployment(deploymentService.resolve(
                     List.of(new AiAgentDeploymentService.Agent(row.id(), row.nativeKind())), Instant.now()).get(row.id()));
         });
+    }
+
+    /**
+     * Which owner model this artifact reads from (Release 3 E5). Canonical: the effective team. Anything else: a
+     * legacy-pending-migration marker, so the page keeps the legacy owner fields and the confirm control.
+     */
+    private OwnershipEnvelope ownershipEnvelope(UUID artifactId) {
+        if (ownershipRead == null) return null;
+        OwnershipEnvelope envelope = ownershipRead.envelopes(List.of(artifactId)).get(artifactId);
+        if (envelope == null || envelope.originSubjectId() == null || envelope.inheritanceDepth() == null
+                || envelope.inheritanceDepth() == 0) return envelope;
+        // Inherited: name the one containing system the owner came from, so the detail can link to it.
+        List<Map<String, Object>> systems = jdbc.queryForList(
+                "select id, name, root_artifact_id from ai_grid_systems where ownership_subject_id = :subject and retired_at is null",
+                Map.of("subject", envelope.originSubjectId()));
+        return systems.size() == 1 ? envelope.withOriginSystem((UUID) systems.get(0).get("id"), (String) systems.get(0).get("name"),
+                (UUID) systems.get(0).get("root_artifact_id")) : envelope;
+    }
+
+    /** List rows carry the same envelope as the detail (F1); legacy rows keep their legacy fields untouched. */
+    private List<ArtifactResponse> withListOwnership(List<ArtifactResponse> items) {
+        if (ownershipRead == null || items.isEmpty()) return items;
+        Map<UUID, OwnershipEnvelope> envelopes = ownershipRead.envelopes(items.stream().map(ArtifactResponse::id).toList());
+        return items.stream().map(a -> a.withOwnership(envelopes.get(a.id()))).toList();
+    }
+
+    /** The owner team / status filter of an AI list, or an empty string; 409 until the AI wave is canonical. */
+    private String ownerFilterSql(String alias, UUID teamId, String status, MapSqlParameterSource params) {
+        if (teamId == null && (status == null || status.isBlank())) return "";
+        if (ownershipRead == null) throw new ResponseStatusException(HttpStatus.CONFLICT, "AI ownership is not available");
+        String predicate = ownershipRead.filterPredicate(alias, teamId, status);
+        params.addValue("ownershipTeamId", teamId, Types.OTHER);
+        params.addValue("ownershipStatus", status == null || status.isBlank() ? null : status, Types.VARCHAR);
+        return " and " + predicate + " ";
+    }
+
+    /** Ownership envelope on the artifact detail and list rows (Release 3 F1). */
+    public record OwnershipEnvelope(String ownershipStatus, UUID ownerTeamId, String ownerTeam, String ownerSource,
+                                    Integer inheritanceDepth, UUID originSubjectId, String reason, UUID originSystemId,
+                                    String originSystemName, UUID originSystemRootArtifactId) {
+        public OwnershipEnvelope(String ownershipStatus, UUID ownerTeamId, String ownerTeam, String ownerSource,
+                                 Integer inheritanceDepth, UUID originSubjectId, String reason) {
+            this(ownershipStatus, ownerTeamId, ownerTeam, ownerSource, inheritanceDepth, originSubjectId, reason, null, null, null);
+        }
+
+        /** The AI system whose ownership subject is this envelope's origin, when the owner is inherited from one. */
+        OwnershipEnvelope withOriginSystem(UUID systemId, String systemName, UUID rootArtifactId) {
+            return new OwnershipEnvelope(ownershipStatus, ownerTeamId, ownerTeam, ownerSource, inheritanceDepth, originSubjectId,
+                    reason, systemId, systemName, rootArtifactId);
+        }
     }
 
     public record AgentVersionResponse(UUID id, String name, String nativeKind, boolean definitionVersion,
@@ -963,7 +1057,7 @@ public class AiSecurityApiService {
                                when f.risk_score >= 7 then 'HIGH' when f.risk_score >= 4 then 'MEDIUM' else 'LOW' end) severity,
                            f.status, f.title, f.evidence::text evidence_json,
                            f.first_observed_at, f.last_observed_at, f.closed_at resolved_at,
-                           f.closed_reason,
+                           f.closed_reason, f.exception_type, f.suppression_reason, f.suppressed_until,
                            coalesce(review.disposition, 'UNREVIEWED') as disposition
                       from findings f
                       """ + FINDING_CONTEXT + FINDING_PATHS + """
@@ -1655,7 +1749,7 @@ public class AiSecurityApiService {
                            when f.risk_score >= 7 then 'HIGH' when f.risk_score >= 4 then 'MEDIUM' else 'LOW' end) severity,
                        f.status, f.title, f.evidence::text evidence_json,
                        f.first_observed_at, f.last_observed_at, f.closed_at resolved_at,
-                       f.closed_reason,
+                       f.closed_reason, f.exception_type, f.suppression_reason, f.suppressed_until,
                        coalesce(review.disposition, 'UNREVIEWED') as disposition
                   from findings f
                   """ + FINDING_CONTEXT + FINDING_PATHS + """
@@ -1717,12 +1811,6 @@ public class AiSecurityApiService {
                 rs.getBoolean("active"),
                 AiSecurityFieldContract.responseSafe(
                         metadataSanitizer.sanitize(provider, nativeKind, rawAttributes).attributes()),
-                rs.getString("owner_name"),
-                rs.getString("owner_state"),
-                rs.getString("owner_source"),
-                (Double) rs.getObject("owner_confidence"),
-                rs.getString("owner_confidence_method"),
-                rs.getString("owner_confidence_method_version"),
                 rs.getString("business_criticality"),
                 rs.getString("environment"),
                 instant(rs, "first_observed_at"),
@@ -1733,7 +1821,7 @@ public class AiSecurityApiService {
                 rs.getInt("pii_finding_count"),
                 instant(rs, "pii_last_scanned_at"),
                 attachmentState,
-                systemIds, null);
+                systemIds, null, null);
     }
 
     private List<UUID> uuidArray(java.sql.Array array) throws SQLException {
@@ -1773,7 +1861,8 @@ public class AiSecurityApiService {
                 instant(rs, "first_observed_at"),
                 instant(rs, "last_observed_at"),
                 instant(rs, "resolved_at"),
-                rs.getString("closed_reason"),rs.getString("finding_kind"),readPathSummaries(rs.getString("path_summaries")));
+                rs.getString("closed_reason"),rs.getString("finding_kind"),readPathSummaries(rs.getString("path_summaries")),
+                rs.getString("exception_type"), rs.getString("suppression_reason"), instant(rs, "suppressed_until"));
     }
 
     private RunResponse run(SyncRun run) {
@@ -1871,31 +1960,42 @@ public class AiSecurityApiService {
     public record ArtifactResponse(
             UUID id, String provider, String providerResourceId, String artifactType, String nativeKind,
             String name, String accountId, String region, boolean active, Map<String, Object> attributes,
-            String ownerName, String ownerState, String ownerSource, Double ownerConfidence,
-            String ownerConfidenceMethod, String ownerConfidenceMethodVersion,
             String businessCriticality, String environment,
             Instant firstObservedAt, Instant lastObservedAt,
             String piiScanStatus, String piiSource, List<String> piiInfoTypes,
             int piiFindingCount, Instant piiLastScannedAt,
-            String attachmentState, List<UUID> systemIds, AiAgentDeploymentService.Metadata deployment
+            String attachmentState, List<UUID> systemIds, AiAgentDeploymentService.Metadata deployment,
+            OwnershipEnvelope ownership
     ) {
         public ArtifactResponse withDeployment(AiAgentDeploymentService.Metadata value) {
             return new ArtifactResponse(id, provider, providerResourceId, artifactType, nativeKind, name,
-                    accountId, region, active, attributes, ownerName, ownerState, ownerSource, ownerConfidence,
-                    ownerConfidenceMethod, ownerConfidenceMethodVersion, businessCriticality, environment,
+                    accountId, region, active, attributes, businessCriticality, environment,
                     firstObservedAt, lastObservedAt, piiScanStatus, piiSource, piiInfoTypes, piiFindingCount,
-                    piiLastScannedAt, attachmentState, systemIds, value);
+                    piiLastScannedAt, attachmentState, systemIds, value, ownership);
+        }
+
+        public ArtifactResponse withOwnership(OwnershipEnvelope value) {
+            return new ArtifactResponse(id, provider, providerResourceId, artifactType, nativeKind, name,
+                    accountId, region, active, attributes, businessCriticality, environment,
+                    firstObservedAt, lastObservedAt, piiScanStatus, piiSource, piiInfoTypes, piiFindingCount,
+                    piiLastScannedAt, attachmentState, systemIds, deployment, value);
         }
     }
 
     public record ArtifactSummaryResponse(
             UUID id, String name, String nativeKind, String provider, String accountId, String region,
             long criticalFindings, long highFindings, long totalFindings,
-            long policiesFailed, long policiesTotal, AiAgentDeploymentService.Metadata deployment
+            long policiesFailed, long policiesTotal, AiAgentDeploymentService.Metadata deployment,
+            OwnershipEnvelope ownership
     ) {
         public ArtifactSummaryResponse withDeployment(AiAgentDeploymentService.Metadata value) {
             return new ArtifactSummaryResponse(id, name, nativeKind, provider, accountId, region,
-                    criticalFindings, highFindings, totalFindings, policiesFailed, policiesTotal, value);
+                    criticalFindings, highFindings, totalFindings, policiesFailed, policiesTotal, value, ownership);
+        }
+
+        public ArtifactSummaryResponse withOwnership(OwnershipEnvelope value) {
+            return new ArtifactSummaryResponse(id, name, nativeKind, provider, accountId, region,
+                    criticalFindings, highFindings, totalFindings, policiesFailed, policiesTotal, deployment, value);
         }
     }
 
@@ -1945,7 +2045,9 @@ public class AiSecurityApiService {
             String artifactName, String evidenceSource, String evidenceClass,
             String severity, String status, String title, Map<String, Object> evidence,
             String reviewDisposition, Instant firstObservedAt, Instant lastObservedAt, Instant resolvedAt
-            , String closedReason, String findingKind, List<ExposurePathSummary> exposurePaths
+            , String closedReason, String findingKind, List<ExposurePathSummary> exposurePaths,
+            /** DEFERRED, FALSE_POSITIVE or ACCEPTED_RISK on a SUPPRESSED finding; null otherwise or on a row with no stored type. */
+            String exceptionType, String suppressionReason, Instant suppressedUntil
     ) {
     }
 

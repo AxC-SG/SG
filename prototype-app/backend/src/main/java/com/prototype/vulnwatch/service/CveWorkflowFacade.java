@@ -27,6 +27,7 @@ public class CveWorkflowFacade {
     private final FindingDeltaQueueService findingDeltaQueueService;
     private final FindingWorkflowFacade findingWorkflowFacade;
     private final OrgCveRecordService orgCveRecordService;
+    private final InvestigationEvidenceService evidenceService;
     private final RequestActorService requestActorService;
     private final TenantService tenantService;
     private final VulnerabilityRepository vulnerabilityRepository;
@@ -37,6 +38,7 @@ public class CveWorkflowFacade {
             FindingDeltaQueueService findingDeltaQueueService,
             FindingWorkflowFacade findingWorkflowFacade,
             OrgCveRecordService orgCveRecordService,
+            InvestigationEvidenceService evidenceService,
             RequestActorService requestActorService,
             TenantService tenantService,
             VulnerabilityRepository vulnerabilityRepository
@@ -46,6 +48,7 @@ public class CveWorkflowFacade {
         this.findingDeltaQueueService = findingDeltaQueueService;
         this.findingWorkflowFacade = findingWorkflowFacade;
         this.orgCveRecordService = orgCveRecordService;
+        this.evidenceService = evidenceService;
         this.requestActorService = requestActorService;
         this.tenantService = tenantService;
         this.vulnerabilityRepository = vulnerabilityRepository;
@@ -171,7 +174,8 @@ public class CveWorkflowFacade {
                         parseAnalystDispositions(request.componentAnalystDispositions),
                         request.severity,
                         dueDateOverride,
-                        forceNew)
+                        forceNew,
+                        request.assigneePrincipalId)
                 : findingWorkflowFacade.createManualFindingsForVulnerability(
                         tenant,
                         vulnerability,
@@ -181,7 +185,8 @@ public class CveWorkflowFacade {
                         parseApplicabilityDecisions(request.componentApplicabilityDecisions),
                         parseAnalystDispositions(request.componentAnalystDispositions),
                         request.severity,
-                        dueDateOverride);
+                        dueDateOverride,
+                        request.assigneePrincipalId);
 
         CveDetailController.ManualFindingResponse response = new CveDetailController.ManualFindingResponse();
         response.cveId = cveId;
@@ -232,6 +237,10 @@ public class CveWorkflowFacade {
                 actor.userId(),
                 expiresAt
         );
+        // EXCEPTION evidence needs an open investigation (investigation_id is NOT NULL); without one the suppress
+        // keeps only its audit event.
+        evidenceService.recordOrgCveSuppression(cveId, vulnerability.getId(), request.reason, request.duration,
+                actor.userId() == null ? "system" : actor.userId());
 
         CveDetailController.SuppressionResponse response = new CveDetailController.SuppressionResponse();
         response.cveId = cveId;
@@ -280,6 +289,8 @@ public class CveWorkflowFacade {
         dto.cveId = investigation.getVulnerability().getExternalId();
         dto.status = investigation.getStatus();
         dto.assignedTo = investigation.getAssignedTo();
+        dto.leadPrincipalId = investigation.getLeadPrincipalId();
+        dto.coordinatingTeamId = investigation.getCoordinatingTeamId();
         dto.priority = investigation.getPriority();
         dto.notes = investigation.getNotes();
         dto.createdAt = investigation.getCreatedAt();

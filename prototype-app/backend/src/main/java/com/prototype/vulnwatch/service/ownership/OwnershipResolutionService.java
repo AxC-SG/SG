@@ -57,14 +57,9 @@ public class OwnershipResolutionService {
         List<ClaimInput> claims = jdbc.query("""
                 SELECT c.id, c.priority, c.team_id, c.source_kind, c.observed_at, c.stale_after, c.expires_at,
                        t.status = 'ACTIVE' AS team_active,
-                       (EXISTS (SELECT 1 FROM platform.ownership_kill_switches k
-                                 WHERE k.source_kind = c.source_kind AND k.state = 'PAUSED'
-                                   AND (k.tenant_id IS NULL OR k.tenant_id = c.tenant_id))
-                        -- Phase 0B §2.6: cloud claims belong to CLOUD_BOM whatever the subject, and count only once
-                        -- that domain is CANONICAL. Until then they are evidence, like claims from a paused source.
-                        OR (c.source_kind IN ('AWS','GCP') AND NOT EXISTS (
-                                SELECT 1 FROM platform.ownership_domain_authority d
-                                 WHERE d.tenant_id = c.tenant_id AND d.domain = 'CLOUD_BOM' AND d.state = 'CANONICAL'))) AS source_paused
+                       EXISTS (SELECT 1 FROM platform.ownership_kill_switches k
+                                WHERE k.source_kind = c.source_kind AND k.state = 'PAUSED'
+                                  AND (k.tenant_id IS NULL OR k.tenant_id = c.tenant_id)) AS source_paused
                   FROM ownership_claim c JOIN team t ON t.id = c.team_id
                  WHERE c.subject_id = ? AND c.role = ? AND c.status = 'ACTIVE'
                 """, (rs, row) -> new ClaimInput(rs.getObject(1, UUID.class), rs.getInt(2), rs.getObject(3, UUID.class),

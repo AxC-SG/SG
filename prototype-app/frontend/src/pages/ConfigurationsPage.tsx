@@ -2,11 +2,11 @@ import React from 'react';
 import { useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { normalizeConfigurationsRouteView, type ConfigurationsRouteView } from '../app/routes';
-import { api } from '../api/client';
+import { api, ticketRoutingChangedPreview } from '../api/client';
 import { intelligenceApi } from '../features/intelligence/api';
 import { useActor } from '../features/auth/context';
 import { canManageRiskPolicy } from '../features/auth/roles';
-import type { OwnershipRuleResponse, RiskPolicy, SuppressionCondition, SuppressionRule, SuppressionRuleRequest } from '../features/configurations/types';
+import type { RiskPolicy, SuppressionCondition, SuppressionRule, SuppressionRuleRequest } from '../features/configurations/types';
 import {
   DEFAULT_AUTO_FINDING_RULES,
   DEFAULT_AUTO_FINDING_RULES_STORAGE_KEY,
@@ -15,6 +15,7 @@ import {
 import type { VulnerabilitySourceFilterConfig, VulnerabilitySourceFilterConfigRequest, VulnerabilitySourceSystem } from '../features/connect/types';
 import { useRiskPolicyQuery } from '../features/cve-workbench/queries';
 import { cveWorkbenchApi } from '../features/cve-workbench/api';
+import { countCreatedTickets } from '../features/findings/ticketRouting';
 import { AsyncSection } from '../components/AsyncSection';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { OwnershipDirectoryHub } from '../features/ownership/OwnershipDirectoryHub';
@@ -176,6 +177,11 @@ const FINDINGS_SCORE_COLUMNS: Record<string, Array<{ value: string; label: strin
     { value: 'purl', label: 'Package URL (purl)' },
   ],
 };
+
+/** Suppression rules never key on ownership (MVP 6.14 and 8.5); scoring and legacy ownership rules keep 'owner'. */
+const SUPPRESSION_COLUMNS: Record<string, Array<{ value: string; label: string }>> = Object.fromEntries(
+  Object.entries(FINDINGS_SCORE_COLUMNS).map(([table, columns]) => [table, columns.filter((column) => column.value !== 'owner')]),
+);
 
 // ── Findings Score — column types, operators, condition evaluation ─────────
 
@@ -396,84 +402,6 @@ const DEFAULT_RISK_POLICY: RiskPolicy = applyTriageDefaults({
   triagePatchGapBoost: 0.3,
 });
 
-type OwnershipRule = OwnershipRuleResponse;
-
-type OwnershipConditionRow = {
-  table: string;
-  column: string;
-  operator: string;
-  value: string;
-};
-
-type OwnershipRuleForm = {
-  name: string;
-  conditionLogic: 'AND' | 'OR';
-  conditions: OwnershipConditionRow[];
-  userGroup: string;
-};
-
-function blankOwnershipRuleForm(): OwnershipRuleForm {
-  return {
-    name: '',
-    conditionLogic: 'AND',
-    conditions: [{ table: 'ASSET', column: 'owner', operator: '=', value: '' }],
-    userGroup: '',
-  };
-}
-
-function formatOwnershipCondition(row: OwnershipConditionRow): string {
-  const tableLabel = FINDINGS_SCORE_TABLES.find((item) => item.value === row.table)?.label ?? row.table;
-  const columnLabel = FINDINGS_SCORE_COLUMNS[row.table]?.find((item) => item.value === row.column)?.label ?? row.column;
-  return `${tableLabel}.${columnLabel} ${row.operator} ${row.value || '—'}`;
-}
-
-function formatOwnershipRuleCondition(rule: OwnershipRule): string {
-  try {
-    const parsed = JSON.parse(rule.condition);
-    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.conditions)) {
-      const logic = parsed.logic === 'OR' ? 'ANY' : 'ALL';
-      const rows = parsed.conditions
-        .map((row: OwnershipConditionRow) => formatOwnershipCondition(row))
-        .join(` ${logic} `);
-      return rows || 'No conditions';
-    }
-  } catch {
-    // fall through to raw text
-  }
-  return rule.condition || 'No conditions';
-}
-
-function parseOwnershipRuleCondition(condition: string): OwnershipRuleForm {
-  try {
-    const parsed = JSON.parse(condition) as { logic?: 'AND' | 'OR'; conditions?: OwnershipConditionRow[] };
-    if (parsed && Array.isArray(parsed.conditions)) {
-      const conditions = parsed.conditions.length > 0
-        ? parsed.conditions.map((row) => ({
-          table: row.table || 'ASSET',
-          column: row.column || 'owner',
-          operator: row.operator || '=',
-          value: row.value || '',
-        }))
-        : [{ table: 'ASSET', column: 'owner', operator: '=', value: '' }];
-      return {
-        name: '',
-        conditionLogic: parsed.logic === 'OR' ? 'OR' : 'AND',
-        conditions,
-        userGroup: '',
-      };
-    }
-  } catch {
-    // Legacy free-text condition; present a blank builder row and keep the raw text as a cue.
-  }
-  return {
-    name: '',
-    conditionLogic: 'AND',
-    conditions: [{ table: 'ASSET', column: 'owner', operator: '=', value: condition || '' }],
-    userGroup: '',
-  };
-}
-
-
 function scoreSeverityLabel(score: number): { label: string; color: string } {
   if (score >= 9) return { label: 'Critical', color: 'var(--dp-critical)' };
   if (score >= 7) return { label: 'High', color: 'var(--dp-high)' };
@@ -508,20 +436,6 @@ export function ConfigurationsPage() {
   }, [activeSection]);
 
   const canEditRiskPolicy = canManageRiskPolicy(actor);
-  const [ownershipRules, setOwnershipRules] = React.useState<OwnershipRule[]>([]);
-  const [ownershipGroups, setOwnershipGroups] = React.useState<string[]>([]);
-  const [ownershipLoading, setOwnershipLoading] = React.useState(true);
-  const [ownershipLoadError, setOwnershipLoadError] = React.useState(false);
-  const [ownershipDeleteId, setOwnershipDeleteId] = React.useState<string | null>(null);
-  const [ownershipDeleting, setOwnershipDeleting] = React.useState(false);
-  const [ownershipDeleteError, setOwnershipDeleteError] = React.useState('');
-  const [ownershipExecutingId, setOwnershipExecutingId] = React.useState<string | null>(null);
-  const [ownershipShowForm, setOwnershipShowForm] = React.useState(false);
-  const [ownershipEditingId, setOwnershipEditingId] = React.useState<string | null>(null);
-  const [ownershipForm, setOwnershipForm] = React.useState<OwnershipRuleForm>(blankOwnershipRuleForm());
-  const [ownershipMessage, setOwnershipMessage] = React.useState('');
-  const [ownershipGroupOpen, setOwnershipGroupOpen] = React.useState(false);
-  const ownershipGroupRef = React.useRef<HTMLLabelElement | null>(null);
 
   // Triage score live simulator state
   const [triageSimEpss, setTriageSimEpss] = React.useState(0.45);
@@ -664,35 +578,6 @@ export function ConfigurationsPage() {
       setPolicy(applyTriageDefaults(riskPolicyQuery.data));
     }
   }, [riskPolicyQuery.data]);
-
-  // A failed list load is an error with Retry, never "No ownership rules defined yet".
-  const loadOwnershipRules = React.useCallback(() => {
-    setOwnershipLoading(true);
-    setOwnershipLoadError(false);
-    api.listOwnershipRules()
-      .then((rules) => setOwnershipRules(rules))
-      .catch(() => { setOwnershipRules([]); setOwnershipLoadError(true); })
-      .finally(() => setOwnershipLoading(false));
-  }, []);
-
-  React.useEffect(() => {
-    loadOwnershipRules();
-
-    api.listAssignmentGroups()
-      .then((groups) => setOwnershipGroups(Array.from(new Set(groups)).sort((a, b) => a.localeCompare(b))))
-      .catch(() => setOwnershipGroups([]));
-  }, [loadOwnershipRules]);
-
-  React.useEffect(() => {
-    if (!ownershipGroupOpen) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (!ownershipGroupRef.current?.contains(event.target as Node)) {
-        setOwnershipGroupOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
-  }, [ownershipGroupOpen]);
 
   React.useEffect(() => {
     if (!policy && riskPolicyQuery.error) {
@@ -1292,427 +1177,6 @@ export function ConfigurationsPage() {
     </div>
   );
 
-  // ── Ownership section ─────────────────────────────────────────────────────
-  const openOwnershipCreate = () => {
-    setOwnershipForm(blankOwnershipRuleForm());
-    setOwnershipEditingId(null);
-    setOwnershipMessage('');
-    setOwnershipGroupOpen(false);
-    setOwnershipShowForm(true);
-  };
-
-  const openOwnershipEdit = (rule: OwnershipRule) => {
-    setOwnershipForm({
-      ...parseOwnershipRuleCondition(rule.condition),
-      name: rule.name,
-      userGroup: rule.userGroup,
-    });
-    setOwnershipEditingId(rule.id);
-    setOwnershipMessage('');
-    setOwnershipGroupOpen(false);
-    setOwnershipShowForm(true);
-  };
-
-  const cancelOwnershipForm = () => {
-    setOwnershipShowForm(false);
-    setOwnershipEditingId(null);
-    setOwnershipMessage('');
-    setOwnershipGroupOpen(false);
-  };
-
-  const saveOwnershipRule = () => {
-    if (!ownershipForm.name.trim()) {
-      setOwnershipMessage('Name is required.');
-      return;
-    }
-    if (ownershipForm.conditions.length === 0 || ownershipForm.conditions.every((row) => !row.value.trim())) {
-      setOwnershipMessage('At least one condition value is required.');
-      return;
-    }
-    if (!ownershipForm.userGroup.trim()) {
-      setOwnershipMessage('User group is required.');
-      return;
-    }
-
-    const condition = JSON.stringify({
-      logic: ownershipForm.conditionLogic,
-      conditions: ownershipForm.conditions
-        .map((row) => ({ table: row.table, column: row.column, operator: row.operator, value: row.value }))
-        .filter((row) => row.value.trim().length > 0),
-    });
-    const payload = { name: ownershipForm.name.trim(), condition, userGroup: ownershipForm.userGroup.trim() };
-
-    const apiCall = ownershipEditingId
-      ? api.updateOwnershipRule(ownershipEditingId, payload)
-      : api.createOwnershipRule(payload);
-
-    apiCall
-      .then((saved) => {
-        setOwnershipRules((prev) =>
-          ownershipEditingId
-            ? prev.map((r) => (r.id === ownershipEditingId ? saved : r))
-            : [...prev, saved]
-        );
-        setOwnershipMessage(ownershipEditingId ? 'Ownership rule saved.' : 'Ownership rule created.');
-        setOwnershipShowForm(false);
-        setOwnershipEditingId(null);
-        setOwnershipGroupOpen(false);
-      })
-      .catch(() => setOwnershipMessage('Failed to save ownership rule.'));
-  };
-
-  const addOwnershipCondition = () => {
-    setOwnershipForm((current) => ({
-      ...current,
-      conditions: [...current.conditions, { table: 'ASSET', column: 'owner', operator: '=', value: '' }],
-    }));
-  };
-
-  const updateOwnershipCondition = (index: number, field: keyof OwnershipConditionRow, value: string) => {
-    setOwnershipForm((current) => ({
-      ...current,
-      conditions: current.conditions.map((row, rowIndex) => {
-        if (rowIndex !== index) return row;
-        const updated = { ...row, [field]: value } as OwnershipConditionRow;
-        if (field === 'table') {
-          const columns = FINDINGS_SCORE_COLUMNS[value] ?? [];
-          updated.column = columns[0]?.value ?? 'owner';
-          updated.operator = '=';
-          updated.value = '';
-        }
-        if (field === 'column') {
-          const colType = getColumnDataType(row.table, value);
-          updated.operator = defaultOperatorForType(colType);
-          updated.value = '';
-        }
-        return updated;
-      }),
-    }));
-  };
-
-  const removeOwnershipCondition = (index: number) => {
-    setOwnershipForm((current) => ({
-      ...current,
-      conditions: current.conditions.length > 1
-        ? current.conditions.filter((_, rowIndex) => rowIndex !== index)
-        : current.conditions,
-    }));
-  };
-
-  const filteredOwnershipGroups = ownershipGroups.filter((group) =>
-    group.toLowerCase().includes(ownershipForm.userGroup.trim().toLowerCase()),
-  );
-
-  const deleteOwnershipRule = (id: string) => {
-    setOwnershipDeleteError('');
-    setOwnershipDeleteId(id);
-  };
-
-  // The dialog stays open (and names the failure) when the delete is rejected.
-  const confirmDeleteOwnershipRule = () => {
-    const id = ownershipDeleteId;
-    if (!id) return;
-    setOwnershipDeleting(true);
-    setOwnershipDeleteError('');
-    api.deleteOwnershipRule(id)
-      .then(() => {
-        setOwnershipRules((prev) => prev.filter((r) => r.id !== id));
-        if (ownershipEditingId === id) {
-          cancelOwnershipForm();
-        }
-        setOwnershipDeleteId(null);
-        setOwnershipMessage('Ownership rule deleted.');
-      })
-      .catch(() => setOwnershipDeleteError('The ownership rule could not be deleted. Try again.'))
-      .finally(() => setOwnershipDeleting(false));
-  };
-
-  const executeOwnershipRule = (id: string) => {
-    setOwnershipExecutingId(id);
-    setOwnershipMessage('');
-    api.applyOwnershipRule(id)
-      .then(({ updated }) => setOwnershipMessage(`Executed: ${updated} finding${updated !== 1 ? 's' : ''} updated.`))
-      .catch(() => setOwnershipMessage('Execution failed. Please try again.'))
-      .finally(() => setOwnershipExecutingId(null));
-  };
-
-  const renderOwnership = () => (
-    <div className="config-section-body">
-      <div className="config-section-intro">
-        <p>
-          Define ownership routing rules by <strong>name</strong>, <strong>condition</strong>, and <strong>user group</strong>.
-          Use these rules to route work to the correct team when records match the stated condition.
-        </p>
-      </div>
-
-      {ownershipMessage && (
-        <div className="notice" role="status" style={{ marginBottom: 16 }}>
-          {ownershipMessage}
-        </div>
-      )}
-
-      {!ownershipShowForm && (
-        <AsyncSection
-          state={ownershipLoading ? 'pending' : ownershipLoadError ? 'error' : ownershipRules.length === 0 ? 'empty' : 'ready'}
-          loadingLabel="Loading ownership rules…"
-          errorMessage="Ownership rules could not be loaded."
-          onRetry={loadOwnershipRules}
-          emptyMessage="No ownership rules defined yet."
-        >
-        <div
-          className="config-table-scroll"
-          role="region"
-          aria-label="Ownership rules"
-          tabIndex={0}
-          style={{ marginBottom: 20, maxWidth: '100%', overflowX: 'auto' }}
-        >
-          <table style={{ width: '100%', minWidth: 720, borderCollapse: 'collapse', fontSize: '0.82rem' }}>
-            <thead>
-              <tr style={{ borderBottom: '2px solid var(--dp-border)', color: 'var(--text-2)', fontWeight: 600, textTransform: 'uppercase', fontSize: '0.71rem', letterSpacing: '0.04em' }}>
-                <th style={{ textAlign: 'left', padding: '4px 8px 6px 0' }}>Name</th>
-                <th style={{ textAlign: 'left', padding: '4px 8px 6px' }}>Condition</th>
-                <th style={{ textAlign: 'left', padding: '4px 8px 6px' }}>User Group</th>
-                <th style={{ textAlign: 'right', padding: '4px 8px 6px' }}>Findings</th>
-                <th style={{ textAlign: 'left', padding: '4px 8px 6px' }}>Updated</th>
-                <th style={{ padding: '4px 0 6px' }} />
-              </tr>
-            </thead>
-            <tbody>
-              {ownershipRules.map((rule) => (
-                <tr key={rule.id} style={{ borderBottom: '1px solid var(--dp-border)' }}>
-                  <td style={{ padding: '10px 8px 10px 0', fontWeight: 600 }}>{rule.name}</td>
-                  <td style={{ padding: '10px 8px', color: 'var(--text-2)', whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{formatOwnershipRuleCondition(rule)}</td>
-                  <td style={{ padding: '10px 8px', color: 'var(--text-2)' }}>{rule.userGroup}</td>
-                  <td style={{ padding: '10px 8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{rule.matchedCount}</td>
-                  <td style={{ padding: '10px 8px', color: 'var(--text-2)' }}>{formatInstant(rule.updatedAt)}</td>
-                  <td style={{ padding: '10px 0', whiteSpace: 'nowrap', textAlign: 'right' }}>
-                    <button type="button" className="btn-link" style={{ fontSize: '0.78rem', marginRight: 8 }} onClick={() => openOwnershipEdit(rule)}>Edit</button>
-                    <button type="button" className="btn-link" style={{ fontSize: '0.78rem', color: 'var(--dp-critical)', marginRight: 8 }} onClick={() => deleteOwnershipRule(rule.id)}>Delete</button>
-                    <button
-                      type="button"
-                      className="btn-link"
-                      style={{ fontSize: '0.78rem', color: 'var(--dp-accent)' }}
-                      disabled={ownershipExecutingId === rule.id}
-                      onClick={() => executeOwnershipRule(rule.id)}
-                    >
-                      {ownershipExecutingId === rule.id ? 'Running…' : 'Execute Now'}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        </AsyncSection>
-      )}
-
-      {ownershipShowForm ? (
-        <div style={{ background: 'var(--dp-surface-2)', border: '1px solid var(--dp-border)', borderRadius: 6, padding: 16, marginBottom: 16 }}>
-          <div className="form-grid ingestion-grid" style={{ marginBottom: 12 }}>
-            <label>Name *
-              <input
-                value={ownershipForm.name}
-                onChange={(e) => setOwnershipForm((current) => ({ ...current, name: e.target.value }))}
-                placeholder="e.g. Route internet-facing findings"
-              />
-            </label>
-            <label ref={ownershipGroupRef} style={{ position: 'relative' }}>User Group *
-              <input
-                value={ownershipForm.userGroup}
-                onFocus={() => setOwnershipGroupOpen(true)}
-                onClick={() => setOwnershipGroupOpen(true)}
-                onChange={(e) => {
-                  setOwnershipForm((current) => ({ ...current, userGroup: e.target.value }));
-                  setOwnershipGroupOpen(true);
-                }}
-                placeholder="Choose user group"
-                autoComplete="off"
-              />
-              {ownershipGroupOpen && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: 'calc(100% + 4px)',
-                    left: 0,
-                    right: 0,
-                    zIndex: 30,
-                    maxHeight: 220,
-                    overflowY: 'auto',
-                    overscrollBehavior: 'contain',
-                    background: 'var(--dp-bg)',
-                    border: '1px solid var(--dp-border)',
-                    borderRadius: 8,
-                    boxShadow: '0 18px 36px rgba(15, 23, 42, 0.12)',
-                    padding: 4,
-                  }}
-                >
-                  {filteredOwnershipGroups.length > 0 ? (
-                    filteredOwnershipGroups.map((group) => (
-                      <button
-                        key={group}
-                        type="button"
-                        onClick={() => {
-                          setOwnershipForm((current) => ({ ...current, userGroup: group }));
-                          setOwnershipGroupOpen(false);
-                        }}
-                        style={{
-                          width: '100%',
-                          textAlign: 'left',
-                          border: 'none',
-                          background: 'transparent',
-                          padding: '10px 12px',
-                          borderRadius: 6,
-                          cursor: 'pointer',
-                          fontSize: '0.88rem',
-                          fontWeight: 600,
-                        }}
-                        onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'rgba(76, 110, 245, 0.08)'; }}
-                        onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'transparent'; }}
-                      >
-                        {group}
-                      </button>
-                    ))
-                  ) : (
-                    <div style={{ padding: '10px 12px', color: 'var(--text-2)', fontSize: '0.82rem' }}>
-                      No matching groups
-                    </div>
-                  )}
-                </div>
-              )}
-            </label>
-          </div>
-          <div style={{ marginBottom: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
-              <span style={{ fontWeight: 600, fontSize: '0.82rem' }}>Conditions</span>
-              <span style={{ fontSize: '0.78rem', color: 'var(--text-2)' }}>Route when</span>
-              <select
-                value={ownershipForm.conditionLogic}
-                style={{ width: 100, margin: 0, fontSize: '0.8rem' }}
-                onChange={(e) => setOwnershipForm((current) => ({ ...current, conditionLogic: e.target.value as 'AND' | 'OR' }))}
-              >
-                <option value="AND">ALL (AND)</option>
-                <option value="OR">ANY (OR)</option>
-              </select>
-              <span style={{ fontSize: '0.78rem', color: 'var(--text-2)' }}>of these conditions match:</span>
-            </div>
-
-            <div style={{ display: 'grid', gap: 6, marginBottom: 8 }}>
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '40px 130px 160px 110px minmax(120px, 1fr) 22px',
-                  gap: 8,
-                  padding: '0 10px',
-                  color: 'var(--text-2)',
-                  fontSize: '0.7rem',
-                  fontWeight: 700,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.04em',
-                }}
-              >
-                <span>Logic</span>
-                <span>Table</span>
-                <span>Column</span>
-                <span>Operator</span>
-                <span>Value</span>
-                <span />
-              </div>
-              {ownershipForm.conditions.map((cond, index) => {
-                const columnType = getColumnDataType(cond.table, cond.column);
-                const operators = getOperatorsForType(columnType);
-                const isBoolean = columnType === 'boolean';
-                const isNumeric = columnType === 'numeric';
-                return (
-                  <div
-                    key={`${index}-${cond.table}-${cond.column}`}
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: '40px 130px 160px 110px minmax(120px, 1fr) 22px',
-                      gap: 8,
-                      alignItems: 'center',
-                      background: 'var(--panel-bg, var(--dp-bg))',
-                      border: '1px solid var(--dp-border)',
-                      borderRadius: 6,
-                      padding: '8px 10px',
-                    }}
-                  >
-                    <span style={{ fontSize: '0.73rem', fontWeight: 700, color: 'var(--dp-accent)', minWidth: 30, textAlign: 'center' }}>
-                      {index > 0 ? ownershipForm.conditionLogic : ''}
-                    </span>
-                    <select
-                      value={cond.table}
-                      style={{ width: '100%', margin: 0, fontSize: '0.8rem' }}
-                      onChange={(e) => updateOwnershipCondition(index, 'table', e.target.value)}
-                    >
-                      {FINDINGS_SCORE_TABLES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-                    </select>
-                    <select
-                      value={cond.column}
-                      style={{ width: '100%', margin: 0, fontSize: '0.8rem' }}
-                      onChange={(e) => updateOwnershipCondition(index, 'column', e.target.value)}
-                    >
-                      {(FINDINGS_SCORE_COLUMNS[cond.table] ?? []).map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-                    </select>
-                    <select
-                      value={cond.operator}
-                      style={{ width: '100%', margin: 0, fontSize: '0.8rem' }}
-                      onChange={(e) => updateOwnershipCondition(index, 'operator', e.target.value)}
-                    >
-                      {operators.map((op) => <option key={op.value} value={op.value}>{op.label}</option>)}
-                    </select>
-                    {isBoolean ? (
-                      <select
-                        value={cond.value}
-                        style={{ width: '100%', margin: 0, fontSize: '0.8rem' }}
-                        onChange={(e) => updateOwnershipCondition(index, 'value', e.target.value)}
-                      >
-                        <option value="true">true</option>
-                        <option value="false">false</option>
-                      </select>
-                    ) : (
-                      <input
-                        type={isNumeric ? 'number' : 'text'}
-                        placeholder="value"
-                        value={cond.value}
-                        onChange={(e) => updateOwnershipCondition(index, 'value', e.target.value)}
-                        style={{ width: '100%', border: '1px solid var(--dp-border)', borderRadius: 4, background: 'var(--panel-bg, var(--dp-bg))', fontSize: '0.8rem', padding: '7px 10px' }}
-                      />
-                    )}
-                    {ownershipForm.conditions.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => removeOwnershipCondition(index)}
-                        style={{ border: 'none', background: 'none', color: 'var(--dp-critical)', cursor: 'pointer', fontSize: '1rem', lineHeight: 1, padding: '0 2px' }}
-                      >
-                        ×
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            <button type="button" className="btn-link" onClick={addOwnershipCondition} style={{ fontSize: '0.8rem', marginTop: 6 }}>
-              + New condition
-            </button>
-          </div>
-          <div className="button-row form-submit-row">
-            <button type="button" className="btn btn-primary" onClick={saveOwnershipRule} disabled={!canEditRiskPolicy}>
-              {ownershipEditingId ? 'Update Rule' : 'Create Rule'}
-            </button>
-            <button type="button" className="btn btn-secondary" onClick={cancelOwnershipForm}>Close</button>
-          </div>
-        </div>
-      ) : canEditRiskPolicy && !ownershipLoading && (
-        <div className="button-row form-submit-row">
-          <button type="button" className="btn btn-secondary" onClick={openOwnershipCreate}>
-            + New Rule
-          </button>
-        </div>
-      )}
-    </div>
-  );
-
   // ── Dev tools section ──────────────────────────────────────────────────────
   // ── Findings Score section ─────────────────────────────────────────────────
   const renderFindingsScore = () => {
@@ -2110,31 +1574,12 @@ export function ConfigurationsPage() {
           {activeSection === 'triage' && renderTriage()}
           {activeSection === 'sla' && renderSla()}
           {activeSection === 'automation' && renderAutomation()}
-          {activeSection === 'ownership' && <OwnershipDirectoryHub legacyRules={renderOwnership()} />}
+          {activeSection === 'ownership' && <OwnershipDirectoryHub />}
           {activeSection === 'findings-score' && renderFindingsScore()}
           {activeSection === 'suppress' && renderSuppress()}
           {activeSection === 'auto-findings' && renderAutoFindings()}
         </div>
       </div>
-
-      <ConfirmDialog
-        isOpen={ownershipDeleteId != null}
-        title="Delete ownership rule?"
-        message={(
-          <>
-            <p>
-              This permanently deletes <strong>{ownershipRules.find((rule) => rule.id === ownershipDeleteId)?.name ?? 'this rule'}</strong>.
-              It will no longer route matching records.
-            </p>
-            {ownershipDeleteError && <p className="notice error" role="alert">{ownershipDeleteError}</p>}
-          </>
-        )}
-        confirmLabel="Delete rule"
-        busy={ownershipDeleting}
-        busyMessage="Deleting ownership rule…"
-        onConfirm={confirmDeleteOwnershipRule}
-        onCancel={() => { setOwnershipDeleteId(null); setOwnershipDeleteError(''); }}
-      />
     </div>
   );
 }
@@ -2316,7 +1761,7 @@ function SuppressionSection({ canEdit }: { canEdit: boolean }) {
       const updated = { ...c, [field]: val };
       // reset column/operator/value when table changes
       if (field === 'table') {
-        updated.column = FINDINGS_SCORE_COLUMNS[val]?.[0]?.value ?? 'severity';
+        updated.column = SUPPRESSION_COLUMNS[val]?.[0]?.value ?? 'severity';
         const colType = getColumnDataType(val, updated.column);
         updated.operator = defaultOperatorForType(colType);
         updated.value = colType === 'boolean' ? 'true' : '';
@@ -2646,7 +2091,7 @@ function SuppressionSection({ canEdit }: { canEdit: boolean }) {
                     style={{ width: 160, margin: 0, fontSize: '0.8rem' }}
                     onChange={(e) => updateCondition(i, 'column', e.target.value)}
                   >
-                    {(FINDINGS_SCORE_COLUMNS[cond.table] ?? []).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+                    {(SUPPRESSION_COLUMNS[cond.table] ?? []).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
                   </select>
                   <select
                     value={cond.operator}
@@ -3101,7 +2546,7 @@ function AutoFindingRulesSection({ canEdit }: { canEdit: boolean }) {
           priority: priorityFromSeverity(cve.severity),
           notes: `Auto-created by rule: ${rule.name}`,
           solutionInfo,
-          affectedAssets: detail.matchedSoftware.map((software) => ({
+          affectedAssets: detail.matchedSoftware.filter((software) => !!software.componentId).map((software) => ({
             componentId: software.componentId,
             assetName: software.assetName,
             assetIdentifier: software.assetIdentifier,
@@ -3370,11 +2815,31 @@ function AutoFindingRulesSection({ canEdit }: { canEdit: boolean }) {
             }
             if (!rule.createFindings || (result != null && ((result.createdCount ?? 0) > 0 || (result.reopenedCount ?? 0) > 0))) {
               const snowPayload = buildServiceNowIncidentPayload(cve, detail);
+              // No unattended server mode: preview this CVE's exact components, create with the preview's hash only when
+              // every finding routes, otherwise skip and report it.
+              const previewComponentIds = snowPayload.affectedAssets.map((asset) => asset.componentId);
               try {
-                const snowRaw = await cveWorkbenchApi.createServiceNowIncident(cve.externalId, snowPayload);
-                const snowResults = Array.isArray(snowRaw) ? snowRaw : [snowRaw];
-                totalIncidents += snowResults.filter((incident) => incident?.status === 'created').length || snowResults.length;
+                if (previewComponentIds.length === 0) {
+                  totalSkipped += 1;
+                  cveErrors.push(`${cve.externalId}: no components to route`);
+                  continue;
+                }
+                const preview = await api.previewTickets({ cveId: cve.externalId, componentIds: previewComponentIds });
+                if (preview.unroutable.length > 0) {
+                  totalSkipped += 1;
+                  cveErrors.push(`${cve.externalId}: ${preview.unroutable.length} findings need routing (conflict or no group)`);
+                } else {
+                  const tickets = await cveWorkbenchApi.createCveTickets(cve.externalId, {
+                    ...snowPayload, componentIds: previewComponentIds, routingHash: preview.routingHash ?? undefined,
+                  });
+                  totalIncidents += countCreatedTickets(tickets);
+                }
               } catch (snowErr) {
+                if (ticketRoutingChangedPreview(snowErr)) {
+                  totalSkipped += 1;
+                  cveErrors.push(`${cve.externalId}: routing changed during run; run again`);
+                  continue;
+                }
                 cveErrors.push(`${cve.externalId} ServiceNow: ${snowErr instanceof Error ? snowErr.message : String(snowErr)}`);
               }
             }

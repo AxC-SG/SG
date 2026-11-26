@@ -242,7 +242,7 @@ export type CreateFindingTicketRequest = {
   assignmentGroup?: string;
   notes?: string;
   solutionInfo?: string;
-  /** Canonical routing (Phase 0B §4.9): the preview's hash is required on the canonical path. */
+  /** Ticket routing (Phase 0B §4.9): the preview's hash is required on every create. */
   routingHash?: string;
   selectedAssignmentGroup?: string;
   assignmentGroupOverride?: string;
@@ -250,7 +250,10 @@ export type CreateFindingTicketRequest = {
   overrideReason?: string;
 };
 
-export type TicketRoutingBucket = 'TEAM' | 'UNOWNED' | 'OVERRIDE';
+export type TicketRoutingBucket = 'TEAM' | 'UNOWNED' | 'CONFLICT' | 'OVERRIDE';
+
+/** One batch's override; the key is `TEAM:<lowercase uuid>`, `UNOWNED` or `CONFLICT`. The reason is required, at most 500 characters. */
+export type BatchOverride = { assignmentGroup: string; reason: string };
 export type TicketRoutingSource = 'TEAM_MAPPING' | 'TENANT_DEFAULT' | 'USER_SELECTED' | 'OVERRIDE';
 
 export type TicketPreviewRequest = {
@@ -260,11 +263,11 @@ export type TicketPreviewRequest = {
   selectedAssignmentGroup?: string;
   assignmentGroupOverride?: string;
   overrideReason?: string;
+  /** Exclusive with `assignmentGroupOverride`. */
+  batchOverrides?: Record<string, BatchOverride>;
 };
 
 export type TicketPreview = {
-  /** False while the tickets read wave is off: today's behaviour applies and nothing is routed. */
-  canonical: boolean;
   batches: Array<{
     bucket: TicketRoutingBucket; teamId: string | null; teamName: string | null; assignmentGroup: string | null;
     routingSource: TicketRoutingSource; findingIds: string[];

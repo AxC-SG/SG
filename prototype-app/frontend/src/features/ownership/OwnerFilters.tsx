@@ -2,17 +2,10 @@ import { EMPTY_OWNER_FILTER, type OwnerFilterValue, type OwnerStatus } from './o
 import { useOwnershipTeamsQuery } from './queries';
 
 
-/**
- * Owner team and status filters for BOM occurrence lists (Phase 0B §3.7). Offered only once rows show canonical
- * ownership; the server answers 409 before CLOUD_BOM is canonical, which is shown as a plain state, never an error.
- */
-export function OwnerFilters({ value, onChange, offered, notCanonical }: {
-  value: OwnerFilterValue; onChange: (next: OwnerFilterValue) => void; offered: boolean; notCanonical: boolean;
-}) {
+/** Owner team and status filters for occurrence, inventory and AI lists (Phase 0B §3.7). */
+export function OwnerFilters({ value, onChange }: { value: OwnerFilterValue; onChange: (next: OwnerFilterValue) => void }) {
   const active = value.ownerTeamId !== '' || value.ownershipStatus !== '';
-  const visible = offered || active || notCanonical;
-  const teams = useOwnershipTeamsQuery('', 'ACTIVE', visible);
-  if (!visible) return null;
+  const teams = useOwnershipTeamsQuery('', 'ACTIVE', true);
   return (
     <div className="inventory-filter-row" role="group" aria-label="Owner filters">
       <div className="inventory-filter-field">
@@ -35,9 +28,6 @@ export function OwnerFilters({ value, onChange, offered, notCanonical }: {
         <div className="inventory-filter-field inventory-filter-clear">
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => onChange(EMPTY_OWNER_FILTER)}>Clear owner filters</button>
         </div>
-      )}
-      {notCanonical && (
-        <p className="panel-caption" role="status">Owner filters are available once BOM ownership is canonical.</p>
       )}
     </div>
   );

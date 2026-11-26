@@ -20,13 +20,11 @@ public record FindingsFilter(
         String vulnerabilityId,
         String packageName,
         String ecosystem,
-        String ownerGroup,
         String assignedTo,
         Boolean unassignedOnly,
         Boolean incidentLinked,
         String dueDateBand,
         String assetName,
-        String supportGroup,
         Boolean patchAvailable,
         String suppressedUntilBand,
         List<String> assetType,
@@ -57,22 +55,54 @@ public record FindingsFilter(
          * cursor (projection) paging; offset/JPA paging rejects them rather than returning a different result set.
          */
         UUID ownerTeamId,
-        String ownershipStatus
+        String ownershipStatus,
+        /**
+         * Exception filters (Ownership Release 3, B7). {@code exceptionType} and {@code exceptionState} select SUPPRESSED
+         * findings by their type (a null stored type reads as DEFERRED) and by ACTIVE, EXPIRED or REQUESTED;
+         * {@code suppressionRuleId} selects findings a rule suppressed; {@code expiringWithinDays} selects SUPPRESSED
+         * findings whose expiry falls within that many days from now. Each is exception state, never ownership.
+         */
+        List<String> exceptionType,
+        List<String> exceptionState,
+        UUID suppressionRuleId,
+        Integer expiringWithinDays
 ) {
+    /** Backward-compatible constructor for call sites predating the exception filters. */
+    public FindingsFilter(
+            List<String> severity, List<String> status, List<String> decisionState, List<String> creationSource,
+            List<String> matchMethod, List<String> vexStatus, List<String> vexFreshness, List<String> vexProvider,
+            Double minConfidence, String vulnerabilityId, String packageName, String ecosystem,
+            String assignedTo, Boolean unassignedOnly, Boolean incidentLinked, String dueDateBand, String assetName,
+            Boolean patchAvailable, String suppressedUntilBand, List<String> assetType,
+            String groupField, String groupValue, List<String> findingKind, List<String> affectedAiResourceId,
+            Boolean hasAffectedAiResource, UUID ownerTeamId, String ownershipStatus
+    ) {
+        this(severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness, vexProvider, minConfidence,
+                vulnerabilityId, packageName, ecosystem, assignedTo, unassignedOnly, incidentLinked, dueDateBand,
+                assetName, patchAvailable, suppressedUntilBand, assetType, groupField, groupValue, findingKind,
+                affectedAiResourceId, hasAffectedAiResource, ownerTeamId, ownershipStatus, null, null, null, null);
+    }
+
+    /** True when any exception filter is set. */
+    public boolean hasExceptionFilter() {
+        return (exceptionType != null && !exceptionType.isEmpty()) || (exceptionState != null && !exceptionState.isEmpty())
+                || suppressionRuleId != null || expiringWithinDays != null;
+    }
+
     /** Backward-compatible constructor for call sites predating the ownership filters. */
     public FindingsFilter(
             List<String> severity, List<String> status, List<String> decisionState, List<String> creationSource,
             List<String> matchMethod, List<String> vexStatus, List<String> vexFreshness, List<String> vexProvider,
-            Double minConfidence, String vulnerabilityId, String packageName, String ecosystem, String ownerGroup,
+            Double minConfidence, String vulnerabilityId, String packageName, String ecosystem,
             String assignedTo, Boolean unassignedOnly, Boolean incidentLinked, String dueDateBand, String assetName,
-            String supportGroup, Boolean patchAvailable, String suppressedUntilBand, List<String> assetType,
+            Boolean patchAvailable, String suppressedUntilBand, List<String> assetType,
             String groupField, String groupValue, List<String> findingKind, List<String> affectedAiResourceId,
             Boolean hasAffectedAiResource
     ) {
         this(severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness, vexProvider, minConfidence,
-                vulnerabilityId, packageName, ecosystem, ownerGroup, assignedTo, unassignedOnly, incidentLinked, dueDateBand,
-                assetName, supportGroup, patchAvailable, suppressedUntilBand, assetType, groupField, groupValue, findingKind,
-                affectedAiResourceId, hasAffectedAiResource, null, null);
+                vulnerabilityId, packageName, ecosystem, assignedTo, unassignedOnly, incidentLinked, dueDateBand,
+                assetName, patchAvailable, suppressedUntilBand, assetType, groupField, groupValue, findingKind,
+                affectedAiResourceId, hasAffectedAiResource, null, null, null, null, null, null);
     }
 
     /** True when the canonical ownership filters are set. */
@@ -93,18 +123,16 @@ public record FindingsFilter(
         String vulnerabilityId,
         String packageName,
         String ecosystem,
-        String ownerGroup,
         String assignedTo,
         Boolean unassignedOnly,
         Boolean incidentLinked,
         String dueDateBand,
         String assetName,
-        String supportGroup,
         Boolean patchAvailable,
         String suppressedUntilBand,
         List<String> assetType
     ) {
-        this(severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness, vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, ownerGroup, assignedTo, unassignedOnly, incidentLinked, dueDateBand, assetName, supportGroup, patchAvailable, suppressedUntilBand, assetType, null, null, null, null, null);
+        this(severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness, vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, assignedTo, unassignedOnly, incidentLinked, dueDateBand, assetName, patchAvailable, suppressedUntilBand, assetType, null, null, null, null, null);
     }
 
     /** Backward-compatible constructor for call sites predating the AI-resource filters. */
@@ -121,13 +149,11 @@ public record FindingsFilter(
             String vulnerabilityId,
             String packageName,
             String ecosystem,
-            String ownerGroup,
             String assignedTo,
             Boolean unassignedOnly,
             Boolean incidentLinked,
             String dueDateBand,
             String assetName,
-            String supportGroup,
             Boolean patchAvailable,
             String suppressedUntilBand,
             List<String> assetType,
@@ -137,8 +163,8 @@ public record FindingsFilter(
     ) {
         this(
                 severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness,
-                vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, ownerGroup, assignedTo,
-                unassignedOnly, incidentLinked, dueDateBand, assetName, supportGroup, patchAvailable,
+                vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, assignedTo,
+                unassignedOnly, incidentLinked, dueDateBand, assetName, patchAvailable,
                 suppressedUntilBand, assetType, groupField, groupValue, findingKind, null, null
         );
     }
@@ -157,20 +183,18 @@ public record FindingsFilter(
             String vulnerabilityId,
             String packageName,
             String ecosystem,
-            String ownerGroup,
             String assignedTo,
             Boolean unassignedOnly,
             Boolean incidentLinked,
             String dueDateBand,
             String assetName,
-            String supportGroup,
             Boolean patchAvailable,
             String suppressedUntilBand
     ) {
         this(
                 severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness,
-                vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, ownerGroup, assignedTo,
-                unassignedOnly, incidentLinked, dueDateBand, assetName, supportGroup, patchAvailable,
+                vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, assignedTo,
+                unassignedOnly, incidentLinked, dueDateBand, assetName, patchAvailable,
                 suppressedUntilBand, null
         );
     }

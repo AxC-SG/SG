@@ -11,7 +11,7 @@ function actor(role: string): ActorContext {
   return { creator: false, principal: `${role.toLowerCase()}@example.test`, userId: 'u-1', tenantId: 't-1', tenantName: 'Acme', roles: [`ROLE_${role}`] };
 }
 
-const coverage: OwnershipCoverage = { authorityState: 'LEGACY_PENDING_MIGRATION', owned: 0, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 };
+const coverage: OwnershipCoverage = { owned: 0, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 };
 
 const source = (overrides: Partial<IdentitySource> = {}): IdentitySource => ({
   id: 'src-1', kind: 'SERVICENOW', displayName: 'Acme ServiceNow', instanceUrl: 'https://acme.service-now.com', authType: 'BASIC',
@@ -20,7 +20,7 @@ const source = (overrides: Partial<IdentitySource> = {}): IdentitySource => ({
 });
 
 const cloud = (overrides: Partial<CloudOwnershipSource> = {}): CloudOwnershipSource => ({
-  provider: 'AWS', deploymentEnabled: true, configured: true, domainState: 'DARK', paused: false, pauseReason: null, intervalValid: true,
+  provider: 'AWS', deploymentEnabled: true, configured: true, paused: false, pauseReason: null, intervalValid: true,
   intervalMinutes: 60, settings: { ownerKey: true, teamKey: true, accountInput: true, intervalMinutes: 60 }, accountTagsConfigured: false,
   activeClaims: 12, openAnomalies: 0, ...overrides
 });
@@ -44,7 +44,7 @@ const impact = (overrides: Partial<GroupMappingImpact> = {}): GroupMappingImpact
 function renderHub(role: string, view: string) {
   return renderWithProviders(
     <ActorContextState.Provider value={actor(role)}>
-      <OwnershipDirectoryHub legacyRules={<p>legacy rule editor</p>} />
+      <OwnershipDirectoryHub />
     </ActorContextState.Provider>,
     { route: `/configurations/ownership?view=${view}` }
   );
@@ -55,10 +55,6 @@ describe('Ownership Sources and Mappings views', () => {
     vi.spyOn(api, 'getOwnershipCoverage').mockResolvedValue(coverage);
     vi.spyOn(api, 'getOwnershipEncryption').mockResolvedValue({ ready: true, reason: null });
     vi.spyOn(api, 'listCloudOwnershipSources').mockResolvedValue([]);
-    vi.spyOn(api, 'getOwnershipQualification').mockResolvedValue({
-      domain: 'CORE', state: 'LEGACY', passed: false, blockers: [], checks: {},
-      comparison: { match: 0, mismatch: 0, legacyOnly: 0, canonicalOnly: 0, bothEmpty: 0 }, reportHash: ''
-    });
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -171,7 +167,7 @@ describe('Ownership Sources and Mappings views', () => {
     renderHub('TENANT_ADMIN', 'sources');
 
     expect(await screen.findByText('Healthy')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Add ServiceNow source' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
     const form = await screen.findByRole('dialog', { name: 'Add ServiceNow source' });
     fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Second' } });
     fireEvent.change(within(form).getByLabelText('Instance URL'), { target: { value: 'https://second.service-now.com' } });
@@ -180,7 +176,7 @@ describe('Ownership Sources and Mappings views', () => {
     fireEvent.change(within(form).getByLabelText('People filter (sys_user)'), { target: { value: 'active=true' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Add source' }));
     await waitFor(() => expect(create).toHaveBeenCalledWith({
-      displayName: 'Second', instanceUrl: 'https://second.service-now.com', authType: 'BASIC', username: 'svc', secret: 's3cret',
+      kind: 'SERVICENOW', displayName: 'Second', instanceUrl: 'https://second.service-now.com', authType: 'BASIC', username: 'svc', secret: 's3cret',
       filters: { sys_user: 'active=true' }, schedule: 'PT24H'
     }));
     expect(await screen.findByText('Source Second saved.')).toBeInTheDocument();
@@ -193,6 +189,86 @@ describe('Ownership Sources and Mappings views', () => {
     expect(await screen.findByText('Complete scan queued.')).toBeInTheDocument();
   });
 
+  it('sourcesPanelConfiguresEntra', async () => {
+    vi.spyOn(api, 'listIdentitySources').mockResolvedValue([]);
+    const create = vi.spyOn(api, 'createIdentitySource').mockResolvedValue(source({
+      id: 'src-3', kind: 'ENTRA', displayName: 'Contoso Entra', instanceUrl: null, authType: null,
+      config: { directoryTenantId: 'contoso.com', clientId: '11111111-2222-3333-4444-555555555555', groupIds: [] }
+    }));
+    renderHub('TENANT_ADMIN', 'sources');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Add source' }));
+    const form = await screen.findByRole('dialog', { name: 'Add ServiceNow source' });
+    fireEvent.change(within(form).getByLabelText('Source type'), { target: { value: 'ENTRA' } });
+    expect(await screen.findByRole('dialog', { name: 'Add Microsoft Entra ID source' })).toBeInTheDocument();
+    expect(within(form).queryByLabelText('Instance URL')).not.toBeInTheDocument();
+    const secret = within(form).getByLabelText('Client secret');
+    expect(secret).toHaveAttribute('type', 'password');
+    expect(secret).toHaveValue('');
+    fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Contoso Entra' } });
+    fireEvent.change(within(form).getByLabelText('Directory (tenant) ID or domain'), { target: { value: ' contoso.com ' } });
+    fireEvent.change(within(form).getByLabelText('Application (client) ID'), { target: { value: '11111111-2222-3333-4444-555555555555' } });
+    fireEvent.change(secret, { target: { value: 'entra-s3cret' } });
+    fireEvent.change(within(form).getByLabelText('Group scope'), { target: { value: 'aaaa, bbbb  cccc' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Add source' }));
+
+    await waitFor(() => expect(create).toHaveBeenCalledWith({
+      kind: 'ENTRA', displayName: 'Contoso Entra', directoryTenantId: 'contoso.com', clientId: '11111111-2222-3333-4444-555555555555',
+      clientSecret: 'entra-s3cret', groupIds: ['aaaa', 'bbbb', 'cccc'], schedule: 'PT24H'
+    }));
+    expect(await screen.findByText('Source Contoso Entra saved.')).toBeInTheDocument();
+  });
+
+  it('configures an Okta source with either a private key or an API token, never both', async () => {
+    vi.spyOn(api, 'listIdentitySources').mockResolvedValue([]);
+    const create = vi.spyOn(api, 'createIdentitySource').mockResolvedValue(source({ kind: 'OKTA', displayName: 'Acme Okta' }));
+    renderHub('TENANT_ADMIN', 'sources');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Add source' }));
+    const form = await screen.findByRole('dialog', { name: 'Add ServiceNow source' });
+    fireEvent.change(within(form).getByLabelText('Source type'), { target: { value: 'OKTA' } });
+    fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Acme Okta' } });
+    fireEvent.change(within(form).getByLabelText('Org URL'), { target: { value: 'https://acme.okta.com' } });
+    fireEvent.change(within(form).getByLabelText('Client ID'), { target: { value: '0oa1' } });
+    const pem = within(form).getByLabelText('Private key (PEM)');
+    expect(pem).toHaveAttribute('type', 'password');
+    fireEvent.change(pem, { target: { value: '-----BEGIN PRIVATE KEY----- AAAA -----END PRIVATE KEY-----' } });
+    fireEvent.change(within(form).getByLabelText('Authentication'), { target: { value: 'API_TOKEN' } });
+    expect(within(form).queryByLabelText('Private key (PEM)')).not.toBeInTheDocument();
+    const token = within(form).getByLabelText('API token');
+    expect(token).toHaveAttribute('type', 'password');
+    expect(token).toHaveValue('');
+    fireEvent.change(token, { target: { value: 'okta-t0ken' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Add source' }));
+
+    await waitFor(() => expect(create).toHaveBeenCalledWith({
+      kind: 'OKTA', displayName: 'Acme Okta', orgUrl: 'https://acme.okta.com', clientId: null, privateKeyPem: null, apiToken: 'okta-t0ken',
+      groupIds: [], schedule: 'PT24H'
+    }));
+  });
+
+  it('shows a configured Entra source with its secret as configured and never prefilled', async () => {
+    vi.spyOn(api, 'listIdentitySources').mockResolvedValue([source({
+      id: 'src-3', kind: 'ENTRA', displayName: 'Contoso Entra', instanceUrl: null, authType: null, state: 'ENABLED',
+      config: { directoryTenantId: 'contoso.com', clientId: '11111111-2222-3333-4444-555555555555', groupIds: ['aaaa'] }
+    })]);
+    const update = vi.spyOn(api, 'updateIdentitySource').mockResolvedValue(source({ kind: 'ENTRA' }));
+    renderHub('TENANT_ADMIN', 'sources');
+
+    expect(await screen.findByText(/Microsoft Entra ID · contoso.com/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const form = await screen.findByRole('dialog', { name: 'Edit Contoso Entra' });
+    expect(within(form).queryByLabelText('Source type')).not.toBeInTheDocument();
+    expect(within(form).getByText(/Configured · leave blank to keep/)).toBeInTheDocument();
+    expect(within(form).getByLabelText(/Client secret/)).toHaveValue('');
+    expect(within(form).getByLabelText('Group scope')).toHaveValue('aaaa');
+    fireEvent.click(within(form).getByRole('button', { name: 'Save source' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith('src-3', {
+      kind: 'ENTRA', displayName: 'Contoso Entra', directoryTenantId: 'contoso.com', clientId: '11111111-2222-3333-4444-555555555555',
+      clientSecret: null, groupIds: ['aaaa'], schedule: 'PT24H', version: 2
+    }));
+  });
+
   it('lets an inventory admin pause but not configure, and shows a failed load with retry', async () => {
     const list = vi.spyOn(api, 'listIdentitySources').mockRejectedValueOnce(new Error('Server unavailable'))
       .mockResolvedValue([source({ state: 'ERROR', health: 'FAILING', lastError: 'UNAVAILABLE: ServiceNow did not respond' })]);
@@ -203,7 +279,7 @@ describe('Ownership Sources and Mappings views', () => {
     fireEvent.click(screen.getByRole('button', { name: /retry/i }));
     expect(await screen.findByText('UNAVAILABLE: ServiceNow did not respond')).toBeInTheDocument();
     expect(list).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole('button', { name: 'Add ServiceNow source' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add source' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'Pause: Acme ServiceNow?' })).getByRole('button', { name: 'Pause source' }));

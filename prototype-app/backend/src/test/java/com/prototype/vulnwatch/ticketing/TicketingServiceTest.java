@@ -35,11 +35,11 @@ class TicketingServiceTest {
         TicketingProvider jira = provider(TicketingSystem.JIRA, true, new TicketRef(
                 TicketingSystem.JIRA, "SEC-42", "10042",
                 "https://acme.atlassian.net/browse/SEC-42", "Open", "created"));
-        TicketingService service = TicketingServices.legacy(
+        TicketingService service = TicketingServices.routed(
                 new TicketingProviderRegistry(List.of(jira, provider(TicketingSystem.SERVICENOW, true, null))),
                 findings);
 
-        TicketRef ref = service.createTicketForFinding(tenant, findingId, TicketRequest.empty());
+        TicketRef ref = service.createTicketForFinding(tenant, findingId, TicketRequest.empty(), TicketingServices.context());
 
         assertEquals("SEC-42", ref.externalKey());
         verify(finding).setIncidentId("SEC-42");
@@ -54,7 +54,7 @@ class TicketingServiceTest {
         Finding finding = openFinding();
         when(findings.findById(findingId)).thenReturn(Optional.of(finding));
 
-        TicketingService service = TicketingServices.legacy(
+        TicketingService service = TicketingServices.routed(
                 new TicketingProviderRegistry(List.of(
                         provider(TicketingSystem.JIRA, false, null),
                         provider(TicketingSystem.SERVICENOW, true, new TicketRef(
@@ -62,7 +62,7 @@ class TicketingServiceTest {
                                 "https://acme.service-now.com/incident.do?sys_id=abc123", "New", "created")))),
                 findings);
 
-        TicketRef ref = service.createTicketForFinding(tenant, findingId, TicketRequest.empty());
+        TicketRef ref = service.createTicketForFinding(tenant, findingId, TicketRequest.empty(), TicketingServices.context());
 
         assertEquals(TicketingSystem.SERVICENOW, ref.system());
         verify(finding).setIncidentProvider("servicenow");
@@ -70,14 +70,14 @@ class TicketingServiceTest {
 
     @Test
     void refusesWhenNoTicketingSystemIsConfigured() {
-        TicketingService service = TicketingServices.legacy(
+        TicketingService service = TicketingServices.routed(
                 new TicketingProviderRegistry(List.of(
                         provider(TicketingSystem.JIRA, false, null),
                         provider(TicketingSystem.SERVICENOW, false, null))),
                 findings);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.createTicketForFinding(tenant, findingId, TicketRequest.empty()));
+                () -> service.createTicketForFinding(tenant, findingId, TicketRequest.empty(), TicketingServices.context()));
 
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, ex.getStatusCode());
         // The finding is never even loaded, so a misconfigured tenant cannot mutate rows.
@@ -90,11 +90,11 @@ class TicketingServiceTest {
         when(finding.getStatus()).thenReturn(FindingStatus.RESOLVED);
         when(findings.findById(findingId)).thenReturn(Optional.of(finding));
 
-        TicketingService service = TicketingServices.legacy(
+        TicketingService service = TicketingServices.routed(
                 new TicketingProviderRegistry(List.of(provider(TicketingSystem.JIRA, true, null))), findings);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.createTicketForFinding(tenant, findingId, TicketRequest.empty()));
+                () -> service.createTicketForFinding(tenant, findingId, TicketRequest.empty(), TicketingServices.context()));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
         verify(findings, never()).save(any());
@@ -109,11 +109,11 @@ class TicketingServiceTest {
         when(finding.getIncidentProvider()).thenReturn("servicenow");
         when(findings.findById(findingId)).thenReturn(Optional.of(finding));
 
-        TicketingService service = TicketingServices.legacy(
+        TicketingService service = TicketingServices.routed(
                 new TicketingProviderRegistry(List.of(provider(TicketingSystem.JIRA, true, null))), findings);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.createTicketForFinding(tenant, findingId, TicketRequest.empty()));
+                () -> service.createTicketForFinding(tenant, findingId, TicketRequest.empty(), TicketingServices.context()));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
         assertTrue(ex.getReason() != null && ex.getReason().contains("INC0012345"));
@@ -123,11 +123,11 @@ class TicketingServiceTest {
     @Test
     void reportsNotFoundForAnUnknownFinding() {
         when(findings.findById(findingId)).thenReturn(Optional.empty());
-        TicketingService service = TicketingServices.legacy(
+        TicketingService service = TicketingServices.routed(
                 new TicketingProviderRegistry(List.of(provider(TicketingSystem.JIRA, true, null))), findings);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.createTicketForFinding(tenant, findingId, TicketRequest.empty()));
+                () -> service.createTicketForFinding(tenant, findingId, TicketRequest.empty(), TicketingServices.context()));
 
         assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
     }
@@ -138,7 +138,7 @@ class TicketingServiceTest {
      */
     @Test
     void treatsATicketWithNoRecordedProviderAsServiceNow() {
-        TicketingService service = TicketingServices.legacy(new TicketingProviderRegistry(List.of()), findings);
+        TicketingService service = TicketingServices.routed(new TicketingProviderRegistry(List.of()), findings);
         Finding legacy = mock(Finding.class);
         when(legacy.getIncidentId()).thenReturn("INC0000001");
         when(legacy.getIncidentProvider()).thenReturn(null);
@@ -148,7 +148,7 @@ class TicketingServiceTest {
 
     @Test
     void reportsNoOwningSystemForAFindingWithoutATicket() {
-        TicketingService service = TicketingServices.legacy(new TicketingProviderRegistry(List.of()), findings);
+        TicketingService service = TicketingServices.routed(new TicketingProviderRegistry(List.of()), findings);
         Finding untouched = mock(Finding.class);
         when(untouched.getIncidentId()).thenReturn(null);
 
@@ -158,7 +158,7 @@ class TicketingServiceTest {
 
     @Test
     void statusNamesTheActiveSystemAndTheOnesItOutranks() {
-        TicketingService service = TicketingServices.legacy(
+        TicketingService service = TicketingServices.routed(
                 new TicketingProviderRegistry(List.of(
                         provider(TicketingSystem.SERVICENOW, true, null),
                         provider(TicketingSystem.JIRA, true, null))),

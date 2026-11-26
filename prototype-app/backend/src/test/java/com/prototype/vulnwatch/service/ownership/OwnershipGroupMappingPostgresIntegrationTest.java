@@ -11,6 +11,7 @@ import com.prototype.vulnwatch.service.TenantSchemaMigrationService;
 import com.prototype.vulnwatch.service.TenantService;
 import com.prototype.vulnwatch.service.ownership.DirectoryService.ObservedGroup;
 import com.prototype.vulnwatch.service.ownership.GroupTeamMappingService.ChangeResult;
+import com.prototype.vulnwatch.service.ownership.GroupTeamMappingService.GroupRow;
 import com.prototype.vulnwatch.service.ownership.GroupTeamMappingService.Impact;
 import com.prototype.vulnwatch.service.ownership.GroupTeamMappingService.Mapping;
 import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
@@ -65,9 +66,6 @@ class OwnershipGroupMappingPostgresIntegrationTest {
         migrations.provisionNewTenant(created);
         tenant = tenantService.resolveTenantUuid(created.getId());
         keys.provision(tenant.getId());
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state, updated_by) VALUES (?, 'CORE', 'DARK', 'test')""",
-                tenant.getId()));
         enter();
         payments = teams.createTeam("Payments", null, null, "admin").id();
         identity = teams.createTeam("Identity", null, null, "admin").id();
@@ -83,7 +81,6 @@ class OwnershipGroupMappingPostgresIntegrationTest {
     @AfterEach
     void clear() {
         TenantContext.clear();
-        TenantContext.runAsPlatform(() -> jdbc.update("DELETE FROM platform.ownership_domain_authority WHERE tenant_id = ?", tenant.getId()));
     }
 
     @Test
@@ -183,6 +180,37 @@ class OwnershipGroupMappingPostgresIntegrationTest {
         assertThat(ownerOf(web)).isNull();
     }
 
+    @Test
+    void entraGroupCanMapToTeam() {
+        UUID entra = entraGroup("a1b2c3d4-0000-4000-8000-000000000001", "Payments");
+
+        assertThat(mappings.groups("pay", 10)).extracting(GroupRow::externalGroupId).contains(entra);
+        assertThat(mappings.suggest(entra, "Payments", "sync")).isTrue();
+        Impact impact = mappings.preview(entra, identity, "admin");
+        assertThat(impact.sameInstance()).isFalse();
+        assertThat(impact.affectedCis()).isZero();
+        ChangeResult result = mappings.activate(entra, identity, "Identity owns it", impact.previewToken(), false, "admin");
+        assertThat(result.mapping().state()).isEqualTo("ACTIVE");
+        assertThat(result.mapping().teamId()).isEqualTo(identity);
+        assertThat(result.republishedCis()).isZero();
+        assertThat(mappings.retire(result.mapping().id(), null, mappings.preview(entra, null, "admin").previewToken(), false, "admin").mapping().state())
+                .isEqualTo("RETIRED");
+    }
+
+    @Test
+    void cmdbResolutionIgnoresEntraMappings() {
+        // An Entra group whose id looks like a sys_id, mapped to Identity, and a CI whose support group references that value.
+        UUID entra = entraGroup(GROUP_SYS_ID, "Mystery Ops");
+        Impact impact = mappings.preview(entra, identity, "admin");
+        mappings.activate(entra, identity, null, impact.previewToken(), false, "admin");
+        UUID web = ci("b".repeat(32), GROUP_SYS_ID);
+
+        producer.publish(tenant.getId(), Instant.now().minusSeconds(1), true, false);
+        enter();
+
+        assertThat(ownerOf(web)).as("only ServiceNow mappings resolve a CMDB support group").isNull();
+    }
+
     // ----- helpers ------------------------------------------------------------------------------------------
 
     private UUID groupOn(String instance, String sysId, String name) {
@@ -190,6 +218,13 @@ class OwnershipGroupMappingPostgresIntegrationTest {
                 .findFirst().orElseGet(() -> directory.createProviderSource("SERVICENOW", "ServiceNow " + instance, null,
                         "{\"instanceUrl\":\"" + instance + "\"}", "PT24H", "admin"));
         return directory.observeGroup(new ObservedGroup(source, sysId, name, true), null, "sync").externalGroupId();
+    }
+
+    private UUID entraGroup(String externalId, String name) {
+        UUID source = jdbc.queryForList("SELECT id FROM identity_source WHERE kind = 'ENTRA'", UUID.class).stream().findFirst()
+                .orElseGet(() -> directory.createProviderSource("ENTRA", "Entra", null,
+                        "{\"directoryTenantId\":\"contoso.com\",\"clientId\":\"c\"}", "PT24H", "admin"));
+        return directory.observeGroup(new ObservedGroup(source, externalId, name, true), null, "sync").externalGroupId();
     }
 
     /**

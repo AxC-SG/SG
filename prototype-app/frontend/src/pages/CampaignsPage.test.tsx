@@ -94,9 +94,9 @@ function buildDetail(overrides: Partial<CampaignDetail> = {}): CampaignDetail {
       outcome: 'OPEN',
       dueAt: '2026-06-20T00:00:00Z',
       incidentId: 'INC-100',
-      ownerAtAdd: { teamId: null, teamName: null, status: 'LEGACY_PENDING_MIGRATION', assignmentId: null },
-      currentOwnership: { objectId: 'uuid-f-100', authorityDomain: 'CORE', authorityState: 'LEGACY_PENDING_MIGRATION', ownerTeamId: null,
-        ownerTeamName: null, ownershipStatus: null, sourceKind: null, resolvedAt: null, legacyOwnerLabel: 'Platform Ops' },
+      ownerAtAdd: { teamId: null, teamName: null, status: null, assignmentId: null },
+      currentOwnership: { objectId: 'uuid-f-100', ownerTeamId: null,
+        ownerTeamName: null, ownershipStatus: null, sourceKind: null, resolvedAt: null },
     }],
     assets: [{
       assetId: 'uuid-asset-1',
@@ -156,7 +156,7 @@ const TEAM = { id: 'team-1', name: 'Platform Ops', parentTeamId: null, ticketAss
 const PREVIEW: CampaignPreview = {
   memberCount: 12, exceedsCreateBound: false, excluded: { SUPPRESSED: 2 }, teamsWithoutChannel: [],
   distribution: [{ bucket: 'TEAM', teamId: 'team-1', teamName: 'Platform Ops', members: 9, activeRemaining: 9, outcomes: {} },
-    { bucket: 'PENDING_MIGRATION', teamId: null, teamName: null, members: 3, activeRemaining: 3, outcomes: {} }],
+    { bucket: 'UNOWNED', teamId: null, teamName: null, members: 3, activeRemaining: 3, outcomes: {} }],
 };
 
 function renderCampaignsPage() {
@@ -408,8 +408,8 @@ describe('CampaignsPage', () => {
         outcome: 'OPEN',
         incidentId: 'INC-100',
         dueAt: '2026-06-20T00:00:00Z',
-        currentOwnership: { objectId: 'uuid-f-100', authorityDomain: 'CORE', authorityState: 'LEGACY_PENDING_MIGRATION', ownerTeamId: null,
-        ownerTeamName: null, ownershipStatus: null, sourceKind: null, resolvedAt: null, legacyOwnerLabel: 'Platform Ops' },
+        currentOwnership: { objectId: 'uuid-f-100', ownerTeamId: null,
+        ownerTeamName: null, ownershipStatus: null, sourceKind: null, resolvedAt: null },
       }],
     });
     const detailWithApprovedException = buildDetail({
@@ -585,7 +585,7 @@ describe('CampaignDetailPage ledger panels (E14)', () => {
     vi.spyOn(api, 'getCampaign').mockResolvedValue(buildDetail({ summary: buildSummary({ membershipState: 'MATERIALIZING', totalFindings: 5000 }) }));
     vi.spyOn(api, 'listCampaignMembers').mockResolvedValue({ items: [], nextCursor: null });
     vi.spyOn(api, 'listCampaignOwnerBuckets').mockResolvedValue([
-      { bucket: 'PENDING_MIGRATION', teamId: null, teamName: null, members: 4, activeRemaining: 3, outcomes: { REMEDIATED: 1 } },
+      { bucket: 'UNOWNED', teamId: null, teamName: null, members: 4, activeRemaining: 3, outcomes: { REMEDIATED: 1 } },
     ]);
     vi.spyOn(api, 'getCampaignReconciliation').mockResolvedValue({
       campaignId: 'campaign-1', scopeKind: 'CVE', membershipState: 'MATERIALIZING', reconciledAt: null, watermark: null,
@@ -598,7 +598,7 @@ describe('CampaignDetailPage ledger panels (E14)', () => {
     renderCampaignDetailPage();
     expect(await screen.findByText(/still adding members: 5000 so far/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: /^Findings/ }));
-    expect(await screen.findByText('Pending migration')).toBeInTheDocument();
+    expect(await screen.findByText('Unowned')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Campaign members' })).toBeInTheDocument();
   });
 
@@ -725,7 +725,7 @@ describe('CampaignDetailPage lifecycle, feedback and notifications (U13)', () =>
     expect(await within(dialog).findByText(/could not be copied/)).toBeInTheDocument();
   });
 
-  it('uses real links for findings and CVEs and labels local-only scope edits', async () => {
+  it('uses real links for findings, CVEs and assets', async () => {
     vi.spyOn(api, 'getCampaign').mockResolvedValue(buildDetail());
     renderCampaignDetailPage();
 
@@ -736,8 +736,6 @@ describe('CampaignDetailPage lifecycle, feedback and notifications (U13)', () =>
 
     fireEvent.click(screen.getByRole('tab', { name: /^Assets/ }));
     expect(screen.getByRole('link', { name: 'web-prod-01' })).toHaveAttribute('href', expect.stringContaining('uuid-asset-1'));
-    fireEvent.click(screen.getByRole('button', { name: 'Remove web-prod-01' }));
-    expect(screen.getByText(/Scope changes on this page are not saved/)).toBeInTheDocument();
   });
 
   it('shows a load failure with retry and a real link back to the list', async () => {

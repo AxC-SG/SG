@@ -13,9 +13,11 @@ import { PageFreshnessStatus, latestFreshnessValue } from '../components/PageFre
 import { severityClassName } from '../features/cve-workbench/formatting';
 import type { HostAssetDetail } from '../features/inventory/api-types';
 import { useHostAssetDetailQuery } from '../features/inventory/queries';
+import { ExceptionCounts } from '../features/findings/ExceptionCounts';
+import { SUPPRESSION_KIND_LABEL, suppressionKind } from '../features/findings/suppressionKind';
 import { readHostAssetIdFromSearch } from '../features/inventory/searchState';
 import { FixContextPanel } from '../features/fix-intelligence/FixContextPanel';
-import { isCanonicalOwnership, ownershipAssignmentKind, resolvedOwnerLabel } from '../features/ownership/resolvedOwnership';
+import { hasResolvedOwnership, ownershipAssignmentKind, resolvedOwnerLabel } from '../features/ownership/resolvedOwnership';
 
 type HostAssetDetailPageProps = {
   assetId?: string | null;
@@ -386,7 +388,8 @@ function buildServiceRows(software: HostAssetDetail['software']): DataTableRow[]
     }));
 }
 
-function buildFindingRows(findings: HostAssetDetail['findings'], returnTo: string): DataTableRow[] {
+function buildFindingRows(findings: HostAssetDetail['findings'], returnTo: string, ownership: HostAssetDetail['ownership']): DataTableRow[] {
+  const canonicalHostOwner = hasResolvedOwnership(ownership);
   return findings.map((finding) => {
     const findingId = finding.displayId || finding.id;
     return {
@@ -415,8 +418,9 @@ function buildFindingRows(findings: HostAssetDetail['findings'], returnTo: strin
         owner: {
           content: (
             <>
-              <div className="fpl-cell-main">{finding.assignedTo ?? 'Unassigned'}</div>
-              <div className="fpl-cell-sub">{finding.ownerGroup ?? 'No ownership source'}</div>
+              {/* A finding takes its owner from this host; the owner is shown from the ownership envelope. */}
+              <div className="fpl-cell-main">{hasResolvedOwnership(ownership) ? resolvedOwnerLabel(ownership) : finding.assignedTo ?? 'Unassigned'}</div>
+              <div className="fpl-cell-sub">{canonicalHostOwner ? (finding.assignedTo ? `Assigned to ${finding.assignedTo}` : 'Owner team') : 'No ownership source'}</div>
             </>
           )
         },
@@ -426,7 +430,11 @@ function buildFindingRows(findings: HostAssetDetail['findings'], returnTo: strin
           ) : '-'
         },
         status: {
-          content: <span className={statusClass(finding.status)}>{finding.status ?? 'UNKNOWN'}</span>
+          content: <span className={statusClass(finding.status)}>
+            {finding.status === 'SUPPRESSED' && finding.exceptionType
+              ? SUPPRESSION_KIND_LABEL[suppressionKind({ exceptionType: finding.exceptionType })]
+              : finding.status ?? 'UNKNOWN'}
+          </span>
         },
         creationSource: {
           content: <span className="fpl-assigned">{finding.creationSource === 'MANUAL' ? 'Manual' : 'Automatic'}</span>
@@ -552,7 +560,7 @@ function HostDetailSections({ assetId, hostDetail, loadingDetail, loadFailed = f
   const serviceRows = React.useMemo(() => buildServiceRows(hostDetail?.software ?? []), [hostDetail]);
   const findingsReturnTo = location.pathname + location.search;
   const findingRows = React.useMemo(
-    () => buildFindingRows(hostDetail?.findings ?? [], findingsReturnTo),
+    () => buildFindingRows(hostDetail?.findings ?? [], findingsReturnTo, hostDetail?.ownership),
     [hostDetail, findingsReturnTo]
   );
   const applicableCveRows = React.useMemo(
@@ -703,7 +711,7 @@ function HostDetailSections({ assetId, hostDetail, loadingDetail, loadFailed = f
             </div>
           )}
 
-          {isCanonicalOwnership(hostDetail.ownership) && (
+          {hasResolvedOwnership(hostDetail.ownership) && (
             <Panel title="Resolved ownership">
               <div className="fd3-kv-table">
                 <KVRow label="Owner team">{resolvedOwnerLabel(hostDetail.ownership)}</KVRow>
@@ -716,7 +724,17 @@ function HostDetailSections({ assetId, hostDetail, loadingDetail, loadFailed = f
             </Panel>
           )}
 
-          <Panel title={isCanonicalOwnership(hostDetail.ownership) ? 'Observed ownership evidence' : 'Ownership'}>
+          <Panel title="Finding exceptions">
+            <ExceptionCounts host={hostDetail.host} />
+          </Panel>
+
+          <Panel title={hasResolvedOwnership(hostDetail.ownership) ? 'Observed ownership evidence' : 'Ownership'}>
+            {hasResolvedOwnership(hostDetail.ownership) && (
+              <p className="panel-caption">
+                Source: CMDB record{hostDetail.host.lastCmdbSyncAt ? `, last synced ${formatTimestamp(hostDetail.host.lastCmdbSyncAt)}` : ''}.
+                These raw values do not decide the owner.
+              </p>
+            )}
             <div className="fd3-kv-table">
               <KVRow label="Owner">{hostDetail.host.ownerEmail}</KVRow>
               <KVRow label="Managed By">{hostDetail.host.managedBy}</KVRow>

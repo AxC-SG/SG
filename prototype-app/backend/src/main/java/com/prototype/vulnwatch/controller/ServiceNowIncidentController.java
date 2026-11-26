@@ -111,7 +111,8 @@ public class ServiceNowIncidentController {
         TicketingService.TicketContext context = new TicketingService.TicketContext(actor, "DEFAULT",
                 request == null ? null : request.routingHash(),
                 request == null ? TicketRoutingService.Choice.none()
-                        : new TicketRoutingService.Choice(request.selectedAssignmentGroup(), request.assignmentGroupOverride(), request.overrideReason()));
+                        : new TicketRoutingService.Choice(request.selectedAssignmentGroup(), request.assignmentGroupOverride(), request.overrideReason(),
+                                request.batchOverrides()));
         return ticketingService.createTicketsForCve(tenant, cveId, toCveTicketRequest(cveId, request), context);
     }
 

@@ -129,7 +129,6 @@ public interface FindingRepository extends JpaRepository<Finding, UUID>, JpaSpec
     @Query("select count(f) from Finding f where f.status=:status and f.confidenceScore>=:minConfidence and (f.findingKind is null or f.findingKind <> 'AI_RUNTIME')")
     long countByStatusAndConfidenceScoreGreaterThanEqual(@Param("status") FindingStatus status, @Param("minConfidence") double minConfidence);
     long countBySuppressedByRuleId(UUID suppressedByRuleId);
-    long countByOwnerGroup(String ownerGroup);
 
     List<Finding> findBySuppressedByRuleId(UUID suppressedByRuleId);
     @Query("select count(f) from Finding f where f.status=:status and f.riskScore>=:minRiskScore and (f.findingKind is null or f.findingKind <> 'AI_RUNTIME')")

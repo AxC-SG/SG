@@ -53,6 +53,9 @@ public class InvestigationRunbook {
     @Column(name = "lead_analyst", length = 100)
     private String leadAnalyst;
 
+    @Column(name = "lead_principal_id")
+    private UUID leadPrincipalId;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "agent_confidence", columnDefinition = "jsonb")
     private String agentConfidenceJson;
@@ -91,6 +94,9 @@ public class InvestigationRunbook {
 
     public String getLogEntriesJson() { return logEntriesJson; }
     public void setLogEntriesJson(String logEntriesJson) { this.logEntriesJson = logEntriesJson; }
+
+    public UUID getLeadPrincipalId() { return leadPrincipalId; }
+    public void setLeadPrincipalId(UUID leadPrincipalId) { this.leadPrincipalId = leadPrincipalId; }
 
     public String getLeadAnalyst() { return leadAnalyst; }
     public void setLeadAnalyst(String leadAnalyst) { this.leadAnalyst = leadAnalyst; }

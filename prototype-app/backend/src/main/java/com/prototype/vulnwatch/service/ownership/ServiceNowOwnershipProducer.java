@@ -64,7 +64,6 @@ public class ServiceNowOwnershipProducer {
     private final OwnershipReviewService reviews;
     private final InventorySubjectAdapter subjects;
     private final DirectoryService directory;
-    private final OwnershipAuthorityService authority;
     private final TenantDataCipher cipher;
     private final Clock clock;
     private final boolean departmentClaims;
@@ -73,7 +72,7 @@ public class ServiceNowOwnershipProducer {
 
     public ServiceNowOwnershipProducer(JdbcTemplate jdbc, TenantWorkRunner runner, TeamNamespaceService teams, OwnershipClaimService claims,
                                        OwnershipReviewService reviews, InventorySubjectAdapter subjects, DirectoryService directory,
-                                       OwnershipAuthorityService authority, TenantDataCipher cipher, ObjectProvider<Clock> clock,
+                                       TenantDataCipher cipher, ObjectProvider<Clock> clock,
                                        GroupMappingResolver mappings,
                                        @Value("${app.ownership.servicenow.department-claims:false}") boolean departmentClaims,
                                        @Value("${app.ownership.servicenow.sync-interval:PT24H}") Duration syncInterval) {
@@ -85,7 +84,6 @@ public class ServiceNowOwnershipProducer {
         this.reviews = reviews;
         this.subjects = subjects;
         this.directory = directory;
-        this.authority = authority;
         this.cipher = cipher;
         this.clock = clock.getIfAvailable(Clock::systemUTC);
         this.departmentClaims = departmentClaims;
@@ -108,8 +106,6 @@ public class ServiceNowOwnershipProducer {
      * @param allowAnomaly   admin override after reviewing a paused run
      */
     public Result publish(UUID tenantId, Instant runStartedAt, boolean completeScan, boolean allowAnomaly) {
-        boolean legacy = runner.runScoped(tenantId, () -> !authority.producersMayPublish(OwnershipAuthorityService.Domain.CORE));
-        if (legacy) return new Result(0, 0, 0, 0, 0, 0, true, "DOMAIN_LEGACY");
         boolean paused = runner.runScoped(tenantId, () -> claims.sourcePaused(SOURCE));
         if (paused) return new Result(0, 0, 0, 0, 0, 0, true, "SOURCE_PAUSED");
 
@@ -152,8 +148,6 @@ public class ServiceNowOwnershipProducer {
      * as with any unmapped value.
      */
     public Result republish(UUID tenantId, List<String> sysIds) {
-        boolean legacy = runner.runScoped(tenantId, () -> !authority.producersMayPublish(OwnershipAuthorityService.Domain.CORE));
-        if (legacy) return new Result(0, 0, 0, 0, 0, 0, true, "DOMAIN_LEGACY");
         boolean paused = runner.runScoped(tenantId, () -> claims.sourcePaused(SOURCE));
         if (paused) return new Result(0, 0, 0, 0, 0, 0, true, "SOURCE_PAUSED");
         String instance = runner.runScoped(tenantId, mappings::cmdbInstance);

@@ -76,4 +76,24 @@ describe('CBOM governance panels', () => {
     await waitFor(() => expect(create).toHaveBeenCalledWith({ name: 'PQC wave 2', dueAt: '2027-12-31T23:59:59.000Z', environment: undefined }));
     expect(await screen.findByRole('link', { name: 'PQC wave 2' })).toHaveAttribute('href', '/vuln-repo/campaigns/c-2');
   });
+
+  it('cbomPortfolioSupportGroupIsEvidence', async () => {
+    vi.spyOn(api, 'getCbomPqcProgress').mockResolvedValue({ openQuantumVulnerable: 0, inCampaigns: 0, notInCampaign: 0, campaigns: [] });
+    const portfolio = vi.spyOn(api, 'getCbomPortfolio').mockImplementation(async (groupBy: string) => ({
+      groupBy, groups: [{ group: groupBy === 'supportGroup' ? 'SN-NET-OPS' : 'Payments', assets: 3, components: 4, openCritical: 0, openHigh: 0,
+        openMedium: 0, openLow: 0, quantumVulnerable: 0, openCryptoFindings: 0, overdueCryptoFindings: 0, averagePostureScore: null,
+        teamId: groupBy === 'ownerTeam' ? 't-1' : null, ownerBucket: groupBy === 'ownerTeam' ? 'TEAM' : null }] }));
+    renderAs(ADMIN, <CbomPortfolioPanel canManage={false} />);
+    await screen.findByText('Payments');
+    // The raw support group is offered only as evidence, never as an owner grouping.
+    expect(screen.getByRole('option', { name: 'CMDB support group (evidence, not ownership)' })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Support group (evidence)' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Group by'), { target: { value: 'supportGroup' } });
+    await waitFor(() => expect(portfolio).toHaveBeenLastCalledWith('supportGroup'));
+    expect(await screen.findByText('SN-NET-OPS')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Support group (evidence)' })).toBeInTheDocument();
+    expect(screen.getByText(/recorded CMDB values, not resolved owners/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Group by'), { target: { value: 'ownerTeam' } });
+    await waitFor(() => expect(screen.queryByText(/recorded CMDB values/i)).not.toBeInTheDocument());
+  });
 });

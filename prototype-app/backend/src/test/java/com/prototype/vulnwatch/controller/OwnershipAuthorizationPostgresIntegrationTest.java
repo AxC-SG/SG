@@ -68,6 +68,7 @@ class OwnershipAuthorizationPostgresIntegrationTest {
     @Autowired private TenantSchemaMigrationService migrations;
     @Autowired private TenantKeyRegistry keys;
     @Autowired private TeamNamespaceService teams;
+    @Autowired private com.prototype.vulnwatch.service.ownership.DirectoryService directory;
 
     /** One login per role for the whole class: the login endpoint is rate limited. */
     private static final Map<String, String> TOKENS = new java.util.concurrent.ConcurrentHashMap<>();
@@ -78,12 +79,16 @@ class OwnershipAuthorizationPostgresIntegrationTest {
         String missing = UUID.randomUUID().toString();
         List<Endpoint> endpoints = List.of(
                 new Endpoint(Action.VIEW_DIRECTORY, "GET", "/api/directory/users?q=ab", null),
+                new Endpoint(Action.VIEW_PRINCIPALS, "GET", "/api/ownership/principals?q=ab", null),
+                new Endpoint(Action.VIEW_PRINCIPALS, "GET", "/api/ownership/principals/" + missing, null),
                 new Endpoint(Action.WRITE_DIRECTORY, "POST", "/api/directory/users", Map.of("displayName", "Person " + UUID.randomUUID())),
                 new Endpoint(Action.WRITE_DIRECTORY, "POST", "/api/directory/groups", Map.of("displayName", "Group " + UUID.randomUUID())),
                 new Endpoint(Action.WRITE_DIRECTORY, "POST", "/api/directory/external-identities/" + missing + "/resolve",
                         Map.of("newPersonDisplayName", "Person")),
                 new Endpoint(Action.IMPORT_DIRECTORY, "GET", "/api/directory/imports/templates/users", null),
                 new Endpoint(Action.VIEW_OWNERSHIP, "GET", "/api/ownership/teams", null),
+                new Endpoint(Action.VIEW_OWNERSHIP, "GET", "/api/ownership/exceptions-by-team", null),
+                new Endpoint(Action.VIEW_OWNERSHIP, "GET", "/api/ownership/coverage?consumer=AI", null),
                 new Endpoint(Action.WRITE_TEAMS, "POST", "/api/ownership/teams", Map.of("name", "Team " + UUID.randomUUID())),
                 new Endpoint(Action.VIEW_OWNERSHIP, "GET", "/api/ownership/review-items", null),
                 new Endpoint(Action.RESOLVE_REVIEW, "PATCH", "/api/ownership/review-items/" + missing, Map.of("state", "DISMISSED")),
@@ -93,6 +98,11 @@ class OwnershipAuthorizationPostgresIntegrationTest {
                 new Endpoint(Action.CONFIGURE_IDENTITY_SOURCE, "POST", "/api/ownership/identity-sources",
                         Map.of("displayName", "ServiceNow " + UUID.randomUUID(), "instanceUrl", "https://acme.service-now.com",
                                 "username", "svc", "secret", "s")),
+                new Endpoint(Action.CONFIGURE_IDENTITY_SOURCE, "POST", "/api/ownership/identity-sources",
+                        Map.of("kind", "ENTRA", "displayName", "Entra " + UUID.randomUUID(), "directoryTenantId", "contoso.com",
+                                "clientId", "11111111-2222-3333-4444-555555555555", "clientSecret", "s")),
+                new Endpoint(Action.CONFIGURE_IDENTITY_SOURCE, "POST", "/api/ownership/identity-sources",
+                        Map.of("kind", "OKTA", "displayName", "Okta " + UUID.randomUUID(), "orgUrl", "https://acme.okta.com", "apiToken", "t")),
                 new Endpoint(Action.CONFIGURE_IDENTITY_SOURCE, "PUT", "/api/ownership/identity-sources/" + missing,
                         Map.of("displayName", "ServiceNow", "instanceUrl", "https://acme.service-now.com", "version", 0)),
                 new Endpoint(Action.CONFIGURE_IDENTITY_SOURCE, "POST", "/api/ownership/identity-sources/" + missing + "/test", null),
@@ -110,7 +120,6 @@ class OwnershipAuthorizationPostgresIntegrationTest {
                         Map.of("externalGroupId", missing, "teamId", missing, "previewToken", "x.y")),
                 new Endpoint(Action.MAP_GROUPS, "POST", "/api/ownership/group-mappings/" + missing + "/retire", Map.of("previewToken", "x.y")),
                 new Endpoint(Action.MAP_GROUPS, "POST", "/api/ownership/group-mappings/" + missing + "/dismiss", null),
-                new Endpoint(Action.MANAGE_AUTHORITY, "GET", "/api/ownership/finding-adapters/report", null),
                 new Endpoint(Action.VIEW_OWNERSHIP, "GET", "/api/ownership/occurrences/inventory-components/" + missing, null),
                 new Endpoint(Action.MANUAL_ASSIGN, "POST", "/api/ownership/occurrences/inventory-components/" + missing + "/manual-assignment/preview",
                         Map.of("teamId", missing)),
@@ -170,6 +179,49 @@ class OwnershipAuthorizationPostgresIntegrationTest {
             TenantContext.clear();
         }
         mvc.perform(get("/api/ownership/teams/{id}", foreignTeam).header("Authorization", "Bearer " + admin)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void anIdentitySourceOfAnotherTenantIsNotFoundForEveryKindOfAction() throws Exception {
+        Tenant tenant = readyDefaultTenant();
+        String admin = tokenFor("TENANT_ADMIN", tenant);
+        String slug = "own-src-authz-" + UUID.randomUUID().toString().substring(0, 8);
+        Tenant other = tenantService.createTenant(slug, slug, "ENTERPRISE", null);
+        migrations.provisionNewTenant(other);
+        Tenant resolved = tenantService.resolveTenantUuid(other.getId());
+        UUID foreign;
+        TenantContext.setCurrentTenantId(resolved.getId());
+        TenantContext.setCurrentSchemaName(resolved.getSchemaName());
+        try {
+            foreign = directory.createProviderSource("ENTRA", "Foreign Entra", null, "{}", "PT24H", "test");
+        } finally {
+            TenantContext.clear();
+        }
+        String base = "/api/ownership/identity-sources/" + foreign;
+        mvc.perform(get(base).header("Authorization", "Bearer " + admin)).andExpect(status().isNotFound());
+        mvc.perform(put(base).header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"displayName\":\"x\",\"version\":0}")).andExpect(status().isNotFound());
+        for (String action : List.of("/test", "/preview", "/sync", "/resume", "/disable", "/pause")) {
+            mvc.perform(post(base + action).header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isNotFound());
+        }
+        mvc.perform(post(base + "/enable").header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"previewToken\":\"x.y\"}")).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void entraAndOktaSourcesAreConfiguredByTenantAdminsOnly() throws Exception {
+        Tenant tenant = readyDefaultTenant();
+        String body = json.writeValueAsString(Map.of("kind", "ENTRA", "displayName", "Entra", "directoryTenantId", "contoso.com",
+                "clientId", "11111111-2222-3333-4444-555555555555", "clientSecret", "s"));
+        for (String role : List.of("INVENTORY_ADMIN", "SECURITY_ANALYST", "READ_ONLY_AUDITOR")) {
+            mvc.perform(post("/api/ownership/identity-sources").header("Authorization", "Bearer " + tokenFor(role, tenant))
+                    .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        }
+        // The Entra switch is off in this class: a tenant admin is refused with a stable 409 code, never a 500.
+        mvc.perform(post("/api/ownership/identity-sources").header("Authorization", "Bearer " + tokenFor("TENANT_ADMIN", tenant))
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isConflict())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code").value("SOURCE_KIND_DISABLED"));
     }
 
     private String tokenFor(String role, Tenant tenant) throws Exception {

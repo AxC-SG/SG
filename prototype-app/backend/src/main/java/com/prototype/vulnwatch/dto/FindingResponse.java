@@ -52,7 +52,6 @@ public record FindingResponse(
         Double findingsScore,
         UUID suppressedByRuleId,
         String suppressedByRuleName,
-        String ownerGroup,
         Integer consecutiveMisses,
         Instant autoCloseEligibleAt,
         Instant closedAt,
@@ -79,6 +78,10 @@ public record FindingResponse(
         String verificationEvidence,
         Instant verificationRequestedAt,
         Instant verificationCompletedAt,
-        String verificationActor
+        String verificationActor,
+        /** DEFERRED, FALSE_POSITIVE or ACCEPTED_RISK on a SUPPRESSED finding; null otherwise. */
+        String exceptionType,
+        /** The assigned application principal (an active workspace member), or null. Release 3 F8. */
+        UUID assigneePrincipalId
 ) {
 }

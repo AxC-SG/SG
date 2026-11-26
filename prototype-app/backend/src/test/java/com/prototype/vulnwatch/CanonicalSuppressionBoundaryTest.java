@@ -17,6 +17,8 @@ class CanonicalSuppressionBoundaryTest {
             ".setSuppressedUntil(",
             ".setSuppressedByRuleId(",
             ".setSuppressedByRuleName(",
+            ".setExceptionType(",
+            ".setCompensatingControl(",
             ".setStatus(FindingStatus.SUPPRESSED)"
     );
 
@@ -37,7 +39,9 @@ class CanonicalSuppressionBoundaryTest {
                 for (int i = 0; i < lines.size(); i++) {
                     String line = lines.get(i);
                     if (FORBIDDEN_CALLS.stream().anyMatch(line::contains)
-                            && !(name.equals("SuppressionRuleService.java") && line.contains("record."))) {
+                            && !(name.equals("SuppressionRuleService.java") && line.contains("record."))
+                            // A suppression request keeps its own compensating control; only Finding's is a boundary.
+                            && !(line.contains("request.setCompensatingControl(") || line.contains("Request.setCompensatingControl("))) {
                         violations.add(file + ":" + (i + 1) + " " + line.trim());
                     }
                 }

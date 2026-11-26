@@ -66,7 +66,6 @@ import com.prototype.vulnwatch.service.CampaignLedger.MemberFilter;
 import com.prototype.vulnwatch.service.CampaignLedger.MemberRow;
 import com.prototype.vulnwatch.service.CampaignOutcomeClassifier.Outcome;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
-import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Consumer;
 import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Summary;
 import com.prototype.vulnwatch.service.ownership.TeamNamespaceService;
 import java.nio.charset.StandardCharsets;
@@ -199,7 +198,6 @@ public class CampaignService {
     /** Creates a campaign over existing findings in this tenant; unknown IDs are rejected. */
     public CampaignDetailResponse createFromFindings(Tenant tenant, CampaignFromFindingsRequest request, String actor) {
         if (request == null || isBlank(request.name())) throw badRequest("name is required");
-        if (request.ownerGroup() != null) throw badRequest("Campaigns do not set ownership; ownerGroup is not accepted");
         if (request.assignedTo() != null) throw badRequest("assignedTo is not accepted; use assigneePrincipalId");
         Spec spec = new Spec(request.name().trim(), trimToNull(request.summary()), request.dueAt(), CampaignScopeKind.FINDINGS, List.of(),
                 findingIds(request.findingIds()), request.assigneePrincipalId(), null, false, List.of(), List.of(), request.launchNote());
@@ -213,10 +211,13 @@ public class CampaignService {
         return tenantSchemaExecutionService.run(tenant, () -> getDetailInCurrentTenantSchema(tenant, campaignId));
     }
 
-    /** §4.2 preview: the same body as create, writing nothing. */
+    /**
+     * §4.2 preview: the same body as create, writing no campaign rows. It links unlinked findings first, as create does,
+     * so it runs read-write.
+     */
     public CampaignPreviewResponse preview(Tenant tenant, CampaignCreateRequest request) {
         Spec spec = specFor(request);
-        return tenantSchemaExecutionService.run(tenant, () -> executeRead(() -> {
+        return tenantSchemaExecutionService.run(tenant, () -> executeWrite(() -> {
             List<UUID> vulnerabilityIds = spec.scope() == CampaignScopeKind.CVE
                     ? resolveVulnerabilities(spec.cveIds()).stream().map(Vulnerability::getId).toList() : null;
             CampaignLedger.PreviewCounts counts = ledger.preview(vulnerabilityIds,
@@ -242,9 +243,6 @@ public class CampaignService {
 
     private static Spec specFor(CampaignCreateRequest request) {
         if (request == null || isBlank(request.name())) throw badRequest("name is required");
-        if (request.ownerGroup() != null || request.supportGroup() != null) {
-            throw badRequest("Campaigns do not set ownership; ownerGroup and supportGroup are not accepted");
-        }
         List<String> cves = nullSafe(request.cveIds()).stream().filter(Objects::nonNull).map(String::trim).filter(v -> !v.isEmpty())
                 .distinct().toList();
         boolean byFindings = request.findingIds() != null && !request.findingIds().isEmpty();
@@ -384,6 +382,12 @@ public class CampaignService {
 
     public CampaignMemberPage members(Tenant tenant, UUID campaignId, List<String> outcomes, boolean includeHidden, String groupBy,
                                       String bucket, UUID teamId, String cursor, int limit) {
+        return members(tenant, campaignId, outcomes, includeHidden, groupBy, bucket, teamId, null, cursor, limit);
+    }
+
+    /** As above, with {@code q}: a case-insensitive match on display ID, title, asset or package (server-side search). */
+    public CampaignMemberPage members(Tenant tenant, UUID campaignId, List<String> outcomes, boolean includeHidden, String groupBy,
+                                      String bucket, UUID teamId, String q, String cursor, int limit) {
         List<Outcome> wanted = new ArrayList<>();
         for (String value : nullSafe(outcomes)) {
             for (String part : value.split(",")) {
@@ -394,12 +398,12 @@ public class CampaignService {
         }
         Grouping grouping = grouping(groupBy);
         String bucketName = bucket == null || bucket.isBlank() ? null : bucket.strip().toUpperCase(Locale.ROOT);
-        if (bucketName != null && !Set.of("TEAM", "UNOWNED", "CONFLICT", "PENDING_MIGRATION", "NOT_RECORDED").contains(bucketName)) {
+        if (bucketName != null && !Set.of("TEAM", "UNOWNED", "CONFLICT", "NOT_RECORDED").contains(bucketName)) {
             throw badRequest("Unknown owner bucket: " + bucket);
         }
         int page = Math.max(1, Math.min(limit <= 0 ? 50 : limit, MAX_MEMBER_PAGE));
         Cursor after = Cursor.decode(cursor);
-        MemberFilter filter = new MemberFilter(wanted, includeHidden, grouping, bucketName, teamId);
+        MemberFilter filter = new MemberFilter(wanted, includeHidden, grouping, bucketName, teamId, q);
         return tenantSchemaExecutionService.run(tenant, () -> executeRead(() -> {
             loadCampaign(tenant, campaignId);
             List<MemberRow> rows = ledger.page(campaignId, filter, after == null ? null : after.addedAt(),
@@ -561,7 +565,7 @@ public class CampaignService {
     private Map<UUID, Summary> currentOwnership(List<UUID> findingIds) {
         Map<UUID, Summary> byId = new HashMap<>();
         for (int from = 0; from < findingIds.size(); from += OwnershipReadAdapter.MAX_IDS) {
-            ownershipReads.forFindings(Consumer.CAMPAIGNS, findingIds.subList(from, Math.min(findingIds.size(), from + OwnershipReadAdapter.MAX_IDS)))
+            ownershipReads.forFindings(findingIds.subList(from, Math.min(findingIds.size(), from + OwnershipReadAdapter.MAX_IDS)))
                     .forEach(summary -> byId.put(summary.objectId(), summary));
         }
         return byId;
@@ -569,14 +573,11 @@ public class CampaignService {
 
     private static CampaignMemberResponse toMember(MemberRow row, Summary current) {
         OwnerAtAdd atAdd = row.ownerAtAdd();
-        boolean atAddCanonical = atAdd.status() != null && !"LEGACY_PENDING_MIGRATION".equals(atAdd.status());
-        boolean nowCanonical = current != null && "CANONICAL".equals(current.authorityState());
-        boolean changed = atAddCanonical && nowCanonical && current.ownershipStatus() != null
+        boolean changed = atAdd.status() != null && current != null && current.ownershipStatus() != null
                 && (!Objects.equals(atAdd.teamId(), current.ownerTeamId()) || !Objects.equals(atAdd.status(), current.ownershipStatus()));
-        boolean assignedSince = "LEGACY_PENDING_MIGRATION".equals(atAdd.status()) && nowCanonical;
         return new CampaignMemberResponse(row.findingId(), row.displayId(), row.title(), row.findingKind(), row.severity(), row.status(),
                 row.closedReason(), row.outcome(), row.suppressedUntil(), row.dueAt(), row.assetId(), row.assetName(), row.addedAt(),
-                row.addedBy(), row.addSource(), atAdd, current, changed, assignedSince, row.campaignExceptionStatus());
+                row.addedBy(), row.addSource(), atAdd, current, changed, row.campaignExceptionStatus());
     }
 
     /** Keyset cursor over {@code (added_at, finding_id)}. */
@@ -700,6 +701,7 @@ public class CampaignService {
     public CampaignExceptionResponse addException(Tenant tenant, UUID campaignId, CampaignExceptionRequest request, String actor) {
         if (request == null || isBlank(request.title()) || isBlank(request.reason())) throw badRequest("title and reason are required");
         if (request.findingId() == null && isBlank(request.findingDisplayId())) throw badRequest("findingId is required");
+        if (request.expiresAt() != null && !request.expiresAt().isAfter(Instant.now())) throw badRequest("expiresAt must be in the future");
         return tenantSchemaExecutionService.run(tenant, () -> executeWrite(() -> {
             Campaign campaign = loadCampaign(tenant, campaignId);
             Map<String, Object> finding = findingForException(request);
@@ -720,6 +722,7 @@ public class CampaignService {
             exception.setReason(request.reason().trim());
             exception.setRequestedBy(actor);
             exception.setDecisionDueAt(request.decisionDueAt());
+            exception.setExpiresAt(request.expiresAt());
             exception.touch();
             CampaignException saved = campaignExceptionRepository.save(exception);
             recordActivity(campaign, actor, "EXCEPTION_ADDED", "Exception added: " + saved.getTitle() + ".");
@@ -1012,7 +1015,7 @@ public class CampaignService {
     private static CampaignExceptionResponse toException(CampaignException item) {
         return new CampaignExceptionResponse(item.getId(), item.getFindingId(), item.getFindingId() != null, item.getFindingDisplayId(),
                 item.getAssetName(), item.getPackageName(), item.getOwnerTeamIdAtRequest(), item.getTitle(), item.getReason(), item.getStatus(),
-                item.getRequestedBy(), item.getRequestedAt(), item.getDecisionDueAt(), item.getDecisionedBy(), item.getDecisionedAt());
+                item.getRequestedBy(), item.getRequestedAt(), item.getDecisionDueAt(), item.getExpiresAt(), item.getDecisionedBy(), item.getDecisionedAt());
     }
 
     private CampaignSummaryResponse toSummary(Campaign campaign) {

@@ -1114,7 +1114,8 @@ public class BomIngestionOrchestrator {
         return workflow;
     }
 
-    private BomComponentWorkflow buildProgressedWorkflow(
+    /** Package-private for tests. Never writes the legacy FALSE_POSITIVE or ACCEPTED_RISK: readers derive those from the finding. */
+    BomComponentWorkflow buildProgressedWorkflow(
             Tenant tenant,
             BomComponent component,
             BomComponentVulnerabilityLink link,

@@ -24,9 +24,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * CVE-level ticketing. This path had no coverage at all before the framework took it over, and
- * it is the busier of the two: the CVE Assessment Workbench raises tickets through it whenever
- * findings are created.
+ * CVE-level ticketing (Phase 0B §4.9): the CVE's findings are routed by owner, one ticket per batch, in the tenant's
+ * active ticketing system; the caller's per-asset group is ignored.
  */
 class TicketingServiceCveTest {
 
@@ -34,65 +33,20 @@ class TicketingServiceCveTest {
     private final Tenant tenant = mock(Tenant.class);
 
     @Test
-    void raisesOneTicketPerAssignmentGroup() {
+    void raisesOneTicketPerBatchToTheRoutedGroupIgnoringTheCallersGroup() {
         TicketingProvider provider = provider(TicketingSystem.SERVICENOW);
         TicketingService service = serviceWith(provider);
+        UUID componentId = UUID.randomUUID();
+        openFinding(componentId);
 
         List<TicketRef> refs = service.createTicketsForCve(tenant, "CVE-2026-1", request(
-                asset("c1", "web-01", "openssl", "Platform Team"),
-                asset("c2", "web-02", "openssl", "Platform Team"),
-                asset("c3", "db-01", "openssl", "Database Team")));
+                asset(componentId.toString(), "web-01", "openssl", "Platform Team")), TicketingServices.context());
 
-        assertEquals(2, refs.size());
+        assertEquals(1, refs.size());
         ArgumentCaptor<CveTicketRequest> captor = ArgumentCaptor.forClass(CveTicketRequest.class);
-        verify(provider, org.mockito.Mockito.times(2)).createForCve(eq(tenant), captor.capture());
-        assertEquals(List.of("Platform Team", "Database Team"),
-                captor.getAllValues().stream().map(CveTicketRequest::assignmentGroup).toList());
-        assertEquals(2, captor.getAllValues().get(0).safeAssets().size());
-        assertEquals(1, captor.getAllValues().get(1).safeAssets().size());
-    }
-
-    @Test
-    void groupsAssetsWithNoAssignmentGroupByPackage() {
-        TicketingProvider provider = provider(TicketingSystem.SERVICENOW);
-        TicketingService service = serviceWith(provider);
-
-        List<TicketRef> refs = service.createTicketsForCve(tenant, "CVE-2026-1", request(
-                asset("c1", "web-01", "openssl", null),
-                asset("c2", "web-02", "openssl", null),
-                asset("c3", "db-01", "glibc", null)));
-
-        assertEquals(2, refs.size());
-        ArgumentCaptor<CveTicketRequest> captor = ArgumentCaptor.forClass(CveTicketRequest.class);
-        verify(provider, org.mockito.Mockito.times(2)).createForCve(eq(tenant), captor.capture());
-        // No group is known, so the provider applies its own default rather than inventing one here.
-        assertTrue(captor.getAllValues().stream().allMatch(r -> r.assignmentGroup() == null));
-        assertEquals(List.of("openssl", "openssl"),
-                captor.getAllValues().get(0).safeAssets().stream().map(TicketAsset::packageName).toList());
-        assertEquals(List.of("glibc"),
-                captor.getAllValues().get(1).safeAssets().stream().map(TicketAsset::packageName).toList());
-    }
-
-    @Test
-    void keepsGroupedAndUngroupedAssetsInSeparateTickets() {
-        TicketingProvider provider = provider(TicketingSystem.SERVICENOW);
-        TicketingService service = serviceWith(provider);
-
-        List<TicketRef> refs = service.createTicketsForCve(tenant, "CVE-2026-1", request(
-                asset("c1", "web-01", "openssl", "Platform Team"),
-                asset("c2", "db-01", "glibc", null)));
-
-        assertEquals(2, refs.size());
-    }
-
-    /** A CVE with no correlated assets still deserves one ticket, not silence. */
-    @Test
-    void raisesASingleTicketWhenNoAssetsAreSupplied() {
-        TicketingProvider provider = provider(TicketingSystem.SERVICENOW);
-        TicketingService service = serviceWith(provider);
-
-        assertEquals(1, service.createTicketsForCve(tenant, "CVE-2026-1", request()).size());
-        verify(findings, never()).saveAll(anyList());
+        verify(provider).createForCve(eq(tenant), captor.capture());
+        assertEquals(TicketingServices.DEFAULT_GROUP, captor.getValue().assignmentGroup());
+        assertTrue(captor.getValue().safeAssets().stream().allMatch(a -> a.assignmentGroup() == null));
     }
 
     /**
@@ -103,11 +57,13 @@ class TicketingServiceCveTest {
     void routesCveTicketsToJiraWhenJiraIsActive() {
         TicketingProvider serviceNow = provider(TicketingSystem.SERVICENOW);
         TicketingProvider jira = provider(TicketingSystem.JIRA);
-        TicketingService service = TicketingServices.legacy(
+        TicketingService service = TicketingServices.routed(
                 new TicketingProviderRegistry(List.of(serviceNow, jira)), findings);
+        UUID componentId = UUID.randomUUID();
+        openFinding(componentId);
 
         List<TicketRef> refs = service.createTicketsForCve(tenant, "CVE-2026-1", request(
-                asset("c1", "web-01", "openssl", "Platform Team")));
+                asset(componentId.toString(), "web-01", "openssl", null)), TicketingServices.context());
 
         assertEquals(TicketingSystem.JIRA, refs.get(0).system());
         verify(serviceNow, never()).createForCve(any(), any());
@@ -116,17 +72,13 @@ class TicketingServiceCveTest {
     @Test
     void linksMatchingFindingsWithTheProviderThatRaisedTheTicket() {
         TicketingProvider provider = provider(TicketingSystem.JIRA);
-        TicketingService service = TicketingServices.legacy(
+        TicketingService service = TicketingServices.routed(
                 new TicketingProviderRegistry(List.of(provider)), findings);
-
         UUID componentId = UUID.randomUUID();
-        Finding finding = mock(Finding.class);
-        when(finding.getStatus()).thenReturn(FindingStatus.OPEN);
-        when(findings.findByComponentIdInAndVulnerabilityCveId(List.of(componentId), "CVE-2026-1"))
-                .thenReturn(List.of(finding));
+        Finding finding = openFinding(componentId);
 
         service.createTicketsForCve(tenant, "CVE-2026-1", request(
-                asset(componentId.toString(), "web-01", "openssl", "Platform Team")));
+                asset(componentId.toString(), "web-01", "openssl", null)), TicketingServices.context());
 
         verify(finding).setIncidentId("TICKET-1");
         verify(finding).setIncidentProvider("jira");
@@ -136,16 +88,17 @@ class TicketingServiceCveTest {
         verify(findings).saveAll(anyList());
     }
 
-    /** A malformed component id must not abort ticket creation for the rest of the group. */
+    /** A malformed component id matches no finding, so nothing can be routed and no ticket is raised. */
     @Test
-    void ignoresUnparseableComponentIdsWhenLinking() {
+    void anUnparseableComponentIdRoutesNothing() {
         TicketingProvider provider = provider(TicketingSystem.SERVICENOW);
         TicketingService service = serviceWith(provider);
 
-        service.createTicketsForCve(tenant, "CVE-2026-1", request(
-                asset("not-a-uuid", "web-01", "openssl", "Platform Team")));
+        assertThrows(TicketRoutingService.RoutingChangedException.class, () -> service.createTicketsForCve(tenant, "CVE-2026-1",
+                request(asset("not-a-uuid", "web-01", "openssl", null)), TicketingServices.context()));
 
         verify(findings, never()).findByComponentIdInAndVulnerabilityCveId(anyList(), anyString());
+        verify(provider, never()).createForCve(any(), any());
     }
 
     @Test
@@ -153,17 +106,27 @@ class TicketingServiceCveTest {
         TicketingProvider provider = mock(TicketingProvider.class);
         when(provider.system()).thenReturn(TicketingSystem.SERVICENOW);
         when(provider.isConfigured(tenant)).thenReturn(false);
-        TicketingService service = TicketingServices.legacy(
+        TicketingService service = TicketingServices.routed(
                 new TicketingProviderRegistry(List.of(provider)), findings);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> service.createTicketsForCve(tenant, "CVE-2026-1", request()));
+                () -> service.createTicketsForCve(tenant, "CVE-2026-1", request(), TicketingServices.context()));
 
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, ex.getStatusCode());
     }
 
+    private Finding openFinding(UUID componentId) {
+        Finding finding = mock(Finding.class);
+        UUID id = UUID.randomUUID();
+        when(finding.getId()).thenReturn(id);
+        when(finding.getStatus()).thenReturn(FindingStatus.OPEN);
+        when(findings.findByComponentIdInAndVulnerabilityCveId(List.of(componentId), "CVE-2026-1")).thenReturn(List.of(finding));
+        when(findings.findAllById(List.of(id))).thenReturn(List.of(finding));
+        return finding;
+    }
+
     private TicketingService serviceWith(TicketingProvider provider) {
-        return TicketingServices.legacy(new TicketingProviderRegistry(List.of(provider)), findings);
+        return TicketingServices.routed(new TicketingProviderRegistry(List.of(provider)), findings);
     }
 
     private TicketingProvider provider(TicketingSystem system) {

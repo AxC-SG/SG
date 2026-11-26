@@ -2,12 +2,13 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 import { Route, Routes } from 'react-router-dom';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import { pathForConfigurationsView } from '../app/routes';
 import { ActorContextState } from '../features/auth/context';
 import type { ActorContext } from '../features/auth/types';
 import { DEFAULT_FINDINGS_SCORE_CONFIG_JSON } from '../features/configurations/defaults';
-import type { OwnershipRuleResponse, RiskPolicy, SuppressionRule } from '../features/configurations/types';
+import type { TicketPreview } from '../features/connect/types';
+import type { RiskPolicy, SuppressionRule } from '../features/configurations/types';
 import { defaultRiskPolicy } from '../test/fixtures';
 import { renderWithProviders } from '../test/test-utils';
 import { ConfigurationsPage } from './ConfigurationsPage';
@@ -31,9 +32,8 @@ describe('ConfigurationsPage', () => {
   function mockBaseApis() {
     vi.spyOn(api, 'getAuthContext').mockResolvedValue(TENANT_ADMIN_CONTEXT);
     vi.spyOn(api, 'getRiskPolicy').mockResolvedValue(defaultRiskPolicy());
-    vi.spyOn(api, 'listOwnershipRules').mockResolvedValue([]);
     vi.spyOn(api, 'getOwnershipCoverage').mockResolvedValue({
-      authorityState: 'LEGACY_PENDING_MIGRATION', owned: 0, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0,
+      owned: 0, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0,
     });
     vi.spyOn(api, 'listSuppressionRules').mockResolvedValue([]);
     vi.spyOn(api, 'listVulnerabilitySourceFilterConfigs').mockResolvedValue([]);
@@ -147,24 +147,9 @@ describe('ConfigurationsPage', () => {
     expect(screen.queryByText(/Finding Creation/i)).not.toBeInTheDocument();
   });
 
-  it('persists a reviewed investigation when the rule runs investigation', async () => {
+  function mockRuleRunApis() {
     mockBaseApis();
     vi.spyOn(api, 'listSoftwareIdentities').mockResolvedValue({ content: [] } as never);
-    const cveListItem = {
-      externalId: 'CVE-2026-9999',
-      severity: 'CRITICAL',
-      cvssScore: 9.8,
-      epssScore: 0.91,
-      inKev: true,
-      matchedSoftwareCount: 1,
-    };
-    const listOrgSpecificCves = vi.spyOn(cveWorkbenchApi, 'listOrgSpecificCves').mockImplementation(async (params) => ({
-      items: params?.page === 0 ? Array.from({ length: 200 }, () => cveListItem) : [cveListItem],
-      page: params?.page ?? 0,
-      size: params?.size ?? 200,
-      totalItems: 201,
-      totalPages: 2,
-    } as never));
     vi.spyOn(cveWorkbenchApi, 'getCveDetail').mockResolvedValue({
       summary: {
         externalId: 'CVE-2026-9999',
@@ -291,14 +276,28 @@ describe('ConfigurationsPage', () => {
       eolRows: [],
       solutionRows: [],
     } as never);
-    vi.spyOn(cveWorkbenchApi, 'createServiceNowIncident').mockResolvedValue([
-      {
-        incidentNumber: 'INC000200',
-        sysId: 'sys-200',
-        url: 'https://example.service-now.com/nav_to.do?uri=incident.do?sys_id=sys-200',
-        status: 'created',
-        message: 'created',
-      },
+  }
+
+  it('persists a reviewed investigation when the rule runs investigation', async () => {
+    mockRuleRunApis();
+    vi.spyOn(api, 'previewTickets').mockResolvedValue(preview());
+    const cveListItem = {
+      externalId: 'CVE-2026-9999',
+      severity: 'CRITICAL',
+      cvssScore: 9.8,
+      epssScore: 0.91,
+      inKev: true,
+      matchedSoftwareCount: 1,
+    };
+    const listOrgSpecificCves = vi.spyOn(cveWorkbenchApi, 'listOrgSpecificCves').mockImplementation(async (params) => ({
+      items: params?.page === 0 ? Array.from({ length: 200 }, () => cveListItem) : [cveListItem],
+      page: params?.page ?? 0,
+      size: params?.size ?? 200,
+      totalItems: 201,
+      totalPages: 2,
+    } as never));
+    vi.spyOn(cveWorkbenchApi, 'createCveTickets').mockResolvedValue([
+      { provider: 'servicenow', providerName: 'ServiceNow', ticketKey: 'INC000200', status: 'created' },
     ] as never);
     vi.spyOn(cveWorkbenchApi, 'createManualFindings').mockResolvedValue({
       message: 'created',
@@ -317,12 +316,70 @@ describe('ConfigurationsPage', () => {
     await waitFor(() => {
       expect(cveWorkbenchApi.saveRunbook).toHaveBeenCalled();
       expect(cveWorkbenchApi.generateInvestigationSummary).toHaveBeenCalled();
-      expect(cveWorkbenchApi.createServiceNowIncident).toHaveBeenCalled();
+      expect(cveWorkbenchApi.createCveTickets).toHaveBeenCalledWith('CVE-2026-9999', expect.objectContaining({ routingHash: 'hash-1' }));
     });
     expect(listOrgSpecificCves).toHaveBeenCalledTimes(2);
     expect(listOrgSpecificCves).toHaveBeenNthCalledWith(1, expect.objectContaining({ page: 0, size: 200, includeAll: true }));
     expect(listOrgSpecificCves).toHaveBeenNthCalledWith(2, expect.objectContaining({ page: 1, size: 200, includeAll: true }));
   });
+
+  function preview(overrides: Partial<TicketPreview> = {}): TicketPreview {
+    return {
+      batches: [{ bucket: 'TEAM', teamId: 'team-1', teamName: 'Payments', assignmentGroup: 'SN-PAY', routingSource: 'TEAM_MAPPING', findingIds: ['f1'] }],
+      unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: 'hash-1', expiresAt: null, ...overrides,
+    };
+  }
+
+  async function runTicketRule() {
+    mockRuleRunApis();
+    vi.spyOn(cveWorkbenchApi, 'listOrgSpecificCves').mockResolvedValue({
+      items: [{ externalId: 'CVE-2026-9999', severity: 'CRITICAL', cvssScore: 9.8, epssScore: 0.91, inKev: true, matchedSoftwareCount: 1 }],
+      page: 0, size: 200, totalItems: 1, totalPages: 1,
+    } as never);
+    vi.spyOn(cveWorkbenchApi, 'createManualFindings').mockResolvedValue({ message: 'created', createdCount: 1, reopenedCount: 0, alreadyOpenCount: 0 } as never);
+    renderConfigPageAsTenantAdmin({ route: pathForConfigurationsView('auto-findings') });
+    fireEvent.click(await screen.findByRole('button', { name: /Edit/i }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Create ServiceNow incident/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Save Changes/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Execute Now/i }));
+  }
+
+  it('ruleRunCreatesWithHashWhenAllRoutable', async () => {
+    const previewSpy = vi.spyOn(api, 'previewTickets').mockResolvedValue(preview());
+    const create = vi.spyOn(cveWorkbenchApi, 'createCveTickets').mockResolvedValue([{ provider: 'servicenow', providerName: 'ServiceNow', ticketKey: 'INC1', status: 'created' }]);
+    const legacy = vi.spyOn(cveWorkbenchApi, 'createServiceNowIncident');
+    await runTicketRule();
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(previewSpy).toHaveBeenCalledWith({ cveId: 'CVE-2026-9999', componentIds: ['component-1'] });
+    expect(create).toHaveBeenCalledWith('CVE-2026-9999', expect.objectContaining({
+      routingHash: 'hash-1', componentIds: ['component-1'], affectedAssets: [expect.objectContaining({ componentId: 'component-1' })],
+    }));
+    expect(legacy).not.toHaveBeenCalled();
+  });
+
+  it('ruleRunSkipsAndReportsCveWithUnroutable', async () => {
+    vi.spyOn(api, 'previewTickets').mockResolvedValue(preview({
+      unroutable: [{ findingId: 'f2', displayId: 'F-2', bucket: 'CONFLICT', teamId: null, reason: 'conflict' }],
+    }));
+    const create = vi.spyOn(cveWorkbenchApi, 'createCveTickets');
+    const legacy = vi.spyOn(cveWorkbenchApi, 'createServiceNowIncident');
+    await runTicketRule();
+    expect(await screen.findByText(/CVE-2026-9999: 1 findings need routing \(conflict or no group\)/)).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+    expect(legacy).not.toHaveBeenCalled();
+    expect(await screen.findByText(/1 skipped/)).toBeInTheDocument();
+  });
+
+  it('ruleRunSkipsCveWhenRoutingChangesDuringCreate', async () => {
+    vi.spyOn(api, 'previewTickets').mockResolvedValue(preview());
+    const create = vi.spyOn(cveWorkbenchApi, 'createCveTickets').mockRejectedValue(
+      new ApiError('changed', 409, { code: 'TICKET_ROUTING_CHANGED', preview: preview({ routingHash: 'hash-2' }) }));
+    await runTicketRule();
+    expect(await screen.findByText(/CVE-2026-9999: routing changed during run; run again/)).toBeInTheDocument();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/1 skipped/)).toBeInTheDocument();
+  });
+
 
   function suppressionRule(overrides: Partial<SuppressionRule> = {}): SuppressionRule {
     return {
@@ -420,24 +477,6 @@ describe('ConfigurationsPage', () => {
     expect(within(alert).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
 
-  it('shows an ownership load failure with Retry instead of an empty rule list', async () => {
-    mockBaseApis();
-    const rule: OwnershipRuleResponse = {
-      id: 'own-1', name: 'Payments services', condition: '{"logic":"AND","conditions":[]}', userGroup: 'Payments',
-      executionOrder: 1, matchedCount: 3, createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z',
-    };
-    vi.spyOn(api, 'listOwnershipRules').mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce([rule]);
-    // The legacy editor now lives in the Ownership & Directory hub's pending-migration view.
-    renderConfigPageAsTenantAdmin({ route: `${pathForConfigurationsView('ownership')}?view=legacy` });
-    expect(await screen.findByText(/Legacy ownership rules — pending migration/)).toBeInTheDocument();
-
-    expect(await screen.findByText('Ownership rules could not be loaded.')).toBeInTheDocument();
-    expect(screen.queryByText('No ownership rules defined yet.')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    const region = await screen.findByRole('region', { name: 'Ownership rules' });
-    expect(within(region).getByText('Payments services')).toBeInTheDocument();
-  });
-
   it('lists suppression rules in a labelled scroll region and confirms deletes in a named dialog', async () => {
     mockBaseApis();
     vi.spyOn(api, 'listSuppressionRules').mockResolvedValue([suppressionRule()]);
@@ -461,6 +500,23 @@ describe('ConfigurationsPage', () => {
     expect(await screen.findByText('Suppression rule deleted.')).toBeInTheDocument();
     expect(remove).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('conditionPickerHasNoOwnerFields', async () => {
+    mockBaseApis();
+    renderConfigPageAsTenantAdmin({ route: pathForConfigurationsView('suppress') });
+
+    fireEvent.click(await screen.findByRole('button', { name: '+ New Suppression Rule' }));
+    const tableSelect = screen.getAllByRole('combobox')
+      .find((select) => within(select).queryByRole('option', { name: 'Asset Inventory' })) as HTMLSelectElement;
+    fireEvent.change(tableSelect, { target: { value: 'ASSET' } });
+
+    const columnSelect = screen.getAllByRole('combobox')
+      .find((select) => within(select).queryByRole('option', { name: 'Business Criticality' })) as HTMLSelectElement;
+    const labels = within(columnSelect).getAllByRole('option').map((option) => option.textContent);
+    expect(labels).toContain('Environment');
+    expect(labels).not.toContain('Owner');
+    expect(Array.from(columnSelect.options).map((option) => option.value)).not.toContain('owner');
   });
 
   it('shows a suppression load failure with Retry', async () => {

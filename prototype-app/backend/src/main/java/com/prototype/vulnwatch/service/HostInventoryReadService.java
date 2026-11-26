@@ -4,6 +4,7 @@ import com.prototype.vulnwatch.domain.Asset;
 import com.prototype.vulnwatch.domain.Ci;
 import com.prototype.vulnwatch.domain.CiAlias;
 import com.prototype.vulnwatch.domain.Finding;
+import com.prototype.vulnwatch.domain.FindingExceptionType;
 import com.prototype.vulnwatch.domain.FindingStatus;
 import com.prototype.vulnwatch.domain.SoftwareIdentity;
 import com.prototype.vulnwatch.domain.SoftwareInstance;
@@ -102,17 +103,14 @@ public class HostInventoryReadService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Host asset not found: " + assetId);
         }
         var bomEvidence = bomEvidenceReadService.summarizeForHost(tenant, assetId);
-        OwnershipReadAdapter.Summary ownership = ownershipReads.anyCanonical(OwnershipReadAdapter.Consumer.INVENTORY)
-                ? ownershipReads.forAssets(List.of(assetId)).stream().findFirst().orElse(null)
-                : null;
-        Map<UUID, String> canonicalOwnerGroups = canonicalOwnerGroups(findings);
+        OwnershipReadAdapter.Summary ownership = ownershipReads.forAssets(List.of(assetId)).stream().findFirst().orElse(null);
 
         return new HostAssetDetailResponse(
                 summary,
                 bomEvidence,
                 aliases.stream().map(this::toAliasResponse).toList(),
                 software.stream().map(this::toSoftwareResponse).toList(),
-                findings.stream().map(finding -> toFindingResponse(finding, canonicalOwnerGroups)).toList(),
+                findings.stream().map(finding -> toFindingResponse(finding)).toList(),
                 applicableCves,
                 ownership
         );
@@ -138,6 +136,10 @@ public class HostInventoryReadService {
 
         List<Finding> findings = findingsByAssetId.getOrDefault(asset.getId(), List.of());
         long openFindingCount = findings.stream().filter(finding -> finding.getStatus() == FindingStatus.OPEN).count();
+        long falsePositiveCount = countException(findings, FindingExceptionType.FALSE_POSITIVE);
+        long acceptedRiskCount = countException(findings, FindingExceptionType.ACCEPTED_RISK);
+        long suppressedCount = findings.stream().filter(finding -> finding.getStatus() == FindingStatus.SUPPRESSED).count()
+                - falsePositiveCount - acceptedRiskCount;
         int unresolvedReviewCount = unresolvedReviewCount(aliases, software);
 
         return new HostAssetSummaryResponse(
@@ -166,8 +168,17 @@ public class HostInventoryReadService {
                 software.size(),
                 Math.toIntExact(openFindingCount),
                 findings.size(),
-                unresolvedReviewCount
+                unresolvedReviewCount,
+                Math.toIntExact(suppressedCount),
+                Math.toIntExact(falsePositiveCount),
+                Math.toIntExact(acceptedRiskCount)
         );
+    }
+
+    private static long countException(List<Finding> findings, FindingExceptionType type) {
+        return findings.stream()
+                .filter(finding -> finding.getStatus() == FindingStatus.SUPPRESSED && finding.getExceptionType() == type)
+                .count();
     }
 
     private int unresolvedReviewCount(List<CiAlias> aliases, List<SoftwareInstance> software) {
@@ -250,23 +261,7 @@ public class HostInventoryReadService {
         );
     }
 
-    /**
-     * Live canonical team names for the host's canonical findings (ownership compatibility adapter, plan §15.3 step 4).
-     * A canonical row with no owner maps to null; legacy rows are absent and keep their stored label.
-     */
-    private Map<UUID, String> canonicalOwnerGroups(List<Finding> findings) {
-        if (findings.isEmpty() || !ownershipReads.anyCanonical(OwnershipReadAdapter.Consumer.FINDINGS)) return Map.of();
-        Map<UUID, String> names = new java.util.HashMap<>();
-        List<UUID> ids = findings.stream().map(Finding::getId).toList();
-        for (int from = 0; from < ids.size(); from += OwnershipReadAdapter.MAX_IDS) {
-            ownershipReads.forFindings(ids.subList(from, Math.min(ids.size(), from + OwnershipReadAdapter.MAX_IDS))).stream()
-                    .filter(row -> "CANONICAL".equals(row.authorityState()))
-                    .forEach(row -> names.put(row.objectId(), row.ownerTeamName()));
-        }
-        return names;
-    }
-
-    private HostFindingResponse toFindingResponse(Finding finding, Map<UUID, String> canonicalOwnerGroups) {
+    private HostFindingResponse toFindingResponse(Finding finding) {
         return new HostFindingResponse(
                 finding.getId(),
                 finding.getDisplayId(),
@@ -280,11 +275,11 @@ public class HostInventoryReadService {
                 finding.getConfidenceScore(),
                 finding.getMatchedBy(),
                 finding.getAssignedTo(),
-                canonicalOwnerGroups.containsKey(finding.getId()) ? canonicalOwnerGroups.get(finding.getId()) : finding.getOwnerGroup(),
                 finding.getCreationSource() == null ? null : finding.getCreationSource().name(),
                 finding.getDueAt(),
                 finding.getFirstObservedAt(),
-                finding.getLastObservedAt()
+                finding.getLastObservedAt(),
+                finding.getExceptionType() == null ? null : finding.getExceptionType().name()
         );
     }
 

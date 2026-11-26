@@ -553,6 +553,21 @@ public class DirectoryImportService {
                 errorSummary == null ? null : truncate(errorSummary), runId);
     }
 
+    /**
+     * Records that a RUNNING provider run was promoted from an incremental run to a complete scan after its provider asked
+     * for a rescan, so later claims read it as complete (baseline, weekly and approval carry-over). Approvals the run
+     * started with no longer apply and are dropped.
+     */
+    @Transactional
+    public void markProviderRunComplete(UUID runId) {
+        jdbc.update("""
+                UPDATE identity_import_run
+                   SET cursor_start = (coalesce(NULLIF(cursor_start, ''), '{}')::jsonb
+                       || '{"complete": true, "exempt": [], "promotedFromIncremental": true}'::jsonb)::text
+                 WHERE id = ? AND kind = 'PROVIDER_SYNC' AND state = 'RUNNING'
+                """, runId);
+    }
+
     /** How many of the source's most recent finished provider runs failed in a row (cancelled runs are skipped). */
     @Transactional(readOnly = true)
     public int consecutiveProviderFailures(UUID sourceId, int limit) {

@@ -1,0 +1,44 @@
+package com.prototype.vulnwatch.aisecurity.service;
+
+import com.prototype.vulnwatch.domain.Tenant;
+import com.prototype.vulnwatch.service.ownership.ManualAssignmentService;
+import com.prototype.vulnwatch.service.ownership.OwnershipAuthorization;
+import com.prototype.vulnwatch.service.ownership.OwnershipSubjectService;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+/**
+ * {@code PUT /ai-artifacts/{id}/owner} (Ownership Release 3, E5; phase-0C §2.4): a manual assignment on the artifact's
+ * ownership subject through {@link ManualAssignmentService}, the same single writer the C5 dialog uses. A replay must
+ * be safe: it needs an {@code Idempotency-Key}, and a retried key records nothing new.
+ */
+@Service
+public class AiGridOwnerAssignmentService {
+
+    private final ManualAssignmentService assignments;
+    private final OwnershipSubjectService subjects;
+    private final OwnershipAuthorization authorization;
+
+    public AiGridOwnerAssignmentService(ManualAssignmentService assignments,
+                                        OwnershipSubjectService subjects, OwnershipAuthorization authorization) {
+        this.assignments = assignments;
+        this.subjects = subjects;
+        this.authorization = authorization;
+    }
+
+    /** Body {@code {teamId, reason}} plus the idempotency key; a manual assignment on the artifact subject. */
+    public Object putOwner(Tenant tenant, UUID artifactId, UUID teamId, String reason, String idempotencyKey,
+                           String actor) {
+        if (!authorization.can("MANUAL_ASSIGN")) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to assign owners");
+        if (teamId == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "teamId is required");
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An Idempotency-Key header is required");
+        }
+        UUID subject = subjects.find("AI_ARTIFACT", artifactId.toString(), null).map(OwnershipSubjectService.Subject::id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "AI artifact not found"));
+        UUID analyst = assignments.analystPrincipal(actor, authorization.isAdmin()).orElse(null);
+        return assignments.assign(subject, "AI_ARTIFACT", teamId, reason, null, idempotencyKey, actor, analyst);
+    }
+}

@@ -93,7 +93,7 @@ class FindingQueueServiceTest {
         personal.setTitle("My Critical");
         personal.setFilterJson(new ObjectMapper().writeValueAsString(new FindingsFilter(
                 List.of("CRITICAL"), List.of("OPEN"), null, null, null, null, null, null,
-                null, null, null, null, null, "alex@example.com", null, null, null, null, null, null, null
+                null, null, null, null, "alex@example.com", null, null, null, null, null, null
         )));
         when(personalFindingQueueRepository.findByTenantIdAndOwnerUserIdOrderByDisplayOrderAscCreatedAtAsc(tenant.getId(), user.getId()))
                 .thenReturn(List.of(personal));
@@ -133,7 +133,7 @@ class FindingQueueServiceTest {
                 "My Queue",
                 "Saved view",
                 new FindingsFilter(List.of("CRITICAL"), List.of("OPEN"), null, null, null, null, null, null,
-                        null, null, null, null, null, null, null, null, null, null, null, null, null),
+                        null, null, null, null, null, null, null, null, null, null, null),
                 null,
                 "critical-open",
                 false
@@ -150,7 +150,7 @@ class FindingQueueServiceTest {
         FindingsFilter effective = findingQueueService.resolveEffectiveFilter(
                 "critical-open",
                 new FindingsFilter(List.of("CRITICAL"), null, null, null, null, null, null, null,
-                        null, null, null, null, null, "alex@example.com", null, null, null, null, null, null, null)
+                        null, null, null, null, "alex@example.com", null, null, null, null, null, null)
         );
 
         assertEquals(List.of("CRITICAL"), effective.severity());
@@ -163,7 +163,7 @@ class FindingQueueServiceTest {
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> findingQueueService.resolveEffectiveFilter(
                 "critical-open",
                 new FindingsFilter(null, List.of("RESOLVED"), null, null, null, null, null, null,
-                        null, null, null, null, null, null, null, null, null, null, null, null, null)
+                        null, null, null, null, null, null, null, null, null, null, null)
         ));
 
         assertEquals("Filter conflicts with queue \"Critical Open\" for field: status", error.getMessage());
@@ -188,7 +188,7 @@ class FindingQueueServiceTest {
         personal.setDefault(true);
         personal.setFilterJson(new ObjectMapper().writeValueAsString(new FindingsFilter(
                 null, List.of("OPEN"), null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, "overdue", null, null, null, null
+                null, null, null, null, null, null, null, "overdue", null, null, null
         )));
         when(personalFindingQueueRepository.findByTenantIdAndOwnerUserIdOrderByDisplayOrderAscCreatedAtAsc(tenant.getId(), user.getId()))
                 .thenReturn(List.of(personal));

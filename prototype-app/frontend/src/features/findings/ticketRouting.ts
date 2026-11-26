@@ -1,8 +1,20 @@
 import type { TicketRoutingSource } from '../connect/types';
 import type { FindingTicketAttempt } from '../cbom/types';
 import type { OwnershipSummary } from '../../types/ownership';
+import type { ActorContext } from '../auth/types';
+import { canCreateTickets } from '../auth/roles';
 
 export const MAX_OVERRIDE_REASON = 500;
+
+/** Tickets that were really raised: they carry a key and did not come back as an error or failure. */
+export function countCreatedTickets(tickets: ReadonlyArray<{ ticketKey?: string | null; status?: string | null }>): number {
+  return tickets.filter((t) => !!t.ticketKey && !/^(error|fail)/i.test(t.status ?? '')).length;
+}
+
+/** A finding can get a ticket here only while it is open, has none yet and the actor may create tickets. */
+export function canCreateFindingTicket(actor: ActorContext | null, status: string, incidentId?: string | null): boolean {
+  return status === 'OPEN' && !incidentId && canCreateTickets(actor);
+}
 
 export function routingSourceLabel(source: TicketRoutingSource | FindingTicketAttempt['routingSource'] | null | undefined): string {
   switch (source) {
@@ -16,14 +28,14 @@ export function routingSourceLabel(source: TicketRoutingSource | FindingTicketAt
 }
 
 /**
- * True when the owner team changed after the latest successful ticket was raised. Only canonical values on both sides
- * count: a legacy attempt or a pending-migration finding never produces a note (Phase 0B §4.9).
+ * True when the owner team changed after the latest successful ticket was raised. Only a recorded team on both sides
+ * counts: an attempt with no owner team never produces a note (Phase 0B §4.9).
  */
 export function ownerChangedSinceTicket(
   attempts: FindingTicketAttempt[] | undefined,
-  ownership: Pick<OwnershipSummary, 'authorityState' | 'ownershipStatus' | 'ownerTeamId'> | undefined,
+  ownership: Pick<OwnershipSummary, 'ownershipStatus' | 'ownerTeamId'> | undefined,
 ): boolean {
-  if (ownership?.authorityState !== 'CANONICAL' || ownership.ownershipStatus !== 'OWNED' || !ownership.ownerTeamId) return false;
+  if (ownership?.ownershipStatus !== 'OWNED' || !ownership.ownerTeamId) return false;
   const latest = (attempts ?? [])
     .filter((attempt) => attempt.outcome === 'SUCCEEDED')
     .sort((a, b) => b.attemptedAt.localeCompare(a.attemptedAt))[0];

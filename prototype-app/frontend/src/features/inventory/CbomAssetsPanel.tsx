@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api, type CbomBomAsset } from '../../api/client';
 import { AsyncSection } from '../../components/AsyncSection';
-import { isCanonicalOwnership, resolvedOwnerLabel } from '../ownership/resolvedOwnership';
+import { hasResolvedOwnership, resolvedOwnerLabel } from '../ownership/resolvedOwnership';
 
 function severityClass(severity: string): string {
   const value = severity.toLowerCase();
@@ -31,7 +31,7 @@ export function CbomAssetsPanel({ bomId }: { bomId: string }) {
     queryFn: () => api.listCbomAssetsForBom(bomId),
   });
   const rows = assetsQuery.data ?? [];
-  const showOwner = rows.some((row) => isCanonicalOwnership(row.asset.ownership));
+  const showOwner = rows.some((row) => hasResolvedOwnership(row.asset.ownership));
   const state = assetsQuery.isPending ? 'pending'
     : assetsQuery.isError ? 'error'
       : rows.length === 0 ? 'empty'
@@ -72,7 +72,7 @@ export function CbomAssetsPanel({ bomId }: { bomId: string }) {
               {rows.map((row) => (
                 <tr key={row.asset.id}>
                   <td>{row.asset.name}</td>
-                  {showOwner && <td>{isCanonicalOwnership(row.asset.ownership) ? resolvedOwnerLabel(row.asset.ownership) : '—'}</td>}
+                  {showOwner && <td>{hasResolvedOwnership(row.asset.ownership) ? resolvedOwnerLabel(row.asset.ownership) : '—'}</td>}
                   <td><span className="tag">{assetTypeLabel(row.asset.assetType)}</span></td>
                   <td>{cryptoProperties(row)}</td>
                   <td>{row.asset.state ?? '—'}</td>

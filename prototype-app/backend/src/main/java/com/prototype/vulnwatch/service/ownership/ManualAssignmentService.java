@@ -37,16 +37,13 @@ public class ManualAssignmentService {
 
     private final JdbcTemplate jdbc;
     private final OwnershipClaimService claims;
-    private final OwnershipAuthorityService authority;
     private final OwnershipEvents events;
     private final AuditEventService audit;
     private final Clock clock;
 
-    public ManualAssignmentService(JdbcTemplate jdbc, OwnershipClaimService claims, OwnershipAuthorityService authority,
-                                   OwnershipEvents events, AuditEventService audit, ObjectProvider<Clock> clock) {
+    public ManualAssignmentService(JdbcTemplate jdbc, OwnershipClaimService claims, OwnershipEvents events, AuditEventService audit, ObjectProvider<Clock> clock) {
         this.jdbc = jdbc;
         this.claims = claims;
-        this.authority = authority;
         this.events = events;
         this.audit = audit;
         this.clock = clock.getIfAvailable(Clock::systemUTC);
@@ -99,16 +96,23 @@ public class ManualAssignmentService {
     @Transactional
     public Preview assign(UUID subjectId, String subjectType, UUID teamId, String reason, Instant expiresAt, String idempotencyKey,
                           String actor, UUID analystPrincipal) {
-        authority.requireCanonicalWrites(subjectType);
         if (reason == null || reason.isBlank()) throw bad("A reason is required");
         Instant now = clock.instant();
         Preview preview = preview(subjectId, teamId);
         if (analystPrincipal != null) {
+            // Scope (a): the subject has an open finding assigned to the analyst. Scope (b): the subject is in the current
+            // affected set of an open CVE investigation led by the analyst, derived here from the investigation, never from
+            // anything the client sent.
             Integer scoped = jdbc.queryForObject("""
-                    SELECT count(*) FROM findings WHERE ownership_subject_id = ? AND assignee_principal_id = ? AND status = 'OPEN'
-                    """, Integer.class, subjectId, analystPrincipal);
+                    SELECT count(*) FROM findings f
+                     WHERE f.ownership_subject_id = ? AND f.status = 'OPEN'
+                       AND (f.assignee_principal_id = ?
+                            OR f.vulnerability_id IN (SELECT i.vulnerability_id FROM investigations i
+                                                       WHERE i.lead_principal_id = ? AND i.status <> 'CLOSED'))
+                    """, Integer.class, subjectId, analystPrincipal, analystPrincipal);
             if (scoped == null || scoped == 0) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Analysts can assign owners only for subjects of findings assigned to them");
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Analysts can assign owners only for subjects of findings assigned to them or affected by a CVE investigation they lead");
             }
             Instant max = now.plus(ANALYST_MAX_EXPIRY);
             if (expiresAt == null) expiresAt = max;
@@ -135,7 +139,6 @@ public class ManualAssignmentService {
     /** Revokes the subject's active manual claim; ownership falls back to the next eligible claim or parent. */
     @Transactional
     public void revoke(UUID subjectId, String subjectType, String actor, String reason) {
-        authority.requireCanonicalWrites(subjectType);
         List<UUID> active = jdbc.queryForList("""
                 SELECT id FROM ownership_claim WHERE subject_id = ? AND source_kind = 'MANUAL' AND status = 'ACTIVE'
                 """, UUID.class, subjectId);

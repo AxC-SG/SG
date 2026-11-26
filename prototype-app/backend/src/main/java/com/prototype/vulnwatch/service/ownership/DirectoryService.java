@@ -434,7 +434,28 @@ public class DirectoryService {
 
     /** One user record as a provider sync observed it. Values are plaintext only here; they are stored as tenant ciphertext. */
     public record ObservedIdentity(UUID sourceId, String externalId, String displayName, String email, String username,
-                                   String employeeNumber, boolean active) { }
+                                   String employeeNumber, boolean active, Set<IdentityField> present) {
+
+        public ObservedIdentity {
+            present = Set.copyOf(present);
+        }
+
+        /** An observation in which every field is present, which is what a full-row provider (ServiceNow, Okta) reports. */
+        public ObservedIdentity(UUID sourceId, String externalId, String displayName, String email, String username,
+                                String employeeNumber, boolean active) {
+            this(sourceId, externalId, displayName, email, username, employeeNumber, active, java.util.EnumSet.allOf(IdentityField.class));
+        }
+
+        public boolean has(IdentityField field) {
+            return present.contains(field);
+        }
+    }
+
+    /**
+     * The fields of an {@link ObservedIdentity} a provider row carried. A field the row did not carry means unchanged: the
+     * stored value is kept, never nulled, and an absent {@code ACTIVE} is never read as active or inactive.
+     */
+    public enum IdentityField { DISPLAY_NAME, EMAIL, USERNAME, EMPLOYEE_NUMBER, ACTIVE }
 
     public enum LinkOutcome {
         /** Rule 1: the identity was already linked and stays linked to the same person. */
@@ -462,7 +483,7 @@ public class DirectoryService {
     private static final int MAX_CANDIDATES = 100;
     private static final int MAX_CANDIDATES_IN_REVIEW = 10;
 
-    private record IdentityRow(UUID id, UUID userId, String linkStatus, byte[] emailIndex, String usernameEnc, String status) { }
+    private record IdentityRow(UUID id, UUID userId, String linkStatus, byte[] emailIndex, String emailEnc, String usernameEnc, String status) { }
 
     private record Candidate(UUID id, String status) { }
 
@@ -482,25 +503,26 @@ public class DirectoryService {
         UUID sourceId = java.util.Objects.requireNonNull(observed.sourceId(), "sourceId");
         String key = externalKey(observed.externalId());
         byte[] externalIndex = cipher.blindIndex(tenant, P_EXTERNAL_ID, key);
+        // Identity first, then email: each call takes at most one of each, so the order cannot deadlock.
+        advisoryLock(tenant + "|ownership.external-identity|" + sourceId + "|" + HexFormat.of().formatHex(externalIndex));
+        List<IdentityRow> existing = jdbc.query("""
+                SELECT id, user_id, link_status, email_index, email_enc, username_enc, status FROM external_identity
+                 WHERE source_id = ? AND external_id_index = ? FOR UPDATE
+                """, (rs, n) -> new IdentityRow(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getBytes(4),
+                rs.getString(5), rs.getString(6), rs.getString(7)), sourceId, externalIndex);
+        observed = withStoredValues(tenant, observed, existing.isEmpty() ? null : existing.get(0));
         String email = sourceEmail(observed.email());
         byte[] emailIndex = email == null ? null : cipher.blindIndex(tenant, P_EMAIL, email);
         String username = blankToNull(observed.username());
-        // Identity first, then email: each call takes at most one of each, so the order cannot deadlock.
-        advisoryLock(tenant + "|ownership.external-identity|" + sourceId + "|" + HexFormat.of().formatHex(externalIndex));
         if (emailIndex != null) advisoryLock(tenant + "|ownership.directory-email|" + HexFormat.of().formatHex(emailIndex));
 
         String emailEnc = email == null ? null : cipher.encrypt(tenant, P_EMAIL, email);
         String usernameEnc = username == null ? null : cipher.encrypt(tenant, P_USERNAME, username);
         String status = observed.active() ? "ACTIVE" : "INACTIVE";
-        List<IdentityRow> existing = jdbc.query("""
-                SELECT id, user_id, link_status, email_index, username_enc, status FROM external_identity
-                 WHERE source_id = ? AND external_id_index = ? FOR UPDATE
-                """, (rs, n) -> new IdentityRow(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getBytes(4),
-                rs.getString(5), rs.getString(6)), sourceId, externalIndex);
         IdentityRow row;
         boolean identityChanged;
         if (existing.isEmpty()) {
-            row = new IdentityRow(UUID.randomUUID(), null, "UNLINKED", null, null, null);
+            row = new IdentityRow(UUID.randomUUID(), null, "UNLINKED", null, null, null, null);
             identityChanged = true;
             jdbc.update("""
                     INSERT INTO external_identity (tenant_id, id, source_id, external_id_enc, external_id_index, email_enc, email_index,
@@ -534,7 +556,7 @@ public class DirectoryService {
         }
         RowChange touched = created != null ? created : identityChanged ? RowChange.UPDATED : RowChange.UNCHANGED;
         if ("AMBIGUOUS".equals(row.linkStatus())) {
-            raiseAmbiguous(ambiguousKey(row.id()), row.id(), sourceId, ambiguityReason(candidates),
+            raiseAmbiguous(ambiguousKey(row.id()), row.id(), sourceId, ambiguityReason(candidates, sourceId, row.id()),
                     candidates.stream().map(Candidate::id).toList(), null);
             return new IdentityObservation(row.id(), LinkOutcome.AMBIGUOUS, null, touched);
         }
@@ -545,15 +567,33 @@ public class DirectoryService {
             linkIdentity(row.id(), person.id());
             return new IdentityObservation(row.id(), LinkOutcome.CREATED_PERSON, person.id(), linked);
         }
-        if (candidates.size() == 1 && "ACTIVE".equals(candidates.get(0).status())) {
+        // Rule 2 links only a person this source has not already linked: a provider (Okta) may give two of its identities
+        // the same email, and the second must not take over the first one's person.
+        if (candidates.size() == 1 && "ACTIVE".equals(candidates.get(0).status())
+                && !linkedFromSource(candidates.get(0).id(), sourceId, row.id())) {
             linkIdentity(row.id(), candidates.get(0).id());
             refreshSourcePerson(tenant, candidates.get(0).id(), sourceId, observed, key, email, actor);
             return new IdentityObservation(row.id(), LinkOutcome.LINKED_BY_EMAIL, candidates.get(0).id(), linked);
         }
         jdbc.update("UPDATE external_identity SET link_status = 'AMBIGUOUS', updated_at = now() WHERE id = ?", row.id());
-        raiseAmbiguous(ambiguousKey(row.id()), row.id(), sourceId, ambiguityReason(candidates),
+        raiseAmbiguous(ambiguousKey(row.id()), row.id(), sourceId, ambiguityReason(candidates, sourceId, row.id()),
                 candidates.stream().map(Candidate::id).toList(), null);
         return new IdentityObservation(row.id(), LinkOutcome.AMBIGUOUS, null, linked);
+    }
+
+    /**
+     * Fills the fields the provider row did not carry from the stored identity, so an absent field is unchanged and is
+     * never written as null. A new identity has nothing stored: an absent email or user name is none, and an absent
+     * active flag is active.
+     */
+    private ObservedIdentity withStoredValues(UUID tenant, ObservedIdentity observed, IdentityRow stored) {
+        if (observed.present().size() == IdentityField.values().length) return observed;
+        String email = observed.has(IdentityField.EMAIL) || stored == null ? observed.email() : decryptOrNull(tenant, P_EMAIL, stored.emailEnc());
+        String username = observed.has(IdentityField.USERNAME) || stored == null ? observed.username()
+                : decryptOrNull(tenant, P_USERNAME, stored.usernameEnc());
+        boolean active = observed.has(IdentityField.ACTIVE) ? observed.active() : stored == null || "ACTIVE".equals(stored.status());
+        return new ObservedIdentity(observed.sourceId(), observed.externalId(), observed.displayName(), email, username,
+                observed.employeeNumber(), active, observed.present());
     }
 
     private record SourcePerson(String nameEnc, String emailEnc, String employeeEnc, String status, UUID createdSourceId, long version) { }
@@ -577,18 +617,19 @@ public class DirectoryService {
         String currentEmployee = decryptOrNull(tenant, P_EMPLOYEE, current.employeeEnc());
         String name;
         try {
-            name = OwnershipNames.display(personName(observed, key));
+            name = observed.has(IdentityField.DISPLAY_NAME) ? OwnershipNames.display(personName(observed, key)) : currentName;
         } catch (IllegalArgumentException unusable) {
             name = currentName;
         }
-        String newEmail = email;
+        String newEmail = observed.has(IdentityField.EMAIL) ? email : currentEmail;
         if (newEmail != null && !newEmail.equals(currentEmail)) {
             boolean heldByOther = !jdbc.queryForList("SELECT id FROM directory_user WHERE email_index = ? AND status <> 'DELETED' AND id <> ? LIMIT 1",
                     UUID.class, cipher.blindIndex(tenant, P_EMAIL, newEmail), userId).isEmpty();
             if (heldByOther) newEmail = currentEmail;
         }
-        String newEmployee = blankToNull(observed.employeeNumber());
-        String newStatus = observed.active() && "INACTIVE".equals(current.status()) ? "ACTIVE" : current.status();
+        String newEmployee = observed.has(IdentityField.EMPLOYEE_NUMBER) ? blankToNull(observed.employeeNumber()) : currentEmployee;
+        boolean activeKnown = observed.has(IdentityField.ACTIVE);
+        String newStatus = activeKnown && observed.active() && "INACTIVE".equals(current.status()) ? "ACTIVE" : current.status();
         boolean nameChanged = !name.equals(currentName);
         boolean emailChanged = !java.util.Objects.equals(newEmail, currentEmail);
         boolean employeeChanged = !java.util.Objects.equals(newEmployee, currentEmployee);
@@ -635,7 +676,24 @@ public class DirectoryService {
 
     // ----- provider groups and memberships (Phase 0B §1.3) ----------------------------------------------------
 
-    public record ObservedGroup(UUID sourceId, String externalId, String displayName, boolean active) { }
+    public record ObservedGroup(UUID sourceId, String externalId, String displayName, boolean active, Set<GroupField> present) {
+
+        public ObservedGroup {
+            present = Set.copyOf(present);
+        }
+
+        /** An observation in which every field is present. */
+        public ObservedGroup(UUID sourceId, String externalId, String displayName, boolean active) {
+            this(sourceId, externalId, displayName, active, java.util.EnumSet.allOf(GroupField.class));
+        }
+
+        public boolean has(GroupField field) {
+            return present.contains(field);
+        }
+    }
+
+    /** The fields of an {@link ObservedGroup} a provider row carried; an absent field means unchanged. */
+    public enum GroupField { DISPLAY_NAME, ACTIVE }
 
     public record GroupObservation(UUID externalGroupId, UUID groupId, RowChange change) { }
 
@@ -651,12 +709,15 @@ public class DirectoryService {
         String key = externalKey(observed.externalId());
         byte[] index = cipher.blindIndex(tenant, P_EXTERNAL_ID, key);
         advisoryLock(tenant + "|ownership.external-group|" + sourceId + "|" + HexFormat.of().formatHex(index));
-        String name = groupName(observed.displayName(), key);
-        String status = observed.active() ? "ACTIVE" : "INACTIVE";
         List<Object[]> existing = jdbc.query("""
                 SELECT id, group_id, display_name, status FROM external_group WHERE source_id = ? AND external_id_index = ? FOR UPDATE
                 """, (rs, n) -> new Object[] {rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4)},
                 sourceId, index);
+        // A field the row did not carry is unchanged: the stored name and status stand.
+        boolean storedGroup = !existing.isEmpty();
+        String name = observed.has(GroupField.DISPLAY_NAME) || !storedGroup ? groupName(observed.displayName(), key) : (String) existing.get(0)[2];
+        boolean active = observed.has(GroupField.ACTIVE) ? observed.active() : !storedGroup || "ACTIVE".equals(existing.get(0)[3]);
+        String status = active ? "ACTIVE" : "INACTIVE";
         if (existing.isEmpty()) {
             UUID groupId = insertSourceGroup(name, status, sourceId, actor);
             UUID id = UUID.randomUUID();
@@ -683,7 +744,7 @@ public class DirectoryService {
                 (rs, n) -> new Object[] {rs.getString(1), rs.getString(2), rs.getObject(3, UUID.class)}, groupId);
         if (!group.isEmpty() && sourceId.equals(group.get(0)[2]) && !"DELETED".equals(group.get(0)[1])) {
             boolean renamed = !name.equals(group.get(0)[0]);
-            boolean reactivated = observed.active() && "INACTIVE".equals(group.get(0)[1]);
+            boolean reactivated = observed.has(GroupField.ACTIVE) && observed.active() && "INACTIVE".equals(group.get(0)[1]);
             if (renamed || reactivated) {
                 jdbc.update("""
                         UPDATE directory_group SET display_name = ?, name_key = ?, status = ?, updated_at = now(), version = version + 1
@@ -736,16 +797,18 @@ public class DirectoryService {
     public RowChange planIdentity(ObservedIdentity observed, Set<UUID> seenActive) {
         UUID tenant = TenantContext.getCurrentTenantId();
         String key = externalKey(observed.externalId());
-        String email = sourceEmail(observed.email());
-        byte[] emailIndex = email == null ? null : cipher.blindIndex(tenant, P_EMAIL, email);
         List<Map<String, Object>> rows = jdbc.queryForList("""
-                SELECT e.id, e.status, e.email_index, e.username_enc, e.link_status, e.user_id, u.created_source_id, u.display_name_enc,
+                SELECT e.id, e.status, e.email_index, e.email_enc AS identity_email_enc, e.username_enc, e.link_status, e.user_id, u.created_source_id, u.display_name_enc,
                        u.email_enc, u.employee_id_enc, u.status AS person_status
                   FROM external_identity e LEFT JOIN directory_user u ON u.id = e.user_id
                  WHERE e.source_id = ? AND e.external_id_index = ?
                 """, observed.sourceId(), cipher.blindIndex(tenant, P_EXTERNAL_ID, key));
         if (rows.isEmpty()) return RowChange.CREATED;
         Map<String, Object> row = rows.get(0);
+        observed = withStoredValues(tenant, observed, new IdentityRow(null, null, null, null, (String) row.get("identity_email_enc"),
+                (String) row.get("username_enc"), (String) row.get("status")));
+        String email = sourceEmail(observed.email());
+        byte[] emailIndex = email == null ? null : cipher.blindIndex(tenant, P_EMAIL, email);
         if ("ACTIVE".equals(row.get("status"))) seenActive.add((UUID) row.get("id"));
         boolean identityChanged = !java.util.Arrays.equals((byte[]) row.get("email_index"), emailIndex)
                 || !(observed.active() ? "ACTIVE" : "INACTIVE").equals(row.get("status"))
@@ -759,17 +822,18 @@ public class DirectoryService {
         String currentName = cipher.decrypt(tenant, P_NAME, (String) row.get("display_name_enc"));
         String name;
         try {
-            name = OwnershipNames.display(personName(observed, key));
+            name = observed.has(IdentityField.DISPLAY_NAME) ? OwnershipNames.display(personName(observed, key)) : currentName;
         } catch (IllegalArgumentException unusable) {
             name = currentName;
         }
         String currentEmail = decryptOrNull(tenant, P_EMAIL, (String) row.get("email_enc"));
-        boolean emailChanges = !java.util.Objects.equals(email, currentEmail) && (email == null || jdbc.queryForList(
+        boolean emailChanges = observed.has(IdentityField.EMAIL) && !java.util.Objects.equals(email, currentEmail) && (email == null || jdbc.queryForList(
                 "SELECT id FROM directory_user WHERE email_index = ? AND status <> 'DELETED' AND id <> ? LIMIT 1", UUID.class, emailIndex,
                 row.get("user_id")).isEmpty());
         boolean changed = !name.equals(currentName) || emailChanges
-                || !java.util.Objects.equals(blankToNull(observed.employeeNumber()), decryptOrNull(tenant, P_EMPLOYEE, (String) row.get("employee_id_enc")))
-                || (observed.active() && "INACTIVE".equals(row.get("person_status")));
+                || (observed.has(IdentityField.EMPLOYEE_NUMBER)
+                    && !java.util.Objects.equals(blankToNull(observed.employeeNumber()), decryptOrNull(tenant, P_EMPLOYEE, (String) row.get("employee_id_enc"))))
+                || (observed.has(IdentityField.ACTIVE) && observed.active() && "INACTIVE".equals(row.get("person_status")));
         return changed ? RowChange.UPDATED : RowChange.UNCHANGED;
     }
 
@@ -786,11 +850,13 @@ public class DirectoryService {
         if (rows.isEmpty()) return RowChange.CREATED;
         Map<String, Object> row = rows.get(0);
         if ("ACTIVE".equals(row.get("status"))) seenActive.add((UUID) row.get("id"));
-        String name = groupName(observed.displayName(), key);
+        String name = observed.has(GroupField.DISPLAY_NAME) ? groupName(observed.displayName(), key) : (String) row.get("display_name");
+        boolean active = observed.has(GroupField.ACTIVE) ? observed.active() : "ACTIVE".equals(row.get("status"));
         boolean ownGroup = observed.sourceId().equals(row.get("created_source_id")) && !"DELETED".equals(row.get("group_status"));
-        boolean changed = !name.equals(row.get("display_name")) || !(observed.active() ? "ACTIVE" : "INACTIVE").equals(row.get("status"))
+        boolean changed = !name.equals(row.get("display_name")) || !(active ? "ACTIVE" : "INACTIVE").equals(row.get("status"))
                 || row.get("group_id") == null
-                || (ownGroup && (!name.equals(row.get("group_name")) || (observed.active() && "INACTIVE".equals(row.get("group_status")))));
+                || (ownGroup && (!name.equals(row.get("group_name"))
+                    || (observed.has(GroupField.ACTIVE) && observed.active() && "INACTIVE".equals(row.get("group_status")))));
         return changed ? RowChange.UPDATED : RowChange.UNCHANGED;
     }
 
@@ -925,6 +991,9 @@ public class DirectoryService {
             target = insertUser(tenant, newPersonDisplayName, email, null, null, sourceId, actor).id();
         } else {
             if ("DELETED".equals(requireUser(userId).status())) throw bad("A deleted person cannot be linked");
+            if (linkedFromSource(userId, sourceId, identityId)) {
+                throw conflict("This person is already linked to another identity from the same source; create a new person instead");
+            }
             target = userId;
         }
         linkIdentity(identityId, target);
@@ -941,6 +1010,20 @@ public class DirectoryService {
     private List<Candidate> candidates(byte[] emailIndex) {
         return jdbc.query("SELECT id, status FROM directory_user WHERE email_index = ? AND status <> 'DELETED' ORDER BY created_at, id LIMIT ?",
                 (rs, n) -> new Candidate(rs.getObject(1, UUID.class), rs.getString(2)), emailIndex, MAX_CANDIDATES);
+    }
+
+    private boolean linkedFromSource(UUID userId, UUID sourceId, UUID identityId) {
+        return !jdbc.queryForList("""
+                SELECT 1 FROM external_identity WHERE user_id = ? AND source_id = ? AND link_status = 'LINKED' AND id <> ? LIMIT 1
+                """, Integer.class, userId, sourceId, identityId).isEmpty();
+    }
+
+    private String ambiguityReason(List<Candidate> candidates, UUID sourceId, UUID identityId) {
+        if (candidates.size() == 1 && "ACTIVE".equals(candidates.get(0).status())
+                && linkedFromSource(candidates.get(0).id(), sourceId, identityId)) {
+            return "EMAIL_SHARED_IN_SOURCE";
+        }
+        return ambiguityReason(candidates);
     }
 
     private static String ambiguityReason(List<Candidate> candidates) {

@@ -1,9 +1,10 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import React from 'react';
-import { ApiError, api } from '../../api/client';
+import { api } from '../../api/client';
 import { useActor } from '../auth/context';
 import { AssignOwnerButton } from '../ownership/AssignOwnerButton';
 import { OwnerFilters } from '../ownership/OwnerFilters';
+import { useOwnershipTeamsQuery } from '../ownership/queries';
 import { canManualAssign } from '../ownership/permissions';
 import { AsyncSection } from '../../components/AsyncSection';
 import { ActiveFilterChips, Pager, ResultScope } from '../../components/QueueControls';
@@ -30,6 +31,9 @@ export function CbomInventoryPanel({ initialFilters = {}, showContradictions = f
   const [page, setPage] = React.useState(0);
   const [selected, setSelected] = React.useState<string | null>(null);
   const canAssign = canManualAssign(useActor());
+  // The same query OwnerFilters uses, so the chip reads the cached team list.
+  const teams = useOwnershipTeamsQuery('', 'ACTIVE', true);
+  const teamName = (teamId: string) => teams.data?.find((team) => team.id === teamId)?.name ?? 'Selected team';
 
   const query = useQuery({
     queryKey: ['cbom-inventory', filters, page],
@@ -38,10 +42,7 @@ export function CbomInventoryPanel({ initialFilters = {}, showContradictions = f
   });
   const data = query.data;
   const filtered = Object.values(filters).some(Boolean);
-  // 409: owner filters before CLOUD_BOM is canonical; a plain state, not an error.
-  const notCanonical = query.error instanceof ApiError && query.error.status === 409;
   const state = query.isPending ? 'pending'
-    : notCanonical ? 'unavailable'
     : query.isError && !data ? 'error'
       : (data?.items.length ?? 0) === 0 ? (filtered ? 'filtered-empty' : 'empty')
         : 'ready';
@@ -52,7 +53,7 @@ export function CbomInventoryPanel({ initialFilters = {}, showContradictions = f
   const chips = (Object.keys(filters) as Array<keyof CbomInventoryFilters>)
     .filter((key) => filters[key])
     .map((key) => ({
-      key, label: FILTER_LABELS[key], value: key === 'bomId' ? 'This document' : key === 'ownerTeamId' ? 'Selected team' : titleCase(filters[key] as string),
+      key, label: FILTER_LABELS[key], value: key === 'bomId' ? 'This document' : key === 'ownerTeamId' ? teamName(filters[key] as string) : titleCase(filters[key] as string),
       onRemove: () => apply({ ...filters, [key]: undefined }),
     }));
 
@@ -91,15 +92,12 @@ export function CbomInventoryPanel({ initialFilters = {}, showContradictions = f
       <OwnerFilters
         value={{ ownerTeamId: filters.ownerTeamId ?? '', ownershipStatus: filters.ownershipStatus ?? '' }}
         onChange={(next) => apply({ ...filters, ownerTeamId: next.ownerTeamId || undefined, ownershipStatus: next.ownershipStatus || undefined })}
-        offered
-        notCanonical={notCanonical}
       />
       <ActiveFilterChips filters={chips} onClearAll={() => apply({})} />
       <AsyncSection
         state={state}
         loadingLabel="Loading cryptographic inventory…"
         errorMessage="The cryptographic inventory could not be loaded."
-        unavailableMessage="Owner filters are available once BOM ownership is canonical."
         onRetry={() => void query.refetch()}
         retryLabel="Retry cryptographic inventory"
         retrying={query.isFetching}

@@ -8,9 +8,9 @@ import { MAX_OVERRIDE_REASON, routingSourceLabel } from './ticketRouting';
 type RoutingChoice = { selectedAssignmentGroup?: string; assignmentGroupOverride?: string; overrideReason?: string };
 
 /**
- * Ticket confirmation for one finding (Phase 0B §4.9). With canonical routing the owner team and the external
- * assignment group are shown separately, create sends the preview's hash, and a 409 TICKET_ROUTING_CHANGED replaces
- * the preview and asks for a new confirmation instead of retrying. Without canonical routing today's behaviour holds.
+ * Ticket confirmation for one finding (Phase 0B §4.9). The owner team and the external assignment group are shown
+ * separately, create sends the preview's hash, and a 409 TICKET_ROUTING_CHANGED replaces the preview and asks for a new
+ * confirmation instead of retrying.
  */
 export function FindingTicketDialog({ findingId, isOpen, onClose, onCreated }: {
   findingId: string; isOpen: boolean; onClose: () => void; onCreated: () => void;
@@ -33,9 +33,7 @@ export function FindingTicketDialog({ findingId, isOpen, onClose, onCreated }: {
   });
   const preview = fresh ?? previewQuery.data ?? null;
   const create = useMutation({
-    mutationFn: () => api.createFindingTicket(findingId, preview?.canonical
-      ? { routingHash: preview.routingHash ?? undefined, ...choice }
-      : {}),
+    mutationFn: () => api.createFindingTicket(findingId, { routingHash: preview?.routingHash ?? undefined, ...choice }),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['finding-ticket-attempts', findingId] });
       onCreated();
@@ -53,7 +51,7 @@ export function FindingTicketDialog({ findingId, isOpen, onClose, onCreated }: {
   const overrideInvalid = override && (overrideGroup.trim() === '' || reasonTrimmed === '' || reasonTrimmed.length > MAX_OVERRIDE_REASON);
   const overrideApplied = !override || (choice.assignmentGroupOverride === overrideGroup.trim() && choice.overrideReason === reasonTrimmed);
   const canCreate = preview !== null && !create.isPending && !overrideInvalid && overrideApplied
-    && (!preview.canonical || (!!preview.routingHash && preview.batches.length > 0));
+    && !!preview.routingHash && preview.batches.length > 0;
 
   return (
     <Dialog isOpen={isOpen} title="Create ticket" onClose={onClose} busy={create.isPending} busyMessage="Creating the ticket…">
@@ -63,10 +61,7 @@ export function FindingTicketDialog({ findingId, isOpen, onClose, onCreated }: {
         <div className="notice warning" role="alert">Ownership or routing changed since this preview. Review the updated routing below and confirm again.</div>
       )}
       {create.isError && !routingChanged && <div className="notice error" role="alert">{create.error instanceof Error ? create.error.message : 'The ticket could not be created.'}</div>}
-      {preview && !preview.canonical && (
-        <p>Ticket routing for this finding follows the existing behaviour. The ticket goes to the active ticketing system with its usual assignment group.</p>
-      )}
-      {preview?.canonical && (
+      {preview && (
         <>
           {preview.batches.map((batch) => (
             <dl key={`${batch.bucket}:${batch.teamId ?? ''}`} className="ticket-routing-batch">

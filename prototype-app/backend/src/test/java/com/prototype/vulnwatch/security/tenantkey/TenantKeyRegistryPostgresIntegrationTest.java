@@ -98,13 +98,4 @@ class TenantKeyRegistryPostgresIntegrationTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
-    @Test
-    void canonicalAuthorityRequiresAcceptance() {
-        assertThatThrownBy(() -> TenantContext.runAsPlatform(() -> jdbc.update(
-                "INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state) VALUES (?, 'CORE', 'CANONICAL')", tenantId)))
-                .isInstanceOf(DataIntegrityViolationException.class);
-        assertThatThrownBy(() -> TenantContext.runAsPlatform(() -> jdbc.update(
-                "INSERT INTO platform.ownership_domain_authority (tenant_id, domain, state) VALUES (?, 'UNKNOWN', 'DARK')", tenantId)))
-                .isInstanceOf(DataIntegrityViolationException.class);
-    }
 }

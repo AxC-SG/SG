@@ -20,12 +20,16 @@ import { actor, failOnUnexpectedApi, routeFixtures } from './fixtures.mjs';
 import { platformActor } from './governance-fixtures.mjs';
 import {
   AWS_TARGET_FAILURE_MESSAGE,
+  IDENTITY_SOURCES,
+  IDENTITY_SOURCE_IDS,
   CORRELATION_DISABLED_SOURCES,
   FAILING_AWS_TARGET_ID,
   SERVICENOW_INVALID_BASE_URL,
   SERVICENOW_VALIDATION_FIELD_MESSAGE,
   SUPPRESSION_RULE_IDS,
+  savedIdentitySource,
 } from './connect-fixtures.mjs';
+import { describeViolations, dialogKeyboard, newAxeViolations } from './journey-a11y.mjs';
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((pairs, value, index, all) => {
@@ -220,9 +224,6 @@ for (const theme of themes) {
   await page.getByRole('group', { name: 'Ownership & Directory views' }).getByRole('button', { name: 'Teams' }).click();
   await page.getByText('SN-PAYMENTS').waitFor();
   check(tag('ownership teams list 2 teams'), (await page.locator('.ownership-panel tbody tr').count()) === 2);
-  await page.goto(`${base}/configurations/ownership?view=legacy`, { waitUntil: 'networkidle' });
-  await page.getByText('Payments services').waitFor();
-  check(tag('legacy view lists 3 rules'), (await page.locator('.config-content tbody tr').count()) === 3);
   await page.goto(`${base}/configurations/suppress`, { waitUntil: 'networkidle' });
   await page.getByText('Low severity on development assets').waitFor();
   check(tag('suppression lists 3 rules'), (await page.locator('.config-content tbody tr').count()) === 3);
@@ -237,6 +238,83 @@ for (const theme of themes) {
   await shot(page, tag('triage'));
   check(tag('no page errors on tenant journey'), errors.length === 0, errors);
   await tenant.context.close();
+
+  // ── Release 3: configure a Microsoft Entra ID identity source ───────────
+  {
+    const sources = await newPage(theme, 1440);
+    const sp = sources.page;
+    // The list includes the source once it is saved, as the server would return it: no secret, DISABLED.
+    let created = null;
+    let saved = null;
+    await sources.context.route((url) => url.pathname === '/api/ownership/identity-sources', (route) => {
+      const request = route.request();
+      if (request.method() === 'POST') {
+        saved = JSON.parse(request.postData() ?? '{}');
+        created = savedIdentitySource(saved);
+        return route.fulfill({ json: created });
+      }
+      return route.fulfill({ json: created ? [...IDENTITY_SOURCES, created] : IDENTITY_SOURCES });
+    });
+    const secret = 'fixture-client-secret-value-0001';
+    const directoryTenantId = '5d3c2b1a-9e8f-4a7b-8c6d-0e1f2a3b4c5d';
+    const clientId = '0a1b2c3d-4e5f-4a6b-9c8d-7e6f5a4b3c2d';
+    await sp.goto(`${base}/configurations/ownership?view=sources`, { waitUntil: 'networkidle' });
+    await sp.getByText('Corporate ServiceNow').waitFor();
+    const sourcesAxe = await newAxeViolations(sp, { route: '/configurations/ownership?view=sources', theme, width: 1440, include: '.ownership-panel' });
+    check(tag('ownership sources panel has no new axe violations'), sourcesAxe.length === 0, describeViolations(sourcesAxe));
+    const addOpener = sp.locator('.ownership-toolbar').getByRole('button', { name: 'Add source' });
+    await addOpener.click();
+    const addDialog = sp.getByRole('dialog', { name: /^Add .* source$/ });
+    await addDialog.waitFor();
+    const addKeys = await dialogKeyboard(sp, addDialog, { reach: ['Source type', 'Name', 'Cancel'], escape: { opener: addOpener } });
+    check(tag('add source dialog is keyboard reachable and closes on Escape'), addKeys.ok, JSON.stringify(addKeys));
+    await addOpener.click();
+    await addDialog.getByLabel('Source type').selectOption({ label: 'Microsoft Entra ID' });
+    await sp.getByRole('dialog', { name: 'Add Microsoft Entra ID source' }).waitFor();
+    check(tag('Entra form asks for the app registration permissions'), await addDialog.getByText(/User\.Read\.All, Group\.Read\.All and GroupMember\.Read\.All/).isVisible());
+    await addDialog.getByLabel('Name').fill('Contoso Entra ID');
+    await addDialog.getByLabel('Directory (tenant) ID or domain').fill(directoryTenantId);
+    await addDialog.getByLabel('Application (client) ID').fill(clientId);
+    const submit = addDialog.locator('button[type="submit"]');
+    check(tag('Entra source needs a client secret before saving'), await submit.isDisabled());
+    const secretInput = addDialog.getByLabel('Client secret');
+    await secretInput.fill(secret);
+    check(tag('Entra client secret is masked and not autocompleted'), (await secretInput.getAttribute('type')) === 'password' && (await secretInput.getAttribute('autocomplete')) === 'new-password'
+      && !(await addDialog.innerText()).includes(secret));
+    const entraKeys = await dialogKeyboard(sp, addDialog, { reach: ['Directory (tenant) ID or domain', 'Application (client) ID', 'Client secret', 'Group scope', 'Add source'] });
+    check(tag('Entra form fields and save are keyboard reachable'), entraKeys.ok, JSON.stringify(entraKeys));
+    const addAxe = await newAxeViolations(sp, { route: '/configurations/ownership?view=sources', theme, width: 1440, include: '.ownership-dialog' });
+    check(tag('add Entra source dialog has no new axe violations'), addAxe.length === 0, describeViolations(addAxe));
+    await shot(sp, tag('ownership-add-entra-source'));
+    sources.requests.length = 0;
+    await submit.click();
+    await addDialog.waitFor({ state: 'detached' });
+    check(tag('Entra save sends the app registration and secret once'), saved?.kind === 'ENTRA' && saved.displayName === 'Contoso Entra ID'
+      && saved.directoryTenantId === directoryTenantId && saved.clientId === clientId && saved.clientSecret === secret
+      && Array.isArray(saved.groupIds) && saved.groupIds.length === 0 && saved.schedule === 'PT24H' && !('secret' in saved), JSON.stringify(saved));
+    await sp.getByText('Source Contoso Entra ID saved.').waitFor();
+    const row = sp.locator('tr', { hasText: 'Contoso Entra ID' });
+    await row.waitFor();
+    const rowText = await row.innerText();
+    check(tag('saved Entra source is listed disabled with its tenant'), rowText.includes(`Microsoft Entra ID · ${directoryTenantId}`) && /Disabled/i.test(rowText), rowText);
+    check(tag('Entra secret is never shown after save'), !(await sp.locator('main').innerText()).includes(secret));
+
+    sources.requests.length = 0;
+    const testOpener = row.getByRole('button', { name: 'Test' });
+    await testOpener.click();
+    const testDialog = sp.getByRole('dialog', { name: 'Connection test: Contoso Entra ID' });
+    await testDialog.getByText(/Connected to Microsoft Entra ID/).waitFor();
+    const testText = await testDialog.innerText();
+    check(tag('Entra test runs against the saved source'), calls(sources.requests, `/ownership/identity-sources/${IDENTITY_SOURCE_IDS.created}/test`, 'POST').length === 1);
+    check(tag('Entra test reports readable users and groups'), /users\s*1,842/.test(testText) && /groups\s*126/.test(testText), testText);
+    const testAxe = await newAxeViolations(sp, { route: '/configurations/ownership?view=sources', theme, width: 1440, include: '.ownership-dialog' });
+    check(tag('Entra connection test dialog has no new axe violations'), testAxe.length === 0, describeViolations(testAxe));
+    const testKeys = await dialogKeyboard(sp, testDialog, { reach: ['Close'], escape: { opener: testOpener } });
+    check(tag('connection test dialog is keyboard reachable and closes on Escape'), testKeys.ok, JSON.stringify(testKeys));
+    await shot(sp, tag('ownership-entra-source'));
+    check(tag('no page errors on Entra source journey'), sources.errors.length === 0, sources.errors);
+    await sources.context.close();
+  }
 
   // ── Roles and entitlements ──────────────────────────────────────────────
   const auditor = await newPage(theme, 1440, { ...actor, roles: ['READ_ONLY_AUDITOR'] });

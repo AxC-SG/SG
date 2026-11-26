@@ -38,11 +38,14 @@ public class InvestigationRunbookService {
     private final InvestigationRunbookRepository repository;
     private final TenantService tenantService;
     private final ObjectMapper objectMapper;
+    private final InvestigationOwnershipRules ownershipRules;
 
     public InvestigationRunbookService(
             InvestigationRunbookRepository repository,
             TenantService tenantService,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            InvestigationOwnershipRules ownershipRules) {
+        this.ownershipRules = ownershipRules;
         this.repository = repository;
         this.tenantService = tenantService;
         this.objectMapper = objectMapper;
@@ -78,7 +81,12 @@ public class InvestigationRunbookService {
         if (request.logEntries() != null) {
             runbook.setLogEntriesJson(toJson(request.logEntries()));
         }
-        if (request.leadAnalyst() != null) {
+        if (request.leadPrincipalId() != null && !request.leadPrincipalId().equals(runbook.getLeadPrincipalId())) {
+            ownershipRules.requireMaySetLeadOrTeam(runbook.getLeadPrincipalId(), cveExternalId);
+            ownershipRules.requireActiveLead(tenantId, request.leadPrincipalId());
+            runbook.setLeadPrincipalId(request.leadPrincipalId());
+        }
+        if (request.leadAnalyst() != null && request.leadPrincipalId() == null) {
             runbook.setLeadAnalyst(request.leadAnalyst());
         }
         if (request.agentConfidence() != null) {
@@ -170,7 +178,8 @@ public class InvestigationRunbookService {
                 parseStringMap(r.getAgentConfidenceJson()),
                 parseObjectMap(r.getAgentSuggestionsJson()),
                 r.getCreatedAt(),
-                r.getUpdatedAt());
+                r.getUpdatedAt(),
+                r.getLeadPrincipalId());
     }
 
     private InvestigationRunbookResponse emptyResponse(String cveExternalId) {
@@ -179,7 +188,7 @@ public class InvestigationRunbookService {
                 Collections.emptyList(), Collections.emptyList(),
                 null,
                 Collections.emptyMap(), Collections.emptyMap(),
-                null, null);
+                null, null, null);
     }
 
     private List<RunbookTaskStateDto> parseTaskStates(String json) {

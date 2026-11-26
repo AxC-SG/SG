@@ -6,10 +6,6 @@ import com.prototype.vulnwatch.dto.CampaignDtos.CampaignFromFindingsRequest;
 import com.prototype.vulnwatch.dto.CampaignDtos.CampaignOwnerBucket;
 import com.prototype.vulnwatch.service.CampaignLedger;
 import com.prototype.vulnwatch.service.CampaignOutcomeClassifier.Outcome;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService;
-import com.prototype.vulnwatch.service.ownership.OwnershipAuthorityService.Domain;
-import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
-import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Consumer;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
@@ -36,9 +32,9 @@ public class CbomEnterpriseService {
             "department", "a.department", "ownerTeam", "a.owner_team", "environment", "a.environment",
             "businessCriticality", "a.business_criticality", "supportGroup", "a.support_group");
 
-    /** {@code ownerGroup} and the free-text {@code assignedTo} are rejected with 400 (Phase 0B §4.2, §4.12). */
+    /** The free-text {@code assignedTo} is rejected with 400 (Phase 0B §4.2, §4.12). */
     public record PqcCampaignRequest(String name, String summary, Instant dueAt, UUID assigneePrincipalId,
-            String environment, UUID assetId, String launchNote, com.fasterxml.jackson.databind.JsonNode ownerGroup,
+            String environment, UUID assetId, String launchNote,
             com.fasterxml.jackson.databind.JsonNode assignedTo) { }
 
     /**
@@ -53,8 +49,7 @@ public class CbomEnterpriseService {
     public record PqcProgress(int openQuantumVulnerable, int inCampaigns, int notInCampaign, List<PqcCampaignProgress> campaigns) { }
 
     /**
-     * {@code teamId} and {@code ownerBucket} (TEAM, UNOWNED, CONFLICT or PENDING_MIGRATION) are set only for the
-     * owner-team grouping. A PENDING_MIGRATION group keeps the legacy owner-team label (§3.7).
+     * {@code teamId} and {@code ownerBucket} (TEAM, UNOWNED or CONFLICT) are set only for the owner-team grouping (§3.7).
      */
     public record PortfolioGroup(String group, int assets, int components, int openCritical, int openHigh, int openMedium,
             int openLow, int quantumVulnerable, int openCryptoFindings, int overdueCryptoFindings, BigDecimal averagePostureScore,
@@ -65,17 +60,15 @@ public class CbomEnterpriseService {
     private final JdbcTemplate jdbc;
     private final CryptoRemediationService remediation;
     private final CampaignLedger ledger;
-    private final OwnershipReadAdapter reads;
 
-    public CbomEnterpriseService(JdbcTemplate jdbc, CryptoRemediationService remediation, CampaignLedger ledger, OwnershipReadAdapter reads) {
-        this.jdbc = jdbc; this.remediation = remediation; this.ledger = ledger; this.reads = reads;
+    public CbomEnterpriseService(JdbcTemplate jdbc, CryptoRemediationService remediation, CampaignLedger ledger) {
+        this.jdbc = jdbc; this.remediation = remediation; this.ledger = ledger;
     }
 
     /** Creates a campaign over every open quantum-vulnerable CRYPTO finding in scope, optionally assigned. */
     public CampaignDetailResponse createPqcCampaign(Tenant tenant, PqcCampaignRequest request, String actor) {
         if (request == null || request.name() == null || request.name().isBlank()) throw new IllegalArgumentException("name is required");
         if (request.dueAt() == null) throw new IllegalArgumentException("dueAt is required for a PQC migration campaign");
-        if (request.ownerGroup() != null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Campaigns do not set ownership; ownerGroup is not accepted");
         if (request.assignedTo() != null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "assignedTo is not accepted; use assigneePrincipalId");
         List<Object> args = new ArrayList<>();
         StringBuilder sql = new StringBuilder("""
@@ -94,7 +87,7 @@ public class CbomEnterpriseService {
         }
         return remediation.createCampaign(tenant, new CampaignFromFindingsRequest(request.name(),
                 request.summary() == null ? "Post-quantum migration of quantum-vulnerable cryptography" : request.summary(),
-                ids, request.dueAt(), request.assigneePrincipalId(), request.launchNote(), request.ownerGroup(), request.assignedTo()), actor);
+                ids, request.dueAt(), request.assigneePrincipalId(), request.launchNote(), request.assignedTo()), actor);
     }
 
     public PqcProgress pqcProgress() {
@@ -133,32 +126,19 @@ public class CbomEnterpriseService {
         List<Object> args = new ArrayList<>();
         String ga;
         if ("ownerTeam".equals(key)) {
-            // Phase 0B §3.7: group by the asset's current owner team ID. An asset whose domain is not canonical for
-            // inventory reads keeps its legacy owner-team label and is marked PENDING_MIGRATION, never UNOWNED.
-            String canonical = canonicalAssetTypes();
-            args.add(canonical);
-            args.add(canonical);
-            args.add(canonical);
-            args.add(canonical);
+            // Phase 0B §3.7: group by the asset's current owner team ID; an unlinked asset is UNOWNED.
             ga = """
                     SELECT a.id,
-                           CASE WHEN a.type = ANY (?::text[]) THEN
-                                   CASE WHEN a.ownership_subject_id IS NULL THEN 'Unowned'
-                                        WHEN e.ownership_status = 'OWNED' THEN t.name
-                                        WHEN e.ownership_status = 'CONFLICT' THEN 'Conflict' ELSE 'Unowned' END
-                                ELSE coalesce(nullif(trim(a.owner_team), ''), 'Unassigned') END AS grp,
-                           CASE WHEN a.type = ANY (?::text[]) THEN
-                                   CASE WHEN a.ownership_subject_id IS NULL THEN 'UNOWNED'
-                                        WHEN e.ownership_status = 'OWNED' THEN 'TEAM|' || e.owner_team_id::text
-                                        WHEN e.ownership_status = 'CONFLICT' THEN 'CONFLICT' ELSE 'UNOWNED' END
-                                ELSE 'PENDING_MIGRATION|' || coalesce(nullif(trim(a.owner_team), ''), 'Unassigned') END AS gkey,
-                           CASE WHEN a.type = ANY (?::text[]) AND a.ownership_subject_id IS NOT NULL AND e.ownership_status = 'OWNED'
-                                THEN e.owner_team_id END AS team_id,
-                           CASE WHEN a.type = ANY (?::text[]) THEN
-                                   CASE WHEN a.ownership_subject_id IS NULL THEN 'UNOWNED'
-                                        WHEN e.ownership_status = 'OWNED' THEN 'TEAM'
-                                        WHEN e.ownership_status = 'CONFLICT' THEN 'CONFLICT' ELSE 'UNOWNED' END
-                                ELSE 'PENDING_MIGRATION' END AS bucket
+                           CASE WHEN a.ownership_subject_id IS NULL THEN 'Unowned'
+                                WHEN e.ownership_status = 'OWNED' THEN t.name
+                                WHEN e.ownership_status = 'CONFLICT' THEN 'Conflict' ELSE 'Unowned' END AS grp,
+                           CASE WHEN a.ownership_subject_id IS NULL THEN 'UNOWNED'
+                                WHEN e.ownership_status = 'OWNED' THEN 'TEAM|' || e.owner_team_id::text
+                                WHEN e.ownership_status = 'CONFLICT' THEN 'CONFLICT' ELSE 'UNOWNED' END AS gkey,
+                           CASE WHEN a.ownership_subject_id IS NOT NULL AND e.ownership_status = 'OWNED' THEN e.owner_team_id END AS team_id,
+                           CASE WHEN a.ownership_subject_id IS NULL THEN 'UNOWNED'
+                                WHEN e.ownership_status = 'OWNED' THEN 'TEAM'
+                                WHEN e.ownership_status = 'CONFLICT' THEN 'CONFLICT' ELSE 'UNOWNED' END AS bucket
                       FROM assets a
                       LEFT JOIN ownership_effective_assignment e ON e.subject_id = a.ownership_subject_id
                       LEFT JOIN team t ON t.id = e.owner_team_id""";
@@ -194,15 +174,5 @@ public class CbomEnterpriseService {
                         rs.getBigDecimal(11) == null ? null : rs.getBigDecimal(11).setScale(2, RoundingMode.HALF_UP),
                         rs.getObject(12, UUID.class), rs.getString(13)), args.toArray());
         return new Portfolio(key, groups);
-    }
-
-    /** Asset types whose ownership domain is canonical for inventory reads, as a Postgres text array literal. */
-    private String canonicalAssetTypes() {
-        List<String> types = new ArrayList<>();
-        for (String type : List.of("APPLICATION", "HOST", "CONTAINER_IMAGE", "CLOUD_ACCOUNT", "CLOUD_RESOURCE")) {
-            Domain domain = OwnershipAuthorityService.domainFor(type);
-            if (reads.canonical(Consumer.INVENTORY, domain)) types.add(type);
-        }
-        return "{" + String.join(",", types) + "}";
     }
 }

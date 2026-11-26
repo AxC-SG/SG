@@ -47,6 +47,18 @@ public class AiGridCoverageService {
     private final NamedParameterJdbcTemplate jdbc;
     private final TenantSchemaExecutionService tenantExecution;
 
+    private AiOwnershipReadService owners;
+
+    /** F1: AI Grid owner text is the effective team; without the read service (unit wiring) every owner is UNOWNED. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOwners(AiOwnershipReadService value) { this.owners = value; }
+
+    private String ownerLabel(String alias) {
+        return owners == null ? "'UNOWNED'" : owners.labelSql(alias);
+    }
+
+    private String ownerJoin(String alias) { return owners == null ? "" : owners.join(alias); }
+
     public AiGridCoverageService(NamedParameterJdbcTemplate jdbc, TenantSchemaExecutionService tenantExecution) {
         this.jdbc = jdbc;
         this.tenantExecution = tenantExecution;
@@ -90,9 +102,9 @@ public class AiGridCoverageService {
                        coalesce(nullif(a.environment, ''),
                                 nullif(a.attributes_json #>> '{tags,environment}', ''),
                                 nullif(a.attributes_json ->> 'environment', ''), 'UNSPECIFIED'),
-                       coalesce(nullif(a.owner_name, ''), 'UNOWNED'), h.observed_at
+                       @@OWNER@@, h.observed_at
                   from authoritative h
-                  join ai_security_artifacts a on a.id = h.artifact_id
+                  join ai_security_artifacts a on a.id = h.artifact_id@@OWNERJOIN@@
                   join ai_grid_snapshot_bodies b on b.id=(select body_id from ai_grid_snapshot_manifests where id=h.manifest_id)
                   left join lateral (
                       select technology_id from ai_grid_artifact_classifications c
@@ -100,7 +112,7 @@ public class AiGridCoverageService {
                        order by c.primary_technology desc, c.classified_at desc, c.technology_id
                        limit 1
                   ) c on true
-                """, parameters);
+                """.replace("@@OWNER@@", ownerLabel("a")).replace("@@OWNERJOIN@@", ownerJoin("a")), parameters);
         jdbc.update("""
                 insert into ai_grid_current_expected_candidates
                     (tenant_id, epoch_id, trigger_run_id, artifact_id, source_run_id,

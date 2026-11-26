@@ -10,7 +10,6 @@ import { ownerChangedSinceTicket, routingSourceLabel } from './ticketRouting';
 import type { FindingTicketAttempt } from '../cbom/types';
 
 const canonical = (overrides: Partial<TicketPreview> = {}): TicketPreview => ({
-  canonical: true,
   batches: [{ bucket: 'TEAM', teamId: 't1', teamName: 'Payments', assignmentGroup: 'SN-PAY', routingSource: 'TEAM_MAPPING', findingIds: ['f1'] }],
   unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: 'hash-1', expiresAt: '2026-11-16T10:00:00Z', ...overrides,
 });
@@ -42,14 +41,6 @@ describe('FindingTicketDialog', () => {
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
   });
 
-  it('keeps today\'s behaviour when routing is not canonical', async () => {
-    vi.spyOn(api, 'previewTickets').mockResolvedValue({ ...canonical(), canonical: false, batches: [], routingHash: null });
-    const create = vi.spyOn(api, 'createFindingTicket').mockResolvedValue({} as never);
-    open();
-    expect(await screen.findByText(/follows the existing behaviour/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Create ticket' }));
-    await waitFor(() => expect(create).toHaveBeenCalledWith('f1', {}));
-  });
 
   it('requires a reason for an override and sends the applied override', async () => {
     const preview = vi.spyOn(api, 'previewTickets').mockResolvedValue(canonical());
@@ -132,13 +123,12 @@ describe('ticketRoutingChangedPreview', () => {
 });
 
 describe('owner changed since ticket', () => {
-  const owned = { authorityState: 'CANONICAL', ownershipStatus: 'OWNED', ownerTeamId: 't2' };
-  it('compares canonical owners only', () => {
+  const owned = { ownershipStatus: 'OWNED', ownerTeamId: 't2' };
+  it('compares recorded owner teams only', () => {
     expect(ownerChangedSinceTicket([attempt()], owned)).toBe(true);
     expect(ownerChangedSinceTicket([attempt({ ownerTeamId: 't2' })], owned)).toBe(false);
     expect(ownerChangedSinceTicket([attempt({ ownerTeamId: null })], owned)).toBe(false);
     expect(ownerChangedSinceTicket([attempt({ outcome: 'FAILED' })], owned)).toBe(false);
-    expect(ownerChangedSinceTicket([attempt()], { ...owned, authorityState: 'LEGACY_PENDING_MIGRATION' })).toBe(false);
     expect(ownerChangedSinceTicket([attempt()], { ...owned, ownershipStatus: 'UNOWNED' })).toBe(false);
     expect(ownerChangedSinceTicket(undefined, undefined)).toBe(false);
     expect(ownerChangedSinceTicket([attempt({ id: 'old', ownerTeamId: 't2', attemptedAt: '2026-11-01T00:00:00Z' }), attempt()], owned)).toBe(true);
