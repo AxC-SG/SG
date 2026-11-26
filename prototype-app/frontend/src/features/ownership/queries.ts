@@ -163,8 +163,8 @@ export function useProvisionEncryptionMutation() {
   return useOwnershipMutation<void, Awaited<ReturnType<typeof api.provisionOwnershipEncryption>>>(() => api.provisionOwnershipEncryption());
 }
 
-export function useIdentitySourcesQuery() {
-  return useQuery({ queryKey: ownershipKeys.identitySources, queryFn: api.listIdentitySources });
+export function useIdentitySourcesQuery(enabled = true) {
+  return useQuery({ queryKey: ownershipKeys.identitySources, queryFn: api.listIdentitySources, enabled });
 }
 
 export function useGroupMappingGroupsQuery(q: string) {

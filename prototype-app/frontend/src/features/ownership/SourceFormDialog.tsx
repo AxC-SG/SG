@@ -11,6 +11,8 @@ type Props = {
   source: IdentitySource | 'new' | null;
   onClose: () => void;
   onSaved: (source: IdentitySource) => void;
+  /** The kind of a new source: each directory connector on the Connect page adds its own kind. */
+  kind: DirectoryProviderKind;
 };
 
 const DESCRIPTIONS: Record<DirectoryProviderKind, string> = {
@@ -24,11 +26,11 @@ const DESCRIPTIONS: Record<DirectoryProviderKind, string> = {
  * they are never shown or prefilled, and leaving them blank keeps the stored one unless the endpoint or account changes.
  * Changing the endpoint, scope or a filter returns an enabled source to Disabled, because enabling needs a preview of the new scope.
  */
-export function SourceFormDialog({ source, onClose, onSaved }: Props) {
+export function SourceFormDialog({ source, onClose, onSaved, kind }: Props) {
   const editing = source !== null && source !== 'new' ? source : null;
   const save = useSaveIdentitySourceMutation();
   const nameRef = React.useRef<HTMLInputElement>(null);
-  const [form, setForm] = React.useState<SourceFormState>(() => initialForm(editing));
+  const [form, setForm] = React.useState<SourceFormState>(() => initialForm(editing, kind));
   const set = <K extends keyof SourceFormState>(key: K, value: SourceFormState[K]) => setForm((f) => ({ ...f, [key]: value }));
   const kindLabel = KIND_LABELS[form.kind];
   const valid = isValid(form, editing !== null);
@@ -51,14 +53,6 @@ export function SourceFormDialog({ source, onClose, onSaved }: Props) {
       onClose={onClose}
       initialFocusRef={nameRef}
     >
-      {editing === null && (
-        <label>
-          <span>Source type</span>
-          <select value={form.kind} onChange={(event) => setForm({ ...initialForm(null, event.target.value as DirectoryProviderKind), displayName: form.displayName })}>
-            {(Object.keys(KIND_LABELS) as DirectoryProviderKind[]).map((kind) => <option key={kind} value={kind}>{KIND_LABELS[kind]}</option>)}
-          </select>
-        </label>
-      )}
       <label>
         <span>Name</span>
         <input ref={nameRef} required value={form.displayName} onChange={(event) => set('displayName', event.target.value)} />

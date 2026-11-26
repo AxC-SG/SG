@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
@@ -7,6 +7,7 @@ import { intelligenceApi } from '../features/intelligence/api';
 import { fixIntelligenceApi } from '../features/fix-intelligence/api';
 import { ActorContextState } from '../features/auth/context';
 import type { ActorContext } from '../features/auth/types';
+import type { IdentitySource } from '../features/ownership/types';
 import { renderWithProviders } from '../test/test-utils';
 import { ConnectPage } from './ConnectPage';
 
@@ -61,6 +62,126 @@ describe('ConnectPage', () => {
     vi.spyOn(api, 'listVulnerabilitySourceFilterConfigs').mockResolvedValue([]);
     vi.spyOn(fixIntelligenceApi, 'getPatchConnector').mockResolvedValue({ configured: false } as Awaited<ReturnType<typeof fixIntelligenceApi.getPatchConnector>>);
     vi.spyOn(api, 'getVulnIntelSourcesSummary').mockResolvedValue({ sources: {} } as Awaited<ReturnType<typeof api.getVulnIntelSourcesSummary>>);
+    vi.spyOn(api, 'listIdentitySources').mockResolvedValue([]);
+  });
+
+  const oktaSource = (overrides: Partial<IdentitySource> = {}): IdentitySource => ({
+    id: 'okta-1', kind: 'OKTA', displayName: 'Acme Okta', instanceUrl: null, authType: null, hasCredentials: true, filters: {},
+    config: { orgUrl: 'https://acme.okta.com', authMode: 'API_TOKEN', groupIds: [] }, schedule: 'PT24H', state: 'ENABLED',
+    health: 'HEALTHY', lastSuccessAt: null, lastError: null, version: 1, ...overrides
+  });
+
+  it('offers Okta in an Identity & Directory section and adds an Okta source with either a private key or an API token', async () => {
+    const create = vi.spyOn(api, 'createIdentitySource').mockResolvedValue(oktaSource({ state: 'DISABLED' }));
+    renderConnectPage(TENANT_ADMIN);
+
+    expect(screen.getByRole('heading', { name: 'Identity & Directory' })).toBeInTheDocument();
+    const card = screen.getByRole('button', { name: /^Okta/ });
+    expect(await within(card).findByText('Not configured')).toBeInTheDocument();
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getByLabelText('Current search')).toHaveTextContent('connectSource=okta-directory'));
+    expect(await screen.findByText('No Okta sources yet')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    const form = await screen.findByRole('dialog', { name: 'Add Okta source' });
+    // Okta is the only kind managed here, so there is no type picker.
+    expect(within(form).queryByLabelText('Source type')).not.toBeInTheDocument();
+    fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Acme Okta' } });
+    fireEvent.change(within(form).getByLabelText('Org URL'), { target: { value: 'https://acme.okta.com' } });
+    fireEvent.change(within(form).getByLabelText('Client ID'), { target: { value: '0oa1' } });
+    const pem = within(form).getByLabelText('Private key (PEM)');
+    expect(pem).toHaveAttribute('type', 'password');
+    fireEvent.change(pem, { target: { value: '-----BEGIN PRIVATE KEY----- AAAA -----END PRIVATE KEY-----' } });
+    fireEvent.change(within(form).getByLabelText('Authentication'), { target: { value: 'API_TOKEN' } });
+    expect(within(form).queryByLabelText('Private key (PEM)')).not.toBeInTheDocument();
+    const token = within(form).getByLabelText('API token');
+    expect(token).toHaveAttribute('type', 'password');
+    expect(token).toHaveValue('');
+    fireEvent.change(token, { target: { value: 'okta-t0ken' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Add source' }));
+
+    await waitFor(() => expect(create).toHaveBeenCalledWith({
+      kind: 'OKTA', displayName: 'Acme Okta', orgUrl: 'https://acme.okta.com', clientId: null, privateKeyPem: null, apiToken: 'okta-t0ken',
+      groupIds: [], schedule: 'PT24H'
+    }));
+    expect(await screen.findByText('Source Acme Okta saved.')).toBeInTheDocument();
+  });
+
+  it('shows ServiceNow, Entra ID and Okta directory cards, each with its own sources\' status', async () => {
+    vi.spyOn(api, 'listIdentitySources').mockResolvedValue([
+      oktaSource({ id: 'sn-1', kind: 'SERVICENOW', displayName: 'Acme ServiceNow', state: 'PAUSED' }),
+      oktaSource({ id: 'entra-1', kind: 'ENTRA', displayName: 'Contoso Entra', state: 'ERROR', health: 'FAILING' })
+    ]);
+    renderConnectPage(TENANT_ADMIN);
+
+    const section = screen.getByRole('heading', { name: 'Identity & Directory' }).closest('.connect-source-section') as HTMLElement;
+    const cards = within(section).getAllByRole('button').map((card) => card.querySelector('.connect-source-name')?.textContent);
+    expect(cards).toEqual(['ServiceNow Directory', 'Microsoft Entra ID', 'Okta']);
+    expect(await within(within(section).getByRole('button', { name: /^ServiceNow Directory/ })).findByText('Paused')).toBeInTheDocument();
+    expect(within(within(section).getByRole('button', { name: /^Microsoft Entra ID/ })).getByText(/^Last sync failed/)).toBeInTheDocument();
+    expect(within(within(section).getByRole('button', { name: /^Okta/ })).getByText('Not configured')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['entra-directory', 'Add Microsoft Entra ID source', 'Contoso Entra'],
+    ['servicenow-directory', 'Add ServiceNow source', 'Acme ServiceNow']
+  ])('opens the %s connector with only its own sources and adds that kind', async (id, dialog, listed) => {
+    vi.spyOn(api, 'listIdentitySources').mockResolvedValue([
+      oktaSource(),
+      oktaSource({ id: 'sn-1', kind: 'SERVICENOW', displayName: 'Acme ServiceNow', instanceUrl: 'https://acme.service-now.com', config: undefined }),
+      oktaSource({ id: 'entra-1', kind: 'ENTRA', displayName: 'Contoso Entra', config: { directoryTenantId: 'contoso.com' } })
+    ]);
+    renderConnectPage(TENANT_ADMIN, `/connect/sources?connectSource=${id}`);
+
+    expect(await screen.findByText(listed)).toBeInTheDocument();
+    expect(screen.getAllByText(/^(Acme Okta|Acme ServiceNow|Contoso Entra)$/)).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    const form = await screen.findByRole('dialog', { name: dialog });
+    expect(within(form).queryByLabelText('Source type')).not.toBeInTheDocument();
+  });
+
+  it('lists only Okta sources in the Okta connector', async () => {
+    vi.spyOn(api, 'listIdentitySources').mockResolvedValue([
+      oktaSource(),
+      oktaSource({ id: 'sn-1', kind: 'SERVICENOW', displayName: 'Acme ServiceNow', instanceUrl: 'https://acme.service-now.com', config: undefined })
+    ]);
+    renderConnectPage(TENANT_ADMIN, '/connect/sources?connectSource=okta-directory');
+
+    expect(await screen.findByText('Acme Okta')).toBeInTheDocument();
+    expect(screen.getByText(/Okta · https:\/\/acme.okta.com/)).toBeInTheDocument();
+    expect(screen.queryByText('Acme ServiceNow')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sync now' })).toBeInTheDocument();
+  });
+
+  it.each([
+    [[oktaSource({ lastSuccessAt: new Date(Date.now() - 5 * 60_000).toISOString() })], /^Last sync · /],
+    [[oktaSource({ state: 'ERROR', health: 'FAILING', lastError: 'invalid token' })], /^Last sync failed/],
+    [[oktaSource()], /^Enabled — first sync pending$/],
+    [[oktaSource({ state: 'PAUSED' })], /^Paused$/],
+    [[oktaSource({ state: 'DISABLED' })], /^Configured but disabled$/]
+  ])('names the Okta card status from its sources (%#)', async (sources, status) => {
+    vi.spyOn(api, 'listIdentitySources').mockResolvedValue(sources);
+    renderConnectPage(TENANT_ADMIN);
+    const card = screen.getByRole('button', { name: /^Okta/ });
+    expect(await within(card).findByText(status)).toHaveClass('connect-source-status');
+  });
+
+  it('reports an unreadable Okta status as unavailable rather than not configured', async () => {
+    vi.spyOn(api, 'listIdentitySources').mockRejectedValue(new Error('boom'));
+    renderConnectPage(TENANT_ADMIN);
+    const card = screen.getByRole('button', { name: /^Okta/ });
+    expect(await within(card).findByText(/^Status unavailable/)).toBeInTheDocument();
+  });
+
+  it('hides the Identity & Directory section from roles that cannot view identity sources', async () => {
+    const list = vi.spyOn(api, 'listIdentitySources');
+    renderConnectPage({ ...TENANT_ADMIN, roles: ['SECURITY_ANALYST'] });
+    expect(screen.getByRole('heading', { name: 'Inventory' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Identity & Directory' })).not.toBeInTheDocument();
+    for (const name of [/^ServiceNow Directory/, /^Microsoft Entra ID/, /^Okta/]) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+    expect(list).not.toHaveBeenCalled();
   });
 
   it.each([{ roles: ['TENANT_ADMIN'] }, { roles: ['TENANT_ADMIN', 'PLATFORM_OWNER'] }])('shows the patch management connectors for roles $roles alongside inventory, BOM and static AI cards', async ({ roles }) => {
