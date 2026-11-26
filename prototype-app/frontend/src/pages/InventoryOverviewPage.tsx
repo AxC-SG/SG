@@ -13,7 +13,7 @@ import { InventoryQualityWorkspace } from '../components/InventoryQualityWorkspa
 import { useDashboardSummaryQuery } from '../features/dashboard/queries';
 import type { ApplicableSoftwareRecord } from '../features/dashboard/types';
 import { useEolSummaryQuery, useEolUnresolvedMappingsQuery } from '../features/eol/queries';
-import type { Asset, HostAssetDetail, HostSoftwareInstanceRecord, InventoryComponentRecord } from '../features/inventory/api-types';
+import type { Asset, InventoryComponentRecord } from '../features/inventory/api-types';
 import type { InventoryViewKey } from '../features/inventory/types';
 import { useOperationalQualitySummaryQuery } from '../features/operations/queries';
 import type { OperationalQualitySummary } from '../features/operations/types';
@@ -52,24 +52,6 @@ type FreshnessState = {
 type NormalizationState = {
   label: 'Normalized' | 'Needs review' | 'No software';
   className: string;
-};
-
-type HostOverviewRecord = {
-  asset: Asset;
-  detail: HostAssetDetail;
-  operatingSystem: string;
-  deployedSoftwareCount: number;
-  normalizedSoftwareCount: number;
-  notNormalizedSoftwareCount: number;
-  normalization: NormalizationState;
-  openFindingCount: number;
-  applicableCveCount: number;
-  lastSeenAt?: string;
-  freshness: FreshnessState;
-  eolSoftwareCount: number;
-  unknownLifecycleCount: number;
-  reviewGapCount: number;
-  attentionScore: number;
 };
 
 type AssetOverviewRecord = {
@@ -231,28 +213,6 @@ function _summarizeAge(value?: string): string {
   return `Updated ${age} days ago`;
 }
 
-function inferOperatingSystem(detail: HostAssetDetail): string {
-  const candidates = detail.software.flatMap((software) => [
-    software.displayName,
-    software.publisher,
-    software.normalizedProduct,
-    software.normalizedPublisher
-  ]);
-
-  for (const candidate of candidates) {
-    if (!candidate) {
-      continue;
-    }
-    const normalized = candidate.trim().toLowerCase();
-    const match = OS_MATCHERS.find((matcher) => matcher.test(normalized));
-    if (match) {
-      return match.label;
-    }
-  }
-
-  return 'Unknown';
-}
-
 function normalizedSoftwareIdentityText(identity: SoftwareIdentitySummary): string {
   return [
     identity.displayName,
@@ -280,24 +240,8 @@ function _softwareIdentityMatchesOperatingSystem(identity: SoftwareIdentitySumma
   return matcher ? matcher.test(identityText) : identityText.includes(normalized);
 }
 
-function hostLastSeen(asset: Asset, detail: HostAssetDetail): string | undefined {
-  return detail.host.lastInventoryAt ?? detail.host.lastCmdbSyncAt ?? asset.lastInventoryAt ?? asset.lastCmdbSyncAt;
-}
-
 function assetLastSeen(asset: Asset): string | undefined {
   return asset.lastInventoryAt ?? asset.lastCmdbSyncAt;
-}
-
-function softwareNeedsReview(software: HostSoftwareInstanceRecord): boolean {
-  return software.needsVersionReview || software.needsIdentityReview || software.needsDiscoveryModelReview;
-}
-
-function hostSoftwareIsNormalized(software: HostSoftwareInstanceRecord): boolean {
-  return hasValue(software.normalizedPublisher)
-    && hasValue(software.normalizedProduct)
-    && hasValue(software.normalizedVersion)
-    && hasValue(software.softwareIdentity)
-    && !softwareNeedsReview(software);
 }
 
 function hostNormalizationStateFor(totalRows: number, notNormalizedRows: number): NormalizationState {
@@ -464,46 +408,6 @@ function buildAssetTypePortfolioSummaries(
       componentCount: componentCountByType.get(type) ?? 0
     };
   });
-}
-
-function toHostOverviewRecord(asset: Asset, detail: HostAssetDetail): HostOverviewRecord {
-  const lastSeenAt = hostLastSeen(asset, detail);
-  const freshness = freshnessStateFor(lastSeenAt);
-  const openFindingCount = detail.findings.filter((finding) => (finding.status ?? '').toUpperCase() !== 'RESOLVED').length;
-  const eolSoftwareCount = detail.software.filter((software) => software.isEol === true).length;
-  const unknownLifecycleCount = detail.software.filter((software) => !software.eolSlug).length;
-  const reviewGapCount = detail.software.filter(softwareNeedsReview).length;
-  const applicableCveCount = detail.applicableCves.length;
-  const deployedSoftwareCount = detail.software.length;
-  const normalizedSoftwareCount = detail.software.filter(hostSoftwareIsNormalized).length;
-  const notNormalizedSoftwareCount = Math.max(0, deployedSoftwareCount - normalizedSoftwareCount);
-  const normalization = hostNormalizationStateFor(deployedSoftwareCount, notNormalizedSoftwareCount);
-  const freshnessWeight = freshness.label === 'Stale' ? 8 : freshness.label === 'Aging' ? 4 : 0;
-  const attentionScore = (openFindingCount * 5)
-    + (applicableCveCount * 2)
-    + (eolSoftwareCount * 4)
-    + (unknownLifecycleCount * 2)
-    + (reviewGapCount * 3)
-    + (notNormalizedSoftwareCount * 2)
-    + freshnessWeight;
-
-  return {
-    asset,
-    detail,
-    operatingSystem: inferOperatingSystem(detail),
-    deployedSoftwareCount,
-    normalizedSoftwareCount,
-    notNormalizedSoftwareCount,
-    normalization,
-    openFindingCount,
-    applicableCveCount,
-    lastSeenAt,
-    freshness,
-    eolSoftwareCount,
-    unknownLifecycleCount,
-    reviewGapCount,
-    attentionScore
-  };
 }
 
 function _assetDrilldownPath(record: AssetOverviewRecord, returnTo: string): string {
@@ -721,22 +625,12 @@ export function InventoryOverviewPage() {
     queryFn: api.listAssets
   });
 
-  const hostAssets = React.useMemo(
-    () => (assetsQuery.data ?? []).filter((asset) => asset.type.toUpperCase() === 'HOST'),
-    [assetsQuery.data]
-  );
-
-  const hostDetailsQuery = useQuery({
-    queryKey: ['inventory-overview-host-detail', hostAssets.map((asset) => asset.id)],
-    queryFn: async () => Promise.all(
-      hostAssets.map(async (asset) => ({
-        asset,
-        detail: await api.getHostAssetDetail(asset.id)
-      }))
-    ),
-    enabled: hostAssets.length > 0
+  const hostOverviewQuery = useQuery({
+    queryKey: ['inventory-overview-host-signals'],
+    queryFn: ({ signal }) => api.listHostOverview(signal),
+    staleTime: 60_000,
+    retry: false
   });
-  const hostDetailsPending = hostAssets.length > 0 && hostDetailsQuery.isPending;
 
   const dashboard = dashboardQuery.data ?? null;
   const softwarePage = softwareQuery.data ?? null;
@@ -865,22 +759,10 @@ export function InventoryOverviewPage() {
       .slice(0, SOFTWARE_TABLE_ROWS),
     [softwareRows]
   );
-  const hostRecords = React.useMemo<HostOverviewRecord[]>(() => (
-    (hostDetailsQuery.data ?? [])
-      .map(({ asset, detail }) => toHostOverviewRecord(asset, detail))
-      .sort((left, right) => right.attentionScore - left.attentionScore || left.asset.name.localeCompare(right.asset.name))
-  ), [hostDetailsQuery.data]);
-  const hostSignalsByAssetId = React.useMemo(() => {
-    const stats = new Map<string, { openFindingCount: number; operatingSystem: string; lastSeenAt?: string }>();
-    hostRecords.forEach((record) => {
-      stats.set(record.asset.id, {
-        openFindingCount: record.openFindingCount,
-        operatingSystem: record.operatingSystem,
-        lastSeenAt: record.lastSeenAt
-      });
-    });
-    return stats;
-  }, [hostRecords]);
+  const hostSignalsByAssetId = React.useMemo(
+    () => new Map((hostOverviewQuery.data ?? []).map((row) => [row.assetId, row])),
+    [hostOverviewQuery.data]
+  );
   const assetRecords = React.useMemo<AssetOverviewRecord[]>(() => (
     allAssets
       .flatMap((asset) => {
@@ -897,7 +779,7 @@ export function InventoryOverviewPage() {
         };
         const applicableCveCount = applicableCvesByAssetId.get(asset.id) ?? 0;
         const hostSignals = hostSignalsByAssetId.get(asset.id);
-        const lastSeenAt = hostSignals?.lastSeenAt ?? assetLastSeen(asset);
+        const lastSeenAt = assetLastSeen(asset);
         const freshness = freshnessStateFor(lastSeenAt);
         const notNormalizedSoftwareCount = Math.max(0, componentStats.componentCount - componentStats.normalizedComponentCount);
         const freshnessWeight = freshness.label === 'Stale' ? 8 : freshness.label === 'Aging' ? 4 : 0;
@@ -937,7 +819,7 @@ export function InventoryOverviewPage() {
     || applicableSoftwareQuery.isPending
     || inventoryComponentsQuery.isPending;
   const assetLoading = assetsQuery.isPending
-    || hostDetailsPending
+    || hostOverviewQuery.isPending
     || applicableSoftwareQuery.isPending
     || inventoryComponentsQuery.isPending;
   const softwareError = firstErrorMessage([
@@ -951,7 +833,7 @@ export function InventoryOverviewPage() {
   ]);
   const assetError = firstErrorMessage([
     assetsQuery.error,
-    hostDetailsQuery.error,
+    hostOverviewQuery.error,
     applicableSoftwareQuery.error,
     inventoryComponentsQuery.error
   ]);
@@ -969,13 +851,13 @@ export function InventoryOverviewPage() {
     applicableSoftwareQuery.dataUpdatedAt,
     inventoryComponentsQuery.dataUpdatedAt,
     assetsQuery.dataUpdatedAt,
-    hostDetailsQuery.dataUpdatedAt
+    hostOverviewQuery.dataUpdatedAt
   ]), [
     applicableSoftwareQuery.dataUpdatedAt,
     assetsQuery.dataUpdatedAt,
     dashboardQuery.dataUpdatedAt,
     eolSummaryQuery.dataUpdatedAt,
-    hostDetailsQuery.dataUpdatedAt,
+    hostOverviewQuery.dataUpdatedAt,
     inventoryComponentsQuery.dataUpdatedAt,
     qualitySummaryQuery.dataUpdatedAt,
     softwareQuery.dataUpdatedAt,
@@ -990,7 +872,7 @@ export function InventoryOverviewPage() {
     applicableSoftwareQuery,
     inventoryComponentsQuery,
     assetsQuery,
-    hostDetailsQuery
+    hostOverviewQuery
   ].some((query) => query.isFetching);
   const normalizationIssueCount = qualityDomainCount(qualitySummary, 'NORMALIZATION');
   const correlationIssueCount = qualityDomainCount(qualitySummary, 'CORRELATION');
@@ -1075,7 +957,7 @@ export function InventoryOverviewPage() {
   ];
   const osRows: InventoryWidgetRow[] = React.useMemo(() => {
     const osStats = new Map<string, { assets: number; cves: number; eol: number }>();
-    hostRecords.forEach((record) => {
+    assetRecords.filter((record) => record.assetType === 'HOST').forEach((record) => {
       const os = record.operatingSystem || 'Unknown';
       const current = osStats.get(os) ?? { assets: 0, cves: 0, eol: 0 };
       current.assets += 1;
@@ -1099,7 +981,7 @@ export function InventoryOverviewPage() {
       }))
       .sort((left, right) => right.value - left.value || left.label.localeCompare(right.label))
       .slice(0, 4);
-  }, [hostRecords]);
+  }, [assetRecords]);
   const highRiskVendorRows: InventoryWidgetRow[] = React.useMemo(() => {
     const vendorStats = new Map<string, { cves: number; assets: number }>();
     softwareRows.forEach((identity) => {
