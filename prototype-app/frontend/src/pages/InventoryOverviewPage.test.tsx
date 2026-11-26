@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
 import { renderWithProviders } from '../test/test-utils';
@@ -195,6 +195,21 @@ describe('InventoryOverviewPage', () => {
     expect(detail).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['is still loading', () => new Promise<never>(() => {})],
+    ['failed', () => Promise.reject(new Error('overview unavailable'))],
+  ])('does not report hosts as Unknown operating system while the host summary %s', async (_state, overview) => {
+    mockAllResolved();
+    vi.mocked(api.listAssets).mockResolvedValue([{
+      id: 'host-1', type: 'HOST', name: 'Host 1', identifier: 'host-1', businessCriticality: 'HIGH', state: 'ACTIVE',
+    }]);
+    vi.mocked(api.listHostOverview).mockImplementation(overview);
+    renderWithProviders(<InventoryOverviewPage />);
+    const card = (await screen.findByText('Assets by OS')).closest('article')!;
+    expect(within(card).getByText('No host operating system data is available yet.')).toBeInTheDocument();
+    expect(within(card).queryByText('Unknown')).not.toBeInTheDocument();
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
@@ -221,7 +236,7 @@ describe('InventoryOverviewPage', () => {
     vi.spyOn(api, 'listInventoryComponents').mockResolvedValue(EMPTY_COMPONENT_PAGE);
     vi.spyOn(api, 'listApplicableSoftware').mockResolvedValue(EMPTY_SW_APPLICABLE_PAGE);
     vi.spyOn(api, 'listAssets').mockResolvedValue([]);
-  vi.spyOn(api, 'listHostOverview').mockResolvedValue([]);
+    vi.spyOn(api, 'listHostOverview').mockResolvedValue([]);
 
     renderWithProviders(<InventoryOverviewPage />);
 

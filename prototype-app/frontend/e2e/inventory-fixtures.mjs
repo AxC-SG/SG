@@ -845,6 +845,23 @@ const declaredDetail = (resource, index) => ({
 // ── Router ──────────────────────────────────────────────────────────────────
 const AI_ID = /^\/ai-security\/artifacts\/([^/]+)(\/.*)?$/;
 
+const OVERVIEW_OS_LABELS = [
+  ['windows server', 'Windows Server'], ['windows', 'Windows'], ['ubuntu', 'Ubuntu'], ['debian', 'Debian'],
+  ['amazon linux', 'Amazon Linux'], ['red hat', 'RHEL'], ['rhel', 'RHEL'], ['centos', 'CentOS'], ['rocky', 'Rocky Linux'],
+  ['suse', 'SUSE Linux'], ['mac os', 'macOS'], ['macos', 'macOS'], ['os x', 'macOS'], ['linux', 'Linux'],
+];
+
+/** Mirrors the host overview endpoint: the first package, by name, with a field that names an operating system. */
+function overviewOperatingSystem(software) {
+  const fields = [...software].sort((left, right) => left.displayName.localeCompare(right.displayName))
+    .flatMap((item) => [item.displayName, item.publisher, item.normalizedProduct, item.normalizedPublisher]);
+  for (const field of fields) {
+    const match = OVERVIEW_OS_LABELS.find(([needle]) => field?.toLowerCase().includes(needle));
+    if (match) return match[1];
+  }
+  return 'Unknown';
+}
+
 /** Returns { status, json } for an Inventory/lifecycle request, or undefined when outside the family. */
 export function inventoryFixtureFor(rawUrl, method = 'GET') {
   const url = new URL(rawUrl);
@@ -855,6 +872,13 @@ export function inventoryFixtureFor(rawUrl, method = 'GET') {
   const segment = (index) => decodeURIComponent(path.split('/')[index] ?? '');
 
   if (path === '/assets') return ok(assets);
+  if (path === '/assets/hosts/overview') {
+    return ok(hostDetails().map((detail) => ({
+      assetId: detail.host.assetId,
+      operatingSystem: overviewOperatingSystem(detail.software),
+      openFindingCount: detail.findings.filter((finding) => finding.status !== 'RESOLVED').length,
+    })));
+  }
   if (path.startsWith('/assets/hosts/')) {
     const detail = hostDetails().find((candidate) => candidate.host.assetId === segment(3));
     return detail ? ok(hostDetailBody(detail)) : notFound;

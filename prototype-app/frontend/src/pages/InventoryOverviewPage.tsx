@@ -958,7 +958,11 @@ export function InventoryOverviewPage() {
   const osRows: InventoryWidgetRow[] = React.useMemo(() => {
     const osStats = new Map<string, { assets: number; cves: number; eol: number }>();
     assetRecords.filter((record) => record.assetType === 'HOST').forEach((record) => {
-      const os = record.operatingSystem || 'Unknown';
+      // The host summary reports 'Unknown' itself, so no value means it has not arrived.
+      const os = record.operatingSystem;
+      if (!os) {
+        return;
+      }
       const current = osStats.get(os) ?? { assets: 0, cves: 0, eol: 0 };
       current.assets += 1;
       current.cves += record.applicableCveCount;
