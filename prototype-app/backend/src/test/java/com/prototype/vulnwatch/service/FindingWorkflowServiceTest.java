@@ -104,13 +104,26 @@ class FindingWorkflowServiceTest {
         when(findingEventRepository.save(any(FindingEvent.class))).thenAnswer(inv -> inv.getArgument(0));
 
         FindingWorkflowUpdateRequest req = new FindingWorkflowUpdateRequest(
-                "RESOLVED", "analyst@example.com", null, null, null, "analyst@example.com");
+                "RESOLVED", null, null, null, null, "analyst@example.com");
 
         Finding result = service.updateWorkflow(findingId, req);
 
         assertNotNull(result);
         assertEquals(FindingStatus.RESOLVED, result.getStatus());
         verify(findingRepository).save(finding);
+    }
+
+    @Test
+    void updateWorkflowRejectsAFreeTextAssigneeBeforeReadingOrWriting() {
+        // Tenant V96: the assignee is a workspace member (assigneePrincipalId); free text is no longer stored.
+        FindingWorkflowUpdateRequest req = new FindingWorkflowUpdateRequest(
+                null, "analyst@example.com", null, null, null, "analyst@example.com");
+        org.springframework.web.server.ResponseStatusException rejected = assertThrows(
+                org.springframework.web.server.ResponseStatusException.class, () -> service.updateWorkflow(UUID.randomUUID(), req));
+        assertEquals(400, rejected.getStatusCode().value());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.updateWorkflowBulkOutcome(java.util.List.of(), req));
+        org.mockito.Mockito.verifyNoInteractions(findingRepository);
     }
 
     private Finding openFinding() {

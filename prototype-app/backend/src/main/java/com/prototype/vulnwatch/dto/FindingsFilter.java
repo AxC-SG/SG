@@ -20,7 +20,7 @@ public record FindingsFilter(
         String vulnerabilityId,
         String packageName,
         String ecosystem,
-        String assignedTo,
+        UUID assigneePrincipalId,
         Boolean unassignedOnly,
         Boolean incidentLinked,
         String dueDateBand,
@@ -51,7 +51,7 @@ public record FindingsFilter(
         Boolean hasAffectedAiResource,
         /**
          * Canonical owner team (stable ID) and resolved ownership status (OWNED, UNOWNED, CONFLICT), ownership plan §9.7.
-         * Only CORE (VULNERABILITY) findings can match, and only once findings ownership is canonical. Supported on
+         * Only CORE (VULNERABILITY) findings can match. Supported on
          * cursor (projection) paging; offset/JPA paging rejects them rather than returning a different result set.
          */
         UUID ownerTeamId,
@@ -72,13 +72,13 @@ public record FindingsFilter(
             List<String> severity, List<String> status, List<String> decisionState, List<String> creationSource,
             List<String> matchMethod, List<String> vexStatus, List<String> vexFreshness, List<String> vexProvider,
             Double minConfidence, String vulnerabilityId, String packageName, String ecosystem,
-            String assignedTo, Boolean unassignedOnly, Boolean incidentLinked, String dueDateBand, String assetName,
+            UUID assigneePrincipalId, Boolean unassignedOnly, Boolean incidentLinked, String dueDateBand, String assetName,
             Boolean patchAvailable, String suppressedUntilBand, List<String> assetType,
             String groupField, String groupValue, List<String> findingKind, List<String> affectedAiResourceId,
             Boolean hasAffectedAiResource, UUID ownerTeamId, String ownershipStatus
     ) {
         this(severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness, vexProvider, minConfidence,
-                vulnerabilityId, packageName, ecosystem, assignedTo, unassignedOnly, incidentLinked, dueDateBand,
+                vulnerabilityId, packageName, ecosystem, assigneePrincipalId, unassignedOnly, incidentLinked, dueDateBand,
                 assetName, patchAvailable, suppressedUntilBand, assetType, groupField, groupValue, findingKind,
                 affectedAiResourceId, hasAffectedAiResource, ownerTeamId, ownershipStatus, null, null, null, null);
     }
@@ -94,13 +94,13 @@ public record FindingsFilter(
             List<String> severity, List<String> status, List<String> decisionState, List<String> creationSource,
             List<String> matchMethod, List<String> vexStatus, List<String> vexFreshness, List<String> vexProvider,
             Double minConfidence, String vulnerabilityId, String packageName, String ecosystem,
-            String assignedTo, Boolean unassignedOnly, Boolean incidentLinked, String dueDateBand, String assetName,
+            UUID assigneePrincipalId, Boolean unassignedOnly, Boolean incidentLinked, String dueDateBand, String assetName,
             Boolean patchAvailable, String suppressedUntilBand, List<String> assetType,
             String groupField, String groupValue, List<String> findingKind, List<String> affectedAiResourceId,
             Boolean hasAffectedAiResource
     ) {
         this(severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness, vexProvider, minConfidence,
-                vulnerabilityId, packageName, ecosystem, assignedTo, unassignedOnly, incidentLinked, dueDateBand,
+                vulnerabilityId, packageName, ecosystem, assigneePrincipalId, unassignedOnly, incidentLinked, dueDateBand,
                 assetName, patchAvailable, suppressedUntilBand, assetType, groupField, groupValue, findingKind,
                 affectedAiResourceId, hasAffectedAiResource, null, null, null, null, null, null);
     }
@@ -123,7 +123,7 @@ public record FindingsFilter(
         String vulnerabilityId,
         String packageName,
         String ecosystem,
-        String assignedTo,
+        UUID assigneePrincipalId,
         Boolean unassignedOnly,
         Boolean incidentLinked,
         String dueDateBand,
@@ -132,7 +132,7 @@ public record FindingsFilter(
         String suppressedUntilBand,
         List<String> assetType
     ) {
-        this(severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness, vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, assignedTo, unassignedOnly, incidentLinked, dueDateBand, assetName, patchAvailable, suppressedUntilBand, assetType, null, null, null, null, null);
+        this(severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness, vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, assigneePrincipalId, unassignedOnly, incidentLinked, dueDateBand, assetName, patchAvailable, suppressedUntilBand, assetType, null, null, null, null, null);
     }
 
     /** Backward-compatible constructor for call sites predating the AI-resource filters. */
@@ -149,7 +149,7 @@ public record FindingsFilter(
             String vulnerabilityId,
             String packageName,
             String ecosystem,
-            String assignedTo,
+            UUID assigneePrincipalId,
             Boolean unassignedOnly,
             Boolean incidentLinked,
             String dueDateBand,
@@ -163,7 +163,7 @@ public record FindingsFilter(
     ) {
         this(
                 severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness,
-                vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, assignedTo,
+                vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, assigneePrincipalId,
                 unassignedOnly, incidentLinked, dueDateBand, assetName, patchAvailable,
                 suppressedUntilBand, assetType, groupField, groupValue, findingKind, null, null
         );
@@ -183,7 +183,7 @@ public record FindingsFilter(
             String vulnerabilityId,
             String packageName,
             String ecosystem,
-            String assignedTo,
+            UUID assigneePrincipalId,
             Boolean unassignedOnly,
             Boolean incidentLinked,
             String dueDateBand,
@@ -193,7 +193,7 @@ public record FindingsFilter(
     ) {
         this(
                 severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness,
-                vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, assignedTo,
+                vexProvider, minConfidence, vulnerabilityId, packageName, ecosystem, assigneePrincipalId,
                 unassignedOnly, incidentLinked, dueDateBand, assetName, patchAvailable,
                 suppressedUntilBand, null
         );

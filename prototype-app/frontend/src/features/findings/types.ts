@@ -35,7 +35,8 @@ export type Finding = {
   riskScore: number;
   confidenceScore: number;
   matchedBy: string;
-  assignedTo?: string;
+  /** Display name of the assignee principal ({@link assigneePrincipalId}), a workspace member. */
+  assigneeName?: string;
   dueAt?: string;
   suppressionReason?: string;
   suppressedUntil?: string;
@@ -72,9 +73,8 @@ export type Finding = {
     'AUTO_DUPLICATE' | 'AUTO_SOURCE_DISABLED' | 'AUTO_POLICY_PLATFORM_DEPRECATED' |
     'AUTO_POLICY_TENANT_DISABLED' | 'AUTO_SUPPRESSED_BY_RULE';
   closedRuleId?: string;
-  ownershipSyncedAt?: string;
   ownership?: OwnershipSummary;
-  /** The assigned application principal (an active workspace member); the free-text assignedTo is legacy history. */
+  /** The assigned application principal (an active workspace member). */
   assigneePrincipalId?: string | null;
   /** Declared AI-BOM resources this VULNERABILITY finding transitively affects, if any. */
   affectedAiResources?: Array<{ id: string; name: string; resourceKind: string }>;
@@ -108,7 +108,8 @@ export type FindingsFilterModel = {
   vulnerabilityId?: string;
   packageName?: string;
   ecosystem?: string;
-  assignedTo?: string;
+  /** The assignee principal (a workspace member); exact match. */
+  assigneePrincipalId?: string;
   unassignedOnly?: boolean;
   incidentLinked?: boolean;
   dueDateBand?: 'overdue' | 'due-soon' | 'on-track' | 'no-sla';
@@ -223,10 +224,6 @@ export type FindingFilterValues = {
   vexStatuses: string[];
   vexFreshness: string[];
   vexProviders: string[];
-  owners: string[];
-  supportGroups: string[];
-  assignedTo: string[];
-  ownershipSources: string[];
 };
 
 export type FindingBulkWorkflowRequest = {
@@ -243,11 +240,7 @@ export type FindingBulkWorkflowRequest = {
   vulnerabilityId?: string;
   packageName?: string;
   ecosystem?: string;
-  owner?: string[];
-  supportGroup?: string[];
-  ownershipSource?: string[];
   workflowStatus?: 'OPEN' | 'RESOLVED' | 'SUPPRESSED' | 'AUTO_CLOSED';
-  assignedTo?: string;
   /** An active workspace member; validated once for the request. Never changes ownership. */
   assigneePrincipalId?: string;
   dueAt?: string;

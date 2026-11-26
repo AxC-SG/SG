@@ -280,11 +280,11 @@ export function computeFindingPriorityScore(
   }
 
   // 3. Missing owner (0 – 1.5 × boost)
-  const hasOwner = finding.ownership?.displayName || finding.assignedTo;
+  const hasOwner = finding.ownership?.displayName || finding.assigneePrincipalId;
   if (!hasOwner) {
     score += 1.5 * p.triageMissingOwnerBoost;
     reasons.push('No owner assigned');
-  } else if (!finding.assignedTo) {
+  } else if (!finding.assigneePrincipalId) {
     score += 0.5 * p.triageMissingOwnerBoost;
   }
 

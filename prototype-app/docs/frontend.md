@@ -394,20 +394,19 @@ Ownership MVP Release 1 (PR #71). `OwnershipDirectoryHub` renders inside the Con
 
 | View | Panel | Shown to | Content |
 |---|---|---|---|
-| `overview` | `OverviewPanel`, `CutoverPanel` | all tenant roles | Inventory and finding ownership coverage; tenant-key readiness and provisioning (`TENANT_ADMIN`); CORE cutover report with start-dark, no-go and report-hash-bound go (`TENANT_ADMIN`) |
+| `overview` | `OverviewPanel` | all tenant roles | Inventory and finding ownership coverage; tenant-key readiness and provisioning (`TENANT_ADMIN`) |
 | `teams` | `TeamsPanel`, `TeamAliasesDialog` | all tenant roles; writes for tenant/inventory admins | Search, active/archived, create, rename, ticket group, archive/restore with confirmation, aliases |
 | `people` | `PeoplePanel` | roles that can view the directory | Name-prefix search from 2 letters, masked contact fields, add, deactivate/reactivate |
 | `groups` | `GroupsPanel`, `GroupMembersDialog` | roles that can view the directory | Create, deactivate/reactivate, members (names resolved for the first 25) |
 | `imports` | `ImportsPanel` | `TENANT_ADMIN` | Template download, dry run, commit bound to the preview token |
 | `review` | `ReviewPanel` | all tenant roles; resolve/dismiss for admins | Open/resolved/dismissed, type filter, resolve or dismiss with a note |
-| `legacy` | the existing rule editor | while inventory ownership is `LEGACY_PENDING_MIGRATION` | Labelled "Legacy rules — pending migration" |
 
 `permissions.ts` mirrors the backend `OwnershipAuthorization` matrix for visibility only. `queries.ts` holds the React Query hooks (`useOwnershipCoverageQuery`, `useOwnershipTeamsQuery`, and others). Sources and group-to-team mappings are not shown until their endpoints exist (Releases 2–3).
 
-`resolvedOwnership.ts` reads the canonical envelope on assets and findings. Pages show the resolved team only when `authorityState` is `CANONICAL`:
+`resolvedOwnership.ts` reads the ownership envelope on assets and findings; the owner is always the resolved team:
 - **Inventory hosts:** owner column, owner search and missing-owner count use the resolved team.
 - **Host detail:** Resolved ownership and Observed ownership evidence panels; the raw `ownerTeam`/`ownerEmail`/`supportGroup` evidence is never relabelled.
-- **Findings:** an Ownership Status column; legacy rows show "Pending migration" in Owner. Owner-team and ownership-status filters appear only when `useOwnershipCoverageQuery('FINDINGS')` reports `CANONICAL`; they filter by stable team ID and are carried by filter chips and saved views (`ownerTeamId`, `ownershipStatus`).
+- **Findings:** an Ownership Status column (Owned, Unowned, Conflict). Owner-team and ownership-status filters filter by stable team ID and are carried by filter chips and saved views (`ownerTeamId`, `ownershipStatus`).
 
 Tests: `OwnershipDirectoryHub.test.tsx`, `resolvedOwnership.test.ts`, and the Configurations, Findings, Inventory and HostAssetDetail page tests. [The Phase 0A design](ownership-phase-0a-design.md) §11.3 lists the hub's browser verification (journeys, visual baselines, axe, a live session and screenshots) as not yet done.
 
@@ -638,7 +637,7 @@ clearStoredAuthToken(): void               // removes from localStorage
 - Teams: `listOwnershipTeams`, `createOwnershipTeam`, `updateOwnershipTeam`, `listOwnershipTeamAliases`, `addOwnershipTeamAlias`, `removeOwnershipTeamAlias`
 - People and groups: `searchDirectoryPeople`, `getDirectoryPerson`, `createDirectoryPerson`, `updateDirectoryPerson`, `searchDirectoryGroups`, `createDirectoryGroup`, `updateDirectoryGroup`, `listDirectoryGroupMembers`, `addDirectoryGroupMember`, `removeDirectoryGroupMember`
 - Imports: `downloadDirectoryImportTemplate`, `previewDirectoryImport`, `commitDirectoryImport` (commit is bound to the preview token)
-- Review, coverage and cutover: `listOwnershipReviewItems`, `closeOwnershipReviewItem`, `getOwnershipCoverage`, `getOwnershipEncryption`, `provisionOwnershipEncryption`, `getOwnershipQualification`, `transitionOwnershipAuthority`
+- Review and coverage: `listOwnershipReviewItems`, `closeOwnershipReviewItem`, `getOwnershipCoverage`, `getOwnershipEncryption`, `provisionOwnershipEncryption`
 - `listSuppressionRules()` -> `SuppressionRule[]`
 - `createSuppressionRule(payload)`, `updateSuppressionRule(id, payload)`, `deleteSuppressionRule(id)`
 

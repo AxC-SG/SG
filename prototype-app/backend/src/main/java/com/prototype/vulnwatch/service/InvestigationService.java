@@ -108,6 +108,14 @@ public class InvestigationService {
         return submitInvestigation(resolveTenant(tenantId), cveId, request, userId);
     }
 
+    /** The lead is a workspace member (tenant V96 dropped the free-text investigations.assigned_to). */
+    private static void rejectFreeTextLead(String assignedTo) {
+        if (assignedTo != null) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "assignedTo is not accepted; use leadPrincipalId");
+        }
+    }
+
     public void deleteInvestigation(Long tenantId, Long investigationId) {
         deleteInvestigation(resolveTenant(tenantId), investigationId);
     }
@@ -155,6 +163,7 @@ public class InvestigationService {
     }
 
     private Investigation updateInvestigation(Tenant tenant, Long investigationId, InvestigationUpdateRequest request, String modifiedBy) {
+        rejectFreeTextLead(request == null ? null : request.getAssignedTo());
         return tenantSchemaExecutionService.run(tenant, () -> executeWrite(() -> {
             Investigation investigation = investigationRepository.findById(investigationId)
                     .orElseThrow(() -> new IllegalArgumentException("Investigation not found: " + investigationId));
@@ -180,14 +189,6 @@ public class InvestigationService {
             }
 
             applyOwnership(tenant, investigation, request.getLeadPrincipalId(), request.getCoordinatingTeamId(), modifiedBy);
-
-            if (request.getLeadPrincipalId() == null && request.getAssignedTo() != null
-                    && !request.getAssignedTo().equals(investigation.getAssignedTo())) {
-                investigation.setAssignedTo(request.getAssignedTo());
-
-                logActivity(investigation, InvestigationActivity.ActivityType.ASSIGNED,
-                        "Assigned to " + request.getAssignedTo(), modifiedBy);
-            }
 
             if (request.getNotes() != null) {
                 investigation.setNotes(request.getNotes());
@@ -237,6 +238,7 @@ public class InvestigationService {
     }
 
     private Investigation submitInvestigation(Tenant tenant, String cveId, SubmitInvestigationRequest request, String userId) {
+        rejectFreeTextLead(request == null ? null : request.getAssignedTo());
         return tenantSchemaExecutionService.run(tenant, () -> executeWrite(() -> {
             List<Investigation> existing = investigationRepository.findByCveId(cveId);
             Investigation investigation = existing.stream()
@@ -266,7 +268,6 @@ public class InvestigationService {
             investigation.setPriority(request.getPriority() != null ? request.getPriority() : Investigation.InvestigationPriority.MEDIUM);
             if (request.getNotes() != null) investigation.setNotes(request.getNotes());
             applyOwnership(tenant, investigation, request.getLeadPrincipalId(), request.getCoordinatingTeamId(), userId);
-            if (request.getLeadPrincipalId() == null && request.getAssignedTo() != null) investigation.setAssignedTo(request.getAssignedTo());
             investigation.setModifiedBy(userId);
 
             Investigation saved = investigationRepository.save(investigation);

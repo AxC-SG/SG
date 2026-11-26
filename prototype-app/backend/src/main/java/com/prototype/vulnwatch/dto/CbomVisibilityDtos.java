@@ -61,7 +61,8 @@ public final class CbomVisibilityDtos {
             String detail, String evidence, String recommendation, String status, String evidenceState,
             Instant firstSeenAt, Instant lastSeenAt, CanonicalFinding canonical) { }
 
-    public record CanonicalFinding(UUID id, String displayId, String status, String assignedTo, Instant dueAt,
+    /** {@code assigneeName} is the display name of the finding's assignee, a workspace member. */
+    public record CanonicalFinding(UUID id, String displayId, String status, String assigneeName, Instant dueAt,
             Instant suppressedUntil) { }
 
     public record Relationship(String direction, String relationshipType, String otherType, UUID otherId, String otherName,

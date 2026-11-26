@@ -81,7 +81,7 @@ export function CbomEvidenceDialog({ componentId, onClose }: { componentId: stri
                         {presenceLabel(finding.evidenceState)} · Source status {titleCase(finding.status)}
                         {finding.canonical ? (
                           <> · <Link to={pathForFindingDetail(finding.canonical.id)}>{finding.canonical.displayId}</Link>
-                            {' '}({titleCase(finding.canonical.status)}{finding.canonical.assignedTo ? `, owner ${finding.canonical.assignedTo}` : ''})</>
+                            {' '}({titleCase(finding.canonical.status)}{finding.canonical.assigneeName ? `, assigned to ${finding.canonical.assigneeName}` : ''})</>
                         ) : ' · Not yet in the Findings queue'}
                       </div>
                     </li>

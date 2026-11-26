@@ -74,7 +74,7 @@ public class FindingListProjectionService {
             String vulnerabilityId,
             String packageName,
             String ecosystem,
-            String assignedTo,
+            UUID assigneePrincipalId,
             String incidentId,
             Instant dueAt,
             String assetName,
@@ -85,7 +85,7 @@ public class FindingListProjectionService {
             Instant updatedAt,
             Instant createdAt,
             Instant firstObservedAt,
-            /** Effective owner team and status, joined from the ownership cache at query time (F2); null while the findings wave is off. */
+            /** Effective owner team and status, joined from the ownership cache (or live view) at query time (F2). */
             UUID ownerTeamId,
             String ownershipStatus
     ) {

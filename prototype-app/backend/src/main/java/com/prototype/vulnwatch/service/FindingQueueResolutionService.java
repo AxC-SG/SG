@@ -95,7 +95,7 @@ public class FindingQueueResolutionService {
                 coalesceText(adHocFilter.vulnerabilityId(), queueFilter.vulnerabilityId()),
                 coalesceText(adHocFilter.packageName(), queueFilter.packageName()),
                 coalesceText(adHocFilter.ecosystem(), queueFilter.ecosystem()),
-                coalesceText(adHocFilter.assignedTo(), queueFilter.assignedTo()),
+                adHocFilter.assigneePrincipalId() != null ? adHocFilter.assigneePrincipalId() : queueFilter.assigneePrincipalId(),
                 adHocFilter.unassignedOnly() != null ? adHocFilter.unassignedOnly() : queueFilter.unassignedOnly(),
                 adHocFilter.incidentLinked() != null ? adHocFilter.incidentLinked() : queueFilter.incidentLinked(),
                 coalesceText(adHocFilter.dueDateBand(), queueFilter.dueDateBand()),

@@ -62,7 +62,8 @@ export type InvestigationSummaryInput = {
     patchVersions?: string;
   };
   investigation: {
-    leadAnalyst?: string;
+    /** Display name of the investigation lead, a workspace member. */
+    leadName?: string;
   };
   runbookResults: Array<{
     id: string;
@@ -117,7 +118,7 @@ export type InvestigationSummaryInput = {
     severity: string;
     status: string;
     decisionState: string;
-    assignedTo?: string;
+    assigneeName?: string;
     dueAt?: string;
     incidentId?: string;
   }>;
@@ -452,7 +453,7 @@ async function exportWordDocument(
               finding.packageVersion || '—',
               finding.severity,
               finding.status,
-              finding.assignedTo || '—',
+              finding.assigneeName || '—',
             ]),
           ])
         : new Paragraph('No findings were created during this investigation.'),
@@ -1066,7 +1067,7 @@ export function CVEInvestigationSummary({
                     </div>
                     <div style={{ color: COLORS.muted, fontSize: 12 }}>
                       Decision: {finding.decisionState}
-                      {finding.assignedTo ? ` · Assignee: ${finding.assignedTo}` : ''}
+                      {finding.assigneeName ? ` · Assignee: ${finding.assigneeName}` : ''}
                       {finding.incidentId ? ` · Incident: ${finding.incidentId}` : ''}
                     </div>
                   </div>

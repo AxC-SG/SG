@@ -39,7 +39,7 @@ import org.springframework.web.server.ResponseStatusException;
  * {@code PUT /ai-artifacts/{id}/owner} is a manual assignment through the common flow.
  */
 @PostgresIntegrationTest
-class AiGridOwnerAuthorityPostgresIntegrationTest {
+class AiGridOwnerAssignmentPostgresIntegrationTest {
 
     private static final LocalPostgresTestDatabase.DatabaseConfig DATABASE = LocalPostgresTestDatabase.provision("ai_owner_authority");
 
@@ -83,7 +83,7 @@ class AiGridOwnerAuthorityPostgresIntegrationTest {
     }
 
     @Test
-    void canonicalConfirmCreatesManualClaim() {
+    void confirmingAnOwnerCreatesAManualClaim() {
         UUID artifact = artifact("{\"tags\":{}}");
         UUID finding = finding(artifact);
         aiSubjects.registerArtifacts(100);

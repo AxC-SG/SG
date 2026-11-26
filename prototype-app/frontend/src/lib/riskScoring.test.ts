@@ -86,7 +86,7 @@ function buildFinding(overrides: Partial<Finding> = {}): Finding {
     decisionState: 'AFFECTED',
     status: 'OPEN',
     updatedAt: '2026-01-01T00:00:00Z',
-    assignedTo: 'analyst',
+    assigneePrincipalId: 'p-analyst',
     dueAt: new Date(Date.now() + 60 * 86_400_000).toISOString(),
     ...overrides,
   };
@@ -536,17 +536,17 @@ describe('computeFindingPriorityScore — SLA breach proximity', () => {
 describe('computeFindingPriorityScore — ownership', () => {
   it('no owner anywhere adds 1.5', () => {
     const result = computeFindingPriorityScore(
-      buildFinding({ assignedTo: undefined })
+      buildFinding({ assigneePrincipalId: undefined })
     );
     expect(result.score).toBe(1.5);
     expect(result.topReasons.some((r) => r.includes('No owner'))).toBe(true);
   });
 
-  it('ownership.displayName but no assignedTo adds 0.5', () => {
+  it('ownership.displayName but no assignee adds 0.5', () => {
     const result = computeFindingPriorityScore(
       buildFinding({
-        assignedTo: undefined,
-        ownership: { displayName: 'Alice', sourceType: 'CMDB' } as Finding['ownership'],
+        assigneePrincipalId: undefined,
+        ownership: { displayName: 'Alice', sourceSystem: 'SERVICENOW' } as Finding['ownership'],
       })
     );
     expect(result.score).toBe(0.5);
@@ -638,7 +638,7 @@ describe('computeFindingPriorityScore — capping and policy weights', () => {
         inKev: true,
         epss: 0.99,
         dueAt: isoOffsetDays(-30),
-        assignedTo: undefined,
+        assigneePrincipalId: undefined,
         isEol: true,
         eolDaysRemaining: -100,
         severity: 'CRITICAL',
@@ -651,7 +651,7 @@ describe('computeFindingPriorityScore — capping and policy weights', () => {
 
   it('zero exploitability weight zeros KEV contribution', () => {
     const result = computeFindingPriorityScore(
-      buildFinding({ inKev: true, assignedTo: 'a' }),
+      buildFinding({ inKev: true, assigneePrincipalId: 'p-a' }),
       ZERO_WEIGHTS
     );
     expect(result.score).toBe(0);
@@ -659,7 +659,7 @@ describe('computeFindingPriorityScore — capping and policy weights', () => {
 
   it('zero SLA weight zeros breach contribution', () => {
     const result = computeFindingPriorityScore(
-      buildFinding({ dueAt: isoOffsetDays(-10), assignedTo: 'a' }),
+      buildFinding({ dueAt: isoOffsetDays(-10), assigneePrincipalId: 'p-a' }),
       ZERO_WEIGHTS
     );
     expect(result.score).toBe(0);

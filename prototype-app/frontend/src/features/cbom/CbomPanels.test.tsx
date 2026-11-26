@@ -42,7 +42,7 @@ const DETAIL: CbomComponentDetail = {
     id: 'f-1', ruleId: 'CBOM-RSA-SMALL-KEY', ruleVersion: '1', severity: 'HIGH', riskClass: 'KEY_MANAGEMENT', title: 'RSA key size below 2048 bits',
     detail: 'Below baseline.', evidence: null, recommendation: 'Rotate to RSA-3072.', status: 'OPEN', evidenceState: 'SUPPORTED',
     firstSeenAt: null, lastSeenAt: null,
-    canonical: { id: 'cf-1', displayId: 'F-42', status: 'OPEN', assignedTo: 'alice', dueAt: null, suppressedUntil: null },
+    canonical: { id: 'cf-1', displayId: 'F-42', status: 'OPEN', assigneeName: 'alice', dueAt: null, suppressedUntil: null },
   }],
   relationships: [{ direction: 'OUTBOUND', relationshipType: 'DEPENDS_ON', otherType: 'COMPONENT', otherId: 'c-2', otherName: 'SHA-256', evidenceKind: 'DECLARED' }],
 };

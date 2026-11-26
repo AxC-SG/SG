@@ -5,9 +5,9 @@
 The combined ownership/AWS/CI/CD candidate is **lab-only and release-blocked**; see the
 [integration review](<../Working Knowledge/Ownership/ownership-release-2-integration-review.md>) and
 [qualification scorecard](<../Working Knowledge/Ownership/ownership-release-2-qualification.md>). Use the paired frontend/backend release path
-from main; do not promote the ownership UI independently of its V27 backend. Ownership waves govern canonical reads,
-not every campaign write. CUSTOM campaign emails require tenant encryption and may return 503 with the default disabled
-wrapper. The CVE workbench does not send ticket routing hashes: keep its tenants out of the tickets read wave.
+from main; do not promote the ownership UI independently of its V27 backend. Ownership has one model: every
+reader uses the effective assignment. CUSTOM campaign emails require tenant encryption and may return 503 with the default disabled
+wrapper. Every ticket create, including the CVE workbench's, goes through the routing preview and its hash.
 Add CVE and Add software persist to the server; removal of CVEs/software/assets is still local-only. Sources, mappings,
 occurrence assignment, campaign membership and ticket dialogs are implemented but browser/accessibility/visual
 qualification remains open. Local checks do not establish deployed or real-provider qualification.
@@ -136,9 +136,9 @@ src/
 
 ## Ownership feature
 
-`src/features/ownership/` renders the Ownership & Directory hub inside `ConfigurationsPage` (`ownership` section). The sub-view lives in the `view` search parameter (`overview` default, `teams`, `people`, `groups`, `sources`, `mappings`, `imports`, `review`, `legacy`). `permissions.ts` mirrors the backend `OwnershipAuthorization` matrix for visibility only; the server still decides. People and Groups appear only for roles that can view the directory, Sources only for `TENANT_ADMIN`/`INVENTORY_ADMIN` (`VIEW_IDENTITY_SOURCE`; configure, preview, enable, sync and resume are `TENANT_ADMIN` only), and Imports only for `TENANT_ADMIN`. Mappings is visible to every directory role; changing a mapping (`MAP_GROUPS`) needs an impact preview whose token is sent with the change. Preview samples (full names and emails) stay in the request's state and are cleared when the dialog closes; the test/preview request starts from the button click, never from an effect. The legacy rule editor is passed in as `legacyRules` and shown as "Legacy rules" while inventory ownership still reports `LEGACY_PENDING_MIGRATION`.
+`src/features/ownership/` renders the Ownership & Directory hub inside `ConfigurationsPage` (`ownership` section). The sub-view lives in the `view` search parameter (`overview` default, `teams`, `people`, `groups`, `sources`, `mappings`, `imports`, `review`). `permissions.ts` mirrors the backend `OwnershipAuthorization` matrix for visibility only; the server still decides. People and Groups appear only for roles that can view the directory, Sources only for `TENANT_ADMIN`/`INVENTORY_ADMIN` (`VIEW_IDENTITY_SOURCE`; it holds cloud tag ownership sources and lists manual/CSV sources), and Imports only for `TENANT_ADMIN`. ServiceNow, Entra ID and Okta directory sources are configured only on the Connect page's Identity & Directory section through `DirectoryConnectorPanel` (same visibility; configure, preview, enable, sync and resume are `TENANT_ADMIN` only). Mappings is visible to every directory role; changing a mapping (`MAP_GROUPS`) needs an impact preview whose token is sent with the change. Preview samples (full names and emails) stay in the request's state and are cleared when the dialog closes; the test/preview request starts from the button click, never from an effect.
 
-Use `resolvedOwnership.ts` to read the canonical ownership envelope on assets and findings. Show the resolved team only when `authorityState` is `CANONICAL`; otherwise keep today's owner display (findings show "Pending migration"). Findings owner-team and ownership-status filters are offered only when `useOwnershipCoverageQuery('FINDINGS')` reports `CANONICAL`, and they filter by stable team ID. Ownership API calls go through `api/client.ts`. Tests: `OwnershipDirectoryHub.test.tsx`, `OwnershipSourcesMappings.test.tsx`, `resolvedOwnership.test.ts`, and the Findings, Inventory, HostAssetDetail and Configurations page tests.
+Use `resolvedOwnership.ts` to read the ownership envelope on assets and findings. The owner is always the resolved team (Owned, Unowned or Conflict); free-text `ownerTeam`/`supportGroup` values are observed evidence only, and the envelope carries no other owner fields. Findings owner-team and ownership-status filters work by stable team ID. Ownership API calls go through `api/client.ts`. Tests: `OwnershipDirectoryHub.test.tsx`, `OwnershipSourcesMappings.test.tsx`, `resolvedOwnership.test.ts`, and the Findings, Inventory, HostAssetDetail and Configurations page tests.
 
 ## cve-workbench feature internals
 

@@ -29,9 +29,8 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Real-PostgreSQL proof that manual finding creation (CVE workbench "create manual finding") stops stamping the legacy
- * owner group once CORE is canonical, links the finding to its ownership subject instead, and that an optional assignee
- * is recorded as the assignee only, never as an owner.
+ * Real-PostgreSQL proof that manual finding creation (CVE workbench "create manual finding") links the finding to its
+ * ownership subject, and that an optional assignee is recorded as the assignee only, never as an owner.
  */
 @PostgresIntegrationTest
 class ManualFindingOwnershipPostgresIntegrationTest {
@@ -84,14 +83,14 @@ class ManualFindingOwnershipPostgresIntegrationTest {
     }
 
     @Test
-    void canonicalDomainLinksSubject() {
+    void linksTheFindingToItsSubject() {
         create(null);
         Map<String, Object> row = finding();
         assertThat(row.get("ownership_subject_id")).isEqualTo(inventory.subjectForAsset(host).orElseThrow());
     }
 
     @Test
-    void canonicalDomainAlsoSkipsLegacyOwnerWhenAStateRowExists() {
+    void linksTheSubjectWhenAStateRowAlreadyExists() {
         create(null);
         jdbc.update("DELETE FROM finding_events");
         jdbc.update("DELETE FROM findings");

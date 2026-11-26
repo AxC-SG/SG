@@ -2614,7 +2614,6 @@ function AutoFindingRulesSection({ canEdit }: { canEdit: boolean }) {
             await cveWorkbenchApi.saveRunbook(cve.externalId, {
               taskStates,
               logEntries,
-              leadAnalyst: 'Automation',
               agentConfidence: Object.fromEntries(
                 completedTaskIds.map((taskId) => [
                   taskId,
@@ -2641,7 +2640,7 @@ function AutoFindingRulesSection({ canEdit }: { canEdit: boolean }) {
                 patchVersions: detail.signals.patchVersions ?? undefined,
               },
               investigation: {
-                leadAnalyst: 'Automation',
+                leadName: 'Automation',
               },
               runbookResults: taskStates.map((task) => ({
                 id: task.taskId,
@@ -2695,7 +2694,6 @@ function AutoFindingRulesSection({ canEdit }: { canEdit: boolean }) {
             persistInvestigationRunbookState(cve.externalId, {
               ...(persistedRunbookState ?? {}),
               doneTaskIds: completedTaskIds.slice(),
-              leadAnalyst: 'Automation',
               logEntries: [
                 ...(persistedRunbookState?.logEntries ?? []),
                 {

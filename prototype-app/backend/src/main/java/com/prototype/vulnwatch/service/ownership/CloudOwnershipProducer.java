@@ -33,8 +33,8 @@ import org.springframework.stereotype.Component;
  *
  * <p>Two passes, as in {@link ServiceNowOwnershipProducer}: a read-only plan feeds the per-class anomaly gate (§2.8);
  * a tripped run writes nothing, raises a review item and pauses the tenant's producer through the kill switch. Claims
- * of absent resources end only inside scopes the run listed completely (§2.5). Every claim belongs to the
- * {@code CLOUD_BOM} domain: {@link OwnershipResolutionService} treats it as ineligible until that domain is CANONICAL.
+ * of absent resources end only inside scopes the run listed completely (§2.5). While the provider's source is paused,
+ * {@link OwnershipResolutionService} treats its claims as ineligible.
  */
 @Component
 public class CloudOwnershipProducer {

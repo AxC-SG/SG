@@ -20,7 +20,7 @@ vi.mock('docx', async (importOriginal) => {
 const CVE = 'CVE-2026-2001';
 const input: InvestigationSummaryInput = {
   summary: { cveId: CVE, title: 'Test CVE', severity: 'HIGH', cvssScore: 8.1, patchAvailable: true, patchVersions: '2.0' },
-  investigation: { leadAnalyst: 'analyst' },
+  investigation: { leadName: 'analyst' },
   runbookResults: [],
   affectedAssets: [{
     id: 'a-1', hostname: 'web-1', os: 'Linux', environment: 'Production', externalFacing: true, matchedSoftware: [{ software: 'openssl', version: '1.0' }],

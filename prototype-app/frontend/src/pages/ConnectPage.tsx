@@ -34,6 +34,10 @@ import { fixIntelligenceApi } from '../features/fix-intelligence/api';
 import type { PatchProvider } from '../features/fix-intelligence/types';
 import { pathForPlatformView } from '../app/routes';
 import { canUseEntitlement } from '../features/auth/entitlements';
+import { DirectoryConnectorPanel } from '../features/ownership/DirectoryConnectorPanel';
+import { canViewIdentitySources } from '../features/ownership/permissions';
+import { useIdentitySourcesQuery } from '../features/ownership/queries';
+import type { DirectoryProviderKind, IdentitySource } from '../features/ownership/types';
 
 type ConnectorId =
   | 'sbom-endpoint'
@@ -57,6 +61,9 @@ type ConnectorId =
   | 'euvd-feed'
   | 'jvn-feed'
   | 'jira-ticketing'
+  | 'servicenow-directory'
+  | 'entra-directory'
+  | 'okta-directory'
   | 'patch-sccm'
   | 'patch-intune'
   | 'patch-bigfix'
@@ -149,6 +156,22 @@ const IconJira = (
   <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
     <path d="M20 2.6 37.4 20 20 37.4l-6.8-6.8L27 16.8l-7-7Z" fill="#2684FF" />
     <path d="M20 2.6 2.6 20l6.8 6.8L20 16.2Z" fill="#2684FF" opacity="0.55" />
+  </svg>
+);
+
+// Microsoft Entra ID: the brand's faceted pyramid in Entra blues.
+const IconEntra = (
+  <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
+    <path d="M20 4 6 24l14 8.5z" fill="#0078D4" />
+    <path d="M20 4 34 24l-14 8.5z" fill="#50BCEB" />
+    <path d="M6 24l14 12 14-12-14 8.5z" fill="#225086" />
+  </svg>
+);
+
+// Okta: the brand's open ring in Okta blue.
+const IconOkta = (
+  <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
+    <circle cx="20" cy="20" r="12.5" fill="none" stroke="#007DC1" strokeWidth="7" />
   </svg>
 );
 
@@ -385,6 +408,24 @@ const CONNECTORS: ConnectorDefinition[] = [
     icon: IconJira
   },
   {
+    id: 'servicenow-directory',
+    name: 'ServiceNow Directory',
+    summary: 'Sync people, groups and memberships from sys_user, sys_user_group and sys_user_grmember.',
+    icon: IconServiceNowBrand
+  },
+  {
+    id: 'entra-directory',
+    name: 'Microsoft Entra ID',
+    summary: 'Sync people, groups and team membership through Microsoft Graph.',
+    icon: IconEntra
+  },
+  {
+    id: 'okta-directory',
+    name: 'Okta',
+    summary: 'Sync people, groups and team membership into Ownership & Directory.',
+    icon: IconOkta
+  },
+  {
     id: 'patch-sccm',
     name: 'SCCM / MECM Patches',
     summary: 'Import software updates, per-device compliance and deployment schedules from SCCM/MECM.',
@@ -435,6 +476,13 @@ const INVENTORY_CONNECTOR_IDS: ConnectorId[] = [
 const BOM_CONNECTOR_IDS: ConnectorId[] = ['sbom-endpoint', 'bom-management'];
 
 const TICKETING_CONNECTOR_IDS: ConnectorId[] = ['jira-ticketing'];
+
+// Directory connectors and the identity source kind each one configures; order is the display order.
+const IDENTITY_CONNECTORS: Array<{ id: ConnectorId; kind: DirectoryProviderKind }> = [
+  { id: 'servicenow-directory', kind: 'SERVICENOW' },
+  { id: 'entra-directory', kind: 'ENTRA' },
+  { id: 'okta-directory', kind: 'OKTA' }
+];
 
 const PATCH_CONNECTORS: Array<{ id: ConnectorId; provider: PatchProvider }> = [
   { id: 'patch-sccm', provider: 'sccm' },
@@ -704,6 +752,30 @@ function buildTicketingConnectorStatus(config: {
   };
 }
 
+/**
+ * Health for a directory connector, from its identity sources (one tenant may have several of a kind).
+ *
+ * <p>Any source in error or failing marks the card failed; otherwise the latest successful sync of an enabled source
+ * is the last sync. A configured source that is not enabled says so rather than reading as "Not configured".
+ */
+function buildDirectoryConnectorStatus(sources: IdentitySource[], demoDisabled: boolean): InventoryConnectorStatus {
+  if (sources.length === 0) return { hasSynced: false, isFailed: false, demoDisabled, label: 'Not configured' };
+  const lastSyncAt = sources.reduce<string | undefined>(
+    (latest, source) => (source.lastSuccessAt && (!latest || source.lastSuccessAt > latest) ? source.lastSuccessAt : latest),
+    undefined
+  );
+  if (sources.some((source) => source.state === 'ERROR' || source.health === 'FAILING')) {
+    return { hasSynced: false, isFailed: true, demoDisabled, lastSyncAt };
+  }
+  if (sources.some((source) => source.state === 'ENABLED')) {
+    return lastSyncAt
+      ? { hasSynced: true, isFailed: false, demoDisabled, lastSyncAt }
+      : { hasSynced: false, isFailed: false, demoDisabled, label: 'Enabled — first sync pending' };
+  }
+  const label = sources.some((source) => source.state === 'PAUSED') ? 'Paused' : 'Configured but disabled';
+  return { hasSynced: false, isFailed: false, demoDisabled, label };
+}
+
 type ConnectorDetailsProps = {
   connectorId: ConnectorId;
 };
@@ -714,6 +786,10 @@ function ConnectorDetailContent({ connectorId }: ConnectorDetailsProps) {
   }
   if (connectorId === 'jira-ticketing') {
     return <JiraTicketingConnectorPage />;
+  }
+  const directory = IDENTITY_CONNECTORS.find((item) => item.id === connectorId);
+  if (directory) {
+    return <DirectoryConnectorPanel kind={directory.kind} />;
   }
   const patch = PATCH_CONNECTORS.find((item) => item.id === connectorId);
   if (patch) {
@@ -894,6 +970,9 @@ function TenantConnectPage({ initialView = 'sources', onViewChange }: ConnectPag
   const azureConfig = azureConfigQuery.data ?? null;
   const gcpConfig = gcpConfigQuery.data ?? null;
   const jiraTicketingConfig = jiraTicketingConfigQuery.data ?? null;
+  // Identity sources are an admin surface; other roles never see the section, so the query is not sent for them.
+  const identityVisible = canViewIdentitySources(actor);
+  const identitySourcesQuery = useIdentitySourcesQuery(identityVisible);
   const patchConfigQueries = useQueries({
     queries: PATCH_CONNECTORS.map((item) => ({
       queryKey: ['patch-connector', item.provider],
@@ -946,6 +1025,10 @@ function TenantConnectPage({ initialView = 'sources', onViewChange }: ConnectPag
     .map((id) => CONNECTORS.find((connector) => connector.id === id))
     .filter((connector): connector is ConnectorDefinition => Boolean(connector));
 
+  const identityConnectors = (identityVisible ? IDENTITY_CONNECTORS : [])
+    .map((item) => CONNECTORS.find((connector) => connector.id === item.id))
+    .filter((connector): connector is ConnectorDefinition => Boolean(connector));
+
   const patchConnectors = PATCH_CONNECTORS
     .map((item) => CONNECTORS.find((connector) => connector.id === item.id))
     .filter((connector): connector is ConnectorDefinition => Boolean(connector));
@@ -969,6 +1052,12 @@ function TenantConnectPage({ initialView = 'sources', onViewChange }: ConnectPag
       connectors: ticketingConnectors,
       caption: 'Raise remediation tickets for findings. When Jira is enabled it overrides ServiceNow for new tickets.',
     },
+    ...(identityConnectors.length > 0 ? [{
+      key: 'identity-directory' as const,
+      title: 'Identity & Directory',
+      connectors: identityConnectors,
+      caption: 'Bring people, groups and team membership into Ownership & Directory.',
+    }] : []),
     {
       key: 'patch-management' as const,
       title: 'Patch Management',
@@ -1016,6 +1105,7 @@ function TenantConnectPage({ initialView = 'sources', onViewChange }: ConnectPag
                     <div className="connect-card-grid">
                       {section.connectors.map((connector) => {
                         const patchIndex = PATCH_CONNECTORS.findIndex((item) => item.id === connector.id);
+                        const directoryKind = IDENTITY_CONNECTORS.find((item) => item.id === connector.id)?.kind;
                         const configQuery: ConfigQueryState | undefined =
                           connector.id === 'servicenow-cmdb' ? serviceNowConfigQuery :
                           connector.id === 'sccm-cmdb' ? sccmConfigQuery :
@@ -1023,6 +1113,7 @@ function TenantConnectPage({ initialView = 'sources', onViewChange }: ConnectPag
                           connector.id === 'azure-discovery' ? azureConfigQuery :
                           connector.id === 'gcp-discovery' ? gcpConfigQuery :
                           connector.id === 'jira-ticketing' ? jiraTicketingConfigQuery :
+                          directoryKind ? identitySourcesQuery :
                           patchIndex >= 0 ? patchConfigQueries[patchIndex] :
                           undefined;
                         const status =
@@ -1036,6 +1127,8 @@ function TenantConnectPage({ initialView = 'sources', onViewChange }: ConnectPag
                           connector.id === 'azure-discovery' ? buildInventoryConnectorStatus(azureConfig, inventoryConnectorsDisabledForDemo) :
                           connector.id === 'gcp-discovery' ? buildInventoryConnectorStatus(gcpConfig, inventoryConnectorsDisabledForDemo) :
                           connector.id === 'jira-ticketing' ? buildTicketingConnectorStatus(jiraTicketingConfig, inventoryConnectorsDisabledForDemo) :
+                          directoryKind
+                            ? buildDirectoryConnectorStatus((identitySourcesQuery.data ?? []).filter((source) => source.kind === directoryKind), inventoryConnectorsDisabledForDemo) :
                           connector.id.startsWith('patch-') ? patchStatus(connector.id) :
                           buildInventoryConnectorStatus(null, inventoryConnectorsDisabledForDemo));
                         const lastSync = timeAgo(status.lastSyncAt);

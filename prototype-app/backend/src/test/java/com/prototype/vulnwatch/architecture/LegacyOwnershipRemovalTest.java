@@ -31,7 +31,12 @@ class LegacyOwnershipRemovalTest {
             "read-waves", "readWaves",
             // AI Grid's own owner authority and storage (tenant V94).
             "AiGridOwnerAuthority", "ai_grid_owner_history", "owner_confidence", "ownerConfidence", "\\bowner_state\\b", "owner_updated_at",
-            "confirmAiGridArtifactOwner"));
+            "confirmAiGridArtifactOwner",
+            // Owner fields the envelope never carries, and the per-asset ticket owner choices (canonical routing).
+            "\\bOwnershipAuthority\\b", "authorityState", "ownershipSyncedAt", "ownershipAssignedTo",
+            "Assign by asset owner", "Assign by support group",
+            // Free-text finding assignee and investigation lead (tenant V96): both are workspace members.
+            "Legacy lead", "legacyLead", "investigation_assigned_to"));
 
     private static final Path BACKEND_MAIN = Path.of("src/main");
     private static final Path MIGRATIONS = Path.of("src/main/resources/db/migration");

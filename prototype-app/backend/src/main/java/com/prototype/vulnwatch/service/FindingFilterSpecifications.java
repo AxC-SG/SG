@@ -54,7 +54,7 @@ public final class FindingFilterSpecifications {
                 .and(byVulnerabilityId(filter.vulnerabilityId()))
                 .and(byPackageName(filter.packageName()))
                 .and(byEcosystem(filter.ecosystem()))
-                .and(byAssignedTo(filter.assignedTo()))
+                .and(byAssignee(filter.assigneePrincipalId()))
                 .and(byUnassignedOnly(filter.unassignedOnly()))
                 .and(byIncidentLinked(filter.incidentLinked()))
                 .and(byDueDateBand(filter.dueDateBand()))
@@ -382,12 +382,11 @@ public final class FindingFilterSpecifications {
         return (root, query, cb) -> cb.equal(cb.lower(root.join("component").get("ecosystem")), expected);
     }
 
-    private static Specification<Finding> byAssignedTo(String assignedTo) {
-        if (!hasText(assignedTo)) {
+    private static Specification<Finding> byAssignee(java.util.UUID assigneePrincipalId) {
+        if (assigneePrincipalId == null) {
             return Specification.unrestricted();
         }
-        String expected = "%" + assignedTo.trim().toLowerCase(Locale.ROOT) + "%";
-        return (root, query, cb) -> cb.like(cb.lower(root.get("assignedTo")), expected);
+        return (root, query, cb) -> cb.equal(root.get("assigneePrincipalId"), assigneePrincipalId);
     }
 
     private static Specification<Finding> byIncidentLinked(Boolean incidentLinked) {
@@ -404,8 +403,8 @@ public final class FindingFilterSpecifications {
             return Specification.unrestricted();
         }
         return (root, query, cb) -> unassignedOnly
-                ? cb.or(cb.isNull(root.get("assignedTo")), cb.equal(cb.trim(root.get("assignedTo")), ""))
-                : cb.and(cb.isNotNull(root.get("assignedTo")), cb.notEqual(cb.trim(root.get("assignedTo")), ""));
+                ? cb.isNull(root.get("assigneePrincipalId"))
+                : cb.isNotNull(root.get("assigneePrincipalId"));
     }
 
     private static Specification<Finding> byDueDateBand(String dueDateBand) {

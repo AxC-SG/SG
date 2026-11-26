@@ -33,7 +33,7 @@ import {
 } from '../features/findings/queries';
 import { useFindingsCursorPaging, useFindingsQueryContext } from '../features/findings/hooks';
 import { ApplicationPrincipalPicker } from '../features/ownership/ApplicationPrincipalPicker';
-import { useOwnershipTeamsQuery } from '../features/ownership/queries';
+import { useOwnershipPrincipalQuery, useOwnershipTeamsQuery } from '../features/ownership/queries';
 import { findingOwnershipStatus } from '../features/ownership/resolvedOwnership';
 import { FindingsSummaryWidgets, type SourceState } from '../features/findings/components/FindingsSummaryWidgets';
 import { useRiskPolicyQuery } from '../features/cve-workbench/queries';
@@ -119,7 +119,8 @@ export type ColFilters = {
   status:     string[];
   creationSource: Array<'MANUAL' | 'AUTOMATIC'>;
   risk:       string;
-  assignedTo: string;
+  /** The assignee principal (a workspace member) to filter by; empty for none. */
+  assignee:   string;
   dueDate:    string;
   incidentId: string;
 };
@@ -129,7 +130,7 @@ const DEFAULT_COL_FILTERS: ColFilters = {
   severity: [],
   status: [],
   creationSource: [],
-  risk: '', assignedTo: '', dueDate: '', incidentId: '',
+  risk: '', assignee: '', dueDate: '', incidentId: '',
 };
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
@@ -179,7 +180,7 @@ function applyColFilters(rows: Finding[], f: ColFilters, dueDateBand: DueDateBan
     if (f.severity.length > 0 && !f.severity.includes(r.severity)) return false;
     if (f.status.length > 0 && !f.status.includes(r.status)) return false;
     if (f.creationSource.length > 0 && !f.creationSource.includes(r.creationSource)) return false;
-    if (f.assignedTo && !(r.assignedTo ?? '').toLowerCase().includes(f.assignedTo.toLowerCase())) return false;
+    if (f.assignee && r.assigneePrincipalId !== f.assignee) return false;
     if (f.incidentId && !(r.incidentId ?? '').toLowerCase().includes(f.incidentId.toLowerCase())) return false;
     if (f.risk) { const min = parseFloat(f.risk); if (!isNaN(min) && r.riskScore < min) return false; }
     if (dueDateBand) {
@@ -219,6 +220,7 @@ export function FindingsPage() {
     asset:    searchParams.get('assetName') ?? '',
   }));
   const [dueDateBand, setDueDateBand] = React.useState<DueDateBand>(null);
+  const assigneeFilterPrincipal = useOwnershipPrincipalQuery(colFilters.assignee || null);
   const [assetTypeFilter, setAssetTypeFilter] = React.useState<string[]>(() => searchParams.getAll('assetType'));
   const [openColFilter, setOpenColFilter] = React.useState<ColKey | null>(null);
   const [filterAnchorPos, setFilterAnchorPos] = React.useState<{ top: number; left: number } | null>(null);
@@ -291,7 +293,7 @@ export function FindingsPage() {
     creationSource: colFilters.creationSource.length > 0 ? colFilters.creationSource : undefined,
     vulnerabilityId: colFilters.cveId.trim() || undefined,
     packageName: colFilters.package.trim() || undefined,
-    assignedTo: colFilters.assignedTo.trim() || undefined,
+    assigneePrincipalId: colFilters.assignee || undefined,
     dueDateBand: dueDateBand ?? undefined,
     assetName: colFilters.asset.trim() || undefined,
     incidentLinked: incidentLinked || colFilters.incidentId.trim().length > 0 || undefined,
@@ -445,7 +447,7 @@ export function FindingsPage() {
       vulnerabilityId: adHocFilters.vulnerabilityId ?? baseFilter.vulnerabilityId,
       packageName: adHocFilters.packageName ?? baseFilter.packageName,
       ecosystem: adHocFilters.ecosystem ?? baseFilter.ecosystem,
-      assignedTo: adHocFilters.assignedTo ?? baseFilter.assignedTo,
+      assigneePrincipalId: adHocFilters.assigneePrincipalId ?? baseFilter.assigneePrincipalId,
       unassignedOnly: adHocFilters.unassignedOnly ?? baseFilter.unassignedOnly,
       incidentLinked: adHocFilters.incidentLinked ?? baseFilter.incidentLinked,
       dueDateBand: adHocFilters.dueDateBand ?? baseFilter.dueDateBand,
@@ -606,7 +608,7 @@ export function FindingsPage() {
     if (key==='owner')    return !!colFilters.owner;
     if (key==='package')  return !!colFilters.package;
     if (key==='risk')     return !!colFilters.risk;
-    if (key==='assignedTo') return !!colFilters.assignedTo;
+    if (key==='assignedTo') return !!colFilters.assignee;
     if (key==='dueDate')  return !!dueDateBand || !!colFilters.dueDate;
     if (key==='incidentId') return !!colFilters.incidentId;
     return false;
@@ -621,7 +623,7 @@ export function FindingsPage() {
     else if (key==='owner') setColFilter('owner','');
     else if (key==='package') setColFilter('package','');
     else if (key==='risk')   setColFilter('risk','');
-    else if (key==='assignedTo') setColFilter('assignedTo','');
+    else if (key==='assignedTo') setColFilter('assignee','');
     else if (key==='dueDate') { setColFilter('dueDate',''); setDueDateBand(null); }
     else if (key==='incidentId') setColFilter('incidentId','');
   }
@@ -655,7 +657,7 @@ export function FindingsPage() {
   if (colFilters.package)  activeChips.push({ key:'package', label:'Package', value: colFilters.package, onRemove:()=>setColFilter('package','') });
   if (colFilters.asset)    activeChips.push({ key:'asset', label:'Asset', value: colFilters.asset, onRemove:()=>setColFilter('asset','') });
   if (colFilters.owner)    activeChips.push({ key:'owner', label:'Owner', value: colFilters.owner, onRemove:()=>setColFilter('owner','') });
-  if (colFilters.assignedTo) activeChips.push({ key:'assignedTo', label:'Assigned', value: colFilters.assignedTo, onRemove:()=>setColFilter('assignedTo','') });
+  if (colFilters.assignee) activeChips.push({ key:'assignedTo', label:'Assigned', value: assigneeFilterPrincipal.data?.displayName ?? 'Selected member', onRemove:()=>setColFilter('assignee','') });
   if (colFilters.incidentId) activeChips.push({ key:'incidentId', label:'Incident ID', value: colFilters.incidentId, onRemove:()=>setColFilter('incidentId','') });
   if (colFilters.risk)     activeChips.push({ key:'risk', label:'Risk at least', value: colFilters.risk, onRemove:()=>setColFilter('risk','') });
   if (dueDateBand)         activeChips.push({ key:'dueDateBand', label:'SLA', value: fmt(dueDateBand), onRemove:()=>setDueDateBand(null) });
@@ -706,7 +708,6 @@ export function FindingsPage() {
     const result = await api.bulkUpdateFindingWorkflow({
       findingIds: selectedFindings.map(f => f.id),
       workflowStatus: payload.status as FindingBulkWorkflowRequest['workflowStatus'],
-      assignedTo: payload.assignedTo as string | undefined,
       assigneePrincipalId: payload.assigneePrincipalId as string | undefined,
       dueAt: payload.dueAt as string | undefined,
       suppressionReason: payload.suppressionReason as string | undefined,
@@ -837,11 +838,15 @@ export function FindingsPage() {
             ))}
           </div>
         )}
-        {(['findingId','cveId','asset','owner','package','assignedTo','incidentId'] as readonly string[]).includes(colKey) && (
+        {colKey==='assignedTo' && (
+          <ApplicationPrincipalPicker label="Assigned to" value={colFilters.assignee || null}
+            onChange={(id) => setColFilter('assignee', id ?? '')} />
+        )}
+        {(['findingId','cveId','asset','owner','package','incidentId'] as readonly string[]).includes(colKey) && (
           <input autoFocus className="fpl-col-filter-input"
             placeholder={`Search ${columns.find(c=>c.key===colKey)?.label}…`}
             value={(colFilters as unknown as Record<string,string>)[colKey] ?? ''}
-            onChange={e=>setColFilter(colKey as 'findingId'|'cveId'|'asset'|'owner'|'package'|'assignedTo'|'incidentId', e.target.value)}
+            onChange={e=>setColFilter(colKey as 'findingId'|'cveId'|'asset'|'owner'|'package'|'incidentId', e.target.value)}
           />
         )}
         {colKey==='risk' && (
@@ -947,7 +952,7 @@ export function FindingsPage() {
         </span>
       );
     }
-    if (key==='assignedTo') return row.assignedTo ? <span className="fpl-assigned">{row.assignedTo}</span> : <span className="fpl-empty">—</span>;
+    if (key==='assignedTo') return row.assigneeName ? <span className="fpl-assigned">{row.assigneeName}</span> : <span className="fpl-empty">—</span>;
     if (key==='dueDate') {
       if (!row.dueAt) return <span className="fpl-empty">—</span>;
       const overdue = row.status==='OPEN' && new Date(row.dueAt).getTime()<now;

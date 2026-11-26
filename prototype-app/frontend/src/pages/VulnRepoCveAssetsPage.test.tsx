@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Route, Routes } from 'react-router-dom';
 import { api } from '../api/client';
@@ -107,11 +107,11 @@ describe('VulnRepoCveAssetsPage', () => {
     expect(ticket).not.toHaveBeenCalled();
   });
 
-  it('hidesSupportGroupOptionWhenRoutingIsCanonical', async () => {
+  it('offers only the lead analyst or no assignee, because ticket routing comes from canonical ownership', async () => {
     vi.spyOn(api, 'previewTickets').mockResolvedValue({ batches: [], unroutable: [], excluded: [], tenantDefaultGroup: null, routingHash: 'h', expiresAt: null });
     await openFindingConfig();
-    await waitFor(() => expect(screen.queryByRole('option', { name: 'Assign by support group' })).not.toBeInTheDocument());
-    expect(screen.getByRole('option', { name: 'Assign by asset owner' })).toBeInTheDocument();
+    const options = within(screen.getByLabelText('Finding ownership')).getAllByRole('option').map((option) => option.textContent);
+    expect(options).toEqual(['Assign to lead analyst', 'Leave unassigned']);
   });
 
 

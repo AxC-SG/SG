@@ -58,7 +58,7 @@ class RecurringWorkflowPostgresIntegrationTest {
         tenant = tenants.createTenant(slug, slug, "ENTERPRISE", null);
         migrations.provisionNewTenant(tenant);
         tenant = tenants.resolveTenantUuid(tenant.getId());
-        new FindingWorkspaceSeedSupport(assetRepository, uploads, components, vulnerabilities, findings, scoped)
+        new FindingWorkspaceSeedSupport(assetRepository, uploads, components, vulnerabilities, findings, scoped, jdbc)
                 .seedCriticalWorkspace(tenant, 1, 1);
         finding = scoped.run(tenant, () -> jdbc.queryForObject("select id from findings", UUID.class));
         scoped.run(tenant, () -> new TransactionTemplate(manager).executeWithoutResult(status -> {

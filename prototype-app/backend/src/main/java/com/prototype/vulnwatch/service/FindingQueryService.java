@@ -71,12 +71,17 @@ public class FindingQueryService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private OwnershipReadAdapter ownershipReads;
 
+    /** Resolves assignee display names; absent in narrow unit tests, where names read as null. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.prototype.vulnwatch.service.ownership.OwnershipPrincipalService principals;
+
     @org.springframework.transaction.annotation.Transactional(readOnly=true)
     public java.util.Optional<FindingResponse> history(Tenant tenant,UUID id) {
         return tenantSchemaExecutionService.run(tenant,() -> {
             intelligenceJdbc.queryForObject("select set_config('app.include_ineligible_intelligence','true',true)",String.class);
             return findingRepository.findById(id).filter(finding -> tenant.getId().equals(finding.getTenant().getId()))
-                    .map(finding -> toResponse(finding, null, ownership(tenant, List.of(finding.getId())).get(finding.getId())));
+                    .map(finding -> toResponse(finding, null, ownership(tenant, List.of(finding.getId())).get(finding.getId()),
+                            assigneeNames(tenant, List.of(finding))));
         });
     }
 
@@ -98,10 +103,11 @@ public class FindingQueryService {
         Map<UUID, List<AffectedAiResourceSummary>> affectedAiResourcesByFindingId =
                 affectedResourceSummaryService.summarize(pageIds);
         Map<UUID, OwnershipReadAdapter.Summary> ownershipById = ownership(tenant, pageIds);
+        Map<UUID, String> names = assigneeNames(tenant, findings.getContent());
         return new FindingPageResponse(
                 findings.getContent().stream()
                         .map(finding -> toResponse(finding, affectedAiResourcesByFindingId.get(finding.getId()),
-                                ownershipById.get(finding.getId())))
+                                ownershipById.get(finding.getId()), names))
                         .toList(),
                 findings.getNumber(),
                 findings.getSize(),
@@ -127,11 +133,12 @@ public class FindingQueryService {
         Map<UUID, List<AffectedAiResourceSummary>> affectedAiResourcesByFindingId =
                 affectedResourceSummaryService.summarize(projectionPage.findingIds());
         Map<UUID, OwnershipReadAdapter.Summary> ownershipById = ownership(tenant, projectionPage.findingIds());
+        Map<UUID, String> names = assigneeNames(tenant, findingsById.values());
         List<FindingResponse> items = projectionPage.findingIds().stream()
                 .map(findingsById::get)
                 .filter(Objects::nonNull)
                 .map(finding -> toResponse(finding, affectedAiResourcesByFindingId.get(finding.getId()),
-                        ownershipById.get(finding.getId())))
+                        ownershipById.get(finding.getId()), names))
                 .toList();
         int totalPages = projectionPage.totalItems() == 0
                 ? 0
@@ -168,7 +175,8 @@ public class FindingQueryService {
                 .filter(finding -> !"AI_RUNTIME".equals(finding.getFindingKind()))
                 .toList();
         Map<UUID, OwnershipReadAdapter.Summary> ownershipById = ownership(tenant, findings.stream().map(Finding::getId).toList());
-        return findings.stream().map(finding -> toResponse(finding, null, ownershipById.get(finding.getId()))).toList();
+        Map<UUID, String> names = assigneeNames(tenant, findings);
+        return findings.stream().map(finding -> toResponse(finding, null, ownershipById.get(finding.getId()), names)).toList();
     }
 
     public FindingFilterValuesResponse listAvailableFilters(Tenant tenant) {
@@ -245,7 +253,8 @@ public class FindingQueryService {
                 () -> findingRepository.findAllByOrderByUpdatedAtDesc(pageable)
         ).getContent();
         Map<UUID, OwnershipReadAdapter.Summary> ownershipById = ownership(tenant, findings.stream().map(Finding::getId).toList());
-        return findings.stream().map(finding -> toResponse(finding, null, ownershipById.get(finding.getId()))).toList();
+        Map<UUID, String> names = assigneeNames(tenant, findings);
+        return findings.stream().map(finding -> toResponse(finding, null, ownershipById.get(finding.getId()), names)).toList();
     }
 
     public long countOpen(Tenant tenant) {
@@ -264,14 +273,22 @@ public class FindingQueryService {
         Tenant tenant = finding.getTenant();
         OwnershipReadAdapter.Summary summary = tenant == null || finding.getId() == null ? null
                 : ownership(tenant, List.of(finding.getId())).get(finding.getId());
-        return toResponse(finding, null, summary);
+        return toResponse(finding, null, summary, assigneeNames(tenant, List.of(finding)));
     }
 
     public FindingResponse toResponse(Finding finding, List<AffectedAiResourceSummary> affectedAiResources) {
         Tenant tenant = finding.getTenant();
         OwnershipReadAdapter.Summary summary = tenant == null || finding.getId() == null ? null
                 : ownership(tenant, List.of(finding.getId())).get(finding.getId());
-        return toResponse(finding, affectedAiResources, summary);
+        return toResponse(finding, affectedAiResources, summary, assigneeNames(tenant, List.of(finding)));
+    }
+
+    /** Display names of the findings' assignees (workspace members), read once per page. */
+    private Map<UUID, String> assigneeNames(Tenant tenant, java.util.Collection<Finding> findings) {
+        if (principals == null || tenant == null) return Map.of();
+        List<UUID> ids = findings.stream().map(Finding::getAssigneePrincipalId).filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return Map.of();
+        return tenantSchemaExecutionService.run(tenant, () -> principals.displayNames(ids));
     }
 
     /**
@@ -290,7 +307,7 @@ public class FindingQueryService {
     }
 
     private FindingResponse toResponse(Finding finding, List<AffectedAiResourceSummary> affectedAiResources,
-                                       OwnershipReadAdapter.Summary ownership) {
+                                       OwnershipReadAdapter.Summary ownership, Map<UUID, String> assigneeNames) {
         Vulnerability vulnerability = finding.getVulnerability();
         InventoryComponent component = finding.getComponent();
         Asset asset = finding.getAsset() != null ? finding.getAsset() : component != null ? component.getAsset() : null;
@@ -321,7 +338,7 @@ public class FindingQueryService {
                 finding.getRiskScore(),
                 finding.getConfidenceScore(),
                 finding.getMatchedBy(),
-                finding.getAssignedTo(),
+                finding.getAssigneePrincipalId() == null ? null : assigneeNames.get(finding.getAssigneePrincipalId()),
                 finding.getDueAt(),
                 finding.getSuppressionReason(),
                 finding.getSuppressedUntil(),

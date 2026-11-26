@@ -1,5 +1,9 @@
 package com.prototype.vulnwatch.service;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.prototype.vulnwatch.service.CveOwnershipCoverageService.CoverageBucket;
+import com.prototype.vulnwatch.service.CveOwnershipCoverageService.CveOwnershipCoverage;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -50,6 +54,22 @@ final class CveCoverageSeed {
     /** Nearest-rank p95 of sorted timings: run 19 of 20, or the slowest of 5. */
     static long p95(List<Long> sortedMillis) {
         return sortedMillis.get(Math.max(0, (int) Math.ceil(sortedMillis.size() * 0.95) - 1));
+    }
+
+    /**
+     * Asserts the coverage buckets that {@link #seed} produces. It lives here, not on a test class, so that calling it
+     * never initializes a test class whose static field provisions (drops and recreates) its own database.
+     */
+    static void assertSeededShape(CveOwnershipCoverage result, Shape shape) {
+        assertThat(result.buckets().stream().mapToInt(CoverageBucket::occurrences).sum()).isEqualTo(shape.occurrences());
+        List<CoverageBucket> teamBuckets = result.buckets().stream().filter(b -> b.bucket().equals("TEAM")).toList();
+        assertThat(teamBuckets).as("one bucket per owning team").hasSize(20);
+        assertThat(teamBuckets.stream().mapToInt(CoverageBucket::assets).sum()).isEqualTo(shape.hosts() - shape.unownedHosts() - shape.conflictHosts());
+        CoverageBucket conflict = result.buckets().stream().filter(b -> b.bucket().equals("CONFLICT")).findFirst().orElseThrow();
+        assertThat(conflict.assets()).isEqualTo(shape.conflictHosts());
+        CoverageBucket unowned = result.buckets().stream().filter(b -> b.bucket().equals("UNOWNED")).findFirst().orElseThrow();
+        assertThat(unowned.assets()).isEqualTo(shape.unownedHosts());
+        assertThat(result.buckets()).hasSize(22);
     }
 
     static void seed(JdbcTemplate jdbc, UUID tenantId, UUID vulnerabilityId, List<UUID> teams, Shape shape) {

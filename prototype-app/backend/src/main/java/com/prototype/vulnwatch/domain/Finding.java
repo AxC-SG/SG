@@ -129,9 +129,6 @@ public class Finding {
     private String matchedBy;
 
     @Column(length = 255)
-    private String assignedTo;
-
-    @Column(length = 255)
     private String assignedBy;
 
     @Column
@@ -436,14 +433,6 @@ public class Finding {
 
     public void setMatchedBy(String matchedBy) {
         this.matchedBy = matchedBy;
-    }
-
-    public String getAssignedTo() {
-        return assignedTo;
-    }
-
-    public void setAssignedTo(String assignedTo) {
-        this.assignedTo = assignedTo;
     }
 
     public String getAssignedBy() {

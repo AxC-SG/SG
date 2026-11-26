@@ -26,12 +26,12 @@ function renderAs(actor: ActorContext, element: React.ReactElement) {
 
 const QUEUE: CryptoRemediationQueue = {
   observedAt: '2026-11-03T00:00:00Z',
-  verificationQueue: [{ findingId: 'f-1', displayId: 'F-1', title: 'RSA key too small', severity: 'HIGH', status: 'OPEN', assignedTo: null,
+  verificationQueue: [{ findingId: 'f-1', displayId: 'F-1', title: 'RSA key too small', severity: 'HIGH', status: 'OPEN', assigneeName: null,
     ownership: { objectId: 'f-1', ownerTeamId: 't-1', ownerTeamName: 'Crypto Platform',
       ownershipStatus: 'OWNED', sourceKind: 'SERVICENOW', resolvedAt: null },
     dueAt: null, workflowSubstate: 'VERIFICATION_REQUESTED', verificationStatus: 'REQUESTED', targetState: 'RSA-3072',
     verificationRequestedAt: '2026-11-02T00:00:00Z', overdue: false }],
-  overdue: [{ findingId: 'f-2', displayId: 'F-2', title: 'TLS 1.0 enabled', severity: 'CRITICAL', status: 'OPEN', assignedTo: 'bob',
+  overdue: [{ findingId: 'f-2', displayId: 'F-2', title: 'TLS 1.0 enabled', severity: 'CRITICAL', status: 'OPEN', assigneeName: 'bob',
     ownership: { objectId: 'f-2', ownerTeamId: null, ownerTeamName: null,
       ownershipStatus: null, sourceKind: null, resolvedAt: null },
     dueAt: '2026-10-01T00:00:00Z', workflowSubstate: null, verificationStatus: 'NOT_REQUIRED', targetState: null,

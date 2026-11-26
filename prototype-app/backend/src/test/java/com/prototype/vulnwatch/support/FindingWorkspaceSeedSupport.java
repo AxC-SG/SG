@@ -25,6 +25,7 @@ import com.prototype.vulnwatch.service.TenantSchemaExecutionService;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.UUID;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
 public final class FindingWorkspaceSeedSupport {
@@ -35,6 +36,7 @@ public final class FindingWorkspaceSeedSupport {
     private final VulnerabilityRepository vulnerabilityRepository;
     private final FindingRepository findingRepository;
     private final TenantSchemaExecutionService tenantSchemaExecutionService;
+    private final JdbcTemplate jdbc;
 
     public FindingWorkspaceSeedSupport(
             AssetRepository assetRepository,
@@ -42,7 +44,8 @@ public final class FindingWorkspaceSeedSupport {
             InventoryComponentRepository inventoryComponentRepository,
             VulnerabilityRepository vulnerabilityRepository,
             FindingRepository findingRepository,
-            TenantSchemaExecutionService tenantSchemaExecutionService
+            TenantSchemaExecutionService tenantSchemaExecutionService,
+            JdbcTemplate jdbc
     ) {
         this.assetRepository = assetRepository;
         this.sbomUploadRepository = sbomUploadRepository;
@@ -50,11 +53,14 @@ public final class FindingWorkspaceSeedSupport {
         this.vulnerabilityRepository = vulnerabilityRepository;
         this.findingRepository = findingRepository;
         this.tenantSchemaExecutionService = tenantSchemaExecutionService;
+        this.jdbc = jdbc;
     }
 
     public SeededWorkspace seedCriticalWorkspace(Tenant tenant, int totalFindings, int unassignedCount) {
+        String token = UUID.randomUUID().toString().substring(0, 8);
+        // Assigned findings point at one active member of the workspace (findings.assignee_principal_id).
+        UUID assignee = unassignedCount < totalFindings ? seedAssignee(tenant, token) : null;
         return tenantSchemaExecutionService.run(tenant, () -> {
-            String token = UUID.randomUUID().toString().substring(0, 8);
             Asset asset = new Asset();
             asset.setTenant(tenant);
             asset.setType(AssetType.APPLICATION);
@@ -109,7 +115,6 @@ public final class FindingWorkspaceSeedSupport {
                 finding.setRiskScore(100.0 - i);
                 finding.setConfidenceScore(0.95d);
                 finding.setMatchedBy("cpe");
-                finding.setAssignedTo(i < unassignedCount ? null : "analyst@example.com");
                 finding.setAssignedBy("system");
                 finding.setDueAt(i < unassignedCount
                         ? base.minusSeconds(86_400L * (i + 1L))
@@ -123,6 +128,9 @@ public final class FindingWorkspaceSeedSupport {
                 finding.setFirstObservedAt(base.minusSeconds(86_400L * (30L + i)));
                 finding.setLastObservedAt(base.minusSeconds(86_400L * (i % 10L)));
                 finding = findingRepository.save(finding);
+                if (i >= unassignedCount) {
+                    jdbc.update("UPDATE findings SET assignee_principal_id = ? WHERE id = ?", assignee, finding.getId());
+                }
                 ReflectionTestUtils.setField(finding, "createdAt", base.minusSeconds(86_400L * (40L + i)));
                 ReflectionTestUtils.setField(finding, "updatedAt", base.minusSeconds(60L * i));
                 findingRepository.save(finding);
@@ -130,6 +138,20 @@ public final class FindingWorkspaceSeedSupport {
 
             return new SeededWorkspace(tenant, vulnerability.getExternalId(), totalFindings, unassignedCount);
         });
+    }
+
+    private UUID seedAssignee(Tenant tenant, String token) {
+        UUID user = UUID.randomUUID();
+        com.prototype.vulnwatch.service.TenantContext.runAsPlatform(() -> {
+            jdbc.update("""
+                    INSERT INTO platform.app_users (id, external_subject, email, display_name, status, platform_owner, created_at, updated_at)
+                    VALUES (?, ?, ?, 'Workspace Analyst', 'ACTIVE', false, now(), now())""",
+                    user, "workspace-analyst-" + token, "workspace-analyst-" + token + "@example.test");
+            jdbc.update("""
+                    INSERT INTO platform.tenant_memberships (id, tenant_id, user_id, role, status, created_at, updated_at)
+                    VALUES (?, ?, ?, 'SECURITY_ANALYST', 'ACTIVE', now(), now())""", UUID.randomUUID(), tenant.getId(), user);
+        });
+        return user;
     }
 
     public record SeededWorkspace(

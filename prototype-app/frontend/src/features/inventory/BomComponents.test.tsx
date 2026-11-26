@@ -151,7 +151,7 @@ describe('BomComponents', () => {
       findings: [{ id: 'f-1', ruleId: 'CBOM-QUANTUM-VULNERABLE', ruleVersion: '1', severity: 'MEDIUM', riskClass: 'QUANTUM_VULNERABLE',
         title: 'Quantum-vulnerable algorithm', detail: 'Plan migration.', evidence: null, recommendation: 'Adopt ML-KEM.', status: 'OPEN',
         evidenceState: 'SUPPORTED', firstSeenAt: null, lastSeenAt: '2026-11-02T00:00:00Z',
-        canonical: { id: 'cf-1', displayId: 'F-7', status: 'OPEN', assignedTo: null, dueAt: null, suppressedUntil: null } }],
+        canonical: { id: 'cf-1', displayId: 'F-7', status: 'OPEN', assigneeName: null, dueAt: null, suppressedUntil: null } }],
       relationships: [{ direction: 'INBOUND', relationshipType: 'USES_ALGORITHM', otherType: 'COMPONENT', otherId: 'c-2', otherName: 'Credential key', evidenceKind: 'DECLARED' }],
     });
     vi.spyOn(api, 'getCbomBlastRadius').mockResolvedValue({ componentId: 'crypto-1', graph: { nodes: [], edges: [], truncated: false, depth: 3 },

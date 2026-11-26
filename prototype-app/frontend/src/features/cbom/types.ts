@@ -64,7 +64,7 @@ export type CbomComponentDetail = {
     id: string; ruleId: string; ruleVersion: string | null; severity: string; riskClass: string; title: string;
     detail: string | null; evidence: string | null; recommendation: string | null; status: string; evidenceState: string;
     firstSeenAt: string | null; lastSeenAt: string | null;
-    canonical: { id: string; displayId: string; status: string; assignedTo: string | null; dueAt: string | null; suppressedUntil: string | null } | null;
+    canonical: { id: string; displayId: string; status: string; assigneeName: string | null; dueAt: string | null; suppressedUntil: string | null } | null;
   }>;
   relationships: Array<{ direction: string; relationshipType: string; otherType: string; otherId: string; otherName: string | null; evidenceKind: string }>;
 };
@@ -109,7 +109,7 @@ export type FindingTicketAttempt = {
 };
 
 export type CryptoQueueItem = {
-  findingId: string; displayId: string; title: string; severity: string | null; status: string; assignedTo: string | null;
+  findingId: string; displayId: string; title: string; severity: string | null; status: string; assigneeName: string | null;
   /** The finding's owner envelope (team, Unowned or Conflict). */
   ownership: CampaignOwnership | null; dueAt: string | null; workflowSubstate: string | null; verificationStatus: string | null;
   targetState: string | null; verificationRequestedAt: string | null; overdue: boolean;

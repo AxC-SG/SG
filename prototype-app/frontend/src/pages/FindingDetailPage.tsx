@@ -653,7 +653,6 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
 
   const cve = currentFinding.vulnerabilityId;
   const ownership = currentFinding.ownership;
-  const ownershipSource = ownership?.sourceSystem || ownership?.sourceType || '—';
 
   // Parse grouped-finding evidence
   const evidencePayload = (() => {
@@ -1059,20 +1058,18 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                 <div className="fd3-kv-table">
                   <KVRow label="Owner Team">{ownership.ownerTeam || findingOwnershipStatus(ownership).label}</KVRow>
                   <KVRow label="Status">{findingOwnershipStatus(ownership).label}</KVRow>
+                  {ownership.sourceSystem && <KVRow label="Assigned by">{ownership.sourceSystem}</KVRow>}
+                  {ownership.updatedAt && <KVRow label="Resolved">{fmtDt(ownership.updatedAt)}</KVRow>}
                 </div>
-                <details className="fd3-details">
-                  <summary>Observed ownership evidence</summary>
-                  <p className="fd3-muted">Raw values from {ownershipSource}. They do not decide the owner.</p>
-                  <div className="fd3-kv-table">
-                    <KVRow label="Owner Email">{ownership.ownerEmail || '—'}</KVRow>
-                    <KVRow label="Managed By">{ownership.managedBy || '—'}</KVRow>
-                    <KVRow label="Department">{ownership.department || '—'}</KVRow>
-                    <KVRow label="Support Group">{ownership.supportGroup || '—'}</KVRow>
-                    <KVRow label="Asset Assigned To">{ownership.assignedTo || '—'}</KVRow>
-                    <KVRow label="Source">{ownershipSource}</KVRow>
-                    <KVRow label="Last Ownership Sync">{fmtDt(currentFinding.ownershipSyncedAt)}</KVRow>
-                  </div>
-                </details>
+                {ownership.supportGroup && (
+                  <details className="fd3-details">
+                    <summary>Observed ownership evidence</summary>
+                    <p className="fd3-muted">The asset's support group as observed in the CMDB. It does not decide the owner.</p>
+                    <div className="fd3-kv-table">
+                      <KVRow label="Support Group">{ownership.supportGroup}</KVRow>
+                    </div>
+                  </details>
+                )}
               </Panel>
             )}
 

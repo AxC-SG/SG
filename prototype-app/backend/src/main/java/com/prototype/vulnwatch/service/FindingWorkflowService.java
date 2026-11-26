@@ -116,6 +116,7 @@ public class FindingWorkflowService {
 
     @Transactional
     public Finding updateWorkflow(UUID findingId, FindingWorkflowUpdateRequest request) {
+        rejectFreeTextAssignee(request);
         Finding finding = findingRepository.findById(findingId)
                 .orElseThrow(() -> new EntityNotFoundException("Finding not found: " + findingId));
         requireActiveAssignee(finding, request);
@@ -141,6 +142,7 @@ public class FindingWorkflowService {
      */
     @Transactional
     public BulkOutcome updateWorkflowBulkOutcome(List<Finding> findings, FindingWorkflowUpdateRequest request) {
+        rejectFreeTextAssignee(request);
         if (!findings.isEmpty()) requireActiveAssignee(findings.get(0), request);
         List<Finding> applied = new ArrayList<>();
         for (Finding finding : findings) {
@@ -167,6 +169,14 @@ public class FindingWorkflowService {
     @Transactional
     public BulkOutcome updateWorkflowBulkOutcomeByIds(List<UUID> findingIds, FindingWorkflowUpdateRequest request) {
         return updateWorkflowBulkOutcome(findingRepository.findAllById(findingIds), request);
+    }
+
+    /** The assignee is a workspace member (tenant V96 dropped the free-text findings.assigned_to). */
+    private static void rejectFreeTextAssignee(FindingWorkflowUpdateRequest request) {
+        if (request.assignedTo() != null) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "assignedTo is not accepted; use assigneePrincipalId");
+        }
     }
 
     private void requireActiveAssignee(Finding finding, FindingWorkflowUpdateRequest request) {
@@ -235,23 +245,7 @@ public class FindingWorkflowService {
             applyAssigneePrincipal(finding, request.assigneePrincipalId(), request.dueAt(), actor, now);
         }
 
-        if (request.assignedTo() != null) {
-            String previousAssignee = finding.getAssignedTo();
-            finding.setAssignedTo(trimToNull(request.assignedTo()));
-            finding.setAssignedBy(actor);
-            finding.setAssignedAt(now);
-            finding.setDueAt(request.dueAt());
-            Map<String, Object> details = new LinkedHashMap<>();
-            details.put("previousAssignedTo", previousAssignee);
-            details.put("assignedTo", finding.getAssignedTo());
-            details.put("dueAt", finding.getDueAt());
-            appendEvent(
-                    finding,
-                    "ASSIGNED",
-                    actor,
-                    "Finding assignment updated",
-                    details);
-        } else if (request.dueAt() != null) {
+        if (request.dueAt() != null) {
             finding.setDueAt(request.dueAt());
             Map<String, Object> details = new LinkedHashMap<>();
             details.put("dueAt", finding.getDueAt());

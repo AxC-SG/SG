@@ -9,7 +9,7 @@ public record HostAssetDetailResponse(
         List<HostSoftwareInstanceResponse> software,
         List<HostFindingResponse> findings,
         List<HostApplicableCveResponse> applicableCves,
-        /** Resolved ownership envelope; null while inventory ownership is not canonical (see {@link AssetResponse#ownership}). */
+        /** Resolved ownership envelope: the effective owner (see {@link AssetResponse#ownership}). */
         com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Summary ownership
 ) {
 }

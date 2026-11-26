@@ -13,10 +13,9 @@ Release 2 adds `/api/ownership/identity-sources` (test/preview/enable/sync/pause
 `/api/ownership/group-mappings` (preview/write/retire/dismiss), `/api/ownership/cloud-sources` (provider settings and
 Organizations-role test), occurrence owner assignment, campaign preview/membership/scope/reconciliation, and ticket
 routing preview. See controllers and the [contracts](ownership-phase-0b-contracts.md) for payloads and authorization.
-Campaign writes and reconciliation are active independently of ownership read waves. V26 discards existing recipient
-emails; new custom email recipients require tenant keys and return 503 with the default disabled wrapper. Ticket
-routing becomes canonical only with its tenant wave/domain authority; keep that wave empty for the CVE workbench,
-which does not yet supply preview hashes. See the [qualification runbook](ownership-release-2-qualification.md).
+Campaign writes and reconciliation always run (ownership has one model). V26 discards existing recipient
+emails; new custom email recipients require tenant keys and return 503 with the default disabled wrapper. Every ticket
+create routes by owner team and requires the routing preview's hash, including from the CVE workbench. See the [qualification runbook](ownership-release-2-qualification.md).
 
 ## UI 2.0 integration boundary
 
@@ -435,10 +434,8 @@ Every method is guarded by `@PreAuthorize("@ownershipAuthorization.can('ACTION')
 | GET | `/review-items` | `VIEW_OWNERSHIP` | Review queue by status and type |
 | PATCH | `/review-items/{id}` | `RESOLVE_REVIEW` | Resolve or dismiss with a note |
 | GET, POST | `/encryption`, `/encryption/provision` | `MANAGE_ENCRYPTION` | Tenant data-key readiness; provision the tenant key |
-| GET | `/authority/{domain}/qualification` | `MANAGE_AUTHORITY` | Cutover qualification report and legacy-vs-canonical comparison |
-| POST | `/authority/{domain}` | `MANAGE_AUTHORITY` | Move LEGACY → DARK, or DARK → CANONICAL with the passing report hash; CANONICAL cannot be reverted |
 
-`OwnershipReadController` — `/api/ownership` (`VIEW_OWNERSHIP`): GET `/assets?ids=` and `/findings?ids=` return ownership envelopes for a batch of IDs; GET `/assets/filter` and `/findings/filter` (`ownerTeamId`, `status`, `after`, `limit` default 100) return matching IDs in keyset pages; GET `/coverage?consumer=INVENTORY|FINDINGS` returns coverage counts and the authority state. Filters and coverage use the effective cache when it is enabled.
+`OwnershipReadController` — `/api/ownership` (`VIEW_OWNERSHIP`): GET `/assets?ids=` and `/findings?ids=` return ownership envelopes for a batch of IDs; GET `/assets/filter` and `/findings/filter` (`ownerTeamId`, `status`, `after`, `limit` default 100) return matching IDs in keyset pages; GET `/coverage?consumer=INVENTORY|FINDINGS` returns coverage counts (owned, unowned, conflict, unlinked, refreshing). Filters and coverage use the effective cache when it is enabled.
 
 `OwnershipSubjectController` — `/api/ownership/subjects/{type}/{id}`: GET (explanation, `VIEW_OWNERSHIP`); POST `/manual-assignment/preview` and `/manual-assignment` (`MANUAL_ASSIGN`; reason required, expiry at most 30 days, impact preview capped at 100 descendants or 1,000 findings); POST `/manual-assignment/revoke` (`REVOKE_ASSIGNMENT`). Assignment and revocation return 409 unless the subject's domain is CANONICAL.
 

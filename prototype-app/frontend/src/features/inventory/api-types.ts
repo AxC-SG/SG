@@ -100,7 +100,8 @@ export type HostFindingRecord = {
   riskScore?: number;
   confidenceScore?: number;
   matchedBy?: string;
-  assignedTo?: string;
+  /** Display name of the finding's assignee, a workspace member. */
+  assigneeName?: string;
   creationSource?: 'MANUAL' | 'AUTOMATIC';
   dueAt?: string;
   firstObservedAt?: string;

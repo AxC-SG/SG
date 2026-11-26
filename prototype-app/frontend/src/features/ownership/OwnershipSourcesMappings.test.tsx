@@ -4,8 +4,9 @@ import { api } from '../../api/client';
 import { renderWithProviders } from '../../test/test-utils';
 import { ActorContextState } from '../auth/context';
 import type { ActorContext } from '../auth/types';
+import { DirectoryConnectorPanel } from './DirectoryConnectorPanel';
 import { OwnershipDirectoryHub } from './OwnershipDirectoryHub';
-import type { CloudOwnershipSource, ExternalGroupRow, GroupMappingImpact, GroupTeamMapping, IdentitySource, OwnershipCoverage } from './types';
+import type { CloudOwnershipSource, DirectoryProviderKind, ExternalGroupRow, GroupMappingImpact, GroupTeamMapping, IdentitySource, OwnershipCoverage } from './types';
 
 function actor(role: string): ActorContext {
   return { creator: false, principal: `${role.toLowerCase()}@example.test`, userId: 'u-1', tenantId: 't-1', tenantName: 'Acme', roles: [`ROLE_${role}`] };
@@ -50,6 +51,16 @@ function renderHub(role: string, view: string) {
   );
 }
 
+/** Directory sources are configured on the Connect page, through one DirectoryConnectorPanel per kind. */
+function renderConnector(role: string, kind: DirectoryProviderKind) {
+  return renderWithProviders(
+    <ActorContextState.Provider value={actor(role)}>
+      <DirectoryConnectorPanel kind={kind} />
+    </ActorContextState.Provider>,
+    { route: '/connect/sources' }
+  );
+}
+
 describe('Ownership Sources and Mappings views', () => {
   beforeEach(() => {
     vi.spyOn(api, 'getOwnershipCoverage').mockResolvedValue(coverage);
@@ -79,7 +90,7 @@ describe('Ownership Sources and Mappings views', () => {
       ]
     });
     const enable = vi.spyOn(api, 'enableIdentitySource').mockResolvedValue(source({ state: 'ENABLED' }));
-    renderHub('TENANT_ADMIN', 'sources');
+    renderConnector('TENANT_ADMIN', 'SERVICENOW');
 
     expect(await screen.findByText('Acme ServiceNow')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Preview and enable' }));
@@ -153,7 +164,7 @@ describe('Ownership Sources and Mappings views', () => {
       succeeded: false, failure: 'PERMISSION_DENIED', message: 'The integration account cannot read every directory table', previewToken: null,
       expiresAt: null, tables: [{ table: 'sys_user', outcome: 'DENIED', rowCount: null, samples: [] }]
     });
-    renderHub('TENANT_ADMIN', 'sources');
+    renderConnector('TENANT_ADMIN', 'SERVICENOW');
     fireEvent.click(await screen.findByRole('button', { name: 'Preview and enable' }));
     const dialog = await screen.findByRole('dialog', { name: 'Preview: Acme ServiceNow' });
     expect(await within(dialog).findByText('Access denied')).toBeInTheDocument();
@@ -164,7 +175,7 @@ describe('Ownership Sources and Mappings views', () => {
     vi.spyOn(api, 'listIdentitySources').mockResolvedValue([source({ state: 'ENABLED', health: 'HEALTHY', lastSuccessAt: '2026-11-14T00:00:00Z' })]);
     const create = vi.spyOn(api, 'createIdentitySource').mockResolvedValue(source({ id: 'src-2', displayName: 'Second' }));
     const sync = vi.spyOn(api, 'syncIdentitySource').mockResolvedValue({ runId: 'run-1', complete: true });
-    renderHub('TENANT_ADMIN', 'sources');
+    renderConnector('TENANT_ADMIN', 'SERVICENOW');
 
     expect(await screen.findByText('Healthy')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
@@ -195,12 +206,11 @@ describe('Ownership Sources and Mappings views', () => {
       id: 'src-3', kind: 'ENTRA', displayName: 'Contoso Entra', instanceUrl: null, authType: null,
       config: { directoryTenantId: 'contoso.com', clientId: '11111111-2222-3333-4444-555555555555', groupIds: [] }
     }));
-    renderHub('TENANT_ADMIN', 'sources');
+    renderConnector('TENANT_ADMIN', 'ENTRA');
 
     fireEvent.click(await screen.findByRole('button', { name: 'Add source' }));
-    const form = await screen.findByRole('dialog', { name: 'Add ServiceNow source' });
-    fireEvent.change(within(form).getByLabelText('Source type'), { target: { value: 'ENTRA' } });
-    expect(await screen.findByRole('dialog', { name: 'Add Microsoft Entra ID source' })).toBeInTheDocument();
+    const form = await screen.findByRole('dialog', { name: 'Add Microsoft Entra ID source' });
+    expect(within(form).queryByLabelText('Source type')).not.toBeInTheDocument();
     expect(within(form).queryByLabelText('Instance URL')).not.toBeInTheDocument();
     const secret = within(form).getByLabelText('Client secret');
     expect(secret).toHaveAttribute('type', 'password');
@@ -219,32 +229,27 @@ describe('Ownership Sources and Mappings views', () => {
     expect(await screen.findByText('Source Contoso Entra saved.')).toBeInTheDocument();
   });
 
-  it('configures an Okta source with either a private key or an API token, never both', async () => {
-    vi.spyOn(api, 'listIdentitySources').mockResolvedValue([]);
-    const create = vi.spyOn(api, 'createIdentitySource').mockResolvedValue(source({ kind: 'OKTA', displayName: 'Acme Okta' }));
+  it('lists only manual and CSV sources in the hub and sends directory sources to the Connect page', async () => {
+    vi.spyOn(api, 'listIdentitySources').mockResolvedValue([
+      source(),
+      source({ id: 'src-3', kind: 'ENTRA', displayName: 'Contoso Entra', instanceUrl: null, authType: null, config: { directoryTenantId: 'contoso.com' } }),
+      source({ id: 'src-4', kind: 'OKTA', displayName: 'Acme Okta', instanceUrl: null, authType: null, config: { orgUrl: 'https://acme.okta.com' } }),
+      source({ id: 'src-5', kind: 'CSV', displayName: 'HR export', instanceUrl: null, authType: null })
+    ]);
     renderHub('TENANT_ADMIN', 'sources');
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add source' }));
-    const form = await screen.findByRole('dialog', { name: 'Add ServiceNow source' });
-    fireEvent.change(within(form).getByLabelText('Source type'), { target: { value: 'OKTA' } });
-    fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Acme Okta' } });
-    fireEvent.change(within(form).getByLabelText('Org URL'), { target: { value: 'https://acme.okta.com' } });
-    fireEvent.change(within(form).getByLabelText('Client ID'), { target: { value: '0oa1' } });
-    const pem = within(form).getByLabelText('Private key (PEM)');
-    expect(pem).toHaveAttribute('type', 'password');
-    fireEvent.change(pem, { target: { value: '-----BEGIN PRIVATE KEY----- AAAA -----END PRIVATE KEY-----' } });
-    fireEvent.change(within(form).getByLabelText('Authentication'), { target: { value: 'API_TOKEN' } });
-    expect(within(form).queryByLabelText('Private key (PEM)')).not.toBeInTheDocument();
-    const token = within(form).getByLabelText('API token');
-    expect(token).toHaveAttribute('type', 'password');
-    expect(token).toHaveValue('');
-    fireEvent.change(token, { target: { value: 'okta-t0ken' } });
-    fireEvent.click(within(form).getByRole('button', { name: 'Add source' }));
+    expect(await screen.findByText('HR export')).toBeInTheDocument();
+    expect(screen.getByText('Not configured here')).toBeInTheDocument();
+    for (const name of ['Acme ServiceNow', 'Contoso Entra', 'Acme Okta']) expect(screen.queryByText(name)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add source' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Connect page' })).toHaveAttribute('href', '/connect/sources');
+  });
 
-    await waitFor(() => expect(create).toHaveBeenCalledWith({
-      kind: 'OKTA', displayName: 'Acme Okta', orgUrl: 'https://acme.okta.com', clientId: null, privateKeyPem: null, apiToken: 'okta-t0ken',
-      groupIds: [], schedule: 'PT24H'
-    }));
+  it('says where directory sources are configured when the hub has no manual or CSV sources', async () => {
+    vi.spyOn(api, 'listIdentitySources').mockResolvedValue([source()]);
+    renderHub('TENANT_ADMIN', 'sources');
+    expect(await screen.findByText('No manual or CSV sources')).toBeInTheDocument();
+    expect(screen.getByText('Directory sources are configured on the Connect page.')).toBeInTheDocument();
   });
 
   it('shows a configured Entra source with its secret as configured and never prefilled', async () => {
@@ -253,7 +258,7 @@ describe('Ownership Sources and Mappings views', () => {
       config: { directoryTenantId: 'contoso.com', clientId: '11111111-2222-3333-4444-555555555555', groupIds: ['aaaa'] }
     })]);
     const update = vi.spyOn(api, 'updateIdentitySource').mockResolvedValue(source({ kind: 'ENTRA' }));
-    renderHub('TENANT_ADMIN', 'sources');
+    renderConnector('TENANT_ADMIN', 'ENTRA');
 
     expect(await screen.findByText(/Microsoft Entra ID · contoso.com/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
@@ -273,7 +278,7 @@ describe('Ownership Sources and Mappings views', () => {
     const list = vi.spyOn(api, 'listIdentitySources').mockRejectedValueOnce(new Error('Server unavailable'))
       .mockResolvedValue([source({ state: 'ERROR', health: 'FAILING', lastError: 'UNAVAILABLE: ServiceNow did not respond' })]);
     const pause = vi.spyOn(api, 'pauseIdentitySource').mockResolvedValue(source({ state: 'PAUSED' }));
-    renderHub('INVENTORY_ADMIN', 'sources');
+    renderConnector('INVENTORY_ADMIN', 'SERVICENOW');
 
     expect(await screen.findByText('Server unavailable')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /retry/i }));

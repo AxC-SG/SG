@@ -15,7 +15,8 @@ public record HostFindingResponse(
         Double riskScore,
         Double confidenceScore,
         String matchedBy,
-        String assignedTo,
+        /** Display name of the finding's assignee, a workspace member. */
+        String assigneeName,
         String creationSource,
         Instant dueAt,
         Instant firstObservedAt,

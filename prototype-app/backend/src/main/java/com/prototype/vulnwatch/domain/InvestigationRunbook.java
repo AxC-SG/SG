@@ -50,9 +50,6 @@ public class InvestigationRunbook {
     @Column(name = "log_entries", columnDefinition = "jsonb", nullable = false)
     private String logEntriesJson = "[]";
 
-    @Column(name = "lead_analyst", length = 100)
-    private String leadAnalyst;
-
     @Column(name = "lead_principal_id")
     private UUID leadPrincipalId;
 
@@ -98,8 +95,6 @@ public class InvestigationRunbook {
     public UUID getLeadPrincipalId() { return leadPrincipalId; }
     public void setLeadPrincipalId(UUID leadPrincipalId) { this.leadPrincipalId = leadPrincipalId; }
 
-    public String getLeadAnalyst() { return leadAnalyst; }
-    public void setLeadAnalyst(String leadAnalyst) { this.leadAnalyst = leadAnalyst; }
 
     public String getAgentConfidenceJson() { return agentConfidenceJson; }
     public void setAgentConfidenceJson(String agentConfidenceJson) { this.agentConfidenceJson = agentConfidenceJson; }

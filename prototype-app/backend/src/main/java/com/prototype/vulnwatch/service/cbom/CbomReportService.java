@@ -229,12 +229,18 @@ public class CbomReportService {
                 SELECT r.rule_id AS "ruleId", r.rule_version AS "ruleVersion", r.severity AS "severity", r.risk_class AS "riskClass",
                        r.title AS "title", r.status AS "status", r.evidence_state AS "evidenceState",
                        r.recommendation AS "recommendation", c.name AS "component",
-                       f.display_id AS "findingDisplayId", f.status AS "findingStatus", f.assigned_to AS "owner",
+                       f.display_id AS "findingDisplayId", f.status AS "findingStatus",
+                       CASE WHEN e.ownership_status = 'OWNED' THEN t.name WHEN e.ownership_status = 'CONFLICT' THEN 'Ownership conflict'
+                            WHEN f.id IS NULL THEN NULL ELSE 'Unowned' END AS "owner",
+                       assignee.display_name AS "assignee",
                        f.due_at AS "dueAt", f.suppression_reason AS "suppressionReason", f.suppressed_until AS "suppressedUntil",
                        (SELECT q.decided_by FROM finding_suppression_requests q WHERE q.finding_id = f.id AND q.status = 'APPROVED'
                          ORDER BY q.decided_at DESC LIMIT 1) AS "suppressionApprovedBy"
                   FROM cbom_risk_findings r JOIN cbom_components c ON c.id = r.cbom_component_id
                   LEFT JOIN findings f ON f.finding_kind = 'CRYPTO' AND f.fingerprint = 'cbom:' || r.id::text
+                  LEFT JOIN ownership_effective_assignment e ON e.subject_id = f.ownership_subject_id
+                  LEFT JOIN team t ON t.id = e.owner_team_id
+                  LEFT JOIN platform.app_users assignee ON assignee.id = f.assignee_principal_id
                  WHERE c.source_bom_id = ?
                  ORDER BY CASE r.severity WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END,
                           r.rule_id, c.name

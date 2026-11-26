@@ -1,4 +1,6 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
+import { pathForConnectView } from '../../app/routes';
 import { AsyncSection } from '../../components/AsyncSection';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { DataTable, type DataTableColumn } from '../../components/DataTable';
@@ -14,7 +16,7 @@ import { CloudSourcesSection } from './CloudSourcesSection';
 import { SourceCheckDialog } from './SourceCheckDialog';
 import { SourceFormDialog } from './SourceFormDialog';
 import { KIND_LABELS } from './sourceForm';
-import type { IdentitySource } from './types';
+import type { DirectoryProviderKind, IdentitySource } from './types';
 
 const COLUMNS: DataTableColumn[] = [
   { id: 'name', label: 'Source', header: 'Source', priority: 'essential', initialSize: 260, minWidth: 180 },
@@ -71,14 +73,24 @@ function formatTime(value: string | null): string {
   return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
 }
 
-type Props = { canConfigure: boolean; canPause: boolean; canConfigureProducer?: boolean };
+/** Directory sources (ServiceNow, Entra ID, Okta) are Connect page connectors; the hub lists only manual and CSV sources. */
+const CONNECT_PAGE_KINDS: readonly string[] = ['SERVICENOW', 'ENTRA', 'OKTA'];
+
+type Props = {
+  canConfigure: boolean;
+  canPause: boolean;
+  canConfigureProducer?: boolean;
+  /** Set on the Connect page: lists, adds and manages only this kind's sources. Unset (the hub), nothing is configured. */
+  connectorKind?: DirectoryProviderKind;
+};
 
 /**
- * Identity sources (Phase 0B contract §1.1–§1.7): ServiceNow, Entra ID and Okta directory sources with their lifecycle, plus the
- * tenant's manual and CSV sources, which are listed but not configured here. Every action is enforced by the server;
- * the buttons shown follow the role matrix and the source's state.
+ * Identity sources (Phase 0B contract §1.1–§1.7). With connectorKind (a Connect page directory connector): that kind's sources
+ * with their lifecycle. In the hub: the tenant's manual and CSV sources, listed but not configured, and the cloud ownership
+ * sources; directory sources are neither listed nor added there. Every action is enforced by the server; the buttons
+ * shown follow the role matrix and the source's state.
  */
-export function SourcesPanel({ canConfigure, canPause, canConfigureProducer = false }: Props) {
+export function SourcesPanel({ canConfigure, canPause, canConfigureProducer = false, connectorKind }: Props) {
   const sources = useIdentitySourcesQuery();
   const action = useIdentitySourceActionMutation();
   const runCheck = useSourceCheckMutation();
@@ -101,7 +113,11 @@ export function SourcesPanel({ canConfigure, canPause, canConfigureProducer = fa
     setPending({ source, action: next });
   };
 
-  const rows = (sources.data ?? []).map((source) => {
+  // The Connect page lists one kind; the hub lists everything except the directory kinds the Connect page manages.
+  const listed = (sources.data ?? []).filter((source) => connectorKind
+    ? source.kind === connectorKind
+    : !CONNECT_PAGE_KINDS.includes(source.kind));
+  const rows = listed.map((source) => {
     const provider = source.kind === 'SERVICENOW' || source.kind === 'ENTRA' || source.kind === 'OKTA';
     const state = STATE_LABELS[source.state];
     return {
@@ -149,11 +165,19 @@ export function SourcesPanel({ canConfigure, canPause, canConfigureProducer = fa
   return (
     <div className="ownership-panel">
       <div className="ownership-toolbar">
-        <p>
-          Directory sources bring people, groups and memberships into the directory from ServiceNow, Microsoft Entra ID or
-          Okta. A source starts disabled and is enabled only after a connection test and a preview.
-        </p>
-        {canConfigure && (
+        {connectorKind ? (
+          <p>
+            {KIND_LABELS[connectorKind]} brings people, groups and team membership into Ownership &amp; Directory. A source
+            starts disabled and is enabled only after a connection test and a preview.
+          </p>
+        ) : (
+          <p>
+            People and groups created manually or by CSV import are listed here. Directory sources (ServiceNow, Microsoft
+            Entra ID and Okta) are configured under Identity &amp; Directory on
+            the <Link to={pathForConnectView('sources')}>Connect page</Link>.
+          </p>
+        )}
+        {canConfigure && connectorKind && (
           <button type="button" className="btn btn-primary" onClick={() => setEditing('new')}>Add source</button>
         )}
       </div>
@@ -164,20 +188,24 @@ export function SourcesPanel({ canConfigure, canPause, canConfigureProducer = fa
         errorMessage={ownershipErrorText(sources.error, 'Identity sources could not be loaded.')}
         onRetry={() => void sources.refetch()}
         retrying={sources.isFetching}
-        emptyTitle="No identity sources yet"
-        emptyMessage={canConfigure ? 'Add a ServiceNow, Entra ID or Okta source to sync the directory.' : 'A tenant admin can add a directory source.'}
+        emptyTitle={connectorKind ? `No ${KIND_LABELS[connectorKind]} sources yet` : 'No manual or CSV sources'}
+        emptyMessage={!connectorKind ? 'Directory sources are configured on the Connect page.'
+          : canConfigure ? `Add a ${KIND_LABELS[connectorKind]} source to sync the directory.`
+          : 'A tenant admin can add a directory source.'}
         refreshError={sources.isError && sources.data ? 'The latest sources could not be loaded; showing the previous result.' : undefined}
         isRefreshing={sources.isFetching && !sources.isPending}
       >
-        <DataTable storageKey="ownership-identity-sources" columns={COLUMNS} rows={rows} label="Identity sources" />
+        <DataTable storageKey={connectorKind ? `connect-identity-sources-${connectorKind.toLowerCase()}` : 'ownership-identity-sources'}
+          columns={COLUMNS} rows={rows} label={connectorKind ? `${KIND_LABELS[connectorKind]} sources` : 'Identity sources'} />
       </AsyncSection>
 
-      <CloudSourcesSection canConfigure={canConfigureProducer} canPause={canPause} />
+      {!connectorKind && <CloudSourcesSection canConfigure={canConfigureProducer} canPause={canPause} />}
 
-      {editing !== null && (
+      {editing !== null && connectorKind && (
         <SourceFormDialog
           key={editing === 'new' ? 'new' : editing.id}
           source={editing}
+          kind={connectorKind}
           onClose={() => setEditing(null)}
           onSaved={(saved) => { setEditing(null); setMessage(`Source ${saved.displayName} saved.`); }}
         />

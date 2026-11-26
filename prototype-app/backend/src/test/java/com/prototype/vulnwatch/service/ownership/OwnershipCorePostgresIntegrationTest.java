@@ -161,8 +161,7 @@ class OwnershipCorePostgresIntegrationTest {
         assertThat(((Number) effective(resource).get("inheritance_depth")).intValue()).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_assignment", Integer.class)).isEqualTo(1);
 
-        // A reviewed cloud tag directly on the resource beats the manual claim inherited from the application. Cloud claims
-        // count only once CLOUD_BOM is canonical (Phase 0B §2.6).
+        // A reviewed cloud tag directly on the resource beats the manual claim inherited from the application.
         claims.recordClaim(new ClaimRequest(resource, identity, null, "AWS", "CLOUD_TAG", null, "tag:team", "v1", "aws-1",
                 Instant.now(), null, null, null, "aws-producer"));
         assertOwned(resource, identity, 0);

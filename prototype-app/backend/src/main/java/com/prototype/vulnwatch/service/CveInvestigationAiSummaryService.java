@@ -355,7 +355,7 @@ public class CveInvestigationAiSummaryService {
         // --- investigation_metadata ---
         Map<String, Object> invRaw = raw.get("investigation") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
         Map<String, Object> investigationMeta = new LinkedHashMap<>();
-        investigationMeta.put("analyst", invRaw.getOrDefault("leadAnalyst", "Not captured"));
+        investigationMeta.put("analyst", invRaw.getOrDefault("leadName", "Not captured"));
         investigationMeta.put("status", "COMPLETE");
 
         // --- asset_inventory_results ---
@@ -515,7 +515,7 @@ public class CveInvestigationAiSummaryService {
             entry.put("severity", row.getOrDefault("severity", "UNKNOWN"));
             entry.put("status", row.getOrDefault("status", "UNKNOWN"));
             entry.put("decision_state", row.getOrDefault("decisionState", "UNKNOWN"));
-            entry.put("assigned_to", row.getOrDefault("assignedTo", null));
+            entry.put("assigned_to", row.getOrDefault("assigneeName", null));
             entry.put("due_date", row.getOrDefault("dueAt", null));
             entry.put("incident_id", row.getOrDefault("incidentId", null));
             return entry;

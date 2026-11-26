@@ -43,7 +43,7 @@ public class FindingAnalyticsService {
         long withIncidentCount = rows.stream().filter(row -> FindingFilterSpecifications.hasText(row.incidentId())).count();
         long unassignedOpenCount = rows.stream()
                 .filter(FindingListProjectionService.ProjectionRecord::isOpen)
-                .filter(row -> !FindingFilterSpecifications.hasText(row.assignedTo()))
+                .filter(row -> row.assigneePrincipalId() == null)
                 .count();
         FindingBacklogHealthResponse backlog = getBacklogHealth(tenant, filter);
         return new FindingSummaryResponse(

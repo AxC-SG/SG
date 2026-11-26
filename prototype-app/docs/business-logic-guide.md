@@ -294,27 +294,24 @@ Ownership MVP Release 1 (PR #71) resolves each asset, and through it each vulner
 4. A claim is stale after `max(2 × source interval, 24 hours)` and expires after `max(3 × source interval, 72 hours)`, capped at 30 days. `OwnershipSourcePolicy` implements the plan's §12.1 defaults.
 5. The effective status is `OWNED`, `UNOWNED` or `CONFLICT`. A subject's direct assignment can also be `NONE` (claims exist but none is eligible); it then inherits from its parent.
 
-**Manual assignment.** Tenant and inventory admins can assign any subject. Security analysts can assign only for an open finding assigned to them. A reason is required, expiry is at most 30 days, and the impact preview is capped at 100 descendants or 1,000 findings. Only admins can revoke. Manual assignment needs the subject's domain to be CANONICAL.
+**Manual assignment.** Tenant and inventory admins can assign any subject. Security analysts can assign only for an open finding assigned to them. A reason is required, expiry is at most 30 days, and the impact preview is capped at 100 descendants or 1,000 findings. Only admins can revoke.
 
 **ServiceNow producer.** When enabled, each successful CMDB sync publishes claims from ServiceNow-originated CIs, retaining the support-group `sys_id` separately from its display name and resolving group-to-team mappings. Unchanged claims are re-observed without assignment writes. The source anomaly policy pauses at at least 100 proposed changes and at least 10% of active claims, or 10,000 changes regardless of percentage. First-baseline creates are exempt from the percentage check only. Claims for missing CIs end only after a complete scan.
 
-**Cutover.** Each domain moves LEGACY → DARK → CANONICAL per tenant:
-- **DARK:** the per-minute maintenance job links assets and findings to subjects. Nothing user-facing changes.
-- **Qualification:** passes only with zero unlinked assets/findings, an empty re-resolution queue, swept expiries, the current resolver version, no inheritance errors, no open producer anomaly and, with the cache on, no cache backlog. It also reports a legacy-vs-canonical comparison.
-- **CANONICAL:** needs the passing report's hash and records who accepted it. The API cannot revert it.
+**One model.** Since the November 25, 2026 cleanup ownership is always canonical: there is no per-domain LEGACY/DARK/CANONICAL switch, qualification report or read wave. The per-minute maintenance job always links assets and findings to subjects, registers BOM/CBOM occurrences and AI subjects, and every reader uses the effective assignment.
 
-Release 1 covers CORE: APPLICATION and HOST assets and `VULNERABILITY` findings. Release 2 implements CLOUD_BOM occurrence registration, cloud claims, finding adapters and domain cutover, including CRYPTO findings. AI_GRID remains Release 3 work. Each consumer retains legacy display until its own domain authority and tenant read wave allow canonical reads.
+Release 1 covered APPLICATION and HOST assets and `VULNERABILITY` findings. Release 2 added BOM/CBOM occurrence registration, cloud claims and finding adapters, including CRYPTO findings. Release 3 added AI Grid artifacts and systems.
 
 **Release 2 integration — November 17, 2026.** ServiceNow directory sync, AWS/GCP ownership producers, occurrence
 ownership, campaign membership/outcomes and live-owner ticket routing are implemented in the combined AWS/CI/CD
 candidate. **Lab-only integration is accepted; release remains blocked.** Campaign writes, automatic membership
-reconciliation and the campaign-member finding delete guard apply even with ownership read waves empty. V26 drops
-old campaign recipient emails; new custom email recipients require tenant encryption. A domain's canonical ticket
-path needs a signed preview hash; the CVE workbench does not provide one yet, so keep its tickets wave off. The
+reconciliation and the campaign-member finding delete guard always apply. V26 drops
+old campaign recipient emails; new custom email recipients require tenant encryption. Every ticket create needs the
+routing preview's signed hash; the CVE workbench sends it through the routing dialog. The
 [integration review](ownership-release-2-integration-review.md) and
 [qualification runbook](ownership-release-2-qualification.md) define current limits and recovery boundaries.
 
-**What users see.** Asset and finding responses always carry the effective owner team; a row with no ownership subject or claim is Unowned, and free-text owner fields are evidence only. Findings show an Ownership Status column with owner-team and status filters. (Since the November 25, 2026 cleanup there is one ownership model: no per-domain LEGACY/DARK/CANONICAL switch and no read waves.)
+**What users see.** Asset and finding responses always carry the effective owner team; a row with no ownership subject or claim is Unowned, and free-text owner fields are evidence only. Findings show an Ownership Status column with owner-team and status filters.
 
 ---
 

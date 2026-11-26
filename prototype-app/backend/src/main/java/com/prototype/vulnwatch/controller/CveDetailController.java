@@ -530,8 +530,7 @@ public class CveDetailController {
         public Long id;
         public String cveId;
         public Investigation.InvestigationStatus status;
-        public String assignedTo;
-        /** The investigation lead (an active workspace member); {@code assignedTo} is legacy free-text history. */
+        /** The investigation lead (an active workspace member). */
         public UUID leadPrincipalId;
         /** A label for the coordinating team; never an ownership source. */
         public UUID coordinatingTeamId;

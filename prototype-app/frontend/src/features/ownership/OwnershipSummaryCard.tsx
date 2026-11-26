@@ -15,8 +15,6 @@ export function OwnershipSummaryCard({ summary }: { summary: OwnershipSummary })
           <dt>Owner team</dt>
           <dd>{summary.ownerTeam || 'No owner team'}</dd>
         </div>
-        {summary.assignedTo && <div><dt>Assigned to</dt><dd>{summary.assignedTo}</dd></div>}
-        {summary.department && <div><dt>Department</dt><dd>{summary.department}</dd></div>}
         {summary.supportGroup && <div><dt>Support group</dt><dd>{summary.supportGroup}</dd></div>}
         {summary.sourceSystem && <div><dt>Source</dt><dd>{summary.sourceSystem}</dd></div>}
         {summary.stale === 'true' && <div><dt>Freshness</dt><dd>Refreshing — this result may be out of date.</dd></div>}

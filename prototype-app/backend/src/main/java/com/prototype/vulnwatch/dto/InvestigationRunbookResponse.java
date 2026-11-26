@@ -9,7 +9,8 @@ public record InvestigationRunbookResponse(
         String cveExternalId,
         List<RunbookTaskStateDto> taskStates,
         List<RunbookLogEntryDto> logEntries,
-        String leadAnalyst,
+        /** Display name of the lead principal ({@code leadPrincipalId}), a workspace member. */
+        String leadName,
         Map<String, String> agentConfidence,   // taskId → "HIGH"|"MEDIUM"|"LOW"
         Map<String, Object> agentSuggestions,  // componentId → AgentComponentSuggestion
         Instant createdAt,

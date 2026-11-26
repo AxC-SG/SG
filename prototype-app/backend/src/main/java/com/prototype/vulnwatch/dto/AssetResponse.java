@@ -17,8 +17,8 @@ public record AssetResponse(
         Instant lastInventoryAt,
         Instant lastCmdbSyncAt,
         /**
-         * Resolved ownership envelope (ownership plan §7.5, §9.3), separate from the raw {@code ownerTeam}/{@code ownerEmail}
-         * source evidence above. Null while no ownership domain is canonical for inventory; then the legacy fields apply.
+         * Resolved ownership envelope (ownership plan §7.5, §9.3): the effective owner. The raw {@code ownerTeam}/
+         * {@code ownerEmail} above are observed CMDB evidence only and never decide the owner.
          */
         com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Summary ownership
 ) {
