@@ -90,8 +90,12 @@ jobs:
           load: true
           push: false
           tags: scoutgrid-aws-backend:${{ github.sha }}
+          # Only main writes the layer cache; pull requests read it. A PR's
+          # cache is visible only to that PR, so PR writes filled the 10 GB
+          # repo quota and evicted main's entries. mode=max keeps the build
+          # stage's dependency:go-offline layer.
           cache-from: type=gha,scope=aws-backend
-          cache-to: type=gha,scope=aws-backend,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=aws-backend,mode=max' || '' }}
 
       - name: Inspect the packaged runtime and migrations
         run: |

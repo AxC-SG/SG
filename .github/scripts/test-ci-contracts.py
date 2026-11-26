@@ -104,6 +104,17 @@ class ContractsTest(unittest.TestCase):
         self.assertNotIn("inputs.", json.dumps(publisher))
         self.assertEqual(publisher["concurrency"], {"group": "aws-publish-${{ needs.qualify.outputs.target }}", "cancel-in-progress": False})
 
+    def test_only_main_writes_the_backend_image_layer_cache(self):
+        # A pull request's Actions cache is readable only by that pull request, so PR writes
+        # filled the 10 GB repository quota and evicted main's layers. PRs read main's cache.
+        build = next(step for step in workflow("trivy.yml")["jobs"]["aws-candidate"]["steps"]
+                     if step.get("name") == "Build the ECS image")
+        self.assertEqual(build["with"]["cache-from"], "type=gha,scope=aws-backend")
+        self.assertEqual(build["with"]["cache-to"],
+                         "${{ github.ref == 'refs/heads/main' && 'type=gha,scope=aws-backend,mode=max' || '' }}")
+        for path in (ROOT / ".github/workflows").glob("*.yml"):
+            self.assertEqual(path.read_text().count("cache-to:"), 1 if path.name == "trivy.yml" else 0, path.name)
+
     def test_lab_reconcile_is_manual_main_only_and_runtime_only(self):
         document = workflow("lab-reconcile.yml")
         self.assertEqual(set(document["on"]), {"workflow_dispatch"})
