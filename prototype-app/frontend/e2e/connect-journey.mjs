@@ -99,9 +99,9 @@ for (const theme of themes) {
   await page.goto(`${base}/connect`, { waitUntil: 'networkidle' });
   await page.locator('.connect-source-card').first().waitFor();
   await settle(page);
-  check(tag('catalog renders 16 connector cards'), (await page.locator('.connect-source-card').count()) === 16, String(await page.locator('.connect-source-card').count()));
+  check(tag('catalog renders 19 connector cards'), (await page.locator('.connect-source-card').count()) === 19, String(await page.locator('.connect-source-card').count()));
   const sections = (await page.locator('.connect-source-section-head h4').allTextContents()).join('|');
-  check(tag('inventory, BOM, ticketing then patch sections'), sections === 'Inventory|BOM Management|Incident & Ticketing Tools|Patch Management', sections);
+  check(tag('inventory, BOM, ticketing, identity then patch sections'), sections === 'Inventory|BOM Management|Incident & Ticketing Tools|Identity & Directory|Patch Management', sections);
   const dot = (name) => card(page, name).locator('.connect-source-dot');
   // Health is named in visible text; the dot is decorative.
   const statusText = async (name) => (await card(page, name).locator('.connect-source-status').textContent()) ?? '';
@@ -158,7 +158,7 @@ for (const theme of themes) {
   check(tag('test connection posts'), calls(requests, '/connectors/servicenow-cmdb/test', 'POST').length === 1);
   await page.keyboard.press('Escape');
   await settle(page);
-  check(tag('Escape returns to catalog'), here(page) === '/connect' && (await page.locator('.connect-source-card').count()) === 16, here(page));
+  check(tag('Escape returns to catalog'), here(page) === '/connect' && (await page.locator('.connect-source-card').count()) === 19, here(page));
 
   // ── AWS: multi-account target test failure ──────────────────────────────
   await page.goto(`${base}/connect?connectSource=aws-discovery`, { waitUntil: 'networkidle' });
@@ -239,7 +239,7 @@ for (const theme of themes) {
   check(tag('no page errors on tenant journey'), errors.length === 0, errors);
   await tenant.context.close();
 
-  // ── Release 3: configure a Microsoft Entra ID identity source ───────────
+  // ── Release 3: configure a Microsoft Entra ID identity source on its Connect card ─
   {
     const sources = await newPage(theme, 1440);
     const sp = sources.page;
@@ -258,19 +258,20 @@ for (const theme of themes) {
     const secret = 'fixture-client-secret-value-0001';
     const directoryTenantId = '5d3c2b1a-9e8f-4a7b-8c6d-0e1f2a3b4c5d';
     const clientId = '0a1b2c3d-4e5f-4a6b-9c8d-7e6f5a4b3c2d';
-    await sp.goto(`${base}/configurations/ownership?view=sources`, { waitUntil: 'networkidle' });
-    await sp.getByText('Corporate ServiceNow').waitFor();
-    const sourcesAxe = await newAxeViolations(sp, { route: '/configurations/ownership?view=sources', theme, width: 1440, include: '.ownership-panel' });
-    check(tag('ownership sources panel has no new axe violations'), sourcesAxe.length === 0, describeViolations(sourcesAxe));
+    const entraRoute = '/connect?connectSource=entra-directory';
+    await sp.goto(`${base}${entraRoute}`, { waitUntil: 'networkidle' });
+    await sp.getByText('No Microsoft Entra ID sources yet').waitFor();
+    check(tag('Entra card lists only Entra sources'), !(await sp.getByText('Corporate ServiceNow').isVisible()));
+    const sourcesAxe = await newAxeViolations(sp, { route: entraRoute, theme, width: 1440, include: '.ownership-panel' });
+    check(tag('Entra connector panel has no new axe violations'), sourcesAxe.length === 0, describeViolations(sourcesAxe));
     const addOpener = sp.locator('.ownership-toolbar').getByRole('button', { name: 'Add source' });
     await addOpener.click();
-    const addDialog = sp.getByRole('dialog', { name: /^Add .* source$/ });
+    const addDialog = sp.getByRole('dialog', { name: 'Add Microsoft Entra ID source' });
     await addDialog.waitFor();
-    const addKeys = await dialogKeyboard(sp, addDialog, { reach: ['Source type', 'Name', 'Cancel'], escape: { opener: addOpener } });
+    const addKeys = await dialogKeyboard(sp, addDialog, { reach: ['Name', 'Cancel'], escape: { opener: addOpener } });
     check(tag('add source dialog is keyboard reachable and closes on Escape'), addKeys.ok, JSON.stringify(addKeys));
     await addOpener.click();
-    await addDialog.getByLabel('Source type').selectOption({ label: 'Microsoft Entra ID' });
-    await sp.getByRole('dialog', { name: 'Add Microsoft Entra ID source' }).waitFor();
+    await addDialog.waitFor();
     check(tag('Entra form asks for the app registration permissions'), await addDialog.getByText(/User\.Read\.All, Group\.Read\.All and GroupMember\.Read\.All/).isVisible());
     await addDialog.getByLabel('Name').fill('Contoso Entra ID');
     await addDialog.getByLabel('Directory (tenant) ID or domain').fill(directoryTenantId);
@@ -283,7 +284,7 @@ for (const theme of themes) {
       && !(await addDialog.innerText()).includes(secret));
     const entraKeys = await dialogKeyboard(sp, addDialog, { reach: ['Directory (tenant) ID or domain', 'Application (client) ID', 'Client secret', 'Group scope', 'Add source'] });
     check(tag('Entra form fields and save are keyboard reachable'), entraKeys.ok, JSON.stringify(entraKeys));
-    const addAxe = await newAxeViolations(sp, { route: '/configurations/ownership?view=sources', theme, width: 1440, include: '.ownership-dialog' });
+    const addAxe = await newAxeViolations(sp, { route: entraRoute, theme, width: 1440, include: '.ownership-dialog' });
     check(tag('add Entra source dialog has no new axe violations'), addAxe.length === 0, describeViolations(addAxe));
     await shot(sp, tag('ownership-add-entra-source'));
     sources.requests.length = 0;
@@ -307,7 +308,7 @@ for (const theme of themes) {
     const testText = await testDialog.innerText();
     check(tag('Entra test runs against the saved source'), calls(sources.requests, `/ownership/identity-sources/${IDENTITY_SOURCE_IDS.created}/test`, 'POST').length === 1);
     check(tag('Entra test reports readable users and groups'), /users\s*1,842/.test(testText) && /groups\s*126/.test(testText), testText);
-    const testAxe = await newAxeViolations(sp, { route: '/configurations/ownership?view=sources', theme, width: 1440, include: '.ownership-dialog' });
+    const testAxe = await newAxeViolations(sp, { route: entraRoute, theme, width: 1440, include: '.ownership-dialog' });
     check(tag('Entra connection test dialog has no new axe violations'), testAxe.length === 0, describeViolations(testAxe));
     const testKeys = await dialogKeyboard(sp, testDialog, { reach: ['Close'], escape: { opener: testOpener } });
     check(tag('connection test dialog is keyboard reachable and closes on Escape'), testKeys.ok, JSON.stringify(testKeys));
@@ -332,7 +333,7 @@ for (const theme of themes) {
   const unentitled = await newPage(theme, 1440, { ...actor, entitlements: { 'ai.security': false } });
   await unentitled.page.goto(`${base}/connect`, { waitUntil: 'networkidle' });
   await unentitled.page.locator('.connect-source-card').first().waitFor();
-  check(tag('AI connectors hidden without entitlement'), (await unentitled.page.locator('.connect-source-card').count()) === 13
+  check(tag('AI connectors hidden without entitlement'), (await unentitled.page.locator('.connect-source-card').count()) === 16
     && (await card(unentitled.page, 'AWS Bedrock').count()) === 0);
   await unentitled.page.goto(`${base}/connect/copilot-studio`, { waitUntil: 'networkidle' });
   await settle(unentitled.page);
