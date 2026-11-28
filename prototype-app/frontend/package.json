@@ -18,7 +18,6 @@
     "e2e:update": "node e2e/run.mjs update",
     "e2e:affected": "node e2e/run.mjs affected",
     "e2e:live": "node e2e/live-journeys.mjs",
-    "e2e:verify-archive": "node e2e/verify-archive.mjs",
     "test:e2e-runner": "node --test e2e/runner.test.mjs"
   },
   "dependencies": {
