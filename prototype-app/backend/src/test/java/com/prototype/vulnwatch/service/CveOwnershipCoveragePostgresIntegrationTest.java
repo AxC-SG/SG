@@ -12,15 +12,11 @@ import com.prototype.vulnwatch.service.CveOwnershipCoverageService.CveOwnershipC
 import com.prototype.vulnwatch.service.ownership.InventorySubjectAdapter;
 import com.prototype.vulnwatch.service.ownership.OwnershipClaimService;
 import com.prototype.vulnwatch.service.ownership.OwnershipClaimService.ClaimRequest;
-import com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter;
 import com.prototype.vulnwatch.service.ownership.TeamNamespaceService;
 import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
 import com.prototype.vulnwatch.support.PostgresITSupport;
 import com.prototype.vulnwatch.support.PostgresIntegrationTest;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,7 +27,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.server.ResponseStatusException;
 
-/** Real-PostgreSQL proof for the CVE ownership coverage read (Release 3 C2, MVP §11 test 12 and §13 SLO). */
+/** Real-PostgreSQL proof for the CVE ownership coverage read (Release 3 C2, MVP §11 test 12); the §13 SLO is measured by CveOwnershipCoverageCachePostgresIntegrationTest. */
 @PostgresIntegrationTest
 class CveOwnershipCoveragePostgresIntegrationTest {
 
@@ -168,47 +164,6 @@ class CveOwnershipCoveragePostgresIntegrationTest {
         assertThat(foreign.staleCount()).isZero();
         assertThatThrownBy(() -> coverage.coverage(elsewhere, "CVE-2099-NOSUCH"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(404));
-    }
-
-    @Test
-    void coverageAt100kOccurrencesUnderOneSecond() {
-        long p95 = measure(CveCoverageSeed.WIDE, true);
-        assertThat(p95).as("coverage p95 over %d runs, ms (cache off, 25,000 hosts x 4)", CveCoverageSeed.runs())
-                .isLessThan(CveCoverageSeed.budgetMs());
-    }
-
-    /** Every occurrence is its own subject: the live walk's worst case. Recorded, not gated; the cache run gates it. */
-    @Test
-    void coverageWithOneSubjectPerOccurrenceIsMeasured() {
-        long p95 = measure(CveCoverageSeed.FLAT, true);
-        assertThat(p95).isPositive();
-    }
-
-    private long measure(CveCoverageSeed.Shape shape, boolean explain) {
-        List<UUID> perfTeams = new ArrayList<>();
-        for (int i = 0; i < 20; i++) perfTeams.add(teams.createTeam("Perf " + i, null, null, "admin").id());
-        CveCoverageSeed.seed(jdbc, tenant.getId(), vulnerability.getId(), perfTeams, shape);
-        jdbc.execute("ANALYZE");
-
-        coverage.coverage(tenant, vulnerability.getExternalId());
-        List<Long> millis = new ArrayList<>();
-        CveOwnershipCoverage last = null;
-        for (int i = 0; i < CveCoverageSeed.runs(); i++) {
-            long start = System.nanoTime();
-            last = coverage.coverage(tenant, vulnerability.getExternalId());
-            millis.add((System.nanoTime() - start) / 1_000_000);
-        }
-        Collections.sort(millis);
-        long p95 = CveCoverageSeed.p95(millis);
-        System.out.println("COVERAGE_SLO cache=off shape=" + shape + " runs=" + millis + " p95Ms=" + p95);
-        if (explain) {
-            System.out.println("COVERAGE_EXPLAIN_BEGIN");
-            jdbc.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + OwnershipReadAdapter.coverageSql(false), String.class, vulnerability.getExternalId())
-                    .forEach(System.out::println);
-            System.out.println("COVERAGE_EXPLAIN_END");
-        }
-        CveCoverageSeed.assertSeededShape(last, shape);
-        return p95;
     }
 
     private CoverageBucket bucket(CveOwnershipCoverage result, String kind, UUID team) {

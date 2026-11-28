@@ -27,21 +27,16 @@ public class OwnershipReadAdapter {
                           UUID originSubjectId, UUID assignmentId, String sourceKind, Instant resolvedAt, Boolean stale,
                           Integer inheritanceDepth) { }
 
-    /**
-     * {@code refreshing} counts linked rows whose cached result is missing or awaiting refresh; it is always 0 when the
-     * cache is off, because the live walk has no propagation delay.
-     */
+    /** {@code refreshing} counts linked rows whose cached result is missing or awaiting refresh. */
     public record Coverage(long owned, long unowned, long conflict, long unlinked, long refreshing) { }
 
     public static final int MAX_IDS = 200;
 
     private final JdbcTemplate jdbc;
-    private final OwnershipEffectiveCacheService cache;
     private final FindingSubjectAdapterRegistry findingSubjects;
 
-    public OwnershipReadAdapter(JdbcTemplate jdbc, OwnershipEffectiveCacheService cache, FindingSubjectAdapterRegistry findingSubjects) {
+    public OwnershipReadAdapter(JdbcTemplate jdbc, FindingSubjectAdapterRegistry findingSubjects) {
         this.jdbc = jdbc;
-        this.cache = cache;
         this.findingSubjects = findingSubjects;
     }
 
@@ -62,26 +57,19 @@ public class OwnershipReadAdapter {
     }
 
     /**
-     * Every asset's envelope in one statement, for the unpaginated asset list. With the effective cache on it joins
-     * the cache, so a row may lag a change by the propagation delay, and a linked asset whose cache row does not exist
-     * yet has a null status (still refreshing) rather than UNOWNED; staleness is not cached and is null. Without the
-     * cache it walks live.
+     * Every asset's envelope in one statement, for the unpaginated asset list. It joins the effective cache, so a row
+     * may lag a change until it refreshes, and a linked asset whose cache row does not exist yet has a null status
+     * (still refreshing) rather than UNOWNED; staleness is not cached and is null.
      */
     @Transactional(readOnly = true)
     public Map<UUID, Summary> forAllAssets() {
-        String sql = cache.enabled() ? """
+        String sql = """
                 SELECT a.id, a.type, a.ownership_subject_id, c.owner_team_id, t.name, c.ownership_status, c.origin_subject_id,
                        c.assignment_id, oa.winning_source_kind, oa.resolved_at, NULL::boolean, c.inheritance_depth
                   FROM assets a
                   LEFT JOIN ownership_effective_cache c ON c.subject_id = a.ownership_subject_id AND c.role = 'TECHNICAL_OWNER'
                   LEFT JOIN ownership_assignment oa ON oa.id = c.assignment_id
                   LEFT JOIN team t ON t.id = c.owner_team_id
-                """ : """
-                SELECT a.id, a.type, a.ownership_subject_id, e.owner_team_id, t.name, e.ownership_status, e.ownership_origin_subject_id,
-                       e.ownership_assignment_id, e.ownership_source_kind, e.ownership_resolved_at, e.ownership_stale, e.inheritance_depth
-                  FROM assets a
-                  LEFT JOIN ownership_effective_assignment e ON e.subject_id = a.ownership_subject_id
-                  LEFT JOIN team t ON t.id = e.owner_team_id
                 """;
         Map<UUID, Summary> byId = new LinkedHashMap<>();
         jdbc.query(sql, rs -> {
@@ -121,11 +109,7 @@ public class OwnershipReadAdapter {
         if (status != null && !status.isBlank() && !Set.of("OWNED", "UNOWNED", "CONFLICT").contains(status)) {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "Unknown ownership status");
         }
-        if (cache.enabled()) return aiCachedFilterPredicate(alias, teamId, status);
-        return "(CAST(:ownershipTeamId AS uuid) IS NULL OR (SELECT e.owner_team_id FROM ownership_effective_assignment e WHERE e.subject_id = "
-                + alias + ".ownership_subject_id) = :ownershipTeamId)"
-                + " AND (CAST(:ownershipStatus AS text) IS NULL OR COALESCE((SELECT e.ownership_status FROM ownership_effective_assignment e"
-                + " WHERE e.subject_id = " + alias + ".ownership_subject_id), 'UNOWNED') = :ownershipStatus)";
+        return aiCachedFilterPredicate(alias, teamId, status);
     }
 
     /**
@@ -236,21 +220,21 @@ public class OwnershipReadAdapter {
                  WHERE v.external_id = ? AND f.finding_kind = 'VULNERABILITY'
             )""";
 
-    private static final String COVERAGE_EFFECTIVE_LIVE = """
-            , eff AS (
-                SELECT s.sid, e.ownership_status, e.owner_team_id, COALESCE(e.ownership_stale, false) AS stale, false AS refreshing
-                  FROM (SELECT DISTINCT sid FROM fx WHERE sid IS NOT NULL) s
-                 CROSS JOIN LATERAL ownership_effective_for(s.sid) e
-            )""";
-
     /**
      * A linked subject with no cache row, or an invalidated one, is awaiting refresh: it is neither owned nor unowned
      * yet (the convention of {@link #filter}, {@link #forAllAssets} and {@link #coverage}), so it is reported as
-     * REFRESHING and counted as stale. Staleness of an owner claim is not cached, so only refresh state is reported.
+     * REFRESHING and counted as stale. Claim staleness is not cached because it changes with time alone, so it is read
+     * from the winning assignment's claims, as the live view computes it: stale when no active claim at the winning
+     * priority is still fresh.
      */
-    private static final String COVERAGE_EFFECTIVE_CACHED = """
+    private static final String COVERAGE_EFFECTIVE = """
             , eff AS (
-                SELECT s.sid, c.ownership_status, c.owner_team_id, false AS stale,
+                SELECT s.sid, c.ownership_status, c.owner_team_id,
+                       (c.assignment_id IS NOT NULL AND NOT EXISTS (
+                            SELECT 1 FROM ownership_assignment a
+                              JOIN ownership_claim k ON k.subject_id = a.subject_id AND k.role = 'TECHNICAL_OWNER' AND k.status = 'ACTIVE'
+                                   AND k.priority = a.winning_priority AND (k.stale_after IS NULL OR k.stale_after > now())
+                             WHERE a.id = c.assignment_id)) AS stale,
                        (c.subject_id IS NULL OR c.invalidated_at IS NOT NULL) AS refreshing
                   FROM (SELECT DISTINCT sid FROM fx WHERE sid IS NOT NULL) s
                   LEFT JOIN ownership_effective_cache c ON c.subject_id = s.sid AND c.role = 'TECHNICAL_OWNER'
@@ -277,22 +261,21 @@ public class OwnershipReadAdapter {
              GROUP BY GROUPING SETS ((bucket, team_id, label), (bucket, team_id, label, outcome))
             """;
 
-    /** The coverage statement, live or cached (exposed so the SLO test can record its plan). */
-    public static String coverageSql(boolean cached) {
-        return COVERAGE_FINDINGS + (cached ? COVERAGE_EFFECTIVE_CACHED : COVERAGE_EFFECTIVE_LIVE) + COVERAGE_CANONICAL_TAIL + COVERAGE_AGGREGATE;
+    /** The coverage statement (exposed so the SLO test can record its plan). */
+    public static String coverageSql() {
+        return COVERAGE_FINDINGS + COVERAGE_EFFECTIVE + COVERAGE_CANONICAL_TAIL + COVERAGE_AGGREGATE;
     }
 
     /**
      * Affected-owner coverage rows for a CVE's VULNERABILITY findings, in one statement. It reads the effective owner
-     * once per distinct subject:
-     * from {@code ownership_effective_cache} when the cache is enabled, else from the live walk. With the cache, a
-     * linked subject with no cache row or an invalidated one is returned as bucket REFRESHING (all its rows have
-     * {@code stale} set) so the caller keeps it out of the owner buckets and counts it as stale; on the live walk
-     * {@code stale} is the owner claim's staleness. Read-only; a finding with no subject is UNOWNED and is never linked.
+     * once per distinct subject from {@code ownership_effective_cache}. A linked subject with no cache row or an
+     * invalidated one is returned as bucket REFRESHING (all its rows have {@code stale} set) so the caller keeps it out
+     * of the owner buckets and counts it as stale; otherwise {@code stale} is the owner claim's staleness. Read-only; a
+     * finding with no subject is UNOWNED and is never linked.
      */
     @Transactional(readOnly = true)
     public List<CveCoverageRow> cveCoverage(String cveId) {
-        return jdbc.query(coverageSql(cache.enabled()), (rs, n) -> new CveCoverageRow(rs.getString("bucket"),
+        return jdbc.query(coverageSql(), (rs, n) -> new CveCoverageRow(rs.getString("bucket"),
                 rs.getObject("team_id", UUID.class), rs.getString("label"),
                 rs.getInt("outcome_grouped") == 0 ? rs.getString("outcome") : null, rs.getInt("assets"), rs.getInt("occurrences"),
                 rs.getInt("open_findings"), rs.getInt("findings"), rs.getInt("stale")), cveId);
@@ -414,8 +397,8 @@ public class OwnershipReadAdapter {
 
     /**
      * Owner-team / status filter for the inventory or findings consumer (stable team IDs only). An unlinked row
-     * counts as UNOWNED. With the effective cache on, a row matches on its cached result, which may lag a change
-     * by the propagation delay; a linked row whose cache entry does not exist yet matches no team or status.
+     * counts as UNOWNED. A row matches on its cached result, which may lag a change until it refreshes; a linked row
+     * whose cache entry does not exist yet matches no team or status.
      */
     @Transactional(readOnly = true)
     public List<UUID> filter(Consumer consumer, UUID teamId, String status, int limit, UUID after) {
@@ -424,44 +407,26 @@ public class OwnershipReadAdapter {
         String openOnly = consumer == Consumer.FINDINGS ? " AND x.status = 'OPEN' AND x.finding_kind = 'VULNERABILITY'"
                 : " AND x.type IN ('APPLICATION','HOST')";
         int page = Math.max(1, Math.min(limit, MAX_IDS));
-        if (cache.enabled()) {
-            // Team filter drives from the cache's team index; status filter from the base table's order.
-            String sql = "SELECT x.id FROM " + table + " x LEFT JOIN ownership_effective_cache c"
-                    + " ON c.subject_id = x.ownership_subject_id AND c.role = 'TECHNICAL_OWNER'"
-                    + " WHERE (?::uuid IS NULL OR c.owner_team_id = ?)"
-                    + " AND (?::text IS NULL OR CASE WHEN x.ownership_subject_id IS NULL THEN 'UNOWNED' ELSE c.ownership_status END = ?)"
-                    + " AND (?::uuid IS NULL OR x.id > ?)" + openOnly + " ORDER BY x.id LIMIT ?";
-            return jdbc.queryForList(sql, UUID.class, teamId, teamId, status, status, after, after, page);
-        }
-        String sql = "SELECT x.id FROM " + table + " x LEFT JOIN ownership_effective_assignment e ON e.subject_id = x.ownership_subject_id"
-                + " WHERE (?::uuid IS NULL OR e.owner_team_id = ?) AND (?::text IS NULL OR COALESCE(e.ownership_status, 'UNOWNED') = ?)"
+        // Team filter drives from the cache's team index; status filter from the base table's order.
+        String sql = "SELECT x.id FROM " + table + " x LEFT JOIN ownership_effective_cache c"
+                + " ON c.subject_id = x.ownership_subject_id AND c.role = 'TECHNICAL_OWNER'"
+                + " WHERE (?::uuid IS NULL OR c.owner_team_id = ?)"
+                + " AND (?::text IS NULL OR CASE WHEN x.ownership_subject_id IS NULL THEN 'UNOWNED' ELSE c.ownership_status END = ?)"
                 + " AND (?::uuid IS NULL OR x.id > ?)" + openOnly + " ORDER BY x.id LIMIT ?";
         return jdbc.queryForList(sql, UUID.class, teamId, teamId, status, status, after, after, page);
-    }
-
-    /** Whether the effective cache backs list reads (so a list query may join it instead of walking live). */
-    public boolean cacheEnabled() {
-        return cache.enabled();
     }
 
     /**
      * Subquery selecting the IDs of CORE (VULNERABILITY) findings whose effective owner team and/or status match, for
      * the findings list's projection filter (plan §9.7). It binds {@code :ownershipTeamId} and {@code :ownershipStatus}
-     * (either may be null). With the effective cache on the statement is shaped by the filters actually set, so a team
-     * filter drives from the cache's {@code (owner_team_id, ownership_status)} index and never scans the findings
-     * table (Release 3 F2); an OR-null predicate would hide the filter from the planner. Without the cache it walks the
-     * live view.
+     * (either may be null). The statement is shaped by the filters actually set, so a team filter drives from the
+     * cache's {@code (owner_team_id, ownership_status)} index and never scans the findings table (Release 3 F2); an
+     * OR-null predicate would hide the filter from the planner.
      */
     public String findingFilterSubquery(UUID teamId, String status) {
         if (status != null && !Set.of("OWNED", "UNOWNED", "CONFLICT").contains(status)) {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
                     "Unknown ownership status");
-        }
-        if (!cache.enabled()) {
-            return "SELECT f.id FROM findings f LEFT JOIN ownership_effective_assignment e ON e.subject_id = f.ownership_subject_id"
-                    + " WHERE f.finding_kind = 'VULNERABILITY'"
-                    + " AND (CAST(:ownershipTeamId AS uuid) IS NULL OR e.owner_team_id = :ownershipTeamId)"
-                    + " AND (CAST(:ownershipStatus AS text) IS NULL OR COALESCE(e.ownership_status, 'UNOWNED') = :ownershipStatus)";
         }
         if (teamId != null) {
             // A team is only ever OWNED, so the team index answers it; a status refines within the team.
@@ -520,29 +485,19 @@ public class OwnershipReadAdapter {
             scope += " AND EXISTS (SELECT 1 FROM ownership_subject s WHERE s.id = x.ownership_subject_id AND s.subject_type = ?)";
             args.add(subjectType);
         }
-        String sql;
-        if (cache.enabled()) {
-            // AI artifacts are a small family against a cache that also holds every inventory and occurrence subject, so
-            // a hash join scans the whole cache (2.8 s at 250,000 artifacts over 5 million rows, Release 3 F7). The
-            // LATERAL probe keeps it to one primary-key lookup per artifact.
-            String cacheJoin = consumer == Consumer.AI
-                    ? " LEFT JOIN LATERAL (SELECT c.subject_id, c.ownership_status, c.invalidated_at FROM ownership_effective_cache c"
-                            + " WHERE c.subject_id = x.ownership_subject_id AND c.role = 'TECHNICAL_OWNER' LIMIT 1) c ON true"
-                    : " LEFT JOIN ownership_effective_cache c ON c.subject_id = x.ownership_subject_id AND c.role = 'TECHNICAL_OWNER'";
-            sql = "SELECT count(*) FILTER (WHERE c.ownership_status = 'OWNED') AS owned,"
-                    + " count(*) FILTER (WHERE c.ownership_status = 'UNOWNED') AS unowned,"
-                    + " count(*) FILTER (WHERE c.ownership_status = 'CONFLICT') AS conflict,"
-                    + " count(*) FILTER (WHERE x.ownership_subject_id IS NULL) AS unlinked,"
-                    + " count(*) FILTER (WHERE x.ownership_subject_id IS NOT NULL AND (c.subject_id IS NULL OR c.invalidated_at IS NOT NULL)) AS refreshing"
-                    + " FROM " + table + " x" + cacheJoin + scope;
-        } else {
-            sql = "SELECT count(*) FILTER (WHERE e.ownership_status = 'OWNED') AS owned,"
-                    + " count(*) FILTER (WHERE x.ownership_subject_id IS NOT NULL AND (e.ownership_status = 'UNOWNED' OR e.ownership_status IS NULL)) AS unowned,"
-                    + " count(*) FILTER (WHERE e.ownership_status = 'CONFLICT') AS conflict,"
-                    + " count(*) FILTER (WHERE x.ownership_subject_id IS NULL) AS unlinked,"
-                    + " 0 AS refreshing"
-                    + " FROM " + table + " x LEFT JOIN ownership_effective_assignment e ON e.subject_id = x.ownership_subject_id" + scope;
-        }
+        // AI artifacts are a small family against a cache that also holds every inventory and occurrence subject, so a
+        // hash join scans the whole cache (2.8 s at 250,000 artifacts over 5 million rows, Release 3 F7). The LATERAL
+        // probe keeps it to one primary-key lookup per artifact.
+        String cacheJoin = consumer == Consumer.AI
+                ? " LEFT JOIN LATERAL (SELECT c.subject_id, c.ownership_status, c.invalidated_at FROM ownership_effective_cache c"
+                        + " WHERE c.subject_id = x.ownership_subject_id AND c.role = 'TECHNICAL_OWNER' LIMIT 1) c ON true"
+                : " LEFT JOIN ownership_effective_cache c ON c.subject_id = x.ownership_subject_id AND c.role = 'TECHNICAL_OWNER'";
+        String sql = "SELECT count(*) FILTER (WHERE c.ownership_status = 'OWNED') AS owned,"
+                + " count(*) FILTER (WHERE c.ownership_status = 'UNOWNED') AS unowned,"
+                + " count(*) FILTER (WHERE c.ownership_status = 'CONFLICT') AS conflict,"
+                + " count(*) FILTER (WHERE x.ownership_subject_id IS NULL) AS unlinked,"
+                + " count(*) FILTER (WHERE x.ownership_subject_id IS NOT NULL AND (c.subject_id IS NULL OR c.invalidated_at IS NOT NULL)) AS refreshing"
+                + " FROM " + table + " x" + cacheJoin + scope;
         Map<String, Object> row = jdbc.queryForMap(sql, args.toArray());
         return new Coverage(num(row.get("owned")), num(row.get("unowned")),
                 num(row.get("conflict")), num(row.get("unlinked")), num(row.get("refreshing")));
@@ -560,12 +515,10 @@ public class OwnershipReadAdapter {
      */
     @Transactional(readOnly = true)
     public ExceptionsByTeam exceptionsByTeam() {
-        String teamId = cache.enabled() ? "c.owner_team_id" : "e.owner_team_id";
-        String join = cache.enabled()
-                ? " LEFT JOIN ownership_effective_cache c ON c.subject_id = f.ownership_subject_id AND c.role = 'TECHNICAL_OWNER'"
-                : " LEFT JOIN ownership_effective_assignment e ON e.subject_id = f.ownership_subject_id";
-        List<ExceptionTeamRow> rows = jdbc.query("SELECT " + teamId + " AS team_id, t.name, COALESCE(f.exception_type, 'DEFERRED') AS exception_type,"
-                + " count(*) AS n FROM findings f" + join + " LEFT JOIN team t ON t.id = " + teamId
+        List<ExceptionTeamRow> rows = jdbc.query("SELECT c.owner_team_id AS team_id, t.name, COALESCE(f.exception_type, 'DEFERRED') AS exception_type,"
+                + " count(*) AS n FROM findings f"
+                + " LEFT JOIN ownership_effective_cache c ON c.subject_id = f.ownership_subject_id AND c.role = 'TECHNICAL_OWNER'"
+                + " LEFT JOIN team t ON t.id = c.owner_team_id"
                 + " WHERE f.status = 'SUPPRESSED' AND f.finding_kind = 'VULNERABILITY'"
                 + " GROUP BY 1, 2, 3 ORDER BY t.name NULLS LAST, 3",
                 (rs, n) -> new ExceptionTeamRow(rs.getObject("team_id", UUID.class), rs.getString("name"), rs.getString("exception_type"), rs.getLong("n")));

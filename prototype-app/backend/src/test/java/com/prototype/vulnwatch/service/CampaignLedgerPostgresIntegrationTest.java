@@ -115,7 +115,9 @@ class CampaignLedgerPostgresIntegrationTest {
                 INSERT INTO ownership_effective_cache (tenant_id, subject_id, ownership_status, owner_team_id, assignment_id, inheritance_path,
                     inheritance_depth, refreshed_at)
                 SELECT ?, a.subject_id, 'OWNED', ?, a.id, ARRAY[a.subject_id], 0, now() - interval '1 day'
-                  FROM ownership_assignment a WHERE a.subject_id = ?""", tenant.getId(), identity, assetSubject(host));
+                  FROM ownership_assignment a WHERE a.subject_id = ?
+                ON CONFLICT (tenant_id, subject_id, role) DO UPDATE SET owner_team_id = EXCLUDED.owner_team_id,
+                    refreshed_at = EXCLUDED.refreshed_at""", tenant.getId(), identity, assetSubject(host));
 
         CampaignPreviewResponse preview = campaigns.preview(tenant, cveRequest("Preview", false, List.of()));
         assertThat(preview.memberCount()).isEqualTo(1);

@@ -1048,7 +1048,6 @@ Per-tenant DDL now runs on its own Flyway line, separate from the platform's sta
 | `app.security.tenant-keys.wrapper` | `APP_TENANT_KEY_WRAPPER` | `disabled` | Per-tenant data-key wrapper. `disabled` makes every directory/PII write fail closed; `local` is refused unless `APP_ENVIRONMENT` is local/test |
 | `app.security.tenant-keys.local-master-key` | `APP_TENANT_KEY_LOCAL_MASTER_KEY` | — | Master key for the `local` wrapper |
 | `app.security.tenant-keys.cache-ttl` / `cache-max-keys` | `APP_TENANT_KEY_CACHE_TTL` / `APP_TENANT_KEY_CACHE_MAX_KEYS` | `PT10M` / `10000` | In-memory DEK cache bounds |
-| `app.ownership.effective-cache.enabled` | `APP_OWNERSHIP_EFFECTIVE_CACHE_ENABLED` | `false` | Cached ownership filter/coverage reads and the per-minute cache refresh; needed at expected size |
 | `app.ownership.servicenow.producer-enabled` | — | `false` | Publish ServiceNow ownership claims after each successful CMDB sync (`department-claims` adds the department field, default `false`) |
 | `app.ownership.maintenance.cron` / `batch-size` / `max-batches-per-tenant` | — | `0 * * * * *` / `500` / `20` | Ownership maintenance schedule and bounds |
 | `spring.datasource.url` | `DB_URL` (or `DB_HOST`/`DB_PORT`/`DB_NAME`) | `jdbc:postgresql://localhost:5432/vulnwatch` | Database URL |
@@ -1115,8 +1114,8 @@ All cron times below are UTC. The [schedule matrix](<../Working Knowledge/AWS/PH
 | Every 5 sec (default) | Process pending AI Grid policy rollout tasks (`AiGridPolicyRolloutService.processPendingTasks`) |
 | Every 5 sec (default) | Process pending AI Grid policy deprecation tasks (`AiGridPolicyDeprecationService.processPendingTasks`) |
 | Midnight | Re-run all approved suppression rules |
-| Every 1 min (default) | Ownership maintenance (`OwnershipMaintenanceJob.run`): claim expiry, re-resolution queue, CORE asset/finding linking once CORE leaves LEGACY, effective-cache refresh when enabled. Skipped on `api` and `schema-migrator` nodes |
-| Hourly at `:07` (default) | Ownership effective-cache reconciliation (`OwnershipMaintenanceJob.reconcileCache`); no-op while the cache is off |
+| Every 1 min (default) | Ownership maintenance (`OwnershipMaintenanceJob.run`): claim expiry, re-resolution queue, CORE asset/finding linking once CORE leaves LEGACY, effective-cache refresh for changes not already refreshed after commit. Skipped on `api` and `schema-migrator` nodes |
+| Hourly at `:07` (default) | Ownership effective-cache reconciliation (`OwnershipMaintenanceJob.reconcileCache`): queues active subjects with no cache row |
 
 ---
 

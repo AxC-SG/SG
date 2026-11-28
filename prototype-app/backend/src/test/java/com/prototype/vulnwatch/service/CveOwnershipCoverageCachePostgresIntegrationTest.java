@@ -35,7 +35,8 @@ class CveOwnershipCoverageCachePostgresIntegrationTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
-        registry.add("app.ownership.effective-cache.enabled", () -> "true");
+        // No after-commit refresh, so these tests drive missing and invalidated rows themselves.
+        registry.add("app.ownership.effective-cache.immediate-max-rows", () -> "0");
     }
 
     @Autowired private CveOwnershipCoverageService coverage;
@@ -184,7 +185,7 @@ class CveOwnershipCoverageCachePostgresIntegrationTest {
         System.out.println("COVERAGE_SLO cache=on shape=" + shape + " runs=" + millis + " p95Ms=" + p95);
         if (explain) {
             System.out.println("COVERAGE_EXPLAIN_BEGIN");
-            jdbc.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + OwnershipReadAdapter.coverageSql(true), String.class, vulnerability.getExternalId())
+            jdbc.queryForList("EXPLAIN (ANALYZE, BUFFERS) " + OwnershipReadAdapter.coverageSql(), String.class, vulnerability.getExternalId())
                     .forEach(System.out::println);
             System.out.println("COVERAGE_EXPLAIN_END");
         }

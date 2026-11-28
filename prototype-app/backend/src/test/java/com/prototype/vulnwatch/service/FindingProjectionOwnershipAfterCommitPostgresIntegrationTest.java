@@ -29,19 +29,18 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * With the effective cache off (the default), the findings list's owner team, status and owner grouping read the live
- * effective assignment, not an empty cache, and never the free-text asset owner columns. Offset (JPA) paging refuses the
- * owner group, as it refuses the other ownership filters.
+ * The findings list's owner team, status and owner grouping read the effective cache, and a small ownership change is
+ * in the cache as soon as it commits, with no maintenance pass. They never read the free-text asset owner columns.
+ * Offset (JPA) paging refuses the owner group, as it refuses the other ownership filters.
  */
 @PostgresIntegrationTest
-class FindingProjectionOwnershipLiveViewPostgresIntegrationTest {
+class FindingProjectionOwnershipAfterCommitPostgresIntegrationTest {
 
-    private static final LocalPostgresTestDatabase.DatabaseConfig DATABASE = LocalPostgresTestDatabase.provision("finding_projection_owner_live");
+    private static final LocalPostgresTestDatabase.DatabaseConfig DATABASE = LocalPostgresTestDatabase.provision("finding_projection_owner_after_commit");
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
-        registry.add("app.ownership.effective-cache.enabled", () -> "false");
     }
 
     @Autowired private FindingProjectionQueryService projection;
@@ -83,12 +82,14 @@ class FindingProjectionOwnershipLiveViewPostgresIntegrationTest {
     }
 
     @Test
-    void ownerColumnsAndGroupingReadTheLiveAssignmentWithTheCacheOff() {
+    void ownerColumnsAndGroupingShowAChangeAsSoonAsItCommits() {
         UUID payments = teams.createTeam("Payments", null, null, "admin").id();
         UUID owned = finding(ownedHost(payments, "Legacy Owners"));
         UUID unowned = finding(host("Legacy Owners"));
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_effective_cache", Long.class))
-                .as("nothing is cached").isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_effective_cache WHERE invalidated_at IS NULL", Long.class))
+                .as("both subjects were cached right after their commits, with no maintenance pass").isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_cache_invalidation", Long.class))
+                .as("nothing is left for the job").isZero();
 
         var rows = projection.loadRows(tenant, filter(null, null));
         assertThat(rows).filteredOn(r -> r.findingId().equals(owned)).singleElement().satisfies(r -> {

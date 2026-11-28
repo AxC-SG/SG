@@ -46,7 +46,6 @@ class AiOwnershipCachedFilterPostgresIntegrationTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
-        registry.add("app.ownership.effective-cache.enabled", () -> "true");
     }
 
     @Autowired private AiGridOwnerAssignmentService owners;
@@ -88,7 +87,6 @@ class AiOwnershipCachedFilterPostgresIntegrationTest {
 
     @Test
     void cachedAiFiltersAndCoverageMatchTheLiveAnswers() {
-        assertThat(cache.enabled()).isTrue();
         UUID owned = artifact("owned");
         UUID conflicted = artifact("conflicted");
         UUID unowned = artifact("unowned");

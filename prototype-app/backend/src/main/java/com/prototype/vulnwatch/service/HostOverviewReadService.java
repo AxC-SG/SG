@@ -21,32 +21,35 @@ public class HostOverviewReadService {
     }
 
     public List<Signal> list(Tenant tenant) {
+        // The operating system comes from the first package, by name, with a field that names one. Fields are matched
+        // one at a time so words from neighbouring fields cannot combine.
         return scope.run(tenant, () -> jdbc.query("""
-                with host_software as (
-                  select c.asset_id,
-                    lower(concat_ws(' ',s.display_name,s.publisher,s.normalized_product,s.normalized_publisher)) as label
+                with operating_system_matches as (
+                  select c.asset_id,s.display_name,s.id,field.position,case
+                    when field.value like '%windows server%' then 'Windows Server'
+                    when field.value like '%windows%' then 'Windows'
+                    when field.value like '%ubuntu%' then 'Ubuntu'
+                    when field.value like '%debian%' then 'Debian'
+                    when field.value like '%amazon linux%' then 'Amazon Linux'
+                    when field.value like '%red hat%' or field.value like '%rhel%' then 'RHEL'
+                    when field.value like '%centos%' then 'CentOS'
+                    when field.value like '%rocky%' then 'Rocky Linux'
+                    when field.value like '%suse%' then 'SUSE Linux'
+                    when field.value like '%mac os%' or field.value like '%macos%' or field.value like '%os x%' then 'macOS'
+                    when field.value like '%linux%' then 'Linux'
+                  end as label
                   from cis c join software_instances s on s.ci_id=c.id
+                  cross join lateral (values (1,lower(s.display_name)),(2,lower(s.publisher)),
+                    (3,lower(s.normalized_product)),(4,lower(s.normalized_publisher))) as field(position,value)
                   where c.tenant_id=:tenantId
                 ), operating_systems as (
-                  select asset_id,min(case
-                    when label like '%windows server%' then '01Windows Server'
-                    when label like '%windows%' then '02Windows'
-                    when label like '%ubuntu%' then '03Ubuntu'
-                    when label like '%debian%' then '04Debian'
-                    when label like '%amazon linux%' then '05Amazon Linux'
-                    when label like '%red hat%' or label like '%rhel%' then '06RHEL'
-                    when label like '%centos%' then '07CentOS'
-                    when label like '%rocky%' then '08Rocky Linux'
-                    when label like '%suse%' then '09SUSE Linux'
-                    when label like '%mac os%' or label like '%macos%' or label like '%os x%' then '10macOS'
-                    when label like '%linux%' then '11Linux'
-                  end) as label
-                  from host_software group by asset_id
+                  select distinct on (asset_id) asset_id,label from operating_system_matches
+                  where label is not null order by asset_id,display_name,id,position
                 ), finding_counts as (
                   select asset_id,count(*) as total from findings
                   where tenant_id=:tenantId and status<>'RESOLVED' group by asset_id
                 )
-                select a.id,coalesce(substring(o.label from 3),'Unknown') as operating_system,
+                select a.id,coalesce(o.label,'Unknown') as operating_system,
                   coalesce(f.total,0) as open_finding_count
                 from assets a left join operating_systems o on o.asset_id=a.id
                   left join finding_counts f on f.asset_id=a.id
