@@ -196,7 +196,7 @@ The asset-detail section shows component/version, comparison state, age, source-
 
 ### Policy readiness trace (static implementation evidence)
 
-All candidate paths use collector → `AiSecurityFieldContract`/sanitizer → stored observation/snapshot → provider-owned facts → package requirements → governance distribution → tenant selection. Package lifecycle/release values below describe source content only. The source lifecycle/release, exact required facts/freshness, capabilities, relationships and provider/native-kind scope for all candidates are recorded in [harm-policy-readiness.json](harm-policy-readiness.json). Live approval/certification, distribution/canary visibility, tenant selections and fresh tenant evidence are **unverified**. No tenant policy selections are changed by this implementation.
+All candidate paths use collector → `AiSecurityFieldContract`/sanitizer → stored observation/snapshot → provider-owned facts → package requirements → governance distribution → tenant selection. Package lifecycle/release values below describe source content only. The source lifecycle/release, exact required facts/freshness, capabilities, relationships and provider/native-kind scope for all candidates are recorded in harm-policy-readiness.json. Live approval/certification, distribution/canary visibility, tenant selections and fresh tenant evidence are **unverified**. No tenant policy selections are changed by this implementation.
 
 | Objective / provider | Collection and safe storage | Normalized evidence / package requirements | Policy IDs | Release / tenant readiness |
 |---|---|---|---|---|

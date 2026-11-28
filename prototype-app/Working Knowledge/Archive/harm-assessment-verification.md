@@ -42,4 +42,4 @@ Platform migration V9 and tenant migration V15 were verified against disposable 
 
 H14 remains DRAFT/PAUSED with default DISABLED selection. Owner-facing findings require existing certification, approved distribution, release, canary visibility and tenant selection gates. Production tenant evidence and rollout readiness remain unverified. No tenant policies were bulk-enabled, and no provider API calls or raw-content collection were added.
 
-See the [metadata matrix](ai-grid-harm-policy-metadata-matrix.md) and [policy readiness manifest](harm-policy-readiness.json) for supported claims and deferred evidence requirements. Existing unrelated working-tree changes were preserved.
+See the [metadata matrix](ai-grid-harm-policy-metadata-matrix.md) and policy readiness manifest for supported claims and deferred evidence requirements. Existing unrelated working-tree changes were preserved.

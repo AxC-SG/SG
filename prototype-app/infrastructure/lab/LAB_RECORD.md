@@ -1,10 +1,10 @@
 # ScoutGrid AWS lab (Sydney)
 
-One folder for everything about the Sydney application lab: how to run it, the corrected IAM grants, the exact lab configuration, and the evidence from the November 12, 2026 run. Production fixes are listed in [FINDINGS.md](FINDINGS.md).
+How to run the Sydney application lab, its environment and its history since the November 12, 2026 run. The lab tooling, configuration and IAM grants are in this folder ([README](README.md)). Raw run evidence was removed from the repository on November 28, 2026; git history keeps it.
 
 **Status at 16:30 UTC, November 12, 2026:** the lab is **running**. The owner signed in as platform owner and as the SG Internal administrator. There is no cleanup deadline. Billable runtime costs about USD 0.30 per hour until lab-down.
 
-**November 13, 2026 — the lab is the only ScoutGrid environment** ([plan](../LAB_SOLE_ENVIRONMENT_PLAN.md)). Render is being retired. The public Vercel site `https://scoutgrid.io` becomes the lab's single frontend origin, calling `https://api-lab.scoutgrid.io/api`. The cutover was applied on November 13 and the Amplify frontend at `lab.scoutgrid.io` was removed the same day (record: `evidence/2026-11-13/cutover-rollback.json`). The lab stays up for the week of November 13; `scripts/lab.sh` brings it up or parks it. While the lab is down, sign-in and the demo form on `scoutgrid.io` are offline. Do not onboard real customers onto the lab.
+**November 13, 2026 — the lab is the only ScoutGrid environment.** Render is being retired. The public Vercel site `https://scoutgrid.io` becomes the lab's single frontend origin, calling `https://api-lab.scoutgrid.io/api`. The cutover was applied on November 13 and the Amplify frontend at `lab.scoutgrid.io` was removed the same day. The lab stays up for the week of November 13; `scripts/lab.sh` brings it up or parks it. While the lab is down, sign-in and the demo form on `scoutgrid.io` are offline. Do not onboard real customers onto the lab.
 
 ## Environment
 
@@ -45,7 +45,7 @@ The lab ceiling is **USD 100 per month, inclusive**, measured as **gross usage b
 
 ## Lab up and lab down (`scripts/lab.sh`)
 
-The lab scripts, tfvars and IAM grants live in [`prototype-app/infrastructure/lab/`](../../../infrastructure/lab/README.md). Run the commands below from that directory.
+The lab scripts, tfvars and IAM grants live in this folder ([README](README.md)). Run the commands below from `prototype-app/infrastructure/lab/`.
 
 1. Sign in for the AWS CLI: `aws login --profile scoutgrid-lab --region ap-southeast-2`. Choose account `736486260824`, never production.
 2. Run `scripts/lab.sh status` to see RDS, services, ALB, NAT, DNS and cost against the budget rule.
@@ -53,7 +53,7 @@ The lab scripts, tfvars and IAM grants live in [`prototype-app/infrastructure/la
 4. **Down** (about 10–15 minutes): `scripts/lab.sh down`. It first simulates every lab-up permission (so the lab is never parked by a role that cannot bring it back), plans `runtime-down.tfvars`, asks for `yes`, applies, then stops RDS and removes the `api-lab` CNAME. It attempts both even if one fails and exits 1 naming the step that failed. Offline tests: `scripts/tests/lab.test.sh` (run in CI).
 5. `scripts/lab.sh plan-up` and `plan-down` produce and check the plan without applying. `scripts/lab.sh simulate [up|down]` runs only the IAM simulation.
 
-Requirements: Terraform 1.13.5; profile `sglab-cycle` for role `ScoutGridSydneyLabCycle` ([matrix](../../../infrastructure/lab/grants/LAB_CYCLE_MATRIX.md), attached November 13); a Cloudflare token limited to DNS Edit on `scoutgrid.io` saved with `security add-generic-password -s scoutgrid-cloudflare-dns -a scoutgrid -w`. Without the token the script prints the DNS record to set by hand.
+Requirements: Terraform 1.13.5; profile `sglab-cycle` for role `ScoutGridSydneyLabCycle` ([matrix](grants/LAB_CYCLE_MATRIX.md), attached November 13); a Cloudflare token limited to DNS Edit on `scoutgrid.io` saved with `security add-generic-password -s scoutgrid-cloudflare-dns -a scoutgrid -w`. Without the token the script prints the DNS record to set by hand.
 
 The script never changes task definitions, data, identity or foundation resources. A plan that wants any of those stops with REFUSED and goes through the reviewed Bootstrap or Apply path instead.
 
@@ -83,7 +83,7 @@ VITE_DURABLE_BOM_UPLOADS_ENABLED=true
 VITE_TURNSTILE_SITE_KEY=0x4AAAAAAF9qZ1T6AfbbM6kS   # public site key
 ```
 
-In Vercel these are Production environment variables of `scout-frontend`. Preview deployments (`*.vercel.app`) cannot sign in: the API accepts exactly one browser origin. Build with Node 24 (`engines.node = 24.x`): `tsc -b --force && vite build && node scripts/verify-production-bundle.mjs`. The November 12 bundle is `evidence/2026-11-12/claude-takeover/frontend-lab-0ae3de9.zip` (SHA-256 `c1ae294a47ac0ca2d2a3bad872e8d460e6420708ad52731b2f1a8bc64059050d`).
+In Vercel these are Production environment variables of `scout-frontend`. Preview deployments (`*.vercel.app`) cannot sign in: the API accepts exactly one browser origin. Build with Node 24 (`engines.node = 24.x`): `tsc -b --force && vite build && node scripts/verify-production-bundle.mjs`.
 
 ## Lab deviations from the reviewed candidate (still live)
 
@@ -92,18 +92,13 @@ In Vercel these are Production environment variables of `scout-frontend`. Previe
 - `api` and `worker` were created by CLI from Terraform-planned parameters (`infrastructure/lab/config/create-service-*.json`) and then imported into state.
 - `scoutgrid-lab-migrator:1` is still registered, but its execution role can no longer read the enrollment secret.
 
-## Folder map
+## Where things are
 
 | Path | Contents |
 |---|---|
-| `FINDINGS.md` | Defects and gaps found by the lab, with the production fix for each |
-| [`infrastructure/lab/grants/`](../../../infrastructure/lab/grants/) | Every IAM grant used or corrected in the run. `LAB_CYCLE_MATRIX.md`, `lab-cycle.json` and `lab-cutover-once.json` were attached on November 13 with owner approval; they supersede `teardown-lab-down.PROPOSED-NOT-ATTACHED.json`. |
-| [`infrastructure/lab/config/`](../../../infrastructure/lab/config/) | Lab tfvars per stage (`runtime-running`, `runtime-down`, `runtime-noenroll`, `runtime-stopped`), service create requests, task-definition change, migrator request, saved MFA config |
-| [`infrastructure/lab/scripts/`](../../../infrastructure/lab/scripts/) | `lab.sh` (up, down, status, plan-only, IAM simulation), its offline tests, and `bootstrap-sydney-state.sh` |
-| `evidence/2026-11-12/recovery-status/` | Run log (`STATUS.md`, `OWNER_DECISION_20261112_1310Z.md`), cleanup sequence, access reviews |
-| `evidence/2026-11-12/codex-run/` | Codex's run artifacts: preflight tools, readbacks, policy templates, recovered commands |
-| `evidence/2026-11-12/claude-takeover/` | Frontend bundle, migrator run record |
-| `evidence/2026-11-11-prep/` | November 11 preparation evidence (`integrated-lab-20261111`, `frontend-qualification-20261111`, `cd741250faf4`), moved here from `release-evidence/` |
+| [`grants/`](grants/) | Every IAM grant used or corrected in the run. `LAB_CYCLE_MATRIX.md`, `lab-cycle.json` and `lab-cutover-once.json` were attached on November 13 with owner approval; they supersede `teardown-lab-down.PROPOSED-NOT-ATTACHED.json`. |
+| [`config/`](config/) | Lab tfvars per stage (`runtime-running`, `runtime-down`, `runtime-noenroll`, `runtime-stopped`), service create requests, task-definition change, migrator request, saved MFA config |
+| [`scripts/`](scripts/) | `lab.sh` (up, down, status, plan-only, IAM simulation), its offline tests, and `bootstrap-sydney-state.sh` |
 
 ## Running lab Terraform from this repo
 

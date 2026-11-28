@@ -90,7 +90,7 @@ The backend was recreated with `APP_RUNTIME_ROLE=all`, retaining the workspace, 
 
 The same job was claimed on attempt one and finished. The sync run now shows **PARTIAL SUCCESS**, nine discovered repositories, seven failed repositories, and **2,107 ingested components**. GitHub returned 404 for some repository SBOM requests. The UI Run History renders the final status and component count. The job's terminal `SUCCEEDED` status denotes completion of the batch; the sync-run result carries the partial-success outcome.
 
-![Completed local GitHub SBOM run](verification/ui2-backend-2026-10-30/sbom-run-history.png)
+!Completed local GitHub SBOM run
 
 ## Remaining limits
 
@@ -103,10 +103,10 @@ The same job was claimed on attempt one and finished. The sync run now shows **P
 
 ## Saved evidence
 
-- [Machine-readable verification summary](verification/ui2-backend-2026-10-30/summary.json)
-- [Frontend/backend endpoint mapping](verification/ui2-backend-2026-10-30/contracts.json)
-- [Live route and API observations](verification/ui2-backend-2026-10-30/live.json)
-- [Exact empty-response and authorization probes](verification/ui2-backend-2026-10-30/probes.json)
-- [Stored SBOM completion result](verification/ui2-backend-2026-10-30/sbom-outcome.json)
+- Machine-readable verification summary
+- Frontend/backend endpoint mapping
+- Live route and API observations
+- Exact empty-response and authorization probes
+- Stored SBOM completion result
 
 The initial verification applied only the local backend runtime repair. The subsequent source fixes, test updates, local SBOM count correction, and revalidation are recorded in [the follow-up report](ui2-backend-wiring-fixes-2026-10-30.md).

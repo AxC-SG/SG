@@ -1,12 +1,12 @@
 # Phase 3 schedule matrix
 
 Current ownership integration checkpoint (November 17, 2026): lab-only, release-blocked; see the
-[integration review](../Ownership/ownership-release-2-integration-review.md). AWS/GCP discovery policy injection is
+[integration review](../ownership/ownership-release-2-integration-review.md). AWS/GCP discovery policy injection is
 restored and tested under API, worker and schema-migrator roles. The new campaign reconciler defaults to every 15
 minutes on worker/all nodes and is independent of ownership read waves; cron `-` disables that scheduled work.
 Checked-in annotations and local wiring tests do not establish deployed schedules or elapsed-time qualification.
 
-Source inventory: 2026-10-20 (ownership rows added 2026-11-12 for PR #71); maintenance qualification updated 2026-10-21. Every executable `@Scheduled` entrypoint in `src/main/java` is listed below (comments and disabled source files are excluded). All callbacks also depend on `app.scheduling.enabled`. Configuration keys describe checked-in controls; effective deployment values are recorded separately in [runtime-topology-check.md](runtime-topology-check.md).
+Source inventory: 2026-10-20 (ownership rows added 2026-11-12 for PR #71); maintenance qualification updated 2026-10-21. Every executable `@Scheduled` entrypoint in `src/main/java` is listed below (comments and disabled source files are excluded). All callbacks also depend on `app.scheduling.enabled`. Configuration keys describe checked-in controls; effective deployment values need separate read-only environment verification.
 
 RETAIN means the listed coordination mechanism exists; it does not substitute for the final overlap/restart test. QUALIFY identifies a bounded review/test task, FIX identifies a concrete remaining gap, and DISABLED is a hard containment boundary. These explicit remaining items keep P13 open. No unlocked-annotation count is presented as a defect count.
 
@@ -87,4 +87,4 @@ The subsequent October 21 demo continuation adds 13 `DemoExpiryDeliveryPostgresI
 
 The schedule inventory remains 48 callbacks, with all 27 source cron annotations explicitly UTC. No feature containment was lifted. P13 remains open solely to its environment-specific evidence and any failures found during that qualification; see [release qualification](PHASE_3_RELEASE_QUALIFICATION.md).
 
-The implementation closure audit adds platform V6 for the rollout waiting-state constraint and legacy unleased-claim grace. `AiGridPolicyRolloutRecoveryPostgresIntegrationTest` covers exact merged request identity, delayed observations, expired/healthy claims, exhausted attempts, explicit retry and revoked waiting/claimed tasks. The callback inventory and tenant V5 floor are unchanged. See [implementation closure](AWS_APPLICATION_PREREQUISITES_IMPLEMENTATION_CLOSURE.md) for the final snapshot and qualification boundary.
+The implementation closure audit adds platform V6 for the rollout waiting-state constraint and legacy unleased-claim grace. `AiGridPolicyRolloutRecoveryPostgresIntegrationTest` covers exact merged request identity, delayed observations, expired/healthy claims, exhausted attempts, explicit retry and revoked waiting/claimed tasks. The callback inventory and tenant V5 floor are unchanged. The implementation closure record holds the final snapshot and qualification boundary.

@@ -10,9 +10,9 @@ Last updated: 2026-10-28 (UI 2.0 documentation alignment)
 
 The migration is complete for tenant, platform and authentication screens. Presentation is shared through UI 2.0; business workflows still use the existing queries, DTOs, enums, mutations and authorization. The `/demo` public site intentionally has its own styling boundary.
 
-New screens follow [the UI development standard](<../Working Knowledge/New UI 2.0/ui-development-standard.md>). Keep domain distinctions visible: queue totals versus narrowed/page-local results, selection versus detail navigation, CVE applicability versus analyst impact, persisted assessments versus local drafts, and roles versus tenant entitlements. Reuse shared presentation without merging these semantics or inventing unsupported actions. Retired Fix Intelligence pages redirect to Findings; contained runtime/provider/patch capabilities remain unavailable.
+New screens follow [the UI development standard](ui/ui-development-standard.md). Keep domain distinctions visible: queue totals versus narrowed/page-local results, selection versus detail navigation, CVE applicability versus analyst impact, persisted assessments versus local drafts, and roles versus tenant entitlements. Reuse shared presentation without merging these semantics or inventing unsupported actions. Retired Fix Intelligence pages redirect to Findings; contained runtime/provider/patch capabilities remain unavailable.
 
-Changes to shared interaction or presentation patterns require user approval during development after explaining alternatives, pros/cons and how affected screens will converge. See [current migration state](<../Working Knowledge/New UI 2.0/CURRENT_STATE.md>) for historical verification limits.
+Changes to shared interaction or presentation patterns require user approval during development after explaining alternatives, pros/cons and how affected screens will converge.
 
 ## Core Concept: What VulnWatch Does
 
@@ -283,7 +283,7 @@ The legacy `OwnershipRule` engine, which wrote the free-text `finding.ownerGroup
 
 ## Canonical Ownership (Release 1)
 
-Ownership MVP Release 1 (PR #71) resolves each asset, and through it each vulnerability finding, to one accountable **team**. It is built but off by default. The [plan](ownership-capability-mvp-plan.md) defines the product rules; [the Phase 0A design](ownership-phase-0a-design.md) §8.1 records what is built.
+Ownership MVP Release 1 (PR #71) resolves each asset, and through it each vulnerability finding, to one accountable **team**. It is built but off by default. [The Phase 0A design](ownership/ownership-phase-0a-design.md) §8.1 records what is built.
 
 **Teams and directory.** Teams have unique names and aliases in one namespace. People and groups come from manual entry or CSV import (preview, then commit of the same file within 30 minutes). Email is only a link hint: two people with the same email are never merged; the import raises an `AMBIGUOUS_IDENTITY` review item. Directory contact details are encrypted per tenant and masked in responses. Directory writes are refused until the tenant's data key is provisioned and ready.
 
@@ -308,8 +308,8 @@ candidate. **Lab-only integration is accepted; release remains blocked.** Campai
 reconciliation and the campaign-member finding delete guard always apply. V26 drops
 old campaign recipient emails; new custom email recipients require tenant encryption. Every ticket create needs the
 routing preview's signed hash; the CVE workbench sends it through the routing dialog. The
-[integration review](ownership-release-2-integration-review.md) and
-[qualification runbook](ownership-release-2-qualification.md) define current limits and recovery boundaries.
+[integration review](ownership/ownership-release-2-integration-review.md) and
+[qualification runbook](ownership/ownership-release-2-qualification.md) define current limits and recovery boundaries.
 
 **What users see.** Asset and finding responses always carry the effective owner team; a row with no ownership subject or claim is Unowned, and free-text owner fields are evidence only. Findings show an Ownership Status column with owner-team and status filters.
 
@@ -539,8 +539,8 @@ Runtime collection, adapter admission, evaluation, readiness, execution APIs, gr
 
 See [durable work and delivery](backend.md#durable-work-scheduling-and-delivery) for committed queue intent, attempt ownership/fencing, UTC role guards, bounded recovery and shutdown, and separate encrypted invitation/campaign outboxes. Automatic retry ends at the existing attempt/idempotency limits; UNKNOWN requires operator reconciliation. Provider acceptance is not inbox delivery. Fragment links/POST exchange, hashed invite storage, serialized rotation/acceptance and late-result checks retain current token/lifecycle authority.
 
-Local archives remain unavailable before file access; canonical descriptions and raw payloads stay in PostgreSQL and historical files/references remain untouched. Bounded retention observes existing holds/references and progress/audit rules from the [cleanup matrix](<../Working Knowledge/AWS/PHASE_3_CLEANUP_MATRIX.md>); no additional period or destructive tenant purge is authorized.
+Local archives remain unavailable before file access; canonical descriptions and raw payloads stay in PostgreSQL and historical files/references remain untouched. Bounded retention observes existing holds/references and progress/audit rules from the [cleanup matrix](release/PHASE_3_CLEANUP_MATRIX.md); no additional period or destructive tenant purge is authorized.
 
-**P30 containment:** unsupported Patch Management cards, detail mounts and mock form modules have been retired, removing their input/credential logging. Old query IDs/direct paths cannot mount them. Fix Intelligence and the live patch connectors (`patch-sccm`, `patch-intune`, `patch-bigfix`, `patch-tanium`) replaced them on tenant V9; unfinished tenant OSV/runtime paths retain their independent containment. See [repair evidence](<../Working Knowledge/AWS/DOCUMENTATION_RECONCILIATION.md#p30-frontend-repair>).
+**P30 containment:** unsupported Patch Management cards, detail mounts and mock form modules have been retired, removing their input/credential logging. Old query IDs/direct paths cannot mount them. Fix Intelligence and the live patch connectors (`patch-sccm`, `patch-intune`, `patch-bigfix`, `patch-tanium`) replaced them on tenant V9; unfinished tenant OSV/runtime paths retain their independent containment.
 
-Packaged migration heads are platform V6 / tenant V5, with required tenant range V5–V5; next versions are platform V7 / tenant V6. Preserve every applied migration. The last observed deployed backend predates the reset baselines; actual deployed history and a data-preserving upgrade/rollback remain unverified. [Release qualification](<../Working Knowledge/AWS/PHASE_3_RELEASE_QUALIFICATION.md>) requires exact candidate/environment/result/date/reviewer evidence; local tests and reconciled prose do not close the formal register.
+Packaged migration heads are platform V6 / tenant V5, with required tenant range V5–V5; next versions are platform V7 / tenant V6. Preserve every applied migration. The last observed deployed backend predates the reset baselines; actual deployed history and a data-preserving upgrade/rollback remain unverified. [Release qualification](release/PHASE_3_RELEASE_QUALIFICATION.md) requires exact candidate/environment/result/date/reviewer evidence; local tests and reconciled prose do not close the formal register.

@@ -84,7 +84,7 @@ head. Final merge review and all release blockers remain separate from CI succes
 CI fixture journeys and isolated image startup do not establish live-provider, full new-screen accessibility/visual or
 production release qualification.
 
-The [qualification scorecard](ownership-release-2-qualification.md) retains its additional external-input and Release 3
+The Release 2 qualification scorecard retains its additional external-input and Release 3
 gaps. Passing local checks does not lift the release block.
 
 ## Delivery state

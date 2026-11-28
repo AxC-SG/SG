@@ -1,6 +1,6 @@
 # G08 — Standard production go/no-go
 
-**Status: OPEN / NOT EVALUATED.** No go/no-go has been taken. G00–G05, the selected capacity gate (G07b by default) and R01 have no recorded passes yet. See the [master plan](../../AWS_MASTER_MIGRATION_PLAN.md) G08 row for the pass conditions.
+**Status: OPEN / NOT EVALUATED.** No go/no-go has been taken. G00–G05, the selected capacity gate (G07b by default) and R01 have no recorded passes yet. See the [master plan](../AWS_MASTER_MIGRATION_PLAN.md) G08 row for the pass conditions.
 
 This record collects decisions that the G08 approver must see before signing. Accepted risks stay listed here until the owner reverses them or G08 closes.
 
@@ -21,7 +21,7 @@ This record collects decisions that the G08 approver must see before signing. Ac
 | Applies to | Platform and tenant sign-in in every environment, production included |
 | Configuration | `prototype-app/infrastructure/terraform/standard/identity.tf`: `cognito_mfa_configuration` defaults to `OFF` (commit `dc93651a`, merged in PR #73). The lab tfvars also set `OFF`. With `OFF`, no software-token MFA is configured on the pool. |
 | Lab state | Pool `ap-southeast-2_fPdRmnVqM` set to `MfaConfiguration=OFF` at 16:37:39 UTC. Terraform plan against the lab shows no changes. |
-| Evidence | [Owner decision log](../../aws-lab/evidence/2026-11-12/recovery-status/OWNER_DECISION_20261112_1310Z.md), [lab findings 6 and 6a](../../aws-lab/FINDINGS.md) |
+| Evidence | [Owner decision log](OWNER_DECISION_20261112_1310Z.md), [lab findings 6 and 6a](../aws-lab/FINDINGS.md) |
 
 **Risk.** The platform owner can reach every tenant's data. That account is protected by a password alone. A phished, reused or guessed password, or a compromised mailbox used for Cognito email recovery, gives full cross-tenant access. Tenant administrators and members are also password-only.
 

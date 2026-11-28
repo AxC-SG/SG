@@ -1,6 +1,6 @@
-# UI 2 styles, browser gates and rollback
+# UI 2 styles and browser gates
 
-Updated October 28, 2026. UI 2.0 is the only application presentation. New development follows [the UI development standard](ui-development-standard.md), including approval for changes to shared patterns. The implementation and the limits of recorded qualification are in [CURRENT_STATE.md](<CURRENT_STATE.md>).
+Updated November 28, 2026. UI 2.0 is the only application presentation. New development follows [the UI development standard](ui-development-standard.md), including approval for changes to shared patterns. The UI 2.0 code migration is complete; its historical qualification records do not certify the current branch tip.
 
 ## Stylesheet ownership and order
 
@@ -84,7 +84,6 @@ Run commands from `prototype-app/frontend` after `npm ci`. All current candidate
 | `npm run e2e:sweep -- --widths 390,768,1280,1440` | Four-width route sweeps and representative axe audit/comparison in both themes |
 | `npm run e2e:update` | Rewrites UI 2 visual, journey and axe baselines after producing visual differences; inspect all changed evidence before accepting |
 | `npm run e2e:live -- --base <local-frontend-url> --out <scratch-dir>` | Real-backend journeys using `LIVE_CREDENTIALS` and optional `LIVE_PLATFORM_CREDENTIALS` JSON files outside the repo; approved disposable data required |
-| `npm run e2e:verify-archive -- <manifest-path>` | Verify an archive and all its files in scratch; defaults to the P0 source manifest |
 
 Visual/affected/update runs require `mcr.microsoft.com/playwright:v1.63.0-noble`, matching exact-pinned `@playwright/test` 1.63.0. `E2E_PLAYWRIGHT_IMAGE` must name the image and the runner checks `/ms-playwright`; setting the variable alone is insufficient. Keep screenshot tolerance (`maxDiffPixelRatio: 0.001`), assertions and coverage floors. No baseline refresh solely to turn an unexplained failure green.
 
@@ -94,25 +93,6 @@ Accessible control names must include their visible text. The account menu inclu
 
 `.github/workflows/quality.yml` runs the quality gates and fixture journeys on PRs; `frontend-e2e-sweep.yml` runs the scheduled/on-demand full sweep and visual checks. Locally, unknown presentation files make `select-affected.mjs` return `FULL_SWEEP`, never zero routes. Add new routes and presentation ownership to `e2e/routes.mjs` and `affected-routes.json` with the screen. Live journeys are separate from default CI.
 
-## Retained archives
+## UI 1 retirement
 
-In `Working Knowledge/New UI 2.0/checkpoints/`:
-
-| Archive | Purpose | SHA-256 |
-|---|---|---|
-| `P0-baseline-frontend-src.tar.gz` | Previous frontend source, 320 manifest entries; historical baseline rather than the qualified rollback build | `487865af537e764fbeb1e3ed701913f48214a9f88c775275ece4c57d56b13fe1` |
-| `UI1-frozen-a3f1d1db.tar.gz` | Frozen Step 5 UI 1 build, 86 manifest entries; legacy comparison and rollback artifact | `f040137d4956b5bcc68133b89b2eb1f28136a456561a76f7236200352c81a707` |
-
-Each retains its `.sha256` and per-file `-manifest.json`. Verify P0 with `npm run e2e:verify-archive`; verify the frozen artifact with:
-
-```bash
-npm run e2e:verify-archive -- "../Working Knowledge/New UI 2.0/checkpoints/UI1-frozen-a3f1d1db-manifest.json"
-```
-
-## Rollback
-
-1. Verify the frozen UI 1 archive and all manifest files using the command above. If integrity fails, stop before serving it.
-2. Extract into a new scratch directory and use its built `dist/` unchanged. Its baked API base is `https://api.scoutgrid.io/api`; a local rehearsal must route that to the approved local backend and block other hosts, as `tools/rollback-rehearsal.mjs` does.
-3. Under separate release/deployment authorization, replace the frontend artifact with the verified frozen build. The presentation change does not call for a database reset or migration. Requalify compatibility against the current API/auth/data first; the artifact's historical rehearsal is not proof of compatibility after future backend changes.
-4. Do not rebuild UI 1 from current source or switch an environment variable. For source investigation, extract P0 in isolation or inspect commit `a3f1d1db`; restoring P0 over the current frontend is not the qualified artifact rollback.
-5. Keep both archives, manifests/checksums, decision provenance and the rehearsal tool until the release owner explicitly closes the rollback window.
+UI 1 is retired. Its frozen build, the previous-source archive, their manifests, the archive verifier and the rollback rehearsal tool were removed on November 28, 2026; git history keeps them. There is no UI 1 rollback path: do not rebuild UI 1 from history or reintroduce a version switch. To undo a UI 2 change, ship a fix or redeploy an earlier UI 2 frontend build under the normal release authorization.

@@ -423,7 +423,7 @@ Core catalog sources checked November 1, 2026; Amplify pricing and migration gui
 | Evidence | Location / meaning |
 |---|---|
 | Current source identity | HEAD `8635baebb0e29dbffb3642dece354258f440a4e0`; existing dirty email/bootstrap/configuration work included in inspection; no live environment checked |
-| Earlier research | [Architecture](../AWS_production-architecture-review.md), [second review](../AWS_second-plan-review.md), [backlog](../AWS_production-migration-backlog.md), [prerequisites](../AWS_APPLICATION_PREREQUISITES.md), [release qualification](../PHASE_3_RELEASE_QUALIFICATION.md) |
+| Earlier research | [Architecture](../AWS_production-architecture-review.md), [second review](../AWS_second-plan-review.md), [backlog](../AWS_production-migration-backlog.md), [prerequisites](../AWS_APPLICATION_PREREQUISITES.md), [release qualification](../../../docs/release/PHASE_3_RELEASE_QUALIFICATION.md) |
 | Compute/catalog evidence | `pricing-evidence/AmazonECS-us-east-1.json`, publication October 19, 2026; [official catalog](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonECS/current/us-east-1/index.json), [pricing page](https://aws.amazon.com/fargate/pricing/) |
 | Database/catalog evidence | `pricing-evidence/AmazonRDS-us-east-1.json`, publication October 29, 2026; [official catalog](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRDS/current/us-east-1/index.json) |
 | Object/catalog evidence | `pricing-evidence/AmazonS3-us-east-1.json`, publication October 15, 2026; [official catalog](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/current/us-east-1/index.json) |

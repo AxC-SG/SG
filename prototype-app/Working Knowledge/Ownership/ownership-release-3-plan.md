@@ -4,7 +4,7 @@ Status: draft for review. Plan only: no code, no migrations, no tests run.
 Base: branch `feat/ownership-release-3` at `872c7113` (cut from `fix/ownership-post-merge-hardening`; packaged heads
 platform V31, tenant V81).
 Plan: [ownership-capability-mvp-plan.md](ownership-capability-mvp-plan.md) §16.6. Extends
-[ownership-phase-0b-contracts.md](ownership-phase-0b-contracts.md).
+[ownership-phase-0b-contracts.md](../../docs/ownership/ownership-phase-0b-contracts.md).
 
 "Next tenant migration" means V82 only if the hardening branch adds no migration first. Numbers are to be confirmed
 before use.

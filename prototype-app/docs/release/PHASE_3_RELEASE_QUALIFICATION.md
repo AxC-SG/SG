@@ -2,19 +2,19 @@
 
 **Ownership integration checkpoint — November 17, 2026:** the candidate combining main `8c76d3db` with ownership
 `1282d2a9` is accepted for lab-only integration and remains release-blocked. See the
-[integration review](../Ownership/ownership-release-2-integration-review.md). Tenant V23 → V27 is a forward schema
+[integration review](../ownership/ownership-release-2-integration-review.md). Tenant V23 → V27 is a forward schema
 release, requiring the existing stopped-runtime/snapshot/migrator procedure; runtime-only Lab reconcile must refuse it.
 V26 removes existing campaign recipient emails and the replacement write path needs an unimplemented deployed key
 wrapper. Empty read waves are not a database or complete campaign-behavior rollback. Prior AWS release evidence does
 not qualify this new catalog or authorize deployment.
 
-**Planning status.** This checklist records the October qualification work. Use the master for the current Standard launch gates and the separate Dedicated qualification. Reuse prior evidence only after checking it against the release candidate and environment. [AWS master migration plan](AWS_MASTER_MIGRATION_PLAN.md)
+**Planning status.** This checklist records the October qualification work. The current Standard launch gates and the separate Dedicated qualification belong to the AWS migration plan, not this checklist. Reuse prior evidence only after checking it against the release candidate and environment.
 
-As of October 21, 2026, local repairs and the current verification checkpoint are recorded in [implementation status](PHASE_3_IMPLEMENTATION_STATUS.md). Phase 3 remains **in progress and not release-qualified**. This checklist is a reviewable handoff, not authorization to deploy, modify a live database, rotate credentials, send real email or change service configuration.
+As of October 21, 2026, local repairs and the current verification checkpoint were recorded in the Phase 3 implementation status notes. Phase 3 remains **in progress and not release-qualified**. This checklist is a reviewable handoff, not authorization to deploy, modify a live database, rotate credentials, send real email or change service configuration.
 
 ## Local P30 containment checkpoint
 
-**P30 repair — October 21, 2026:** [Reconciliation and repair evidence](DOCUMENTATION_RECONCILIATION.md#p30-frontend-repair) records removal of the Patch Management cards, connector IDs, mounting branches and four unsupported mock modules, including their credential/input logging handlers. Query bookmarks and direct paths cannot mount these forms. New catalog/navigation regressions and refreshed frontend gates pass on the changed bytes. Fix Intelligence API/routes, tenant OSV and runtime containment remain intact. Independent review, exact committed CI and environment qualification remain pending.
+**P30 repair — October 21, 2026:** The P30 documentation reconciliation recorded removal of the Patch Management cards, connector IDs, mounting branches and four unsupported mock modules, including their credential/input logging handlers. Query bookmarks and direct paths cannot mount these forms. New catalog/navigation regressions and refreshed frontend gates pass on the changed bytes. Fix Intelligence API/routes, tenant OSV and runtime containment remain intact. Independent review, exact committed CI and environment qualification remain pending.
 
 The scoped local frontend repair is complete. Review its new frontend manifest/regression/browser evidence and qualify the exact committed candidate through CI and independent review. Local checks do not certify a deployed environment.
 
@@ -22,7 +22,7 @@ The scoped local frontend repair is complete. Review its new frontend manifest/r
 
 | Boundary / owner | Required evidence | Current limit |
 |---|---|---|
-| P13/P18 — platform | Actual service names, revision/artifact digest, effective runtime role, scheduling and individual path flags, replica counts, UTC cron configuration and aggregate connection-pool budget. Include every active backend, worker and migrator. | The last authorized read-only [Render observation](runtime-topology-check.md) listed an older backend and a still-present migrator. Available metadata did not expose effective environment values. Repository defaults cannot fill this gap. |
+| P13/P18 — platform | Actual service names, revision/artifact digest, effective runtime role, scheduling and individual path flags, replica counts, UTC cron configuration and aggregate connection-pool budget. Include every active backend, worker and migrator. | The last authorized read-only Render observation listed an older backend and a still-present migrator. Available metadata did not expose effective environment values. Repository defaults cannot fill this gap. |
 | P14 — platform | Termination grace exceeds the configured executor wait; accepted work drains or recovers when the actual process is terminated. Verify claims, execution, commit and restart on the intended candidate artifact. | Local real-JVM SIGTERM tests and all four executor queue-drain tests pass. The default executor wait is 20 seconds; a host's hard-kill deadline is independent. |
 | P19 — platform/security | Restricted runtime identity, no ownership/superuser/BYPASSRLS/DDL, retained GHSA and tenant access, forced RLS, actual JDBC option preservation, current endpoint certificate chain and hostname with verified trust. Capture counts/booleans only, never passwords, full connection URLs or bearer values. | Bootstrap-provisioned restricted-role local journeys pass. Local PostgreSQL JDBC `verify-full` accepts the trusted matching certificate and rejects wrong hostname, untrusted certificate and absent trust file. This does not verify Render's endpoint or trust anchors. |
 | P20/P21/P23 — platform/backend | Rehearse supported bootstrap/upgrade, per-tenant failure/retry and readiness against an authorized representative clone, using the intended migration role separately from the runtime. Report-only must remain non-mutating. | Disposable fresh/repeat bootstrap, injected runtime-grant failure, inaccessible failure state, explicit retry/activation after grants and report-only under a rejecting DDL trigger pass. Existing deployed schema history is not known. |

@@ -7,10 +7,10 @@ The combined platform schema head is V21; tenant schema and binary compatibility
 API/worker/schema-migrator policy; existing infrastructure and CI/CD release boundaries are retained. Ownership
 producers remain disabled by default, but campaign ledger writes/reconciliation and recipient encryption
 are independent behavior changes. V26 removes pre-existing campaign recipient emails and no deployed tenant-key wrapper
-exists. See the [integration review](ownership-release-2-integration-review.md) for verification, accepted lab limitations
+exists. See the [integration review](ownership/ownership-release-2-integration-review.md) for verification, accepted lab limitations
 and the required forward-schema recovery procedure. This candidate does not qualify live providers or authorize deploys.
 
-The central vulnerability MVP is integrated as an inactive candidate. Its tenant migrations follow the ownership migrations at V28–V30. See the [implementation plan](vulnerability-intelligence/implementation-plan.md) and [MVP release gates](vulnerability-intelligence/mvp-release-plan.md). GA remains NO-GO until qualification passes.
+The central vulnerability MVP is integrated as an inactive candidate. Its tenant migrations follow the ownership migrations at V28–V30. GA remains NO-GO until qualification passes.
 
 ---
 
@@ -145,7 +145,7 @@ Full mechanics: [business-logic-guide.md](business-logic-guide.md#ai-security--a
 
 Built but off by default (PR #71). Sources publish **claims** about who owns a **subject** (an asset, and in later releases occurrences and AI resources). `OwnershipResolver` picks one direct result per subject by fixed precedence (manual, ServiceNow, cloud account/project, AI Grid, cloud tag, Entra/Okta); the `ownership_effective_assignment` view applies inheritance up to 6 parent hops. Owners are always **teams**; people and groups come from a manual or CSV directory whose PII is encrypted with per-tenant data keys (`security/tenantkey/`, `enc:t1:`, HMAC blind indexes).
 
-There is one ownership model (cleanup, November 25, 2026): every reader uses the effective assignment, and there is no per-domain authority switch or read wave. The legacy rule engine and the free-text finding owner label are removed. The effective-owner cache and the ServiceNow, cloud and AI Grid producers are separate switches, all off by default. The plan is [ownership-capability-mvp-plan.md](ownership-capability-mvp-plan.md) and the as-built record is [ownership-phase-0a-design.md](ownership-phase-0a-design.md).
+There is one ownership model (cleanup, November 25, 2026): every reader uses the effective assignment, and there is no per-domain authority switch or read wave. The legacy rule engine and the free-text finding owner label are removed. The effective-owner cache and the ServiceNow, cloud and AI Grid producers are separate switches, all off by default. The as-built record is [the Phase 0A design](ownership/ownership-phase-0a-design.md).
 
 ## Multi-Tenant Architecture
 
@@ -184,9 +184,9 @@ Per-tenant DDL is no longer applied by the application's own startup Flyway run.
 
 `TenantSchemaMigrationService` drives the rollout: hold a Postgres advisory lock → migrate the `tenant_default` template and compute a SHA-256 **structural fingerprint** (normalized dump of every column/constraint/index/sequence/RLS policy) → migrate one canary tenant → migrate the rest in batches of 10, comparing each tenant's post-migration fingerprint against the template and failing (`DRIFTED`) rather than silently diverging. Every step is recorded in `platform.tenant_schema_versions`, surfaced by `TenantSchemaStatusService`/`TenantSchemaStatusController` (`GET /api/platform/tenant-schema-status`, shown in the Platform Console) and by `TenantSchemaReadinessHealthIndicator` (an actuator health contributor gated behind `app.tenancy.enforce-schema-version=true`).
 
-The required/supported tenant range is V23–V23 (platform head V16); a lower configured floor cannot bypass it. With schema enforcement enabled, startup/readiness fail on missing required platform work structures/SELECT grants, V6 waiting-state constraint, schedule-occurrence index or reviewed-intelligence structures. Individual incompatible tenants are blocked at entry while compatible tenants remain usable; readiness reports their count. These are read-only checks, not startup migration ownership. The last observed deployed backend predates the development history reset; actual histories and upgrade/rollback compatibility remain unverified. See [release qualification](<../Working Knowledge/AWS/PHASE_3_RELEASE_QUALIFICATION.md>).
+The required/supported tenant range is V23–V23 (platform head V16); a lower configured floor cannot bypass it. With schema enforcement enabled, startup/readiness fail on missing required platform work structures/SELECT grants, V6 waiting-state constraint, schedule-occurrence index or reviewed-intelligence structures. Individual incompatible tenants are blocked at entry while compatible tenants remain usable; readiness reports their count. These are read-only checks, not startup migration ownership. The last observed deployed backend predates the development history reset; actual histories and upgrade/rollback compatibility remain unverified. See [release qualification](release/PHASE_3_RELEASE_QUALIFICATION.md).
 
-For production, the same rollout runs from `ProductionBootstrapCli` — a standalone `main()` that skips Spring/JPA entirely — invoked in a standalone ECS task with `/app/scripts/run-schema-migration.sh --run-once`. See [Deployment](#deployment) below; see [bootstrap wrapper](../backend/scripts/run-schema-migration.sh), [runtime grants](../backend/scripts/provision-runtime-role.sql) and [release qualification](<../Working Knowledge/AWS/PHASE_3_RELEASE_QUALIFICATION.md>).
+For production, the same rollout runs from `ProductionBootstrapCli` — a standalone `main()` that skips Spring/JPA entirely — invoked in a standalone ECS task with `/app/scripts/run-schema-migration.sh --run-once`. See [Deployment](#deployment) below; see [bootstrap wrapper](../backend/scripts/run-schema-migration.sh), [runtime grants](../backend/scripts/provision-runtime-role.sql) and [release qualification](release/PHASE_3_RELEASE_QUALIFICATION.md).
 
 **RLS rollout status:** row-level security policies are created on every provisioned tenant schema at provisioning time, and the mechanism that retroactively backfills a `tenant_id` column (if missing) and turns on `FORCE ROW LEVEL SECURITY` per table is now baked directly into `tenant/V1__tenant_schema.sql` rather than a later numbered migration, applied per tenant schema as each tenant is carried through the control-plane rollout above. `ProductionSafetyValidator.validateRuntimeRoleCannotBypassRls()` (platform line) remains the pre-flight gate confirming the production/preprod runtime role is non-superuser and lacks `BYPASSRLS` before this enforcement is allowed to proceed.
 
@@ -289,7 +289,7 @@ UI 2.0 is the only tenant/platform/auth presentation. `main.tsx` imports one eag
 
 `presentationBoundary.ts` applies `data-ui="2"` outside `/demo` on direct loads; `PresentationBoundary` reapplies it before paint on route navigation and browser history. Public/demo content intentionally retains separately scoped styles. UI 1 rebuild switching and the legacy bridge are removed. Rollback uses the retained frozen build, not a build-time flag.
 
-New screens follow [the UI development standard](<../Working Knowledge/New UI 2.0/ui-development-standard.md>), with exact CSS ownership in [UI 2 styles and rollback](<../Working Knowledge/New UI 2.0/ui2-styles-and-rollback.md>). Changes to shared presentation/interaction conventions need user approval during development, with alternatives, pros/cons and an affected-screen consistency plan.
+New screens follow [the UI development standard](ui/ui-development-standard.md), with exact CSS ownership in [UI 2 styles](ui/ui2-styles.md). Changes to shared presentation/interaction conventions need user approval during development, with alternatives, pros/cons and an affected-screen consistency plan.
 
 ### Key Architectural Decisions
 
@@ -314,8 +314,8 @@ API calls use `src/api/client.ts` and the established `src/features/cve-workbenc
 - **Backend container:** `eclipse-temurin:17-jre`, non-root user, port 8080, JVM flags: `-XX:MaxRAMPercentage=60.0 -XX:InitialRAMPercentage=10.0 -XX:MaxMetaspaceSize=192m -XX:+ExitOnOutOfMemoryError`
 - **Frontend (production):** Vercel deploys `prototype-app/frontend` using `frontend/vercel.json`; `https://scoutgrid.io` is the sole public frontend origin. The Vercel configuration provides SPA rewrites and browser security headers. Frontend dependencies are covered by the Trivy filesystem scan; there is no frontend container image.
 - **AWS Standard target:** ECS Fargate runs the API and worker in private subnets behind an ALB and uses private RDS PostgreSQL. Vercel remains the frontend host for the lab and production (owner decision, November 13, 2026); the Amplify lab frontend is retired. Terraform defines the [Standard stack](../infrastructure/terraform/standard).
-- **Current environment (November 13, 2026):** the Sydney AWS lab is the only backend (`https://api-lab.scoutgrid.io/api`) behind the Vercel site `https://scoutgrid.io`. Render is retired. See the [plan](<../Working Knowledge/AWS/LAB_SOLE_ENVIRONMENT_PLAN.md>) and [lab README](<../Working Knowledge/AWS/aws-lab/README.md>).
-- **Database bootstrap:** An ECS task runs `ProductionBootstrapCli` with the migration role and exits. The API and worker use the restricted runtime role. See [bootstrap wrapper](../backend/scripts/run-schema-migration.sh), [runtime grants](../backend/scripts/provision-runtime-role.sql) and [qualification](<../Working Knowledge/AWS/PHASE_3_RELEASE_QUALIFICATION.md>).
+- **Current environment (November 13, 2026):** the Sydney AWS lab is the only backend (`https://api-lab.scoutgrid.io/api`) behind the Vercel site `https://scoutgrid.io`. Render is retired. See the [lab record](../infrastructure/lab/LAB_RECORD.md).
+- **Database bootstrap:** An ECS task runs `ProductionBootstrapCli` with the migration role and exits. The API and worker use the restricted runtime role. See [bootstrap wrapper](../backend/scripts/run-schema-migration.sh), [runtime grants](../backend/scripts/provision-runtime-role.sql) and [qualification](release/PHASE_3_RELEASE_QUALIFICATION.md).
 
 For deployment-facing environment variables and operational endpoints, see [Backend](backend.md).
 

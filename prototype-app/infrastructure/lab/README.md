@@ -15,7 +15,7 @@ Runnable tooling for the Sydney AWS lab, ScoutGrid's only environment (account `
 | `config/` | Common runtime JSON and per-mode overrides, foundation tfvars, the S3 backend config, the post-release browser checks, and captured service and task-definition requests |
 | `grants/` | Every IAM grant used or corrected in the lab, with the [cycle matrix](grants/LAB_CYCLE_MATRIX.md) |
 
-How to run the cycle, the budget rule and the lab's history are in the [lab record](<../../Working Knowledge/AWS/aws-lab/README.md>) and [findings](<../../Working Knowledge/AWS/aws-lab/FINDINGS.md>). Evidence from the lab runs stays there too.
+How to run the cycle, the budget rule and the lab's history are in the [lab record](LAB_RECORD.md).
 
 ## Runtime configuration and tooling
 
@@ -147,7 +147,7 @@ The demo requests come from `POST /api/platform/demo-requests/smoke-fixtures`: p
 Privacy (public repository): it records no trace, screenshot, video, HAR or storage state, prints only check names and statuses, and runs without AWS credentials. No workflow runs it directly. The one workflow that may give release.py a config is the manual lab reconcile (below): tenant part only (owner decision S1), written to a private temporary file that is removed afterwards, never printed or uploaded. `.github/scripts/test-ci-contracts.py` enforces all of this.
 
 Setup, once. This is how the lab's smoke workspace was set up on 2026-11-16 (see the lab record for its identifiers):
-1. **Tenant admin: a dedicated Standard workspace** (`Working Knowledge/AWS/STANDARD_IMPLEMENTATION_READINESS.md`, A10/P10).
+1. **Tenant admin: a dedicated Standard workspace** (Standard readiness item A10/P10).
    1. Submit a demo request at `https://scoutgrid.io/demo/request` for the admin's address, then approve it in **Platform → Demo Requests**. It stays `QUEUED`, which is expected. The lab uses `delivered+smoke-admin@resend.dev`, Resend's test address: app email to it is accepted and discarded.
    2. As the **migration operator** (`sglab-migration`), under the release lock, run the migrator with `--provision-standard-request <request-id>` and confirm `standard_tenant_activated`. The request ID is the workspace UUID. That role's `RunOnlyReviewedMigratorRevision` grant names one migrator revision (`grants/migration-operator.json`), so re-pin it after a release registers a new one. The task must carry the tag `ReleasePurpose=Migration`.
    3. As the **identity operator** (`sglab-identity`), create the Cognito user with `AdminCreateUser`, `MessageAction=SUPPRESS`, `email_verified=true` and a generated temporary password. Write the password straight into the config file, never to output. The identity role cannot set a permanent password.
@@ -191,7 +191,7 @@ The result names the outcome, reason and phase, the candidate and release, the l
 
 **In GitHub Actions:** `.github/workflows/lab-reconcile.yml`, `workflow_dispatch` only (inputs `frontend`, default true, and `confirm`, which must be `reconcile`), on `main` only, in environment `aws-standard-lab-release`, one run at a time (`lab-release`, never cancelled). It assumes `scoutgrid-lab-github-release` (`terraform/standard/release-iam.tf`) and runs `release.py reconcile --yes [--frontend]`. The job summary shows the result. A green run is never acceptance.
 
-The role is a strict subset of the Release role: register, tag and retire api/worker task definitions, pass the api/worker roles, update the two services, read target health and api/worker logs, and keep the release inputs, records and lock, plus the four read policies Terraform's plan needs. It explicitly denies RunTask/StopTask, the migrator family and role, RDS snapshots and changes, secret values, IAM writes, and deleting anything but the release lock and Terraform's state lock. `ecs:DeregisterTaskDefinition` cannot be scoped, so the role could retire a migrator revision; that is an accepted gap. See the [design](<../../Working Knowledge/CI Pipeline/phase4-slice2-design.md>) for the accepted risk.
+The role is a strict subset of the Release role: register, tag and retire api/worker task definitions, pass the api/worker roles, update the two services, read target health and api/worker logs, and keep the release inputs, records and lock, plus the four read policies Terraform's plan needs. It explicitly denies RunTask/StopTask, the migrator family and role, RDS snapshots and changes, secret values, IAM writes, and deleting anything but the release lock and Terraform's state lock. `ecs:DeregisterTaskDefinition` cannot be scoped, so the role could retire a migrator revision; that is an accepted gap.
 
 **Enabling it (done 2026-11-16 except the `VERCEL_TOKEN` secret; see the lab record "Reconcile rollout"):**
 1. **Grants first.** Publish `ScoutGridSydneyLab-common-read-state-part2` v3 (`grants/common-read-state-part2.json` adds the new role), keeping v2 for rollback. Without it, every `lab.sh plan-up` fails once the role exists.

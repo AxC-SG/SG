@@ -7,7 +7,7 @@ main `8c76d3db`. **Lab-only integration accepted; release blocked.** See the
 [integration review](ownership-release-2-integration-review.md) for current fixes, verification, irreversible campaign
 email-column removal, tenant-key dependency and limitations of read-wave rollback. Contract approval does not establish
 deployed readiness or override these release constraints.
-Plan: [ownership-capability-mvp-plan.md](ownership-capability-mvp-plan.md) §16.3 (rolling contracts) and §16.5 (Release 2)
+Plan: ownership capability MVP plan §16.3 (rolling contracts) and §16.5 (Release 2)
 Built so far: [ownership-phase-0a-design.md](ownership-phase-0a-design.md) §8–§11
 
 The plan requires four contracts before Release 2 begins. Each section states what is fixed, which existing schema and

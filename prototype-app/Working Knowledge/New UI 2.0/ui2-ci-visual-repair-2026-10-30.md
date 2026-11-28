@@ -26,7 +26,7 @@ The refreshed changes reflect the existing source:
 
 All changed images were inspected through eleven before/after comparison sheets, with full-size representative findings and auth/form comparisons. This is Codex's automated visual-diff review, not an invented human designer approval. Product/design acceptance and other open qualification requirements remain separate.
 
-The [snapshot manifest](verification/ui2-ci-visual-2026-10-30/snapshot-manifest.json) records each route, actor, theme, width, before/after image size, SHA-256 hashes and expected change. The original images remain recoverable from Git history. Reproduction, diff sheets and local comparison output are retained under `/private/tmp/sg-pr43-e2e/` on the verification host.
+The snapshot manifest records each route, actor, theme, width, before/after image size, SHA-256 hashes and expected change. The original images remain recoverable from Git history. Reproduction, diff sheets and local comparison output are retained under `/private/tmp/sg-pr43-e2e/` on the verification host.
 
 ## Guardrails and validation
 

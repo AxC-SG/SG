@@ -22,9 +22,7 @@ exceptions were due to expire at 00:00 UTC on November 19.
 
 The Spring Boot 4.1.2 upgrade brings Spring Framework 7.0.10, which contains the
 fix. The exceptions, the applicability guard and its CI contract were removed
-in the same change. The earlier review is in
-[the October record](../Working%20Knowledge/Archive/security-scan-exceptions.md),
-and the November 12 failure in
+in the same change. The November 12 failure is in
 [Trivy 43131822238](https://github.com/AxC-SG/SG/actions/runs/43131822238).
 
 ## Adding an exception

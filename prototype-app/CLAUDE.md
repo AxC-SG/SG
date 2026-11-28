@@ -4,7 +4,7 @@
 
 Integration branch: `codex/ownership-release-2-integration` combines baseline main `8c76d3db` (AWS/CI/CD hardening) with ownership
 `1282d2a9`. **Lab-only integration accepted; release blocked.** See the
-[integration review](<Working Knowledge/Ownership/ownership-release-2-integration-review.md>) for fixes, verification and remaining risks.
+[integration review](docs/ownership/ownership-release-2-integration-review.md) for fixes, verification and remaining risks.
 [PR #136](https://github.com/AxC-SG/SG/pull/136) is the authoritative merge/check record; code integration never lifts
 the retained deployment and tenant-enablement block.
 Packaged heads are now platform V34 and tenant V96, and the default tenant compatibility bounds are V96 (they were V16/V27 at this integration). Keep the AWS API/worker/schema-migrator role
@@ -15,17 +15,17 @@ V26 discards old campaign recipient emails; custom email recipients require tena
 wrapper is not implemented. No deployment or tenant enablement
 is implied by this integration, and V23 → V81 requires the forward schema release/recovery procedure.
 
-> **Current prerequisite contract (October 21, 2026):** [implementation closure](<Working Knowledge/AWS/AWS_APPLICATION_PREREQUISITES_IMPLEMENTATION_CLOSURE.md>) and [release qualification](<Working Knowledge/AWS/PHASE_3_RELEASE_QUALIFICATION.md>). Generic Azure, local archive operations, tenant OSV, runtime evidence and destructive tenant purge remain contained; Fix Intelligence and the patch connectors are re-enabled (tenant V9) but not yet release-qualified; deployed pilot generative assistance remains off. The unsupported Patch Management mock forms and credential-logging handlers have been retired; see [review handoff](<Working Knowledge/AWS/AWS_APPLICATION_PREREQUISITES_REVIEW_HANDOFF.md>). Documentation completion is not release qualification.
+> **Current prerequisite contract (October 21, 2026):** [release qualification](docs/release/PHASE_3_RELEASE_QUALIFICATION.md). Generic Azure, local archive operations, tenant OSV, runtime evidence and destructive tenant purge remain contained; Fix Intelligence and the patch connectors are re-enabled (tenant V9) but not yet release-qualified; deployed pilot generative assistance remains off. The unsupported Patch Management mock forms and credential-logging handlers have been retired. Documentation completion is not release qualification.
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## UI 2.0 development contract (October 28, 2026)
 
-UI 2.0 is the only application presentation. Read [the UI development standard](<Working Knowledge/New UI 2.0/ui-development-standard.md>) before adding or substantially changing a screen and [stylesheet ownership and rollback](<Working Knowledge/New UI 2.0/ui2-styles-and-rollback.md>) before changing shared CSS. Reuse the existing shell in `frontend/src/App.tsx`, feature modules, React components and CSS primitives. App/auth routes use `data-ui="2"`; `/demo` content retains its intentional public boundary. There is no `VITE_UI_VERSION` switch or legacy bridge.
+UI 2.0 is the only application presentation. Read [the UI development standard](docs/ui/ui-development-standard.md) before adding or substantially changing a screen and [stylesheet ownership and rollback](docs/ui/ui2-styles.md) before changing shared CSS. Reuse the existing shell in `frontend/src/App.tsx`, feature modules, React components and CSS primitives. App/auth routes use `data-ui="2"`; `/demo` content retains its intentional public boundary. There is no `VITE_UI_VERSION` switch or legacy bridge.
 
 All new tenant, platform and auth screens must use the same components, tokens, state/feedback patterns and interaction conventions. A change to these shared standards needs explicit user approval during development, with the reason, alternatives, pros/cons, affected screens, verification/rollback and a plan to keep the full app consistent. Record the decision and update the standard; do not introduce a permanent per-screen fork.
 
-The [migration record](<Working Knowledge/New UI 2.0/README.md>) separates previous state, implemented plans and current code from historical qualification evidence. Code migration is complete; the old ledgers do not certify final branch-tip release qualification.
+The UI 2.0 code migration is complete; its historical qualification records do not certify final branch-tip release qualification.
 
 ## Commands
 
@@ -45,7 +45,7 @@ mvn -Ppostgres-it verify -Dit.test=MyServicePostgresIntegrationTest  # run a sin
 
 Surefire excludes `**/*PostgresIntegrationTest.java`; Failsafe picks them up at the `integration-test` / `verify` phase. `mvn -Ppostgres-it test` runs unit tests only — use `verify` to also run the Postgres ITs.
 
-The development histories were reset to independent V1 baselines; packaged heads are platform V34 / tenant V96. Use fresh disposable local PostgreSQL databases and clear stale packaged resources with `mvn clean`. Preserve applied migrations and existing shared/deployed data. Older pre-reset deployment notes are historical; actual histories need read-only inspection and an authorized clone rehearsal before any forward transition or rollback. Current AWS release records do not qualify the new ownership migration catalog. `flyway:repair` cannot adopt the reset. See [release qualification](<Working Knowledge/AWS/PHASE_3_RELEASE_QUALIFICATION.md>).
+The development histories were reset to independent V1 baselines; packaged heads are platform V34 / tenant V96. Use fresh disposable local PostgreSQL databases and clear stale packaged resources with `mvn clean`. Preserve applied migrations and existing shared/deployed data. Older pre-reset deployment notes are historical; actual histories need read-only inspection and an authorized clone rehearsal before any forward transition or rollback. Current AWS release records do not qualify the new ownership migration catalog. `flyway:repair` cannot adopt the reset. See [release qualification](docs/release/PHASE_3_RELEASE_QUALIFICATION.md).
 
 If the error is `Found more than one migration with version N` (after a migration file is renamed/replaced), run `mvn clean` first to purge stale copies from `target/classes/` before restarting.
 
@@ -63,9 +63,9 @@ npm run test:coverage # vitest run --coverage (enforces line/branch thresholds)
 npx vitest run src/pages/FindingsPage.test.tsx  # run a single test file
 ```
 
-Frontend quality gates: `npm run lint` → `npm run typecheck` → `npm run build` → `npm run test:coverage` (Vitest with configured coverage floors). Quality builds and checks the UI 2 artifact and runs fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full route and accessibility sweep and screenshot comparison. See [browser gates](<Working Knowledge/New UI 2.0/ui2-styles-and-rollback.md#browser-gates>).
+Frontend quality gates: `npm run lint` → `npm run typecheck` → `npm run build` → `npm run test:coverage` (Vitest with configured coverage floors). Quality builds and checks the UI 2 artifact and runs fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full route and accessibility sweep and screenshot comparison. See [browser gates](docs/ui/ui2-styles.md#browser-gates).
 
-Backend CI gates: default `mvn -q verify` runs Surefire + JaCoCo `check` + SpotBugs; `mvn -Ppostgres-it verify` additionally runs PostgreSQL Failsafe integration tests. Repo-wide, `gitleaks` (config: `.gitleaks.toml`, also wired as a `pre-commit` hook via `.pre-commit-config.yaml`) scans for committed secrets. Evidence/review and environment follow-ups are in the [review handoff](<Working Knowledge/AWS/AWS_APPLICATION_PREREQUISITES_REVIEW_HANDOFF.md>).
+Backend CI gates: default `mvn -q verify` runs Surefire + JaCoCo `check` + SpotBugs; `mvn -Ppostgres-it verify` additionally runs PostgreSQL Failsafe integration tests. Repo-wide, `gitleaks` (config: `.gitleaks.toml`, also wired as a `pre-commit` hook via `.pre-commit-config.yaml`) scans for committed secrets. Environment follow-ups are in the [release qualification](docs/release/PHASE_3_RELEASE_QUALIFICATION.md).
 
 ### CI and lab tooling
 
@@ -104,7 +104,7 @@ See `backend/CLAUDE.md` and `frontend/CLAUDE.md` for directory-specific runtime 
 
 A separate top-level package, `com.prototype.vulnwatch.aisecurity` (own `controller/`, `service/`, `model/`, `policy/`, `aws/`, `azure/` subpackages — 19 controllers, 71 services), implements **AI Security / AI Grid**: discovery and governance of AI/ML resources (Bedrock agents, Azure AI Foundry projects, MCP servers, etc.) found in the org's cloud accounts, entitlement-gated per tenant (`ai.security`). Its tables have no JPA entity or repository — they're accessed via `JdbcTemplate` directly. See "AI Security / AI Grid" in [backend.md](docs/backend.md) and [business-logic-guide.md](docs/business-logic-guide.md#ai-security--ai-grid-pipeline).
 
-Newer, less-obvious controllers (outside `aisecurity`) worth knowing about: `CampaignController` (`/api/campaigns` — remediation campaign lifecycle, see below), `CbomController` (`/api/bom/cbom` — cloud bill-of-materials posture), `BomController` (`/api/bom`) for general BOM ingestion, `BomIngestController` (`/api/bom/ingest` — raw-body CI/CD push authenticated by a tenant ingest key; `BomIngestKeyController` manages the keys; see [bom-ingest-api.md](<Working Knowledge/Archive/bom-ingest-api.md>)), `AiBomDeclaredResourceController` (`/api/bom/declared-resources` — declared AI-BOM models/datasets, coverage setup actions, and the reviewed deployment-mapping propose/approve/remove workflow; see "AI-BOM → AI Grid Integration" in [business-logic-guide.md](docs/business-logic-guide.md)), `AzureDiscoveryController` (`/api/connectors/azure-discovery`), `TenantSchemaStatusController` (`/api/platform/tenant-schema-status` — per-tenant schema migration status; see "Tenant Schema Control Plane" in [backend.md](docs/backend.md)), `DemoDatasetController` (`POST /api/platform/tenants/{tenantId}/demo-data`, `PLATFORM_OWNER` — manual demo dataset provisioning), and `TenantSupportAccessController` (`/api/tenants/{tenantId}/support-grants` + `/api/auth/support-grants/**` — tenant-initiated break-glass support access).
+Newer, less-obvious controllers (outside `aisecurity`) worth knowing about: `CampaignController` (`/api/campaigns` — remediation campaign lifecycle, see below), `CbomController` (`/api/bom/cbom` — cloud bill-of-materials posture), `BomController` (`/api/bom`) for general BOM ingestion, `BomIngestController` (`/api/bom/ingest` — raw-body CI/CD push authenticated by a tenant ingest key; `BomIngestKeyController` manages the keys; see [bom-ingest-api.md](docs/api/bom-ingest-api.md)), `AiBomDeclaredResourceController` (`/api/bom/declared-resources` — declared AI-BOM models/datasets, coverage setup actions, and the reviewed deployment-mapping propose/approve/remove workflow; see "AI-BOM → AI Grid Integration" in [business-logic-guide.md](docs/business-logic-guide.md)), `AzureDiscoveryController` (`/api/connectors/azure-discovery`), `TenantSchemaStatusController` (`/api/platform/tenant-schema-status` — per-tenant schema migration status; see "Tenant Schema Control Plane" in [backend.md](docs/backend.md)), `DemoDatasetController` (`POST /api/platform/tenants/{tenantId}/demo-data`, `PLATFORM_OWNER` — manual demo dataset provisioning), and `TenantSupportAccessController` (`/api/tenants/{tenantId}/support-grants` + `/api/auth/support-grants/**` — tenant-initiated break-glass support access).
 
 ### Core Data Flow
 
@@ -319,7 +319,7 @@ Fix Intelligence manages fix records of four kinds: **patches** imported from pa
 
 ### Identity and Ownership (Release 1, PR #71)
 
-Canonical ownership resolves each asset and finding to one accountable **team**. The [plan](<Working Knowledge/Ownership/ownership-capability-mvp-plan.md>) is the specification; [the Phase 0A design](<Working Knowledge/Ownership/ownership-phase-0a-design.md>) records what is built (§8.1), what is open (§10) and the handoff (§11).
+Canonical ownership resolves each asset and finding to one accountable **team**. [The Phase 0A design](docs/ownership/ownership-phase-0a-design.md) records what is built (§8.1), what is open (§10) and the handoff (§11); enablement, rollback and runbooks are in the [Release 3 qualification](docs/ownership/ownership-release-3-qualification.md).
 
 - **Schema:** platform V16 `tenant_data_keys`, `ownership_kill_switches` (and `ownership_domain_authority`, dropped by platform V33). Tenant V21: teams and aliases, directory users/groups/memberships, external identities and groups, identity sources, import runs and encrypted search tokens. Tenant V22: ownership subjects, edges (at most 6 hops), claims, assignments, review items, append-only events, the re-resolution queue, the effective cache and its invalidation queue, the `ownership_effective_for` function and the `ownership_effective_assignment` view. Tenant V23: `assets.ownership_subject_id`, `findings.ownership_subject_id`, `findings.assignee_principal_id`, and owner-team snapshots on `finding_suppression_requests` and `finding_events`.
 - **Single writers:** `OwnershipSubjectService` (subjects and edges, rejects cycles), `OwnershipClaimService`, `OwnershipResolutionService` (the only writer of `ownership_assignment`), `OwnershipReviewService`, `OwnershipEvents` and `OwnershipEffectiveCacheService`. `TeamNamespaceService` keeps team names and aliases unique under a tenant advisory lock. Do not write these tables from anywhere else.
@@ -344,7 +344,7 @@ The baseline migrations are `postgres_reset/V1__platform_schema.sql` (74 platfor
 
 ### Scheduled Jobs
 
-All source cron callbacks explicitly use UTC. Fixed-delay pollers have no wall-clock time zone. The complete role, enablement and recovery inventory is [the Phase 3 schedule matrix](<Working Knowledge/AWS/PHASE_3_SCHEDULE_MATRIX.md>); deployed revisions/settings require separate verification. Manual EOL requests persist queue intent, including on API nodes, and execute through an eligible worker.
+All source cron callbacks explicitly use UTC. Fixed-delay pollers have no wall-clock time zone. The complete role, enablement and recovery inventory is [the Phase 3 schedule matrix](docs/release/PHASE_3_SCHEDULE_MATRIX.md); deployed revisions/settings require separate verification. Manual EOL requests persist queue intent, including on API nodes, and execute through an eligible worker.
 
 | Time | Job |
 |---|---|
@@ -418,7 +418,7 @@ A handful of additional infra-level jobs also run (ingestion job polling every 2
 - AI-BOM → AI Grid integration (common BOM lifecycle, declared AI inventory, transitive-dependency correlation into canonical findings, and the reviewed deployment-mapping workflow) is fully shipped — see "AI-BOM → AI Grid Integration" in [business-logic-guide.md](docs/business-logic-guide.md) and the "BOM Common Lifecycle" / "AI-BOM Declared Resources" tables in [database.md](docs/database.md). Model scanning, new BOM-derived exposure rules, CBOM findings consolidation, and broader package identity normalization were deliberately excluded from scope, not deferred by oversight. BOM coverage policies remain disabled in the AI Grid policy catalog on purpose — `provenance.ai_bom_present` is registered as `COVERAGE_CONTEXT` evidence only, never a `POSTURE_FINDING` input.
 - AI Security / AI Grid (`com.prototype.vulnwatch.aisecurity`, entitlement-gated `ai.security`) is a large, separately-governed module — see [business-logic-guide.md](docs/business-logic-guide.md#ai-security--ai-grid-pipeline) for the full pipeline. Its tables have no JPA entity/repository (JdbcTemplate-only); Azure discovery is newer/less battle-tested than AWS and has its own kill switch; Macie/Purview integrations are strictly read-only against existing classification results.
 - The development migration reset is intentional and explicitly authorized: the complete platform and tenant histories are each consolidated into V1. The reset/adoption procedure doc (`development-v1-baseline-reset.md`) was archived outside the repo under `Other Docs/Archive/`. `.github/scripts/check-migrations.py` has no reset exception (the former all-V1 exception was removed on November 14, 2026); a future reset needs its own explicitly authorized change to that checker. Preserve its location; do not restore it to justify a reset. Shared/deployed history must be inspected before any separately authorized transition.
-- Operational source references are [bootstrap wrapper](backend/scripts/run-schema-migration.sh) and [runtime-role grants](backend/scripts/provision-runtime-role.sql); the [release checklist](<Working Knowledge/AWS/PHASE_3_RELEASE_QUALIFICATION.md>) records environment/transition blockers.
+- Operational source references are [bootstrap wrapper](backend/scripts/run-schema-migration.sh) and [runtime-role grants](backend/scripts/provision-runtime-role.sql); the [release checklist](docs/release/PHASE_3_RELEASE_QUALIFICATION.md) records environment/transition blockers.
 - **Ownership (Release 1)** is built but off by default and not release-qualified: open items are the KMS spike, benchmarks at expected size, 100k/300k-user search plans, a real ServiceNow CMDB sample, and browser/live verification (the staleness and anomaly thresholds follow plan §12.1/§12.3). Schema reset and baseline adoption clone tables but not functions, triggers or views, so a reset tenant lacks `ownership_effective_for`, `ownership_effective_assignment` and the `ownership_event` append-only trigger; normal provisioning through tenant Flyway is unaffected.
 - **Fix Intelligence** is re-enabled (see the Fix Intelligence section). The Intune, BigFix and Tanium providers are verified only against mocked APIs; validate them against real instances before release qualification.
 
@@ -441,7 +441,7 @@ A change is done when **all** of these are true:
 2. **CI is green.** All gates above pass: lint, typecheck, build, coverage thresholds, JaCoCo line floor, SpotBugs, Failsafe ITs.
 3. **No new warnings introduced.** ESLint or `tsc` warnings on touched files block merge — fix them in the same PR.
 4. **PR template is filled in.** Scope, why, repro, test added/changed, blast radius, rollback. Empty sections = reject.
-5. **For UI changes, a screenshot is attached.** Follow [the UI development standard](<Working Knowledge/New UI 2.0/ui-development-standard.md>), run relevant journey/visual/axe checks, and record approved departures with their pros/cons and app-wide consistency plan. Type-check passing does not establish working behavior or visual consistency.
+5. **For UI changes, a screenshot is attached.** Follow [the UI development standard](docs/ui/ui-development-standard.md), run relevant journey/visual/axe checks, and record approved departures with their pros/cons and app-wide consistency plan. Type-check passing does not establish working behavior or visual consistency.
 
 ### When to add a test
 

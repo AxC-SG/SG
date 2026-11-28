@@ -3,7 +3,7 @@
 Last updated November 17, 2026 for the ownership Release 2 integration with AWS migration and CI/CD.
 
 Ownership Release 2 is an accepted **lab-only, release-blocked** integration candidate. The
-[integration review](<Working Knowledge/Ownership/ownership-release-2-integration-review.md>) records the exact baseline, fixes, checks and
+[integration review](docs/ownership/ownership-release-2-integration-review.md) records the exact baseline, fixes, checks and
 remaining campaign-data/encryption and live-qualification blockers. No deployment or tenant enablement is implied.
 
 VulnWatch is a Spring Boot + React prototype for SBOM ingestion, vulnerability intelligence ingestion, deterministic CPE-based correlation, and tenant-scoped finding projection and workflow.
@@ -12,19 +12,18 @@ VulnWatch is a Spring Boot + React prototype for SBOM ingestion, vulnerability i
 
 | Document | Contents |
 |----------|---------|
-| [Ownership Release 2 integration review](<Working Knowledge/Ownership/ownership-release-2-integration-review.md>) | Combined AWS/CI/CD baseline, fixes, local verification and lab-only release block |
+| [Ownership Release 2 integration review](docs/ownership/ownership-release-2-integration-review.md) | Combined AWS/CI/CD baseline, fixes, local verification and lab-only release block |
 | [Architecture](docs/architecture.md) | System shape, data flow, security model, tech decisions |
 | [Backend](docs/backend.md) | REST API reference, services, external integrations, config |
 | [Business Logic Guide](docs/business-logic-guide.md) | Domain concepts, pipeline flows, finding lifecycle, EOL tracking |
 | [Database](docs/database.md) | Schema design, table inventory, migration strategy |
 | [Frontend](docs/frontend.md) | React app structure, routes, components, state management |
-| [UI development standard](<Working Knowledge/New UI 2.0/ui-development-standard.md>) | Required new-screen architecture, component reuse, consistency and approval for departures |
-| [UI 2 styles and rollback](<Working Knowledge/New UI 2.0/ui2-styles-and-rollback.md>) | CSS ownership/order, browser gates, presentation boundary and verified rollback artifacts |
-| [UI 2.0 migration record](<Working Knowledge/New UI 2.0/README.md>) | Previous state, implemented plans, current state and retained evidence |
+| [UI development standard](docs/ui/ui-development-standard.md) | Required new-screen architecture, component reuse, consistency and approval for departures |
+| [UI 2 styles](docs/ui/ui2-styles.md) | CSS ownership/order, browser gates and presentation boundary |
 
 UI 2.0 is the only tenant/platform/auth presentation. Future screens extend the shared system; changes to shared patterns need user approval during development with pros/cons and an app-wide consistency plan. Public `/demo` content retains its intentional separate presentation boundary.
 
-Current prerequisite contracts and local verification: [implementation closure](<Working Knowledge/AWS/AWS_APPLICATION_PREREQUISITES_IMPLEMENTATION_CLOSURE.md>). [Review handoff](<Working Knowledge/AWS/AWS_APPLICATION_PREREQUISITES_REVIEW_HANDOFF.md>) records the local P30 patch-form repair, exact commit/CI steps and environment qualification. The formal register remains open; nothing here authorizes deployment or shared-database changes.
+Current prerequisite contracts and environment blockers: [release qualification](docs/release/PHASE_3_RELEASE_QUALIFICATION.md). The formal register remains open; nothing here authorizes deployment or shared-database changes.
 
 ## Quick Start
 
@@ -65,7 +64,7 @@ npm run dev    # dev server on port 5173
 - Correlation freshness helper: `./scripts/correlation-certification.sh`
 - Full enterprise certification helper: `./scripts/enterprise-performance-certification.sh`
 
-Declare `APP_RUNTIME_ROLE` explicitly: `api` suppresses background callbacks, `worker`/`all` permit eligible work, and `schema-migrator` suppresses ordinary jobs. Missing/invalid role or environment fails startup. Every source cron is UTC; effective topology, replicas and flags require [schedule qualification](<Working Knowledge/AWS/PHASE_3_SCHEDULE_MATRIX.md>).
+Declare `APP_RUNTIME_ROLE` explicitly: `api` suppresses background callbacks, `worker`/`all` permit eligible work, and `schema-migrator` suppresses ordinary jobs. Missing/invalid role or environment fails startup. Every source cron is UTC; effective topology, replicas and flags require [schedule qualification](docs/release/PHASE_3_SCHEDULE_MATRIX.md).
 Set `MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE=health,info,prometheus` when running the performance and correlation certification scripts in environments where Prometheus exposure is not enabled by default.
 
 Example enterprise certification pass:
@@ -126,13 +125,13 @@ Tenant/demo invitations use hashed records, fragment links with POST exchange, a
 
 Current packaged heads are **platform V9 / tenant V8**, with required tenant range V8–V8. Next versions are platform V10 / tenant V9. Preserve every applied migration; add the next version and update `MigrationCatalogTest`. `mvn clean` removes stale build resources, not database history. Startup/readiness checks shared work structures and grants; individual incompatible tenants remain blocked without taking compatible tenants offline.
 
-The last observed deployed backend predates the development migration-history reset. Actual deployed histories are unverified. Fresh local V5→V6 checks do not establish deployed upgrade or rollback compatibility. Inspect actual histories read-only and rehearse an authorized representative-clone transition with backup/restore and candidate/rollback digests. Never reset a shared database, replay baselines over existing tables or use `flyway:repair` to disguise differing histories. See [release qualification](<Working Knowledge/AWS/PHASE_3_RELEASE_QUALIFICATION.md>).
+The last observed deployed backend predates the development migration-history reset. Actual deployed histories are unverified. Fresh local V5→V6 checks do not establish deployed upgrade or rollback compatibility. Inspect actual histories read-only and rehearse an authorized representative-clone transition with backup/restore and candidate/rollback digests. Never reset a shared database, replay baselines over existing tables or use `flyway:repair` to disguise differing histories. See [release qualification](docs/release/PHASE_3_RELEASE_QUALIFICATION.md).
 
 ## Capability scope
 
 Generic Azure, local archive file operations, tenant OSV correlation, synthetic Fix Intelligence, runtime evidence, pilot generative assistance and destructive tenant purge remain unavailable. Static AWS/Azure/Copilot AI inventory and deterministic assessment are independently retained under roles, entitlements and provider controls. The deployed pilot requires ENFORCE and the named cohort; entitlement allow does not override containment.
 
-Unsupported Patch Management cards and mock forms have been retired, including their input-logging handlers. Old connector query IDs and direct paths cannot mount them. Supported inventory/BOM and static AI connectors remain; generic Azure retains disabled/read-only status; SCCM/MECM is a live connector (SQL Server authentication, operator-approved hosts only). [Repair evidence](<Working Knowledge/AWS/DOCUMENTATION_RECONCILIATION.md#p30-frontend-repair>) records the new regressions and local verification.
+Unsupported Patch Management cards and mock forms have been retired, including their input-logging handlers. Old connector query IDs and direct paths cannot mount them. Supported inventory/BOM and static AI connectors remain; generic Azure retains disabled/read-only status; SCCM/MECM is a live connector (SQL Server authentication, operator-approved hosts only).
 
 ## Tests
 
@@ -153,4 +152,4 @@ Backend: `mvn -q verify` — Surefire units + JaCoCo coverage floor + SpotBugs. 
 
 Frontend: `npm run lint` → `npm run typecheck` → `npm run build` → `npm run test:coverage`.
 
-On pull requests, browser CI builds and checks the UI 2 artifact and runs the fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full responsive route and accessibility sweep plus screenshot comparison. The [browser gate guide](docs/ui2-styles-and-rollback.md#browser-gates) lists local commands and live-backend qualification checks.
+On pull requests, browser CI builds and checks the UI 2 artifact and runs the fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full responsive route and accessibility sweep plus screenshot comparison. The [browser gate guide](docs/ui/ui2-styles.md#browser-gates) lists local commands and live-backend qualification checks.

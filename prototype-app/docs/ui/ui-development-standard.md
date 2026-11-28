@@ -62,7 +62,7 @@ Every data screen must cover the states that apply: initial loading, populated, 
 
 ## Styles, tokens and boundaries
 
-The exact import order and ownership are in [UI 2 styles and rollback](ui2-styles-and-rollback.md). Do not import application CSS from pages or components or add a second entry point. Add family rules to the existing family sheet and shared behavior to the appropriate shared sheet. A genuinely new family can add a sheet through `ui2/index.css` after its ownership and regression coverage are established.
+The exact import order and ownership are in [UI 2 styles](ui2-styles.md). Do not import application CSS from pages or components or add a second entry point. Add family rules to the existing family sheet and shared behavior to the appropriate shared sheet. A genuinely new family can add a sheet through `ui2/index.css` after its ownership and regression coverage are established.
 
 - Application rules must be scoped under `html[data-ui='2']`; shared defaults use `:where(html[data-ui='2'])` where zero added specificity is required. Prefer a family/page root for new page-specific selectors. Do not add global `.active`, `button`, `table` or `.panel` overrides.
 - Use `--dp-*` tokens for new app colors, fonts, spacing, radius, shadows, sizes and motion where a token exists. Keep semantic critical/high/medium/low and success/warning meanings. Add any needed shared token in `ui2/tokens.css` for both themes; do not recreate retired aliases such as `--panel` or `--muted` in app CSS.
@@ -82,7 +82,7 @@ The exact import order and ownership are in [UI 2 styles and rollback](ui2-style
 6. Run `npm run lint`, `npm run typecheck`, `npm run build`, and `npm run test:coverage` from `frontend/`. Keep the configured coverage floors and assertions. Then run `npm run e2e:build` and relevant journeys. Presentation changes require visual/affected-route and axe checks in the pinned Playwright image; shared changes require broad family/public-boundary coverage. Run live journeys with approved disposable accounts/data for changed server workflows and verify persistence after reload.
 7. Review dark/light, 390px and 1280px, keyboard and direct/link/Back/Forward behavior. Use the four-width sweep (390/768/1280/1440) for shared layouts and the final integrated candidate. Update the docs and include screenshots and test scope/limitations in the review.
 
-See [the browser gate details](ui2-styles-and-rollback.md#browser-gates) for commands, baseline review and environment requirements. Passing fixture tests does not prove authenticated backend persistence or release readiness.
+See [the browser gate details](ui2-styles.md#browser-gates) for commands, baseline review and environment requirements. Passing fixture tests does not prove authenticated backend persistence or release readiness.
 
 ## Changing the standard requires approval
 
@@ -98,6 +98,6 @@ Present a concrete proposal that includes:
 
 Record the user's decision and its scope in the feature design/PR, with a link or exact decision text. Approval applies only to the described change; it does not authorize future unrelated exceptions. After approval, update this standard and shared components/docs as part of the same coherent change. Without approval, use the current standard. Do not ship a permanent per-screen fork or a second design system; a temporary exception must be explicitly approved with its convergence plan.
 
-## UI improvement proposal status
+## UI improvement proposals
 
-The [UI improvement package](<UI 2.0 improvements/README.md>) contains UI-only feedback, a ranked adoption plan and a separate non-UI ledger. Its [shared UI proposal](<UI 2.0 improvements/SHARED_UI_PROPOSAL.md>) specifies candidate header/query-state/dialog/metric/table contracts, icons, exact visual values and mobile presentation. These are proposed additions, not existing component APIs or implemented rules. Continue using the current inventory above until the accepted contract is implemented and documented with its scoped decision and verification. No read-only mobile restriction, policy entitlement expansion or non-UI architecture change is adopted by that proposal.
+Proposed shared contracts that have not been adopted (for example further header, query-state, dialog, metric or table changes, icons, exact visual values or mobile presentation) are working proposals, not existing component APIs or rules. Continue using the current inventory above until an accepted contract is implemented and documented here with its scoped decision and verification. No read-only mobile restriction, policy entitlement expansion or non-UI architecture change is adopted by a proposal.

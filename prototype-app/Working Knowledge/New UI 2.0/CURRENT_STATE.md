@@ -14,7 +14,7 @@ Updated November 13, 2026 against `main` at `562fdbd8`. The October 28 cleanup a
 - The [October 30 backend wiring record](ui2-backend-wiring-fixes-2026-10-30.md) covers AWS setup, Operations routing and GitHub SBOM counts. The [October 30 screenshot record](ui2-ci-visual-repair-2026-10-30.md) records the reviewed baseline refresh and comparison for its candidate.
 - Later commits `2f5abf42`, `6bb3376e`, `26c3bc26`, `1faab124` and `eedc8a08` corrected universal selectors/stored theme, public/auth dark contrast and canvas/header palettes, adjusted the scope expectation and refreshed inspected dark auth snapshots. Do not revert those fixes to match older family maps or counts.
 
-For exact current ownership and commands, see [styles and rollback](ui2-styles-and-rollback.md). For all future screens use [the UI development standard](ui-development-standard.md); shared-pattern departures require approval with pros/cons and an affected-screen consistency plan.
+For exact current ownership and commands, see [UI 2 styles](../../docs/ui/ui2-styles.md). For all future screens use [the UI development standard](../../docs/ui/ui-development-standard.md); shared-pattern departures require approval with pros/cons and an affected-screen consistency plan.
 
 ## Historical evidence and remaining qualification
 
@@ -40,7 +40,7 @@ The migration folder was reduced to the previous-state record, implemented plans
 
 Removed 107 obsolete tracked files and generated/ignored material: standalone mock/reference app and its dependency/build trees, start/continue prompts, intermediate family/decision maps, superseded behavior/source-hash/route checklists, duplicate checkpoints/screenshots/logs, and five obsolete diagnostic/gate wrappers. The removed tracked files are recoverable from Git at the source commit above. In total, 12,299 files (397,357,874 bytes, about 379 MiB) of obsolete/generated material were removed; these are filesystem totals, not an app bundle reduction.
 
-The remaining six scripts support still-open final qualification or the retained rollback artifact; their inputs and limits are in [tools/README.md](tools/README.md). They must not be mistaken for already-executed final gates. Active CI fixtures and baselines were retained under `frontend/e2e/`.
+The six remaining qualification and rollback scripts, both archives and the progress ledgers were removed on November 28, 2026, when UI 1 was retired; git history keeps them. Active CI fixtures and baselines were retained under `frontend/e2e/`.
 
 All four `CLAUDE.md` files and all existing `prototype-app/docs` guides were aligned with the new presentation and linked to the required development standard. Historical backend/domain material remains; the UI migration does not authorize redesigning those contracts. The unrelated pre-existing deleted mockup and untracked correlation PDF were left untouched.
 
