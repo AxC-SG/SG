@@ -7,7 +7,7 @@ Integration branch: `codex/ownership-release-2-integration` combines baseline ma
 [integration review](<Working Knowledge/Ownership/ownership-release-2-integration-review.md>) for fixes, verification and remaining risks.
 [PR #136](https://github.com/AxC-SG/SG/pull/136) is the authoritative merge/check record; code integration never lifts
 the retained deployment and tenant-enablement block.
-Packaged heads are now platform V31 and tenant V81, and the default tenant compatibility bounds are V81 (they were V16/V27 at this integration). Keep the AWS API/worker/schema-migrator role
+Packaged heads are now platform V34 and tenant V96, and the default tenant compatibility bounds are V96 (they were V16/V27 at this integration). Keep the AWS API/worker/schema-migrator role
 split and all current CI/CD qualification gates. Both discovery services must receive `BackgroundTaskExecutionPolicy`
 through Spring; `CloudDiscoveryRuntimeRoleTest` tests actual injection, not manual setter calls.
 Ownership has one model (cleanup, November 25, 2026); campaign writes and reconciliation always run;
