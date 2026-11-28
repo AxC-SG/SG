@@ -315,8 +315,8 @@ describe('CampaignsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
 
     fireEvent.change(screen.getByPlaceholderText(/Describe the urgency, context, or initial guidance for this campaign/i), { target: { value: 'Start outreach immediately.' } });
-    expect(await screen.findByText(/12/)).toBeInTheDocument();
-    expect(screen.getByText(/Left out: 2 suppressed/)).toBeInTheDocument();
+    expect(await screen.findByText(/Left out: 2 suppressed/)).toBeInTheDocument();
+    expect(screen.getByText(/finding.* would be added/).textContent).toBe('12 findings would be added.');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Launch Campaign' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Launch Campaign' }));
 
