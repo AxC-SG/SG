@@ -32,6 +32,15 @@ describe('AI ownership cells', () => {
   });
 
 
+  it('labels every canonical claim source kind by its product name', () => {
+    expect(ownershipSourceLabel('SERVICENOW')).toBe('ServiceNow');
+    expect(ownershipSourceLabel('AWS')).toBe('AWS');
+    expect(ownershipSourceLabel('GCP')).toBe('GCP');
+    expect(ownershipSourceLabel('AI_GRID')).toBe('AI Grid');
+    expect(ownershipSourceLabel('ENTRA')).toBe('Entra');
+    expect(ownershipSourceLabel('OKTA')).toBe('Okta');
+  });
+
   it('says a missing envelope is unavailable and labels unknown sources readably', () => {
     row(undefined);
     expect(screen.getByText('Ownership unavailable')).toBeInTheDocument();
