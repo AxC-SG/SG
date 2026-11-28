@@ -38,7 +38,8 @@ class OwnershipEffectiveCachePostgresIntegrationTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
-        registry.add("app.ownership.effective-cache.enabled", () -> "true");
+        // No after-commit refresh, so these tests drive the maintenance job's bounded batches themselves.
+        registry.add("app.ownership.effective-cache.immediate-max-rows", () -> "0");
     }
 
     @Autowired private OwnershipEffectiveCacheService cache;

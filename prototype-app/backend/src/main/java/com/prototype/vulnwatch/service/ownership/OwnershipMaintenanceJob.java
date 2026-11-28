@@ -75,8 +75,8 @@ public class OwnershipMaintenanceJob {
     /**
      * One tenant's pass: expiry first, so queued subjects resolve against current claim states; then the populate step
      * links unlinked assets, registers software, CBOM and AI subjects, and links findings to their targets (plan
-     * §15.2, Phase 0B §3.4, Release 3 E1); then, when the effective cache is on, it expands queued changes into
-     * invalidations and refreshes invalidated rows.
+     * §15.2, Phase 0B §3.4, Release 3 E1); then it expands queued effective-cache changes into invalidations and
+     * refreshes invalidated rows (small changes were usually refreshed already, right after their commit).
      */
     public void runForTenant(Tenant tenant) {
         drain(tenant, () -> claims.expireDue(batchSize));
@@ -91,19 +91,16 @@ public class OwnershipMaintenanceJob {
         drain(tenant, () -> ai.registerSystems(batchSize));
         drain(tenant, () -> ai.syncEdges(batchSize));
         drain(tenant, () -> findings.linkAiBatch(batchSize));
-        if (cache.enabled()) {
-            drain(tenant, () -> cache.expandBatch(cacheBatchSize()), cacheBatchSize());
-            drain(tenant, () -> cache.refreshBatch(cacheBatchSize()), cacheBatchSize());
-        }
+        drain(tenant, () -> cache.expandBatch(cacheBatchSize()), cacheBatchSize());
+        drain(tenant, () -> cache.refreshBatch(cacheBatchSize()), cacheBatchSize());
     }
 
     /**
-     * Hourly reconciliation (plan §12.4): queues active subjects that have no cache row, e.g. subjects that existed
-     * before the cache was enabled. The per-minute pass then builds their rows.
+     * Hourly reconciliation (plan §12.4): queues active subjects that have no cache row, e.g. subjects whose queued
+     * change was lost. The per-minute pass then builds their rows.
      */
     @Scheduled(zone = "UTC", cron = "${app.ownership.effective-cache.reconcile-cron:0 7 * * * *}")
     public void reconcileCache() {
-        if (!cache.enabled()) return;
         if (!backgroundTasks.allowsBackgroundTask("ownership.effective-cache-reconcile")) return;
         for (Tenant tenant : TenantContext.runAsPlatform(tenants::listActiveTenants)) {
             try {

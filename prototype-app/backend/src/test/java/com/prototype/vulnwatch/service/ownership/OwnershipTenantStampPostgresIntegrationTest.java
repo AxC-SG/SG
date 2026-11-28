@@ -31,7 +31,7 @@ class OwnershipTenantStampPostgresIntegrationTest {
     private static final LocalPostgresTestDatabase.DatabaseConfig DATABASE = LocalPostgresTestDatabase.provision("ownership_tenant_stamp");
     private static final List<String> TABLES = List.of("team", "team_alias", "identity_source", "directory_user", "directory_group",
             "directory_group_member", "directory_search_token", "ownership_subject", "ownership_claim", "ownership_assignment",
-            "ownership_event", "ownership_cache_invalidation");
+            "ownership_event", "ownership_effective_cache");
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
@@ -80,6 +80,9 @@ class OwnershipTenantStampPostgresIntegrationTest {
             assertThat(c[0]).as(table + " rows for the session tenant").isPositive();
             assertThat(c[1]).as(table + " rows stamped with another tenant").isZero();
         });
+        // The after-commit cache refresh drained the change queue; anything left there must still be this tenant's.
+        assertThat(TenantContext.runAsPlatform(() -> count(tenant, "ownership_cache_invalidation", "tenant_id <> ?", tenant.getId())))
+                .as("ownership_cache_invalidation rows stamped with another tenant").isZero();
     }
 
     private void pointTenantDefaultsAt(Tenant target, Tenant wrong) {

@@ -38,7 +38,6 @@ class FindingProjectionOwnershipPostgresIntegrationTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
-        registry.add("app.ownership.effective-cache.enabled", () -> "true");
     }
 
     @Autowired private FindingProjectionQueryService projection;

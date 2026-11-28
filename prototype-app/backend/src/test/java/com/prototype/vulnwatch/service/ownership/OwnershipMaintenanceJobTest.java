@@ -28,7 +28,6 @@ class OwnershipMaintenanceJobTest {
     @ParameterizedTest
     @ValueSource(strings = {"api", "schema-migrator"})
     void apiAndMigratorNodesSkipBothScheduledCallbacks(String role) {
-        when(cache.enabled()).thenReturn(true);
         OwnershipMaintenanceJob job = job(role);
 
         job.run();
@@ -40,7 +39,6 @@ class OwnershipMaintenanceJobTest {
     @ParameterizedTest
     @ValueSource(strings = {"worker", "all"})
     void workerNodesRunBothScheduledCallbacks(String role) {
-        when(cache.enabled()).thenReturn(true);
         when(tenants.listActiveTenants()).thenReturn(List.of());
         OwnershipMaintenanceJob job = job(role);
 
