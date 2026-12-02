@@ -82,6 +82,7 @@ import software.amazon.awssdk.services.bedrockagent.model.ListFlowsRequest;
 import software.amazon.awssdk.services.bedrockagent.model.ListPromptsRequest;
 import software.amazon.awssdk.services.bedrockagentcorecontrol.BedrockAgentCoreControlClient;
 import software.amazon.awssdk.services.bedrockagentcorecontrol.model.GetGatewayRequest;
+import software.amazon.awssdk.services.bedrockagentcorecontrol.model.GetGatewayResponse;
 import software.amazon.awssdk.services.bedrockagentcorecontrol.model.GetGatewayTargetRequest;
 import software.amazon.awssdk.services.bedrockagentcorecontrol.model.GetAgentRuntimeRequest;
 import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListAgentRuntimeEndpointsRequest;
@@ -104,12 +105,13 @@ import software.amazon.awssdk.services.lambda.model.GetFunctionUrlConfigRequest;
 import software.amazon.awssdk.services.lambda.model.ResourceNotFoundException;
 import software.amazon.awssdk.services.macie2.Macie2Client;
 import software.amazon.awssdk.services.s3.S3Client;
-import software.amazon.awssdk.services.s3.model.GetBucketPolicyStatusRequest;
+import software.amazon.awssdk.services.s3control.S3ControlClient;
 import software.amazon.awssdk.services.sagemaker.SageMakerClient;
 import software.amazon.awssdk.services.sagemaker.model.DescribeDomainRequest;
 import software.amazon.awssdk.services.sagemaker.model.DescribeEndpointConfigRequest;
 import software.amazon.awssdk.services.sagemaker.model.DescribeEndpointRequest;
 import software.amazon.awssdk.services.sagemaker.model.DescribeModelPackageGroupRequest;
+import software.amazon.awssdk.services.sagemaker.model.DescribeModelRequest;
 import software.amazon.awssdk.services.sagemaker.model.DescribeNotebookInstanceRequest;
 import software.amazon.awssdk.services.sagemaker.model.DescribeSpaceRequest;
 import software.amazon.awssdk.services.sagemaker.model.ListDomainsRequest;
@@ -117,6 +119,7 @@ import software.amazon.awssdk.services.sagemaker.model.ListEndpointConfigsReques
 import software.amazon.awssdk.services.sagemaker.model.ListEndpointsRequest;
 import software.amazon.awssdk.services.sagemaker.model.ListModelPackageGroupsRequest;
 import software.amazon.awssdk.services.sagemaker.model.ListModelPackagesRequest;
+import software.amazon.awssdk.services.sagemaker.model.ListModelsRequest;
 import software.amazon.awssdk.services.sagemaker.model.ListNotebookInstancesRequest;
 import software.amazon.awssdk.services.sagemaker.model.ListPipelinesRequest;
 import software.amazon.awssdk.services.sagemaker.model.ListProcessingJobsRequest;
@@ -136,7 +139,7 @@ public class AwsBedrockDiscoveryService {
             "AWS_AGENTCORE_GATEWAYS", "AWS_AGENTCORE_GATEWAY_TARGETS", "AWS_AGENTCORE_RUNTIMES",
             "AWS_AGENTCORE_BROWSERS", "AWS_AGENTCORE_CODE_INTERPRETERS", "AWS_AGENTCORE_MEMORIES",
             "S3_EXPOSURE", "AWS_MACIE_PII", "BEDROCK_GUARDRAILS", "BEDROCK_INVOCATION_LOGGING",
-            "SAGEMAKER_DOMAINS", "SAGEMAKER_SPACES", "SAGEMAKER_MODEL_REGISTRY", "SAGEMAKER_ENDPOINTS",
+            "SAGEMAKER_DOMAINS", "SAGEMAKER_SPACES", "SAGEMAKER_MODELS", "SAGEMAKER_MODEL_REGISTRY", "SAGEMAKER_ENDPOINTS",
             "SAGEMAKER_ENDPOINT_CONFIGURATIONS", "SAGEMAKER_JOBS", "SAGEMAKER_PIPELINES",
             "SAGEMAKER_COMPUTE", "SAGEMAKER_EXECUTION_ROLES", "SAGEMAKER_NETWORKING");
 
@@ -282,7 +285,6 @@ public class AwsBedrockDiscoveryService {
     private RegionContext discoverRegion(
             Tenant tenant, ConnectorSecret config, AwsCredentialsProvider credentials, Region region) {
         List<ScopePayload> scopes = new ArrayList<>();
-        List<RoleReference> roleReferences = new ArrayList<>();
         AgentContext agents = collectAgents(config, credentials, region, scopes);
         Map<String, List<String>> securityCorrelationVersions = collectAgentVersionsAndAliases(
                 tenant, config, credentials, region, true, scopes);
@@ -291,12 +293,12 @@ public class AwsBedrockDiscoveryService {
         collectLambdaUrls(config, credentials, region, agents, securityCorrelationVersions, scopes);
         collectKnowledgeBases(config, credentials, region, agents, securityCorrelationVersions, scopes);
         collectAgentCoreGateways(config, credentials, region, scopes);
-        collectAgentCoreUtilities(config, credentials, region, roleReferences, scopes);
+        collectAgentCoreUtilities(config, credentials, region, scopes);
         collectGuardrails(config, credentials, region, agents, scopes);
         collectInvocationLogging(config, credentials, region, scopes);
         collectDeployableBedrockResources(config, credentials, region, scopes);
-        collectSageMaker(config, credentials, region, roleReferences, scopes);
-        collectIam(config, credentials, agents, securityCorrelationVersions, roleReferences, scopes);
+        collectSageMaker(config, credentials, region, scopes);
+        collectIam(config, credentials, agents, securityCorrelationVersions, scopes);
         return new RegionContext(scopes);
     }
 
@@ -429,17 +431,26 @@ public class AwsBedrockDiscoveryService {
         }
     }
 
-    /** Read-only SageMaker inventory.  It intentionally lists/describes configuration metadata only. */
+    /** Read-only SageMaker inventory. It lists and describes configuration metadata only. */
     private void collectSageMaker(
-            ConnectorSecret config, AwsCredentialsProvider credentials, Region region,
-            List<RoleReference> roleReferences, List<ScopePayload> scopes) {
-        List<ArtifactObservation> domains = new ArrayList<>(), spaces = new ArrayList<>(), registry = new ArrayList<>(),
-                endpoints = new ArrayList<>(), endpointConfigs = new ArrayList<>(), jobs = new ArrayList<>(),
-                pipelines = new ArrayList<>(), compute = new ArrayList<>(), networking = new ArrayList<>();
-        List<RelationshipObservation> domainRelations = new ArrayList<>(), registryRelations = new ArrayList<>(),
-                endpointConfigRelations = new ArrayList<>(), endpointRelations = new ArrayList<>();
+            ConnectorSecret config, AwsCredentialsProvider credentials, Region region, List<ScopePayload> scopes) {
         try (SageMakerClient client = SageMakerClient.builder().region(region).credentialsProvider(credentials)
-                .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build()) {
+                .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build();
+             IamClient iam = iamClient(credentials)) {
+            collectSageMaker(client, iam, config.accountId(), region.id(), scopes);
+        }
+    }
+
+    /** Each family is read on its own, so one denied or failed call never hides the others. */
+    void collectSageMaker(SageMakerClient client, IamClient iam, String accountId, String region,
+                          List<ScopePayload> scopes) {
+        Map<String, String> domainIds = new LinkedHashMap<>();
+        List<ArtifactObservation> networking = new ArrayList<>();
+        List<RelationshipObservation> networkRelations = new ArrayList<>();
+        List<String> domainPermissions = List.of("sagemaker:ListDomains", "sagemaker:DescribeDomain");
+        Exception domainFailure = collectFamily(scopes, "SAGEMAKER_DOMAINS", domainPermissions, () -> {
+            List<ArtifactObservation> domains = new ArrayList<>();
+            List<RoleReference> roleReferences = new ArrayList<>();
             String token = null;
             do {
                 var page = client.listDomains(ListDomainsRequest.builder().nextToken(token).build());
@@ -454,34 +465,54 @@ public class AwsBedrockDiscoveryService {
                                 "sagemaker:DescribeDomain", "defaultUserSettings.executionRole"));
                     }
                     if (hasText(detail.vpcId())) {
-                        String networkId = "arn:aws:sagemaker:" + region.id() + ":" + config.accountId() + ":network/" + detail.vpcId();
+                        String networkId = "arn:aws:sagemaker:" + region + ":" + accountId + ":network/" + detail.vpcId();
                         networking.add(new ArtifactObservation(networkId, "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_NETWORK", detail.vpcId(),
                                 Map.of("vpcId", detail.vpcId(), "subnetIds", detail.subnetIds())));
-                        domainRelations.add(direct(domainArn, networkId, "USES_NETWORK",
+                        networkRelations.add(direct(domainArn, networkId, "USES_NETWORK",
                                 "sagemaker:DescribeDomain", "vpcId"));
                     }
+                    domainIds.put(detail.domainId(), domainArn);
+                }
+                token = page.nextToken();
+            } while (hasText(token));
+            return completeWithRoles("SAGEMAKER_DOMAINS", domains, List.of(), iam, accountId, roleReferences);
+        });
+        // Roles travel with the resource that uses them; this scope remains so older runs reconcile.
+        if (domainFailure == null) {
+            scopes.add(completeGlobal("SAGEMAKER_EXECUTION_ROLES", List.of()));
+            scopes.add(complete("SAGEMAKER_NETWORKING", networking, networkRelations));
+            collectFamily(scopes, "SAGEMAKER_SPACES", List.of("sagemaker:ListSpaces", "sagemaker:DescribeSpace"), () -> {
+                List<ArtifactObservation> spaces = new ArrayList<>();
+                List<RelationshipObservation> spaceRelations = new ArrayList<>();
+                for (var domain : domainIds.entrySet()) {
+                    String domainId = domain.getKey();
+                    String domainArn = domain.getValue();
                     String spaceToken = null;
                     do {
-                        var spacePage = client.listSpaces(ListSpacesRequest.builder().domainIdEquals(detail.domainId()).nextToken(spaceToken).build());
+                        var spacePage = client.listSpaces(ListSpacesRequest.builder().domainIdEquals(domainId).nextToken(spaceToken).build());
                         for (var spaceSummary : spacePage.spaces()) {
-                            var space = client.describeSpace(DescribeSpaceRequest.builder().domainId(detail.domainId()).spaceName(spaceSummary.spaceName()).build());
+                            var space = client.describeSpace(DescribeSpaceRequest.builder().domainId(domainId).spaceName(spaceSummary.spaceName()).build());
                             String spaceArn = space.spaceArn();
                             spaces.add(new ArtifactObservation(spaceArn, "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_SPACE", space.spaceName(),
-                                    Map.of("domainId", detail.domainId(), "status", space.statusAsString())));
-                            domainRelations.add(direct(domainArn, spaceArn, "CONTAINS",
+                                    Map.of("domainId", domainId, "status", space.statusAsString())));
+                            spaceRelations.add(direct(domainArn, spaceArn, "CONTAINS",
                                     "sagemaker:ListSpaces", "domainId"));
                         }
                         spaceToken = spacePage.nextToken();
                     } while (hasText(spaceToken));
                 }
-                token = page.nextToken();
-            } while (hasText(token));
-            scopes.add(complete("SAGEMAKER_DOMAINS", domains, domainRelations));
-            scopes.add(complete("SAGEMAKER_SPACES", spaces, domainRelations));
-            scopes.add(completeGlobal("SAGEMAKER_EXECUTION_ROLES", List.of()));
-            scopes.add(complete("SAGEMAKER_NETWORKING", networking, domainRelations));
-
-            token = null;
+                return complete("SAGEMAKER_SPACES", spaces, spaceRelations);
+            });
+        } else {
+            scopes.add(failedGlobal("SAGEMAKER_EXECUTION_ROLES", domainFailure, domainPermissions));
+            scopes.add(failed("SAGEMAKER_NETWORKING", domainFailure, domainPermissions));
+            scopes.add(failed("SAGEMAKER_SPACES", domainFailure, domainPermissions));
+        }
+        collectFamily(scopes, "SAGEMAKER_MODEL_REGISTRY", List.of("sagemaker:ListModelPackageGroups",
+                "sagemaker:DescribeModelPackageGroup", "sagemaker:ListModelPackages"), () -> {
+            List<ArtifactObservation> registry = new ArrayList<>();
+            List<RelationshipObservation> registryRelations = new ArrayList<>();
+            String token = null;
             do {
                 var page = client.listModelPackageGroups(ListModelPackageGroupsRequest.builder().nextToken(token).build());
                 for (var group : page.modelPackageGroupSummaryList()) {
@@ -496,7 +527,7 @@ public class AwsBedrockDiscoveryService {
                 for (var model : page.modelPackageSummaryList()) {
                     registry.add(new ArtifactObservation(model.modelPackageArn(), "AI_MODEL", "AWS_SAGEMAKER_MODEL_PACKAGE", model.modelPackageName(), Map.of("status", model.modelPackageStatusAsString())));
                     if (hasText(model.modelPackageGroupName())) {
-                        String groupArn = "arn:aws:sagemaker:" + region.id() + ":" + config.accountId()
+                        String groupArn = "arn:aws:sagemaker:" + region + ":" + accountId
                                 + ":model-package-group/" + model.modelPackageGroupName();
                         registryRelations.add(direct(model.modelPackageArn(), groupArn, "CONTAINS",
                                 "sagemaker:ListModelPackages", "modelPackageGroupName"));
@@ -504,9 +535,37 @@ public class AwsBedrockDiscoveryService {
                 }
                 token = page.nextToken();
             } while (hasText(token));
-            scopes.add(complete("SAGEMAKER_MODEL_REGISTRY", registry, registryRelations));
-
-            token = null;
+            return complete("SAGEMAKER_MODEL_REGISTRY", registry, registryRelations);
+        });
+        // Before endpoint configurations, which refer to the same models: the first scope in a run sets the facts.
+        collectFamily(scopes, "SAGEMAKER_MODELS", List.of("sagemaker:ListModels", "sagemaker:DescribeModel"), () -> {
+            List<ArtifactObservation> models = new ArrayList<>();
+            List<RoleReference> roleReferences = new ArrayList<>();
+            String token = null;
+            do {
+                var page = client.listModels(ListModelsRequest.builder().nextToken(token).build());
+                for (var summary : page.models()) {
+                    var model = client.describeModel(DescribeModelRequest.builder().modelName(summary.modelName()).build());
+                    Map<String, Object> attributes = new LinkedHashMap<>();
+                    if (model.enableNetworkIsolation() != null) {
+                        attributes.put("sagemakerNetworkIsolationEnabled", model.enableNetworkIsolation());
+                    }
+                    models.add(new ArtifactObservation(model.modelArn(), "AI_MODEL", "AWS_SAGEMAKER_MODEL",
+                            model.modelName(), attributes));
+                    if (hasText(model.executionRoleArn())) {
+                        roleReferences.add(new RoleReference(model.modelArn(), model.executionRoleArn(),
+                                "USES_EXECUTION_ROLE", "sagemaker:DescribeModel", "executionRoleArn"));
+                    }
+                }
+                token = page.nextToken();
+            } while (hasText(token));
+            return completeWithRoles("SAGEMAKER_MODELS", models, List.of(), iam, accountId, roleReferences);
+        });
+        collectFamily(scopes, "SAGEMAKER_ENDPOINT_CONFIGURATIONS",
+                List.of("sagemaker:ListEndpointConfigs", "sagemaker:DescribeEndpointConfig"), () -> {
+            List<ArtifactObservation> endpointConfigs = new ArrayList<>();
+            List<RelationshipObservation> endpointConfigRelations = new ArrayList<>();
+            String token = null;
             do {
                 var page = client.listEndpointConfigs(ListEndpointConfigsRequest.builder().nextToken(token).build());
                 for (var summary : page.endpointConfigs()) {
@@ -514,60 +573,87 @@ public class AwsBedrockDiscoveryService {
                     endpointConfigs.add(new ArtifactObservation(detail.endpointConfigArn(), "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_ENDPOINT_CONFIGURATION", detail.endpointConfigName(), Map.of("productionVariants", detail.productionVariants().size())));
                     for (var variant : detail.productionVariants()) {
                         if (!hasText(variant.modelName())) continue;
-                        String modelArn = "arn:aws:sagemaker:" + region.id() + ":" + config.accountId()
+                        String modelArn = "arn:aws:sagemaker:" + region + ":" + accountId
                                 + ":model/" + variant.modelName();
-                        endpointConfigs.add(new ArtifactObservation(modelArn, "AI_MODEL", "AWS_SAGEMAKER_MODEL_REFERENCE",
-                                variant.modelName(), Map.of("referenceOnly", true)));
+                        endpointConfigs.add(new ArtifactObservation(modelArn, "AI_MODEL", "AWS_SAGEMAKER_MODEL",
+                                variant.modelName(), Map.of()));
                         endpointConfigRelations.add(direct(detail.endpointConfigArn(), modelArn, "USES_MODEL",
                                 "sagemaker:DescribeEndpointConfig", "productionVariants[].modelName"));
                     }
                 }
                 token = page.nextToken();
             } while (hasText(token));
-            scopes.add(complete("SAGEMAKER_ENDPOINT_CONFIGURATIONS", endpointConfigs, endpointConfigRelations));
-            token = null;
+            return complete("SAGEMAKER_ENDPOINT_CONFIGURATIONS", endpointConfigs, endpointConfigRelations);
+        });
+        collectFamily(scopes, "SAGEMAKER_ENDPOINTS",
+                List.of("sagemaker:ListEndpoints", "sagemaker:DescribeEndpoint"), () -> {
+            List<ArtifactObservation> endpoints = new ArrayList<>();
+            List<RelationshipObservation> endpointRelations = new ArrayList<>();
+            String token = null;
             do {
                 var page = client.listEndpoints(ListEndpointsRequest.builder().nextToken(token).build());
                 for (var summary : page.endpoints()) {
                     var detail = client.describeEndpoint(DescribeEndpointRequest.builder().endpointName(summary.endpointName()).build());
                     endpoints.add(new ArtifactObservation(detail.endpointArn(), "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_ENDPOINT", detail.endpointName(), Map.of("status", detail.endpointStatusAsString(), "endpointConfigName", detail.endpointConfigName())));
-                    String configArn = "arn:aws:sagemaker:" + region.id() + ":" + config.accountId() + ":endpoint-config/" + detail.endpointConfigName();
+                    String configArn = "arn:aws:sagemaker:" + region + ":" + accountId + ":endpoint-config/" + detail.endpointConfigName();
                     endpointRelations.add(direct(detail.endpointArn(), configArn, "USES_ENDPOINT_CONFIGURATION",
                             "sagemaker:DescribeEndpoint", "endpointConfigName"));
                 }
                 token = page.nextToken();
             } while (hasText(token));
-            scopes.add(complete("SAGEMAKER_ENDPOINTS", endpoints, endpointRelations));
-
+            return complete("SAGEMAKER_ENDPOINTS", endpoints, endpointRelations);
+        });
+        collectFamily(scopes, "SAGEMAKER_JOBS", List.of("sagemaker:ListTrainingJobs",
+                "sagemaker:ListProcessingJobs", "sagemaker:ListTransformJobs"), () -> {
+            List<ArtifactObservation> jobs = new ArrayList<>();
             client.listTrainingJobs(ListTrainingJobsRequest.builder().build()).trainingJobSummaries().forEach(job -> jobs.add(new ArtifactObservation(job.trainingJobArn(), "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_TRAINING_JOB", job.trainingJobName(), Map.of("status", job.trainingJobStatusAsString()))));
             client.listProcessingJobs(ListProcessingJobsRequest.builder().build()).processingJobSummaries().forEach(job -> jobs.add(new ArtifactObservation(job.processingJobArn(), "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_PROCESSING_JOB", job.processingJobName(), Map.of("status", job.processingJobStatusAsString()))));
             client.listTransformJobs(ListTransformJobsRequest.builder().build()).transformJobSummaries().forEach(job -> jobs.add(new ArtifactObservation(job.transformJobArn(), "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_TRANSFORM_JOB", job.transformJobName(), Map.of("status", job.transformJobStatusAsString()))));
-            scopes.add(complete("SAGEMAKER_JOBS", jobs, List.of()));
+            return complete("SAGEMAKER_JOBS", jobs, List.of());
+        });
+        collectFamily(scopes, "SAGEMAKER_PIPELINES", List.of("sagemaker:ListPipelines"), () -> {
+            List<ArtifactObservation> pipelines = new ArrayList<>();
             client.listPipelines(ListPipelinesRequest.builder().build()).pipelineSummaries().forEach(pipeline -> pipelines.add(new ArtifactObservation(pipeline.pipelineArn(), "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_PIPELINE", pipeline.pipelineName(), Map.of())));
-            scopes.add(complete("SAGEMAKER_PIPELINES", pipelines, List.of()));
-            token = null;
+            return complete("SAGEMAKER_PIPELINES", pipelines, List.of());
+        });
+        collectFamily(scopes, "SAGEMAKER_COMPUTE",
+                List.of("sagemaker:ListNotebookInstances", "sagemaker:DescribeNotebookInstance"), () -> {
+            List<ArtifactObservation> compute = new ArrayList<>();
+            List<RoleReference> roleReferences = new ArrayList<>();
+            String token = null;
             do {
                 var page = client.listNotebookInstances(ListNotebookInstancesRequest.builder().nextToken(token).build());
                 for (var summary : page.notebookInstances()) {
-                    var notebook = client.describeNotebookInstance(DescribeNotebookInstanceRequest.builder().notebookInstanceName(summary.notebookInstanceName()).build());
-                    compute.add(new ArtifactObservation(notebook.notebookInstanceArn(), "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_NOTEBOOK_INSTANCE", notebook.notebookInstanceName(), Map.of("instanceType", notebook.instanceTypeAsString(), "status", notebook.notebookInstanceStatusAsString())));
+                    var notebook = client.describeNotebookInstance(DescribeNotebookInstanceRequest.builder()
+                            .notebookInstanceName(summary.notebookInstanceName()).build());
+                    Map<String, Object> attributes = new LinkedHashMap<>();
+                    attributes.put("instanceType", notebook.instanceTypeAsString());
+                    attributes.put("status", notebook.notebookInstanceStatusAsString());
+                    String rootAccess = notebook.rootAccessAsString();
+                    if ("Enabled".equals(rootAccess) || "Disabled".equals(rootAccess)) {
+                        attributes.put("sagemakerRootAccessEnabled", "Enabled".equals(rootAccess));
+                    }
+                    compute.add(new ArtifactObservation(notebook.notebookInstanceArn(), "OTHER_AI_ARTIFACT",
+                            "AWS_SAGEMAKER_NOTEBOOK_INSTANCE", notebook.notebookInstanceName(), attributes));
+                    if (hasText(notebook.roleArn())) {
+                        roleReferences.add(new RoleReference(notebook.notebookInstanceArn(), notebook.roleArn(),
+                                "USES_EXECUTION_ROLE", "sagemaker:DescribeNotebookInstance", "roleArn"));
+                    }
                 }
                 token = page.nextToken();
             } while (hasText(token));
-            scopes.add(complete("SAGEMAKER_COMPUTE", compute, List.of()));
+            return completeWithRoles("SAGEMAKER_COMPUTE", compute, List.of(), iam, accountId, roleReferences);
+        });
+    }
+
+    private Exception collectFamily(List<ScopePayload> scopes, String family, List<String> permissions,
+                                    java.util.function.Supplier<ScopePayload> collector) {
+        try {
+            scopes.add(collector.get());
+            return null;
         } catch (Exception ex) {
-            Map<String, List<String>> required = Map.of(
-                    "SAGEMAKER_DOMAINS", List.of("sagemaker:ListDomains", "sagemaker:DescribeDomain"),
-                    "SAGEMAKER_SPACES", List.of("sagemaker:ListSpaces", "sagemaker:DescribeSpace"),
-                    "SAGEMAKER_MODEL_REGISTRY", List.of("sagemaker:ListModelPackageGroups", "sagemaker:DescribeModelPackageGroup", "sagemaker:ListModelPackages"),
-                    "SAGEMAKER_ENDPOINTS", List.of("sagemaker:ListEndpoints", "sagemaker:DescribeEndpoint"),
-                    "SAGEMAKER_ENDPOINT_CONFIGURATIONS", List.of("sagemaker:ListEndpointConfigs", "sagemaker:DescribeEndpointConfig"),
-                    "SAGEMAKER_JOBS", List.of("sagemaker:ListTrainingJobs", "sagemaker:ListProcessingJobs", "sagemaker:ListTransformJobs"),
-                    "SAGEMAKER_PIPELINES", List.of("sagemaker:ListPipelines"),
-                    "SAGEMAKER_COMPUTE", List.of("sagemaker:ListNotebookInstances", "sagemaker:DescribeNotebookInstance"),
-                    "SAGEMAKER_EXECUTION_ROLES", List.of("sagemaker:DescribeDomain"),
-                    "SAGEMAKER_NETWORKING", List.of("sagemaker:DescribeDomain"));
-            required.forEach((family, permissions) -> scopes.add(failed(family, ex, permissions)));
+            scopes.add(failed(family, ex, permissions));
+            return ex;
         }
     }
 
@@ -930,16 +1016,18 @@ public class AwsBedrockDiscoveryService {
         }
     }
 
-    /** Reads permissions once for each role used by Bedrock agents, AgentCore runtimes or SageMaker domains. */
+    /**
+     * Reads the roles used by Bedrock agents. AgentCore and SageMaker roles travel in the scope that found
+     * them, so a service that cannot be listed never makes its roles look deleted here.
+     */
     private void collectIam(
             ConnectorSecret config,
             AwsCredentialsProvider credentials,
             AgentContext agents,
             Map<String, List<String>> securityCorrelationVersions,
-            List<RoleReference> otherReferences,
             List<ScopePayload> scopes
     ) {
-        List<RoleReference> references = new ArrayList<>(otherReferences);
+        List<RoleReference> references = new ArrayList<>();
         for (AgentFact agent : agents.facts().values()) {
             if (!hasText(agent.roleArn())) {
                 continue;
@@ -967,6 +1055,13 @@ public class AwsBedrockDiscoveryService {
     }
 
     ScopePayload roleScope(IamClient iam, String accountId, List<RoleReference> references) {
+        RoleEvidence evidence = roleEvidence(iam, accountId, references);
+        return new ScopePayload("IAM_GLOBAL", true,
+                evidence.diagnostics().isEmpty() ? ScopeStatus.COMPLETE : ScopeStatus.PARTIAL,
+                evidence.artifacts(), evidence.relationships(), evidence.diagnostics());
+    }
+
+    RoleEvidence roleEvidence(IamClient iam, String accountId, List<RoleReference> references) {
         List<ArtifactObservation> artifacts = new ArrayList<>();
         List<RelationshipObservation> relationships = new ArrayList<>();
         List<Diagnostic> diagnostics = new ArrayList<>();
@@ -977,9 +1072,12 @@ public class AwsBedrockDiscoveryService {
             Map<String, Object> facts;
             try {
                 facts = rolePolicyFacts(iam, roleArn, accountId);
+            } catch (AiGridProviderCallCounter.ProviderCallBudgetExceededException ex) {
+                throw ex;
             } catch (Exception ex) {
-                // Keep the role and its links, but record no permission facts: unread means unknown.
-                facts = Map.of("roleArn", roleArn);
+                // Keep the role and its links but mark its permissions unread, which also overrides
+                // any value another scope stored earlier for the same role.
+                facts = Map.of("roleArn", roleArn, "iamEvidenceAvailable", false);
                 diagnostics.add(new Diagnostic("IAM_ROLE_EVIDENCE_PARTIAL",
                         "IAM evidence was unavailable for one execution role", false,
                         IAM_ROLE_ACTIONS, sha256(roleArn).substring(0, 16)));
@@ -990,9 +1088,17 @@ public class AwsBedrockDiscoveryService {
                 if (use.sourceId() != null) relationships.add(use.relationship());
             }
         });
-        return new ScopePayload("IAM_GLOBAL", true,
-                diagnostics.isEmpty() ? ScopeStatus.COMPLETE : ScopeStatus.PARTIAL,
-                artifacts, relationships, List.copyOf(diagnostics));
+        return new RoleEvidence(artifacts, relationships, List.copyOf(diagnostics));
+    }
+
+    /** Completes a scope together with the roles its resources use; an unread role leaves only itself unknown. */
+    private ScopePayload completeWithRoles(String family, List<ArtifactObservation> artifacts,
+            List<RelationshipObservation> relationships, IamClient iam, String accountId, List<RoleReference> references) {
+        RoleEvidence roles = roleEvidence(iam, accountId, references);
+        List<ArtifactObservation> allArtifacts = concat(artifacts, roles.artifacts());
+        List<RelationshipObservation> allRelationships = new ArrayList<>(relationships);
+        allRelationships.addAll(roles.relationships());
+        return new ScopePayload(family, false, ScopeStatus.COMPLETE, allArtifacts, allRelationships, roles.diagnostics());
     }
 
     /** Combines one family's global scope from several regions; any incomplete region keeps it incomplete. */
@@ -1066,6 +1172,7 @@ public class AwsBedrockDiscoveryService {
         List<ArtifactObservation> dataSourceArtifacts = new ArrayList<>();
         List<ArtifactObservation> dataStoreArtifacts = new ArrayList<>();
         List<ArtifactObservation> exposureArtifacts = new ArrayList<>();
+        Set<Diagnostic> exposureDiagnostics = new java.util.LinkedHashSet<>();
         List<RelationshipObservation> knowledgeRelationships = new ArrayList<>();
         List<RelationshipObservation> dataSourceRelationships = new ArrayList<>();
         List<RelationshipObservation> dataStoreRelationships = new ArrayList<>();
@@ -1073,15 +1180,20 @@ public class AwsBedrockDiscoveryService {
                 .region(region).credentialsProvider(credentials)
                 .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build();
              S3Client s3 = S3Client.builder().region(region).credentialsProvider(credentials)
+                     .crossRegionAccessEnabled(true)
+                     .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build();
+             S3ControlClient s3Control = S3ControlClient.builder().region(region).credentialsProvider(credentials)
                      .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build();
              Macie2Client macie = Macie2Client.builder().region(region).credentialsProvider(credentials)
                      .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build()) {
+            AwsS3ExposureReader exposureReader = new AwsS3ExposureReader(s3, s3Control, config.accountId(), objectMapper);
             String token = null;
             do {
                 var response = bedrock.listKnowledgeBases(ListKnowledgeBasesRequest.builder().nextToken(token).build());
                 for (var summary : response.knowledgeBaseSummaries()) {
                     String kbArn = arn(config, region, "knowledge-base/" + summary.knowledgeBaseId());
                     boolean anyPublic = false;
+                    boolean allBucketsRead = true;
                     List<String> buckets = new ArrayList<>();
                     int dataSourceCount = 0;
                     String dataToken = null;
@@ -1112,19 +1224,26 @@ public class AwsBedrockDiscoveryService {
                                     && detail.dataSourceConfiguration().s3Configuration() != null) {
                                 String bucketArn = detail.dataSourceConfiguration().s3Configuration().bucketArn();
                                 String bucketName = bucketArn.substring(bucketArn.lastIndexOf(':') + 1);
-                                boolean isPublic = isBucketPublic(s3, bucketName);
-                                anyPublic |= isPublic;
+                                var exposure = exposureReader.read(bucketName,
+                                        detail.dataSourceConfiguration().s3Configuration().bucketOwnerAccountId());
+                                anyPublic |= Boolean.TRUE.equals(exposure.policyPublic());
+                                allBucketsRead &= exposure.policyPublic() != null;
                                 buckets.add(bucketArn);
+                                if (!exposure.unreadPermissions().isEmpty()) {
+                                    exposureDiagnostics.add(new Diagnostic("S3_EVIDENCE_PARTIAL",
+                                            "Some public-access settings could not be read for one bucket", false,
+                                            exposure.unreadPermissions(), sha256(bucketArn).substring(0, 16)));
+                                }
                                 var pii = maciePiiEnabled
                                         ? maciePiiLookupService.lookup(macie, bucketName)
                                         : new AwsMaciePiiLookupService.PiiLookupResult("NOT_SCANNED", null, List.of(), 0, null);
                                 exposureArtifacts.add(new ArtifactObservation(
-                                        bucketArn, "SUPPORTING_RESOURCE", "AWS_S3_BUCKET", bucketName,
-                                        Map.of("public", isPublic),
+                                        bucketArn, "DATA_STORE", "AWS_S3_BUCKET", bucketName,
+                                        bucketAttributes(exposure.attributes()),
                                         pii.status(), pii.source(), pii.infoTypes(), pii.findingCount(), pii.lastScannedAt()));
                                 dataStoreArtifacts.add(new ArtifactObservation(
                                         bucketArn, "DATA_STORE", "AWS_S3_BUCKET", bucketName,
-                                        Map.of("storeType", "S3", "publicContentAccess", isPublic),
+                                        Map.of(),
                                         pii.status(), pii.source(), pii.infoTypes(), pii.findingCount(), pii.lastScannedAt()));
                                 dataStoreRelationships.add(new RelationshipObservation(
                                         dataSourceId, bucketArn, "BACKED_BY_DATA_STORE", Map.of(
@@ -1136,7 +1255,7 @@ public class AwsBedrockDiscoveryService {
                     } while (hasText(dataToken));
                     Map<String, Object> attributes = new LinkedHashMap<>();
                     attributes.put("status", summary.statusAsString());
-                    attributes.put("s3Public", anyPublic);
+                    if (anyPublic || allBucketsRead) attributes.put("s3Public", anyPublic);
                     attributes.put("s3Buckets", buckets);
                     attributes.put("dataSourceCount", dataSourceCount);
                     kbArtifacts.add(new ArtifactObservation(
@@ -1163,8 +1282,12 @@ public class AwsBedrockDiscoveryService {
             }
             scopes.add(complete("BEDROCK_KNOWLEDGE_BASES", kbArtifacts, knowledgeRelationships));
             scopes.add(complete("BEDROCK_DATA_SOURCES", dataSourceArtifacts, dataSourceRelationships));
+            // S3_EXPOSURE owns every bucket setting and goes first; a later scope would otherwise commit the
+            // previous run's settings as this run's facts. One unreadable bucket leaves its settings out instead
+            // of failing the scope, so the other buckets are still judged.
+            scopes.add(new ScopePayload("S3_EXPOSURE", false, ScopeStatus.COMPLETE, exposureArtifacts, List.of(),
+                    List.copyOf(exposureDiagnostics)));
             scopes.add(complete("BEDROCK_DATA_STORES", dataStoreArtifacts, dataStoreRelationships));
-            scopes.add(complete("S3_EXPOSURE", exposureArtifacts, List.of()));
             if (maciePiiEnabled) {
                 scopes.add(complete("AWS_MACIE_PII", List.of(), List.of()));
             }
@@ -1173,7 +1296,7 @@ public class AwsBedrockDiscoveryService {
                     "bedrock:ListKnowledgeBases", "bedrock:ListDataSources", "bedrock:GetDataSource")));
             scopes.add(failed("BEDROCK_DATA_SOURCES", ex, List.of("bedrock:ListDataSources", "bedrock:GetDataSource")));
             scopes.add(failed("BEDROCK_DATA_STORES", ex, List.of("bedrock:GetDataSource")));
-            scopes.add(failed("S3_EXPOSURE", ex, List.of("s3:GetBucketPolicyStatus")));
+            scopes.add(failed("S3_EXPOSURE", ex, List.of("bedrock:ListDataSources", "bedrock:GetDataSource")));
             if (maciePiiEnabled) {
                 scopes.add(failed("AWS_MACIE_PII", ex, List.of(
                         "macie2:GetMacieSession", "macie2:ListFindings", "macie2:GetFindings")));
@@ -1202,6 +1325,7 @@ public class AwsBedrockDiscoveryService {
                     attributes.put("status", gateway.statusAsString());
                     attributes.put("protocol", gateway.protocolTypeAsString());
                     attributes.put("inboundAuthType", gateway.authorizerTypeAsString());
+                    attributes.put("policyEngineMode", gatewayPolicyMode(gateway));
                     attributes.put("endpointHost", httpsAuthority(gateway.gatewayUrl()));
                     gateways.add(new ArtifactObservation(gatewayId, "MCP_GATEWAY", "AWS_AGENTCORE_GATEWAY",
                             gateway.name() == null ? summary.gatewayId() : gateway.name(), attributes));
@@ -1251,15 +1375,24 @@ public class AwsBedrockDiscoveryService {
         }
     }
 
+    /** NONE means no policy engine is attached; an attached engine with no mode is UNKNOWN. */
+    static String gatewayPolicyMode(GetGatewayResponse gateway) {
+        if (gateway.policyEngineConfiguration() == null) return "NONE";
+        String mode = gateway.policyEngineConfiguration().modeAsString();
+        return mode == null || mode.isBlank() ? "UNKNOWN" : mode;
+    }
+
     /** Inventory AgentCore managed runtimes and built-in tools without inferring ownership edges. */
     private void collectAgentCoreUtilities(
             ConnectorSecret config, AwsCredentialsProvider credentials, Region region,
-            List<RoleReference> roleReferences, List<ScopePayload> scopes) {
+            List<ScopePayload> scopes) {
+        List<RoleReference> roleReferences = new ArrayList<>();
         List<ArtifactObservation> artifacts = new ArrayList<>();
         List<RelationshipObservation> relationships = new ArrayList<>();
         try (BedrockAgentCoreControlClient client = BedrockAgentCoreControlClient.builder()
                 .region(region).credentialsProvider(credentials)
-                .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build()) {
+                .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build();
+             IamClient iam = iamClient(credentials)) {
             String token = null;
             do {
                 var page = client.listAgentRuntimes(ListAgentRuntimesRequest.builder().nextToken(token).build());
@@ -1340,7 +1473,8 @@ public class AwsBedrockDiscoveryService {
                 }
                 token = page.nextToken();
             } while (hasText(token));
-            scopes.add(complete("AWS_AGENTCORE_RUNTIMES", artifacts, relationships));
+            scopes.add(completeWithRoles("AWS_AGENTCORE_RUNTIMES", artifacts, relationships,
+                    iam, config.accountId(), roleReferences));
 
             collectAgentCoreToolScope("AWS_AGENTCORE_BROWSERS", "bedrock-agentcore:ListBrowsers",
                     () -> listAgentCoreBrowsers(client), scopes);
@@ -1549,6 +1683,7 @@ public class AwsBedrockDiscoveryService {
         analyzeTrustDocument(role.assumeRolePolicyDocument(), accountId, flags);
         Map<String, Object> facts = new LinkedHashMap<>();
         facts.put("roleArn", roleArn);
+        facts.put("iamEvidenceAvailable", true);
         facts.put("iamWildcardActions", flags.wildcardActions);
         facts.put("iamWildcardResources", flags.wildcardResources);
         facts.put("iamPassRole", flags.passRole);
@@ -1629,17 +1764,10 @@ public class AwsBedrockDiscoveryService {
         private boolean trustConditionsPresent;
     }
 
-    private boolean isBucketPublic(S3Client s3, String bucketName) {
-        try {
-            return Boolean.TRUE.equals(s3.getBucketPolicyStatus(GetBucketPolicyStatusRequest.builder()
-                    .bucket(bucketName).build()).policyStatus().isPublic());
-        } catch (software.amazon.awssdk.services.s3.model.S3Exception ex) {
-            String code = ex.awsErrorDetails() == null ? "" : ex.awsErrorDetails().errorCode();
-            if (ex.statusCode() == 404 || "NoSuchBucketPolicy".equals(code)) {
-                return false;
-            }
-            throw ex;
-        }
+    private static Map<String, Object> bucketAttributes(Map<String, Object> exposure) {
+        Map<String, Object> attributes = new LinkedHashMap<>(exposure);
+        attributes.put("storeType", "S3");
+        return attributes;
     }
 
     /** Captures the bounded structural GetGuardrail metadata — content filters, denied
@@ -1988,6 +2116,10 @@ public class AwsBedrockDiscoveryService {
             if (deploymentStage != null) attributes.put("deploymentStage", deploymentStage);
             return new RelationshipObservation(sourceId, roleArn, relationshipType, Map.copyOf(attributes));
         }
+    }
+
+    record RoleEvidence(List<ArtifactObservation> artifacts, List<RelationshipObservation> relationships,
+                        List<Diagnostic> diagnostics) {
     }
 
     private record RegionContext(List<ScopePayload> scopes) {

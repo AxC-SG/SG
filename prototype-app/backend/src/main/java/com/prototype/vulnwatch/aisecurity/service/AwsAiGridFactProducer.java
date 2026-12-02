@@ -31,7 +31,6 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
         }
         AiGridFactProducerSupport.copy(input, "foundationModel", "model.foundation_identifier_configured", facts);
         AiGridFactProducerSupport.copy(input, "lambdaArn", "compute.lambda_target_arn_configured", facts);
-        AiGridFactProducerSupport.copy(input, "iamWildcardActions", "identity.wildcard_permission_observed", facts);
         String[][] iamPatterns = {
                 {"iamWildcardResources", "identity.wildcard_resource_pattern_observed"},
                 {"iamPassRole", "identity.pass_role_pattern_observed"},
@@ -42,7 +41,12 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
                 {"trustConditionsPresent", "identity.trust_condition_present_configured"}
         };
         // These are policy-document patterns, never effective authorization decisions.
-        for (String[] mapping : iamPatterns) AiGridFactProducerSupport.copy(input, mapping[0], mapping[1], facts);
+        // A role that could not be read this run must not reuse permissions stored by an earlier read.
+        if (!input.attributes().path("iamEvidenceAvailable").isBoolean()
+                || input.attributes().path("iamEvidenceAvailable").asBoolean()) {
+            AiGridFactProducerSupport.copy(input, "iamWildcardActions", "identity.wildcard_permission_observed", facts);
+            for (String[] mapping : iamPatterns) AiGridFactProducerSupport.copy(input, mapping[0], mapping[1], facts);
+        }
 
         AiGridFactProducerSupport.copy(input, "invocationLoggingEnabled", "logging.model_invocation_enabled_configured", facts);
         AiGridFactProducerSupport.copy(input, "customerManagedKey", "data.customer_managed_key_configured", facts);
@@ -121,6 +125,7 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
                 {"sagemakerImageBaselinePass", "model.sagemaker_image_baseline_pass"},
                 {"effectivePublicAccess", "data.s3_effective_public_access"},
                 {"effectivePublicContentAccess", "data.s3_effective_public_content_access"},
+                {"policyEngineMode", "mcp.policy_engine_mode_configured"},
                 {"inboundAuthAuthoritative", "mcp.inbound_auth_authoritative"},
                 {"outboundAuthAuthoritative", "mcp.outbound_auth_authoritative"},
         };

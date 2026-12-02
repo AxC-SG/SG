@@ -330,6 +330,86 @@ class AiSecurityObservationPostgresIntegrationTest {
     }
 
     @Test
+    void aBucketSettingThatBecomesUnreadableIsNotReusedFromTheLastRun() {
+        Tenant tenant = provision("Bucket Evidence Co", "bucket-evidence-co");
+        UUID connectorId = awsConnector(tenant);
+        String bucket = "arn:aws:s3:::evidence-bucket";
+        String fact = "data.s3_effective_block_public_access_incomplete";
+
+        UUID readable = syncRunFacade.start(tenant).getId();
+        ingestBucket(tenant, connectorId, readable, bucket, Map.of(
+                "storeType", "S3", "s3EffectiveBlockPublicAccessIncomplete", false));
+        assertEquals(List.of("false"), factValues(tenant, readable, bucket, fact));
+
+        UUID changed = syncRunFacade.start(tenant).getId();
+        ingestBucket(tenant, connectorId, changed, bucket, Map.of(
+                "storeType", "S3", "s3EffectiveBlockPublicAccessIncomplete", true));
+        assertEquals(List.of("true"), factValues(tenant, changed, bucket, fact));
+
+        UUID denied = syncRunFacade.start(tenant).getId();
+        ingestBucket(tenant, connectorId, denied, bucket, Map.of("storeType", "S3"));
+        assertEquals(List.of(), factValues(tenant, denied, bucket, fact));
+    }
+
+    @Test
+    void aResourceSeenByAnotherScopeInTheSameRunStaysActive() {
+        Tenant tenant = provision("Shared Model Co", "shared-model-co");
+        UUID connectorId = awsConnector(tenant);
+        ArtifactObservation model = new ArtifactObservation("arn:aws:sagemaker:us-east-1:123456789012:model/m",
+                "AI_MODEL", "AWS_SAGEMAKER_MODEL", "m", Map.of("sagemakerNetworkIsolationEnabled", true));
+        ArtifactObservation reference = new ArtifactObservation(model.providerResourceId(),
+                "AI_MODEL", "AWS_SAGEMAKER_MODEL", "m", Map.of());
+
+        UUID used = syncRunFacade.start(tenant).getId();
+        ingestModel(tenant, connectorId, used, List.of(model), List.of(reference));
+        assertTrue(active(tenant, model.providerResourceId()));
+
+        UUID unused = syncRunFacade.start(tenant).getId();
+        ingestModel(tenant, connectorId, unused, List.of(model), List.of());
+        assertTrue(active(tenant, model.providerResourceId()), "Still listed, but no endpoint uses it");
+
+        UUID deleted = syncRunFacade.start(tenant).getId();
+        ingestModel(tenant, connectorId, deleted, List.of(), List.of());
+        assertFalse(active(tenant, model.providerResourceId()));
+    }
+
+    private UUID awsConnector(Tenant tenant) {
+        return connectorService.save(tenant, new AiSecurityAwsConnectorService.ConnectorConfigRequest(
+                "123456789012", "arn:aws:iam::123456789012:role/NoScanPilotReadOnly", null,
+                List.of("us-east-1"), true)).id();
+    }
+
+    private void ingestBucket(Tenant tenant, UUID connectorId, UUID runId, String bucket, Map<String, Object> settings) {
+        observationService.ingest(tenant, evidenceEnvelope(tenant, connectorId, runId, "us-east-1", "S3_EXPOSURE",
+                "exposure-" + runId, List.of(new ArtifactObservation(
+                        bucket, "DATA_STORE", "AWS_S3_BUCKET", "evidence-bucket", settings))));
+        observationService.ingest(tenant, evidenceEnvelope(tenant, connectorId, runId, "us-east-1", "BEDROCK_DATA_STORES",
+                "stores-" + runId, List.of(new ArtifactObservation(
+                        bucket, "DATA_STORE", "AWS_S3_BUCKET", "evidence-bucket", Map.of()))));
+    }
+
+    private void ingestModel(Tenant tenant, UUID connectorId, UUID runId, List<ArtifactObservation> models,
+                             List<ArtifactObservation> references) {
+        observationService.ingest(tenant, evidenceEnvelope(tenant, connectorId, runId, "us-east-1",
+                "SAGEMAKER_MODELS", "models-" + runId, models));
+        observationService.ingest(tenant, evidenceEnvelope(tenant, connectorId, runId, "us-east-1",
+                "SAGEMAKER_ENDPOINT_CONFIGURATIONS", "configs-" + runId, references));
+    }
+
+    private List<String> factValues(Tenant tenant, UUID runId, String resourceId, String factKey) {
+        return tenantExecution.run(tenant, () -> jdbc.queryForList("""
+                select f.value_json::text from ai_grid_facts f join ai_security_artifacts a on a.id = f.artifact_id
+                 where f.run_id = :runId and a.provider_resource_id = :resourceId and f.fact_key = :factKey
+                """, Map.of("runId", runId, "resourceId", resourceId, "factKey", factKey), String.class));
+    }
+
+    private boolean active(Tenant tenant, String resourceId) {
+        return Boolean.TRUE.equals(tenantExecution.run(tenant, () -> jdbc.queryForObject(
+                "select active from ai_security_artifacts where provider_resource_id = :resourceId",
+                Map.of("resourceId", resourceId), Boolean.class)));
+    }
+
+    @Test
     void scopeOwnedAttributesRemoveOnlyThatScopesStaleKeysAndStayTenantBound() {
         Tenant tenant = provision("Scope Owned Attributes Co", "scope-owned-attributes-co");
         UUID connectorId = connectorService.save(

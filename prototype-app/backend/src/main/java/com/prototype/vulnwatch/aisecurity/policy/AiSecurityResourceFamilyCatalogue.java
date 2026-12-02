@@ -33,6 +33,7 @@ public class AiSecurityResourceFamilyCatalogue {
             Map.entry("BEDROCK_FLOWS", ScopeSemantics.REGIONAL),
             Map.entry("SAGEMAKER_DOMAINS", ScopeSemantics.REGIONAL),
             Map.entry("SAGEMAKER_SPACES", ScopeSemantics.REGIONAL),
+            Map.entry("SAGEMAKER_MODELS", ScopeSemantics.REGIONAL),
             Map.entry("SAGEMAKER_MODEL_REGISTRY", ScopeSemantics.REGIONAL),
             Map.entry("SAGEMAKER_ENDPOINTS", ScopeSemantics.REGIONAL),
             Map.entry("SAGEMAKER_ENDPOINT_CONFIGURATIONS", ScopeSemantics.REGIONAL),
