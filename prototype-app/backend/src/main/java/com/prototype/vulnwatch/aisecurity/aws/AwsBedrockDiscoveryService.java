@@ -213,15 +213,19 @@ public class AwsBedrockDiscoveryService {
                 budgets.admit(tenant, run.getId(), "AWS", COLLECTOR_FAMILIES, "*", "*");
                 try (CredentialsHandle credentials = connectorService.credentials(config)) {
                     Set<String> ingestedScopeKeys = new java.util.HashSet<>();
+                    Map<String, ScopePayload> globalScopes = new LinkedHashMap<>();
                     for (String regionName : config.regions()) {
                         Region region = Region.of(regionName);
                         try (var permit = admissionService.acquire(config.accountId(), regionName)) {
                             RegionContext context = discoverRegion(tenant, config, credentials.provider(), region);
                             for (ScopePayload scope : context.scopes()) {
-                                // Global scopes are collected during each regional pass, but
-                                // the receipt contract permits one global scope per run.
-                                String scopeKey = "AWS:" + config.accountId() + ":"
-                                        + (scope.global() ? "GLOBAL" : regionName) + ":" + scope.family();
+                                // Every regional pass adds to a global scope, but the receipt
+                                // contract permits one per run, so merge them and ingest at the end.
+                                if (scope.global()) {
+                                    globalScopes.merge(scope.family(), scope, AwsBedrockDiscoveryService::mergeGlobal);
+                                    continue;
+                                }
+                                String scopeKey = "AWS:" + config.accountId() + ":" + regionName + ":" + scope.family();
                                 if (!ingestedScopeKeys.add(scopeKey)) {
                                     continue;
                                 }
@@ -231,6 +235,14 @@ public class AwsBedrockDiscoveryService {
                                     failedScopes++;
                                 }
                             }
+                        }
+                    }
+                    // Last, so links to regional resources resolve in the same run.
+                    for (ScopePayload scope : globalScopes.values()) {
+                        observationService.ingest(tenant, envelope(tenant, config, run.getId(), "GLOBAL", scope));
+                        artifacts += scope.artifacts().size();
+                        if (scope.status() != ScopeStatus.COMPLETE) {
+                            failedScopes++;
                         }
                     }
                 }
@@ -263,23 +275,28 @@ public class AwsBedrockDiscoveryService {
         }
     }
 
+    private static final List<String> IAM_ROLE_ACTIONS = List.of(
+            "iam:GetRole", "iam:ListAttachedRolePolicies", "iam:GetPolicy",
+            "iam:GetPolicyVersion", "iam:ListRolePolicies", "iam:GetRolePolicy");
+
     private RegionContext discoverRegion(
             Tenant tenant, ConnectorSecret config, AwsCredentialsProvider credentials, Region region) {
         List<ScopePayload> scopes = new ArrayList<>();
+        List<RoleReference> roleReferences = new ArrayList<>();
         AgentContext agents = collectAgents(config, credentials, region, scopes);
         Map<String, List<String>> securityCorrelationVersions = collectAgentVersionsAndAliases(
                 tenant, config, credentials, region, true, scopes);
         collectAgentRoutes(config, credentials, region, scopes);
         scopes.add(complete("BEDROCK_AGENT_DEFINITIONS", List.of(), List.of()));
-        collectIam(config, credentials, region, agents, securityCorrelationVersions, true, scopes);
         collectLambdaUrls(config, credentials, region, agents, securityCorrelationVersions, scopes);
         collectKnowledgeBases(config, credentials, region, agents, securityCorrelationVersions, scopes);
         collectAgentCoreGateways(config, credentials, region, scopes);
-        collectAgentCoreUtilities(config, credentials, region, scopes);
+        collectAgentCoreUtilities(config, credentials, region, roleReferences, scopes);
         collectGuardrails(config, credentials, region, agents, scopes);
         collectInvocationLogging(config, credentials, region, scopes);
         collectDeployableBedrockResources(config, credentials, region, scopes);
-        collectSageMaker(config, credentials, region, scopes);
+        collectSageMaker(config, credentials, region, roleReferences, scopes);
+        collectIam(config, credentials, agents, securityCorrelationVersions, roleReferences, scopes);
         return new RegionContext(scopes);
     }
 
@@ -414,10 +431,11 @@ public class AwsBedrockDiscoveryService {
 
     /** Read-only SageMaker inventory.  It intentionally lists/describes configuration metadata only. */
     private void collectSageMaker(
-            ConnectorSecret config, AwsCredentialsProvider credentials, Region region, List<ScopePayload> scopes) {
+            ConnectorSecret config, AwsCredentialsProvider credentials, Region region,
+            List<RoleReference> roleReferences, List<ScopePayload> scopes) {
         List<ArtifactObservation> domains = new ArrayList<>(), spaces = new ArrayList<>(), registry = new ArrayList<>(),
                 endpoints = new ArrayList<>(), endpointConfigs = new ArrayList<>(), jobs = new ArrayList<>(),
-                pipelines = new ArrayList<>(), compute = new ArrayList<>(), roles = new ArrayList<>(), networking = new ArrayList<>();
+                pipelines = new ArrayList<>(), compute = new ArrayList<>(), networking = new ArrayList<>();
         List<RelationshipObservation> domainRelations = new ArrayList<>(), registryRelations = new ArrayList<>(),
                 endpointConfigRelations = new ArrayList<>(), endpointRelations = new ArrayList<>();
         try (SageMakerClient client = SageMakerClient.builder().region(region).credentialsProvider(credentials)
@@ -432,9 +450,7 @@ public class AwsBedrockDiscoveryService {
                             Map.of("domainId", detail.domainId(), "authMode", detail.authModeAsString(), "vpcId", safeValue(detail.vpcId()))));
                     if (hasText(detail.defaultUserSettings() == null ? null : detail.defaultUserSettings().executionRole())) {
                         String roleArn = detail.defaultUserSettings().executionRole();
-                        roles.add(new ArtifactObservation(roleArn, "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_EXECUTION_ROLE", roleArn,
-                                Map.of("referencedBy", "domain")));
-                        domainRelations.add(direct(domainArn, roleArn, "USES_EXECUTION_ROLE",
+                        roleReferences.add(new RoleReference(domainArn, roleArn, "USES_EXECUTION_ROLE",
                                 "sagemaker:DescribeDomain", "defaultUserSettings.executionRole"));
                     }
                     if (hasText(detail.vpcId())) {
@@ -462,7 +478,7 @@ public class AwsBedrockDiscoveryService {
             } while (hasText(token));
             scopes.add(complete("SAGEMAKER_DOMAINS", domains, domainRelations));
             scopes.add(complete("SAGEMAKER_SPACES", spaces, domainRelations));
-            scopes.add(completeGlobal("SAGEMAKER_EXECUTION_ROLES", roles));
+            scopes.add(completeGlobal("SAGEMAKER_EXECUTION_ROLES", List.of()));
             scopes.add(complete("SAGEMAKER_NETWORKING", networking, domainRelations));
 
             token = null;
@@ -914,55 +930,87 @@ public class AwsBedrockDiscoveryService {
         }
     }
 
+    /** Reads permissions once for each role used by Bedrock agents, AgentCore runtimes or SageMaker domains. */
     private void collectIam(
             ConnectorSecret config,
             AwsCredentialsProvider credentials,
-            Region region,
             AgentContext agents,
             Map<String, List<String>> securityCorrelationVersions,
-            boolean identityGraphAllowed,
+            List<RoleReference> otherReferences,
             List<ScopePayload> scopes
     ) {
+        List<RoleReference> references = new ArrayList<>(otherReferences);
+        for (AgentFact agent : agents.facts().values()) {
+            if (!hasText(agent.roleArn())) {
+                continue;
+            }
+            List<String> versions = securityCorrelationVersions.getOrDefault(agent.id(), List.of());
+            if (versions.isEmpty()) {
+                references.add(new RoleReference(null, agent.roleArn(), null, null, null));
+            }
+            for (String version : versions) {
+                references.add(new RoleReference(agent.arn() + "/version/" + version, agent.roleArn(), "ASSUMES_ROLE",
+                        "Bedrock GetAgentVersion", "agentResourceRoleArn",
+                        "DRAFT".equalsIgnoreCase(version) ? "PRE_DEPLOYMENT" : "SERVED"));
+            }
+        }
+        try (IamClient iam = iamClient(credentials)) {
+            scopes.add(roleScope(iam, config.accountId(), references));
+        } catch (Exception ex) {
+            scopes.add(failedGlobal("IAM_GLOBAL", ex, IAM_ROLE_ACTIONS));
+        }
+    }
+
+    IamClient iamClient(AwsCredentialsProvider credentials) {
+        return IamClient.builder().region(Region.AWS_GLOBAL).credentialsProvider(credentials)
+                .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build();
+    }
+
+    ScopePayload roleScope(IamClient iam, String accountId, List<RoleReference> references) {
         List<ArtifactObservation> artifacts = new ArrayList<>();
         List<RelationshipObservation> relationships = new ArrayList<>();
         List<Diagnostic> diagnostics = new ArrayList<>();
-        try (IamClient iam = IamClient.builder().region(Region.AWS_GLOBAL).credentialsProvider(credentials)
-                .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build()) {
-            for (AgentFact agent : agents.facts().values()) {
-                if (!hasText(agent.roleArn())) {
-                    continue;
-                }
-                try {
-                    Map<String, Object> roleFacts = rolePolicyFacts(iam, agent.roleArn(), config.accountId());
-                    if (identityGraphAllowed) {
-                        artifacts.add(new ArtifactObservation(agent.roleArn(), "SUPPORTING_RESOURCE", "AWS_IAM_ROLE",
-                                roleName(agent.roleArn()), roleFacts));
-                        for (String version : securityCorrelationVersions.getOrDefault(agent.id(), List.of())) {
-                            relationships.add(new RelationshipObservation(
-                                    agent.arn() + "/version/" + version, agent.roleArn(), "ASSUMES_ROLE",
-                                    Map.of("confidence", "DIRECT", "evidence", Map.of(
-                                            "sourceApi", "Bedrock GetAgentVersion",
-                                            "field", "agentResourceRoleArn"),
-                                            "deploymentStage", "DRAFT".equalsIgnoreCase(version)
-                                                    ? "PRE_DEPLOYMENT" : "SERVED")));
-                        }
-                    }
-                } catch (Exception ex) {
-                    diagnostics.add(new Diagnostic("IAM_ROLE_EVIDENCE_PARTIAL",
-                            "IAM evidence was unavailable for one execution role", false,
-                            List.of("iam:GetRole", "iam:ListAttachedRolePolicies", "iam:GetPolicy",
-                                    "iam:GetPolicyVersion", "iam:ListRolePolicies", "iam:GetRolePolicy"),
-                            sha256(agent.roleArn()).substring(0, 16)));
-                }
+        Map<String, List<RoleReference>> byRole = new LinkedHashMap<>();
+        references.forEach(reference ->
+                byRole.computeIfAbsent(reference.roleArn(), ignored -> new ArrayList<>()).add(reference));
+        byRole.forEach((roleArn, uses) -> {
+            Map<String, Object> facts;
+            try {
+                facts = rolePolicyFacts(iam, roleArn, accountId);
+            } catch (Exception ex) {
+                // Keep the role and its links, but record no permission facts: unread means unknown.
+                facts = Map.of("roleArn", roleArn);
+                diagnostics.add(new Diagnostic("IAM_ROLE_EVIDENCE_PARTIAL",
+                        "IAM evidence was unavailable for one execution role", false,
+                        IAM_ROLE_ACTIONS, sha256(roleArn).substring(0, 16)));
             }
-            scopes.add(new ScopePayload("IAM_GLOBAL", true,
-                    diagnostics.isEmpty() ? ScopeStatus.COMPLETE : ScopeStatus.PARTIAL,
-                    artifacts, relationships, List.copyOf(diagnostics)));
-        } catch (Exception ex) {
-            scopes.add(failedGlobal("IAM_GLOBAL", ex, List.of(
-                    "iam:GetRole", "iam:ListAttachedRolePolicies", "iam:GetPolicy",
-                    "iam:GetPolicyVersion", "iam:ListRolePolicies", "iam:GetRolePolicy")));
+            artifacts.add(new ArtifactObservation(
+                    roleArn, "SUPPORTING_RESOURCE", "AWS_IAM_ROLE", roleName(roleArn), facts));
+            for (RoleReference use : uses) {
+                if (use.sourceId() != null) relationships.add(use.relationship());
+            }
+        });
+        return new ScopePayload("IAM_GLOBAL", true,
+                diagnostics.isEmpty() ? ScopeStatus.COMPLETE : ScopeStatus.PARTIAL,
+                artifacts, relationships, List.copyOf(diagnostics));
+    }
+
+    /** Combines one family's global scope from several regions; any incomplete region keeps it incomplete. */
+    static ScopePayload mergeGlobal(ScopePayload left, ScopePayload right) {
+        Map<String, ArtifactObservation> artifacts = new LinkedHashMap<>();
+        for (ArtifactObservation artifact : left.artifacts()) artifacts.put(artifact.providerResourceId(), artifact);
+        for (ArtifactObservation artifact : right.artifacts()) {
+            // The same role can be unreadable in one pass; keep the observation with more evidence.
+            artifacts.merge(artifact.providerResourceId(), artifact, (first, second) ->
+                    second.attributes().size() > first.attributes().size() ? second : first);
         }
+        Set<RelationshipObservation> relationships = new java.util.LinkedHashSet<>(left.relationships());
+        relationships.addAll(right.relationships());
+        Set<Diagnostic> diagnostics = new java.util.LinkedHashSet<>(left.diagnostics());
+        diagnostics.addAll(right.diagnostics());
+        ScopeStatus status = left.status() == right.status() ? left.status() : ScopeStatus.PARTIAL;
+        return new ScopePayload(left.family(), true, status, List.copyOf(artifacts.values()),
+                List.copyOf(relationships), List.copyOf(diagnostics));
     }
 
     private void collectLambdaUrls(
@@ -1206,7 +1254,7 @@ public class AwsBedrockDiscoveryService {
     /** Inventory AgentCore managed runtimes and built-in tools without inferring ownership edges. */
     private void collectAgentCoreUtilities(
             ConnectorSecret config, AwsCredentialsProvider credentials, Region region,
-            List<ScopePayload> scopes) {
+            List<RoleReference> roleReferences, List<ScopePayload> scopes) {
         List<ArtifactObservation> artifacts = new ArrayList<>();
         List<RelationshipObservation> relationships = new ArrayList<>();
         try (BedrockAgentCoreControlClient client = BedrockAgentCoreControlClient.builder()
@@ -1223,9 +1271,7 @@ public class AwsBedrockDiscoveryService {
                     var detail = client.getAgentRuntime(GetAgentRuntimeRequest.builder()
                             .agentRuntimeId(runtime.agentRuntimeId()).build());
                     if (hasText(detail.roleArn())) {
-                        artifacts.add(new ArtifactObservation(detail.roleArn(), "SUPPORTING_RESOURCE", "AWS_IAM_ROLE",
-                                roleName(detail.roleArn()), Map.of("roleArn", detail.roleArn())));
-                        relationships.add(direct(runtimeId, detail.roleArn(), "ASSUMES_ROLE",
+                        roleReferences.add(new RoleReference(runtimeId, detail.roleArn(), "ASSUMES_ROLE",
                                 "GetAgentRuntime", "roleArn"));
                     }
                     if (detail.workloadIdentityDetails() != null
@@ -1277,7 +1323,7 @@ public class AwsBedrockDiscoveryService {
                         }
                         endpointToken = endpoints.nextToken();
                     } while (hasText(endpointToken));
-                    boolean stableMembership = relationships.subList(relationshipStart, relationships.size()).stream()
+                    boolean stableMembership = hasText(detail.roleArn()) || relationships.subList(relationshipStart, relationships.size()).stream()
                             .anyMatch(edge -> runtimeId.equals(edge.sourceProviderResourceId())
                                     && AiGridRelationshipSemantics.SYSTEM_MEMBERSHIP_RELATIONSHIPS
                                     .contains(edge.relationshipType()));
@@ -1929,10 +1975,25 @@ public class AwsBedrockDiscoveryService {
     private record AgentContext(Map<String, AgentFact> facts) {
     }
 
+    record RoleReference(String sourceId, String roleArn, String relationshipType, String sourceApi, String field,
+                         String deploymentStage) {
+        RoleReference(String sourceId, String roleArn, String relationshipType, String sourceApi, String field) {
+            this(sourceId, roleArn, relationshipType, sourceApi, field, null);
+        }
+
+        RelationshipObservation relationship() {
+            Map<String, Object> attributes = new LinkedHashMap<>();
+            attributes.put("confidence", "DIRECT");
+            attributes.put("evidence", Map.of("sourceApi", sourceApi, "field", field));
+            if (deploymentStage != null) attributes.put("deploymentStage", deploymentStage);
+            return new RelationshipObservation(sourceId, roleArn, relationshipType, Map.copyOf(attributes));
+        }
+    }
+
     private record RegionContext(List<ScopePayload> scopes) {
     }
 
-    private record ScopePayload(
+    record ScopePayload(
             String family,
             boolean global,
             ScopeStatus status,
