@@ -72,6 +72,7 @@ class AiSecurityObservationPostgresIntegrationTest {
     @Autowired private AiGridApiService aiGridApiService;
     @Autowired private com.prototype.vulnwatch.aisecurity.service.AiGridAssessmentWorker assessmentWorker;
     @Autowired private com.prototype.vulnwatch.aisecurity.service.AiSecurityApiService aiSecurityApiService;
+    @Autowired private com.prototype.vulnwatch.aisecurity.service.AiGridRulePreviewService previews;
     @Autowired private AiGridBudgetService budgetService;
     @Autowired private AiGridCoverageService coverageService;
     @Autowired private AiGridCapabilityService capabilityService;
@@ -371,6 +372,122 @@ class AiSecurityObservationPostgresIntegrationTest {
         UUID deleted = syncRunFacade.start(tenant).getId();
         ingestModel(tenant, connectorId, deleted, List.of(), List.of());
         assertFalse(active(tenant, model.providerResourceId()));
+    }
+
+    @Test
+    void aPreviewRunsBesideTheLiveRuleWithoutFindingsOrDistributionChanges() {
+        Tenant tested = provision("Preview Tested Co", "preview-tested-co");
+        Tenant other = provision("Preview Other Co", "preview-other-co");
+        String policyId = "AWS_BEDROCK_WEAK_GUARDRAIL";
+        seedPreviewVersion(policyId, "99.0.0", "{\"fact\":\"model.foundation_identifier_configured\",\"eq\":\"preview-fails\"}");
+        String distributionBefore = distribution(policyId);
+
+        var preview = previews.start(policyId, new com.prototype.vulnwatch.aisecurity.service.AiGridRulePreviewService
+                .StartCommand("99.0.0", List.of(tested.getId()), "try the new version"), "platform-owner");
+        ingestPreviewAgent(tested, "preview-fails");
+        ingestPreviewAgent(other, "preview-fails");
+
+        assertEquals(List.of("FAIL"), previewDecisions(tested, preview.id()));
+        assertEquals(List.of(), previewDecisions(other, preview.id()));
+        assertEquals(distributionBefore, distribution(policyId));
+        tenantExecution.run(tested, () -> {
+            assertEquals(0, jdbc.queryForObject("select count(*) from findings where policy_id=:id",
+                    Map.of("id", policyId), Integer.class));
+            assertEquals(0, jdbc.queryForObject("select count(*) from ai_grid_assessments where policy_version='99.0.0'",
+                    Map.of(), Integer.class), "A preview must never reach assessments");
+            return null;
+        });
+        // The tenant without a preview is the control: the live rule must behave the same in both.
+        assertEquals(liveState(other, policyId), liveState(tested, policyId));
+        var results = previews.results(preview.id(), tested.getId());
+        assertEquals("99.0.0", results.get(0).version());
+        assertEquals("FAIL", results.get(0).decision());
+
+        ingestPreviewAgent(tested, "safe");
+        assertEquals(List.of("PASS"), previewDecisions(tested, preview.id()));
+        ingestPreviewAgent(tested, null);
+        assertEquals(List.of("NO_DECISION"), previewDecisions(tested, preview.id()), "Missing data must not pass");
+
+        previews.end(preview.id(), "platform-owner");
+        ingestPreviewAgent(tested, "preview-fails");
+        assertEquals(List.of("NO_DECISION"), previewDecisions(tested, preview.id()), "An ended preview stops running");
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> previews.results(preview.id(), other.getId()));
+    }
+
+    @Test
+    void previewRefusesPublishedUnknownAndSecondVersions() {
+        Tenant tenant = provision("Preview Guard Co", "preview-guard-co");
+        String policyId = "AWS_BEDROCK_WILDCARD_AGENT_ROLE";
+        String predicate = "{\"fact\":\"model.foundation_identifier_configured\",\"eq\":\"x\"}";
+        seedPreviewVersion(policyId, "99.0.0", predicate);
+        seedPreviewVersion(policyId, "99.0.1", predicate);
+        String live = TenantContext.runAsPlatform(() -> jdbc.queryForObject("""
+                select version from platform.ai_grid_policy_versions where policy_id=:id and lifecycle='PUBLISHED' limit 1
+                """, Map.of("id", policyId), String.class));
+
+        assertEquals(409, previewStatus(policyId, live, tenant));
+        assertEquals(404, previewStatus(policyId, "0.0.1", tenant));
+        assertEquals(400, previewStatus(policyId, "", tenant));
+        assertEquals(200, previewStatus(policyId, "99.0.0", tenant));
+        assertEquals(409, previewStatus(policyId, "99.0.1", tenant), "One active preview per rule");
+    }
+
+    private List<String> liveState(Tenant tenant, String policyId) {
+        return tenantExecution.run(tenant, () -> jdbc.queryForList("""
+                select 'gap|' || state || '|' || status || '|' || reason from ai_grid_coverage_gaps where policy_id=:id
+                union all
+                select 'assessment|' || policy_version || '|' || selection || '|' || decision || '|' || reason_code
+                  from ai_grid_assessments where policy_id=:id
+                order by 1
+                """, Map.of("id", policyId), String.class));
+    }
+
+    private int previewStatus(String policyId, String version, Tenant tenant) {
+        try {
+            previews.start(policyId, new com.prototype.vulnwatch.aisecurity.service.AiGridRulePreviewService
+                    .StartCommand(version, List.of(tenant.getId()), "note"), "platform-owner");
+            return 200;
+        } catch (org.springframework.web.server.ResponseStatusException ex) {
+            return ex.getStatusCode().value();
+        }
+    }
+
+    private void seedPreviewVersion(String policyId, String version, String predicate) {
+        TenantContext.runAsPlatform(() -> jdbc.update("""
+                insert into platform.ai_grid_policy_versions (policy_id, version, name, description, severity, lifecycle,
+                    workflow_class, default_selection, artifact_types_json, required_capabilities_json,
+                    required_relationships_json, required_resource_families_json, required_facts_json, predicate_json,
+                    reason_code, remediation, framework_mappings_json, native_kinds_json, scope_resolution, package_digest,
+                    provider)
+                select policy_id, :version, name, description, severity, 'VALIDATED', workflow_class, 'PREVIEW',
+                    '["AI_AGENT"]', '[]', '[]', '[]',
+                    '[{"factKey":"model.foundation_identifier_configured","valueType":"STRING","evidenceClasses":["CONFIGURATION"],"maxAgeSeconds":86400}]',
+                    cast(:predicate as jsonb), 'PREVIEW_TEST', remediation, framework_mappings_json,
+                    '["AWS_BEDROCK_AGENT"]', 'STATIC', 'preview-test-' || :version, 'AWS'
+                  from platform.ai_grid_policy_versions where policy_id=:id order by created_at limit 1
+                """, Map.of("id", policyId, "version", version, "predicate", predicate)));
+    }
+
+    private UUID ingestPreviewAgent(Tenant tenant, String model) {
+        UUID connectorId = awsConnector(tenant);
+        UUID runId = syncRunFacade.start(tenant).getId();
+        observationService.ingest(tenant, evidenceEnvelope(tenant, connectorId, runId, "us-east-1", "BEDROCK_AGENTS",
+                "preview-" + runId, List.of(new ArtifactObservation("arn:aws:bedrock:us-east-1:123456789012:agent/preview",
+                        "AI_AGENT", "AWS_BEDROCK_AGENT", "Preview agent",
+                        model == null ? Map.of() : Map.of("foundationModel", model)))));
+        return runId;
+    }
+
+    private List<String> previewDecisions(Tenant tenant, UUID previewId) {
+        return tenantExecution.run(tenant, () -> jdbc.queryForList(
+                "select decision from ai_grid_preview_results where preview_id=:id", Map.of("id", previewId), String.class));
+    }
+
+    private String distribution(String policyId) {
+        return TenantContext.runAsPlatform(() -> jdbc.queryForObject(
+                "select row_to_json(d)::text from platform.ai_grid_policy_distribution d where policy_id=:id",
+                Map.of("id", policyId), String.class));
     }
 
     private UUID awsConnector(Tenant tenant) {
