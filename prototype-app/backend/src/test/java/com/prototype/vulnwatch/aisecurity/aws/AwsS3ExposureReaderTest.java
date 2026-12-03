@@ -151,6 +151,19 @@ class AwsS3ExposureReaderTest {
     }
 
     @Test
+    void anotherOwnerInTheAccessListOrAnUnreadListIsNotComplete() {
+        when(s3.getBucketAcl(any(GetBucketAclRequest.class))).thenReturn(GetBucketAclResponse.builder()
+                .owner(owner -> owner.id("me")).grants(grant -> grant.grantee(g -> g.id("me").type("CanonicalUser"))).build());
+        assertEquals(true, read().get("externalAccountsComplete"));
+        assertEquals(false, read().get("publicAclGranted"), "A normal owner grant must be readable");
+        when(s3.getBucketAcl(any(GetBucketAclRequest.class))).thenReturn(GetBucketAclResponse.builder()
+                .owner(owner -> owner.id("me")).grants(grant -> grant.grantee(g -> g.id("other").type("CanonicalUser"))).build());
+        assertEquals(false, read().get("externalAccountsComplete"));
+        when(s3.getBucketAcl(any(GetBucketAclRequest.class))).thenThrow(s3Error(403, "AccessDenied"));
+        assertEquals(false, read().get("externalAccountsComplete"));
+    }
+
+    @Test
     void everyValueSurvivesTheStorageSanitizer() {
         Map<String, Object> result = read();
         assertEquals(result, new AiSecurityMetadataSanitizer().sanitize("AWS", "AWS_S3_BUCKET", result).attributes());

@@ -68,11 +68,13 @@ public class AiGridRulePreviewService {
             try {
                 jdbc.update("""
                         insert into platform.ai_grid_policy_previews
-                            (id,policy_id,policy_version,package_digest,target_tenant_ids_json,note,started_by)
-                        values (:id,:policyId,:version,:digest,cast(:targets as jsonb),:note,:actor)
+                            (id,policy_id,policy_version,package_digest,target_tenant_ids_json,parameters_json,note,started_by)
+                        values (:id,:policyId,:version,:digest,cast(:targets as jsonb),cast(:parameters as jsonb),:note,:actor)
                         """, new MapSqlParameterSource().addValue("id", id).addValue("policyId", policyId)
                         .addValue("version", command.version()).addValue("digest", rule.get("digest"))
-                        .addValue("targets", json(targets)).addValue("note", command.note().trim()).addValue("actor", actor));
+                        .addValue("targets", json(targets))
+                        .addValue("parameters", json(command.parameters() == null ? Map.of() : command.parameters()))
+                        .addValue("note", command.note().trim()).addValue("actor", actor));
             } catch (DuplicateKeyException ex) {
                 throw error(HttpStatus.CONFLICT, "This rule already has an active preview");
             }
@@ -131,7 +133,12 @@ public class AiGridRulePreviewService {
         return new ResponseStatusException(status, message);
     }
 
-    public record StartCommand(String version, List<UUID> targetTenantIds, String note) { }
+    /** Parameters are preview-only values for rule settings, such as approved accounts. */
+    public record StartCommand(String version, List<UUID> targetTenantIds, String note, Map<String, Object> parameters) {
+        public StartCommand(String version, List<UUID> targetTenantIds, String note) {
+            this(version, targetTenantIds, note, Map.of());
+        }
+    }
     public record Preview(UUID id, String policyId, String version, List<UUID> targetTenantIds, String note) { }
     public record Result(UUID artifactId, String resourceName, String version, String decision, String reasonCode,
                          Instant evaluatedAt, String liveVersion, String liveDecision) { }

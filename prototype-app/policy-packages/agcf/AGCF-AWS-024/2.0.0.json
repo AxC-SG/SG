@@ -1,0 +1,117 @@
+{
+  "policyId": "AGCF-AWS-024",
+  "version": "2.0.0",
+  "name": "S3 bucket used by AI is public and holds confirmed sensitive data",
+  "description": "The bucket is open to the public and Macie found sensitive data in it.",
+  "severity": "CRITICAL",
+  "severityReason": "Macie found sensitive data and the public can reach the bucket.",
+  "trueMeans": "The bucket is open to the public and Macie found sensitive data in it.",
+  "falseMeans": "The bucket is closed to the public, or Macie checked it and found nothing. A public bucket that was not checked is unknown.",
+  "securityIntent": "Prevent the risk condition described by AGCF-AWS-024.",
+  "remediationIntent": "Turn on all four S3 Block Public Access settings now. Review who read the data, then remove the public policy statement or access-list grant. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-AWS-024",
+  "provider": "AWS",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "all": [
+          {
+            "fact": "data.s3_effective_public_access",
+            "eq": true
+          },
+          {
+            "fact": "data.source_sensitivity",
+            "eq": "SENSITIVE_CONFIRMED"
+          }
+        ]
+      },
+      "passRequires": {
+        "any": [
+          {
+            "fact": "data.s3_effective_public_access",
+            "eq": false
+          },
+          {
+            "fact": "data.source_sensitivity",
+            "eq": "NO_SENSITIVE_SIGNAL"
+          }
+        ]
+      },
+      "listAgents": true
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [
+    "MACIE_CLASSIFICATION"
+  ],
+  "defaultSelection": "REQUIRED",
+  "releaseFamily": "AGCF_PHASE_2",
+  "wave": "PROVEN_RULES_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "DATA_STORE"
+  ],
+  "nativeKinds": [
+    "AWS_S3_BUCKET"
+  ],
+  "requiredCapabilities": [
+    "AWS_LINKED_DATA_STORES"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "data.s3_effective_public_access",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    },
+    {
+      "factKey": "data.source_sensitivity",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "reasonCode": "AGCF_AWS_024_V2",
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM02",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "CSA_AICM",
+      "frameworkVersion": "1.1",
+      "controlId": "DSP-17",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "CSA_AICM",
+      "frameworkVersion": "1.1",
+      "controlId": "I&S-03",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "mergedPolicyIds": [
+    "AGCF-AWS-070"
+  ],
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-024/2.0.0.json"
+}

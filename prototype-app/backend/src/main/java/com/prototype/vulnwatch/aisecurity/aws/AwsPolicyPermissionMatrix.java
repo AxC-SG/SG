@@ -110,6 +110,9 @@ public class AwsPolicyPermissionMatrix {
         add(result, "S3_EXPOSURE", "REGIONAL", "S3", List.of("s3:ListAllMyBuckets", "s3:GetBucketPolicyStatus"),
                 List.of("s3:GetBucketPublicAccessBlock", "s3:GetAccountPublicAccessBlock", "s3:GetBucketPolicy",
                         "s3:GetBucketAcl"), List.of("AWS_LINKED_DATA_STORES"));
+        add(result, "AWS_VECTOR_STORES", "REGIONAL", "VECTOR_STORES", List.of("bedrock:ListKnowledgeBases",
+                "bedrock:GetKnowledgeBase", "aoss:ListCollections", "aoss:ListSecurityPolicies",
+                "aoss:GetSecurityPolicy"), List.of(), List.of("AWS_VECTOR_STORES"));
         add(result, "AWS_MACIE_PII", "REGIONAL", "MACIE", List.of(
                 "macie2:GetMacieSession", "macie2:ListFindings", "macie2:GetFindings"), List.of(), List.of("MACIE_CLASSIFICATION"));
 

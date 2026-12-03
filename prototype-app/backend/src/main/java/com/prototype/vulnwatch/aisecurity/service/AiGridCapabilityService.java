@@ -306,6 +306,7 @@ public class AiGridCapabilityService {
                 case "IAM_GLOBAL" -> List.of("IAM_ROLE_POLICIES", "AWS_EFFECTIVE_ACCESS");
                 case "LAMBDA_URLS" -> List.of("LAMBDA_URLS");
                 case "S3_EXPOSURE" -> List.of("AWS_LINKED_DATA_STORES");
+                case "AWS_VECTOR_STORES" -> List.of("AWS_VECTOR_STORES");
                 case "AWS_AGENTCORE_RUNTIME", "AWS_AGENTCORE_RUNTIMES", "AWS_AGENTCORE_BROWSERS",
                         "AWS_AGENTCORE_CODE_INTERPRETERS", "AWS_AGENTCORE_MEMORIES" -> List.of("AGENTCORE_RUNTIME_TOOLS");
                 case "AWS_AGENTCORE_GATEWAYS", "AWS_AGENTCORE_GATEWAY_TARGETS" -> List.of("AGENTCORE_GATEWAYS_TARGETS");

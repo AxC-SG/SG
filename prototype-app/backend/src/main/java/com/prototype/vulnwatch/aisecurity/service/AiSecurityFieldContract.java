@@ -47,7 +47,7 @@ public final class AiSecurityFieldContract {
             "deployedArtifact", "definitionBodyStored", "diagnosticLoggingEnabled", "disableLocalAuth", "domainId", "endpointComputeType", "endpointExposure",
             "endpointHost", "effectivePublicAccess", "environment", "evidence", "evidenceSource", "executionRoleArn", "externalAccountIds", "externalAccountsComplete", "experimentName", "foundationModel",
             "functionUrlAuthType", "guardrailAttached", "guardrailId", "guardrailVersion", "guardrailMinimumStrength", "hasDestination",
-            "crossAccountTrust", "iamEvidenceAvailable", "iamNotAction", "iamNotResource", "iamPassRole",
+            "aiRuntimeRole", "crossAccountSensitiveAccess", "unapprovedPrivilegedRoleAccess", "crossAccountTrust", "iamEvidenceAvailable", "iamNotAction", "iamNotResource", "iamPassRole",
             "iamWildcardActions", "iamWildcardResources", "identityType", "inboundAuthType", "inferenceTypesSupported",
             "ingestionConfigurationPresent", "inputModalities", "instanceType", "instructSupported",
             "invocationLoggingEnabled", "invocationState", "jobName", "jobType", "kind", "kmsKeyArn", "lambdaArn", "lambdaUrlAuthType",
@@ -63,7 +63,7 @@ public final class AiSecurityFieldContract {
             "referencedBy", "region", "resourceGroup", "retrievalMode", "roleDefinitionId", "s3Buckets", "s3EffectiveBlockPublicAccessIncomplete", "s3Public",
             "promptLength", "promptType", "roleArn", "routedVersions", "runtimeId", "sagemakerNetworkIsolationEnabled", "sagemakerRootAccessEnabled", "scaleType", "scopeKey", "searchLocalAuthEnabled", "sensitivity", "sensitiveRegexCount", "signature", "source", "state", "trustConditionsPresent", "type",
             "sourceType", "stableMembershipObserved", "stableRuntimeArnObserved", "status", "storeType", "tags", "toolType", "traffic", "updatedAt", "version",
-            "versionUpgradeOption", "vpcId", "aclSupport",
+            "versionUpgradeOption", "vpcId", "vectorStorePublicNetworkAccess", "aclSupport",
             // Standard SBOM/CycloneDX component metadata surfaced on an AI-BOM's declared
             // resources (AiBomDeclaredResourceService). Not secrets: these are the same
             // package-coordinate fields already returned by the BOM APIs, just carried onto a

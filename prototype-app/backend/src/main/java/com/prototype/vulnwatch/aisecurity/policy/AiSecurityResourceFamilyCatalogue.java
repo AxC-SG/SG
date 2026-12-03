@@ -44,6 +44,7 @@ public class AiSecurityResourceFamilyCatalogue {
             Map.entry("SAGEMAKER_NETWORKING", ScopeSemantics.REGIONAL),
             Map.entry("LAMBDA_URLS", ScopeSemantics.REGIONAL),
             Map.entry("S3_EXPOSURE", ScopeSemantics.REGIONAL),
+            Map.entry("AWS_VECTOR_STORES", ScopeSemantics.REGIONAL),
             Map.entry("AWS_MACIE_PII", ScopeSemantics.REGIONAL),
             Map.entry("IAM_GLOBAL", ScopeSemantics.ACCOUNT_GLOBAL),
             Map.entry("AZURE_AI_ACCOUNTS", ScopeSemantics.REGIONAL),

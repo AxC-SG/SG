@@ -33,6 +33,8 @@ import software.amazon.awssdk.services.iam.model.ListRolesRequest;
 import software.amazon.awssdk.services.lambda.LambdaClient;
 import software.amazon.awssdk.services.lambda.model.ListFunctionsRequest;
 import software.amazon.awssdk.services.macie2.Macie2Client;
+import software.amazon.awssdk.services.opensearchserverless.OpenSearchServerlessClient;
+import software.amazon.awssdk.services.opensearchserverless.model.SecurityPolicyType;
 import software.amazon.awssdk.services.macie2.model.GetMacieSessionRequest;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.sagemaker.SageMakerClient;
@@ -150,6 +152,7 @@ public class AwsPermissionPreflightService {
                 case "LAMBDA" -> probeLambda(credentials, region);
                 case "S3" -> probeS3(credentials, region);
                 case "MACIE" -> probeMacie(credentials, region);
+                case "VECTOR_STORES" -> probeVectorStores(credentials, region);
                 case "SAGEMAKER_MODELS" -> probeSageMakerModels(credentials, region);
                 case "SAGEMAKER" -> probeSageMaker(credentials, region);
                 default -> throw new IllegalArgumentException("Unknown AWS preflight probe: " + probe);
@@ -239,6 +242,15 @@ public class AwsPermissionPreflightService {
         try (SageMakerClient client = SageMakerClient.builder().region(region).credentialsProvider(credentials.provider())
                 .overrideConfiguration(c -> c.addExecutionInterceptor(counter)).build()) {
             return client.listModels(ListModelsRequest.builder().maxResults(1).build()).models().isEmpty();
+        }
+    }
+
+    private boolean probeVectorStores(CredentialsHandle credentials, Region region) {
+        try (OpenSearchServerlessClient client = OpenSearchServerlessClient.builder().region(region)
+                .credentialsProvider(credentials.provider())
+                .overrideConfiguration(c -> c.addExecutionInterceptor(counter)).build()) {
+            return client.listSecurityPolicies(request -> request.type(SecurityPolicyType.NETWORK).maxResults(1))
+                    .securityPolicySummaries().isEmpty();
         }
     }
 

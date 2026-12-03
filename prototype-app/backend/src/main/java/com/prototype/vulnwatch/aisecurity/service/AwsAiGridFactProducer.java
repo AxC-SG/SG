@@ -22,6 +22,7 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
             AiGridFactProducerSupport.copy(input, "minimumStrength",
                     "bedrock.guardrail.minimum_strength_configured", facts);
         }
+        AiGridFactProducerSupport.copy(input, "aiRuntimeRole", "identity.ai_runtime_role", facts);
         copyPublicAccess(input, facts);
         AiGridFactProducerSupport.copy(input, "s3Public", "data.s3_public_access_configured", facts);
         if (input.attributes().hasNonNull("functionUrlAuthType")) {
@@ -38,7 +39,9 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
                 {"iamNotResource", "identity.not_resource_pattern_observed"},
                 {"permissionBoundaryAttached", "identity.permission_boundary_attached_configured"},
                 {"crossAccountTrust", "identity.cross_account_trust_pattern_observed"},
-                {"trustConditionsPresent", "identity.trust_condition_present_configured"}
+                {"trustConditionsPresent", "identity.trust_condition_present_configured"},
+                {"crossAccountSensitiveAccess", "identity.cross_account_sensitive_access_observed"},
+                {"unapprovedPrivilegedRoleAccess", "identity.unapproved_privileged_role_access"}
         };
         // These are policy-document patterns, never effective authorization decisions.
         // A role that could not be read this run must not reuse permissions stored by an earlier read.
@@ -94,8 +97,6 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
         // SageMaker calls; this producer never persists provider policy bodies.
         String[][] phase2Attributes = {
                 {"effectiveAccessExceedsApprovedMatrix", "identity.effective_access_exceeds_approved_matrix"},
-                {"crossAccountSensitiveAccess", "identity.cross_account_sensitive_access_observed"},
-                {"unapprovedPrivilegedRoleAccess", "identity.unapproved_privileged_role_access"},
                 {"restrictionControlsIncomplete", "identity.restriction_controls_incomplete"},
                 {"s3EffectiveBlockPublicAccessIncomplete", "data.s3_effective_block_public_access_incomplete"},
                 {"s3DefaultEncryptionConfigured", "data.s3_default_encryption_configured"},
@@ -124,6 +125,8 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
                 {"sagemakerRootAccessEnabled", "model.sagemaker_root_access_enabled"},
                 {"sagemakerImageBaselinePass", "model.sagemaker_image_baseline_pass"},
                 {"effectivePublicAccess", "data.s3_effective_public_access"},
+                {"externalAccountIds", "data.s3_external_account_ids"},
+                {"externalAccountsComplete", "data.s3_external_accounts_complete"},
                 {"effectivePublicContentAccess", "data.s3_effective_public_content_access"},
                 {"policyEngineMode", "mcp.policy_engine_mode_configured"},
                 {"inboundAuthAuthoritative", "mcp.inbound_auth_authoritative"},

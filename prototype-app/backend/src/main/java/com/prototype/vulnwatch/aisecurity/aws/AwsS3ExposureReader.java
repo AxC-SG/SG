@@ -58,9 +58,16 @@ final class AwsS3ExposureReader {
         Boolean policyPublic = attempt(POLICY_STATUS, unread, () -> orWhenMissing("NoSuchBucketPolicy",
                 () -> Boolean.TRUE.equals(s3.getBucketPolicyStatus(GetBucketPolicyStatusRequest.builder()
                         .bucket(bucket).build()).policyStatus().isPublic()), false));
-        Boolean aclPublic = attempt(ACL, unread, () -> s3.getBucketAcl(GetBucketAclRequest.builder()
-                .bucket(bucket).build()).grants().stream()
-                .anyMatch(grant -> grant.grantee() != null && PUBLIC_GROUPS.contains(grant.grantee().uri())));
+        Acl acl = attempt(ACL, unread, () -> {
+            var value = s3.getBucketAcl(GetBucketAclRequest.builder().bucket(bucket).build());
+            String ownerId = value.owner() == null ? null : value.owner().id();
+            return new Acl(value.grants().stream().anyMatch(grant -> grant.grantee() != null
+                            && grant.grantee().uri() != null
+                            && PUBLIC_GROUPS.contains(grant.grantee().uri())),
+                    value.grants().stream().anyMatch(grant -> grant.grantee() != null
+                            && grant.grantee().id() != null && !grant.grantee().id().equals(ownerId)));
+        });
+        Boolean aclPublic = acl == null ? null : acl.publicGrant();
         Block bucketBlock = attempt(BUCKET_BLOCK, unread, () -> orWhenMissing("NoSuchPublicAccessBlockConfiguration",
                 () -> {
                     var value = s3.getPublicAccessBlock(GetPublicAccessBlockRequest.builder().bucket(bucket).build())
@@ -84,7 +91,8 @@ final class AwsS3ExposureReader {
                 and(aclPublic, not(either(bucketBlock, account, Block::ignoreAcls)))));
         if (external != null) {
             attributes.put("externalAccountIds", List.copyOf(external.accounts()));
-            attributes.put("externalAccountsComplete", external.complete());
+            // An access list names another owner by an ID that is not an account number, so it cannot be listed.
+            attributes.put("externalAccountsComplete", external.complete() && acl != null && !acl.otherOwner());
         }
         return new BucketExposure(policyPublic, attributes, List.copyOf(unread));
     }
@@ -199,6 +207,8 @@ final class AwsS3ExposureReader {
     }
 
     record BucketExposure(Boolean policyPublic, Map<String, Object> attributes, List<String> unreadPermissions) { }
+
+    private record Acl(boolean publicGrant, boolean otherOwner) { }
 
     private record External(Set<String> accounts, boolean complete) { }
 

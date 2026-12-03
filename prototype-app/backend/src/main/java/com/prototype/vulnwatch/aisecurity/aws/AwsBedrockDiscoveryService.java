@@ -104,6 +104,7 @@ import software.amazon.awssdk.services.lambda.LambdaClient;
 import software.amazon.awssdk.services.lambda.model.GetFunctionUrlConfigRequest;
 import software.amazon.awssdk.services.lambda.model.ResourceNotFoundException;
 import software.amazon.awssdk.services.macie2.Macie2Client;
+import software.amazon.awssdk.services.opensearchserverless.OpenSearchServerlessClient;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3control.S3ControlClient;
 import software.amazon.awssdk.services.sagemaker.SageMakerClient;
@@ -138,7 +139,7 @@ public class AwsBedrockDiscoveryService {
             "BEDROCK_KNOWLEDGE_BASES", "BEDROCK_DATA_SOURCES", "BEDROCK_DATA_STORES",
             "AWS_AGENTCORE_GATEWAYS", "AWS_AGENTCORE_GATEWAY_TARGETS", "AWS_AGENTCORE_RUNTIMES",
             "AWS_AGENTCORE_BROWSERS", "AWS_AGENTCORE_CODE_INTERPRETERS", "AWS_AGENTCORE_MEMORIES",
-            "S3_EXPOSURE", "AWS_MACIE_PII", "BEDROCK_GUARDRAILS", "BEDROCK_INVOCATION_LOGGING",
+            "S3_EXPOSURE", "AWS_VECTOR_STORES", "AWS_MACIE_PII", "BEDROCK_GUARDRAILS", "BEDROCK_INVOCATION_LOGGING",
             "SAGEMAKER_DOMAINS", "SAGEMAKER_SPACES", "SAGEMAKER_MODELS", "SAGEMAKER_MODEL_REGISTRY", "SAGEMAKER_ENDPOINTS",
             "SAGEMAKER_ENDPOINT_CONFIGURATIONS", "SAGEMAKER_JOBS", "SAGEMAKER_PIPELINES",
             "SAGEMAKER_COMPUTE", "SAGEMAKER_EXECUTION_ROLES", "SAGEMAKER_NETWORKING");
@@ -292,6 +293,7 @@ public class AwsBedrockDiscoveryService {
         scopes.add(complete("BEDROCK_AGENT_DEFINITIONS", List.of(), List.of()));
         collectLambdaUrls(config, credentials, region, agents, securityCorrelationVersions, scopes);
         collectKnowledgeBases(config, credentials, region, agents, securityCorrelationVersions, scopes);
+        collectVectorStores(config, credentials, region, scopes);
         collectAgentCoreGateways(config, credentials, region, scopes);
         collectAgentCoreUtilities(config, credentials, region, scopes);
         collectGuardrails(config, credentials, region, agents, scopes);
@@ -1055,13 +1057,13 @@ public class AwsBedrockDiscoveryService {
     }
 
     ScopePayload roleScope(IamClient iam, String accountId, List<RoleReference> references) {
-        RoleEvidence evidence = roleEvidence(iam, accountId, references);
+        RoleEvidence evidence = roleEvidence(iam, accountId, references, false);
         return new ScopePayload("IAM_GLOBAL", true,
                 evidence.diagnostics().isEmpty() ? ScopeStatus.COMPLETE : ScopeStatus.PARTIAL,
                 evidence.artifacts(), evidence.relationships(), evidence.diagnostics());
     }
 
-    RoleEvidence roleEvidence(IamClient iam, String accountId, List<RoleReference> references) {
+    RoleEvidence roleEvidence(IamClient iam, String accountId, List<RoleReference> references, boolean aiRuntime) {
         List<ArtifactObservation> artifacts = new ArrayList<>();
         List<RelationshipObservation> relationships = new ArrayList<>();
         List<Diagnostic> diagnostics = new ArrayList<>();
@@ -1071,17 +1073,18 @@ public class AwsBedrockDiscoveryService {
         byRole.forEach((roleArn, uses) -> {
             Map<String, Object> facts;
             try {
-                facts = rolePolicyFacts(iam, roleArn, accountId);
+                facts = new LinkedHashMap<>(rolePolicyFacts(iam, roleArn, accountId, aiRuntime));
             } catch (AiGridProviderCallCounter.ProviderCallBudgetExceededException ex) {
                 throw ex;
             } catch (Exception ex) {
                 // Keep the role and its links but mark its permissions unread, which also overrides
                 // any value another scope stored earlier for the same role.
-                facts = Map.of("roleArn", roleArn, "iamEvidenceAvailable", false);
+                facts = new LinkedHashMap<>(Map.of("roleArn", roleArn, "iamEvidenceAvailable", false));
                 diagnostics.add(new Diagnostic("IAM_ROLE_EVIDENCE_PARTIAL",
                         "IAM evidence was unavailable for one execution role", false,
                         IAM_ROLE_ACTIONS, sha256(roleArn).substring(0, 16)));
             }
+            if (aiRuntime) facts.put("aiRuntimeRole", true);
             artifacts.add(new ArtifactObservation(
                     roleArn, "SUPPORTING_RESOURCE", "AWS_IAM_ROLE", roleName(roleArn), facts));
             for (RoleReference use : uses) {
@@ -1094,7 +1097,7 @@ public class AwsBedrockDiscoveryService {
     /** Completes a scope together with the roles its resources use; an unread role leaves only itself unknown. */
     private ScopePayload completeWithRoles(String family, List<ArtifactObservation> artifacts,
             List<RelationshipObservation> relationships, IamClient iam, String accountId, List<RoleReference> references) {
-        RoleEvidence roles = roleEvidence(iam, accountId, references);
+        RoleEvidence roles = roleEvidence(iam, accountId, references, true);
         List<ArtifactObservation> allArtifacts = concat(artifacts, roles.artifacts());
         List<RelationshipObservation> allRelationships = new ArrayList<>(relationships);
         allRelationships.addAll(roles.relationships());
@@ -1301,6 +1304,22 @@ public class AwsBedrockDiscoveryService {
                 scopes.add(failed("AWS_MACIE_PII", ex, List.of(
                         "macie2:GetMacieSession", "macie2:ListFindings", "macie2:GetFindings")));
             }
+        }
+    }
+
+    private void collectVectorStores(
+            ConnectorSecret config, AwsCredentialsProvider credentials, Region region, List<ScopePayload> scopes
+    ) {
+        try (BedrockAgentClient bedrock = BedrockAgentClient.builder().region(region).credentialsProvider(credentials)
+                .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build();
+             OpenSearchServerlessClient search = OpenSearchServerlessClient.builder().region(region)
+                     .credentialsProvider(credentials)
+                     .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build()) {
+            var result = new AwsVectorStoreReader(bedrock, search).read(id -> arn(config, region, "knowledge-base/" + id));
+            scopes.add(complete("AWS_VECTOR_STORES", result.artifacts(), result.relationships()));
+        } catch (Exception ex) {
+            scopes.add(failed("AWS_VECTOR_STORES", ex, List.of("bedrock:ListKnowledgeBases", "bedrock:GetKnowledgeBase",
+                    "aoss:ListCollections", "aoss:ListSecurityPolicies", "aoss:GetSecurityPolicy")));
         }
     }
 
@@ -1648,8 +1667,7 @@ public class AwsBedrockDiscoveryService {
         return arns;
     }
 
-    private Map<String, Object> rolePolicyFacts(IamClient iam, String roleArn, String accountId) {
-        String roleName = roleArn.substring(roleArn.lastIndexOf('/') + 1);
+    private List<String> rolePolicies(IamClient iam, String roleName) {
         List<String> documents = new ArrayList<>();
         String token = null;
         do {
@@ -1677,6 +1695,12 @@ public class AwsBedrockDiscoveryService {
                 break;
             }
         } while (hasText(inlineToken));
+        return documents;
+    }
+
+    private Map<String, Object> rolePolicyFacts(IamClient iam, String roleArn, String accountId, boolean aiRuntime) {
+        String roleName = roleArn.substring(roleArn.lastIndexOf('/') + 1);
+        List<String> documents = rolePolicies(iam, roleName);
         PolicyFlags flags = new PolicyFlags();
         documents.forEach(document -> analyzePermissionDocument(document, flags));
         var role = iam.getRole(GetRoleRequest.builder().roleName(roleName).build()).role();
@@ -1695,6 +1719,21 @@ public class AwsBedrockDiscoveryService {
         facts.put("effectiveAccessEvidenceComplete", true);
         facts.put("crossAccountTrust", flags.crossAccountTrust);
         facts.put("trustConditionsPresent", flags.trustConditionsPresent);
+        if (aiRuntime) {
+            AwsRoleReachAnalyzer analyzer = new AwsRoleReachAnalyzer(objectMapper);
+            Boolean otherAccounts = analyzer.reachesOtherAccounts(documents, accountId);
+            Boolean powerful = analyzer.canUsePowerfulRole(documents, accountId, target -> {
+                try {
+                    return rolePolicies(iam, target.substring(target.lastIndexOf('/') + 1));
+                } catch (AiGridProviderCallCounter.ProviderCallBudgetExceededException ex) {
+                    throw ex;
+                } catch (RuntimeException ex) {
+                    return null;
+                }
+            });
+            if (otherAccounts != null) facts.put("crossAccountSensitiveAccess", otherAccounts);
+            if (powerful != null) facts.put("unapprovedPrivilegedRoleAccess", powerful);
+        }
         facts.put("evidenceSource", "IAM role, trust, policy and policy-version APIs");
         return facts;
     }

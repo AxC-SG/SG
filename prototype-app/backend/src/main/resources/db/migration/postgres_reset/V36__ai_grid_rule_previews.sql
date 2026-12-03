@@ -6,6 +6,7 @@ CREATE TABLE platform.ai_grid_policy_previews (
     policy_version varchar(32) NOT NULL,
     package_digest varchar(64) NOT NULL,
     target_tenant_ids_json jsonb NOT NULL,
+    parameters_json jsonb NOT NULL DEFAULT '{}'::jsonb,
     note text NOT NULL,
     started_by varchar(255) NOT NULL,
     started_at timestamptz NOT NULL DEFAULT now(),
