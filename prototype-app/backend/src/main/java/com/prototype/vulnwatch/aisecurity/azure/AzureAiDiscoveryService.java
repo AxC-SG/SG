@@ -772,7 +772,8 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
             values.put("modelVersion", nullToEmpty(text(resource.properties().path("model").path("version"))));
             values.put("scaleType", nullToEmpty(text(resource.properties().path("scaleSettings").path("scaleType"))));
             values.put("capacity", resource.sku().path("capacity").asInt(0));
-            values.put("raiPolicyName", nullToEmpty(text(resource.properties().path("raiPolicyName"))));
+            values.put("raiPolicyName", wasRead(resource)
+                    ? nullToEmpty(text(resource.properties().path("raiPolicyName"))) : null);
             values.put("versionUpgradeOption", nullToEmpty(text(resource.properties().path("versionUpgradeOption"))));
             values.put("modelFormat", nullToEmpty(text(resource.properties().path("model").path("format"))));
             values.put("modelPublisher", nullToEmpty(text(resource.properties().path("model").path("publisher"))));
@@ -796,7 +797,9 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
         }
         if ("AZURE_FOUNDRY_AGENTS".equals(family) || "AZURE_CLASSIC_FOUNDRY_AGENTS".equals(family)) {
             values.put("modelDeployment", nullToEmpty(text(resource.properties().path("modelDeploymentName"))));
-            values.put("codeInterpreterEnabled", hasTool(resource.properties(), "code_interpreter"));
+            // Only a definition that names a model was read in full, so only that one can show the tool is absent.
+            values.put("codeInterpreterEnabled", hasTool(resource.properties(), "code_interpreter") ? Boolean.TRUE
+                    : text(resource.properties().path("modelDeploymentName")) == null ? null : Boolean.FALSE);
         }
         if ("AZURE_FOUNDRY_AGENT_TOOLS".equals(family) || "AZURE_CLASSIC_FOUNDRY_AGENT_TOOLS".equals(family)) {
             values.put("toolType", nullToEmpty(text(resource.properties().path("type"))));
@@ -805,7 +808,7 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
         if ("AZURE_ML_ENDPOINTS".equals(family)) {
             String authMode = text(resource.properties().path("authMode"));
             values.put("authMode", nullToEmpty(authMode));
-            values.put("mlLocalAuthEnabled", "key".equalsIgnoreCase(authMode));
+            values.put("mlLocalAuthEnabled", authMode == null ? null : "key".equalsIgnoreCase(authMode));
             values.put("traffic", toMap(resource.properties().path("traffic")));
         }
         if ("AZURE_ML_DEPLOYMENTS".equals(family)) {
@@ -822,7 +825,7 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
         if ("AZURE_SEARCH_SERVICES".equals(family)) {
             boolean disableLocalAuth = resource.properties().path("disableLocalAuth").asBoolean(false);
             values.put("disableLocalAuth", disableLocalAuth);
-            values.put("searchLocalAuthEnabled", !disableLocalAuth);
+            values.put("searchLocalAuthEnabled", wasRead(resource) ? !disableLocalAuth : null);
         }
         if ("AZURE_BOT_SERVICES".equals(family)) {
             String appType = text(resource.properties().path("msaAppType"));

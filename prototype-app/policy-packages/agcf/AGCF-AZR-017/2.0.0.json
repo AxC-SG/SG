@@ -1,0 +1,91 @@
+{
+  "policyId": "AGCF-AZR-017",
+  "version": "2.0.0",
+  "name": "Foundry agent can run code",
+  "description": "The agent has Code Interpreter turned on.",
+  "severity": "MEDIUM",
+  "severityReason": "A tricked agent could run harmful code on the data it is given.",
+  "trueMeans": "The agent has Code Interpreter turned on.",
+  "falseMeans": "The agent definition was read and has no Code Interpreter.",
+  "securityIntent": "Prevent the risk condition described by AGCF-AZR-017.",
+  "remediationIntent": "Turn off Code Interpreter, or add an exception for an agent that needs it. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-AZR-017",
+  "provider": "AZURE",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "agent.code_interpreter_enabled_configured",
+        "eq": true
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "DISABLED",
+  "releaseFamily": "AGCF_PHASE_2",
+  "wave": "PROVEN_RULES_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "AI_AGENT"
+  ],
+  "nativeKinds": [
+    "AZURE_FOUNDRY_AGENTS"
+  ],
+  "requiredCapabilities": [
+    "FOUNDRY_AGENTS_TOOLS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "agent.code_interpreter_enabled_configured",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "reasonCode": "AGCF_AZR_017_V2",
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM03",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM10",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "CSA_AICM",
+      "frameworkVersion": "1.1",
+      "controlId": "AIS-13",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "CSA_AICM",
+      "frameworkVersion": "1.1",
+      "controlId": "IAM-18",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "mergedPolicyIds": [],
+  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-017/2.0.0.json"
+}

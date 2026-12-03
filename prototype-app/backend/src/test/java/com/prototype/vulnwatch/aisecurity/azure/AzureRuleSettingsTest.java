@@ -101,6 +101,19 @@ class AzureRuleSettingsTest {
     }
 
     @Test
+    void settingsThatWereNotReadAreNotCalledSafe() throws Exception {
+        for (String[] setting : List.of(new String[] {"AZURE_FOUNDRY_DEPLOYMENTS", "raiPolicyName"}, new String[] {"AZURE_FOUNDRY_AGENTS", "codeInterpreterEnabled"},
+                new String[] {"AZURE_ML_ENDPOINTS", "mlLocalAuthEnabled"}, new String[] {"AZURE_SEARCH_SERVICES", "searchLocalAuthEnabled"})) {
+            Map<String, Object> values = attributes(setting[0], resource("r", "{}", "{}"), RoleEvidence.NONE);
+            assertTrue(values.containsKey(setting[1]), setting[1]);
+            assertNull(values.get(setting[1]), setting[1]);
+        }
+        assertEquals("", attributes("AZURE_FOUNDRY_DEPLOYMENTS", resource("r", "{\"x\":1}", "{}"), RoleEvidence.NONE).get("raiPolicyName"));
+        assertEquals(false, attributes("AZURE_FOUNDRY_AGENTS", resource("r", "{\"modelDeploymentName\":\"m\",\"tools\":[]}", "{}"), RoleEvidence.NONE).get("codeInterpreterEnabled"));
+        assertEquals(true, attributes("AZURE_SEARCH_SERVICES", resource("r", "{\"x\":1}", "{}"), RoleEvidence.NONE).get("searchLocalAuthEnabled"));
+    }
+
+    @Test
     void storageBehindFoundryAndMachineLearningIsLinked() throws Exception {
         String id = "/subscriptions/11111111-1111-1111-1111-111111111111/resourcegroups/rg/providers/microsoft.storage/storageaccounts/docs";
         Map<String, List<AzureResource>> resources = Map.of("AZURE_STORAGE_ACCOUNTS", List.of(resource(id, "{\"allowBlobPublicAccess\":true}", "{}")),

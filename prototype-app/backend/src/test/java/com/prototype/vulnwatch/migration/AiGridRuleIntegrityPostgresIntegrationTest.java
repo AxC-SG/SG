@@ -64,9 +64,12 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
 
         Map<String, String> after = unwiredRules();
         assertTrue(after.isEmpty(), () -> "Available AI Grid rules that can never be evaluated: " + after);
-        // Platform V38 also hides ten rules, checked below; nothing else may change.
+        // Platform V38 also hides ten AWS and fourteen Azure rules; nothing else may change.
         otherRules.removeAll(Set.of("AGCF-AWS-005", "AGCF-AWS-006", "AGCF-AWS-008", "AGCF-AWS-009", "AGCF-AWS-013",
                 "AGCF-AWS-021", "AGCF-AWS-022", "AGCF-AWS-034", "AGCF-AWS-035", "AGCF-AWS-037"));
+        for (String number : "001 002 009 012 017 018 021 022 023 024 026 030 031 032".split(" ")) {
+            assertTrue(otherRules.remove("AGCF-AZR-" + number), number);
+        }
         assertEquals(otherRules, availableRules(), "Working rules must stay available");
         assertEquals(versionsBefore, text("select md5(string_agg(row_to_json(v)::text, '' order by policy_id, version))"
                 + " from platform.ai_grid_policy_versions v where release_wave is distinct from 'PROVEN_RULES_1'"), "Immutable package versions must not change");

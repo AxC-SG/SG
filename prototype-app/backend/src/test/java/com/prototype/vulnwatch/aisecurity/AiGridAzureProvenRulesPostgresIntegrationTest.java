@@ -88,6 +88,18 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
         fixtures.add(new Fixture("048", "AZURE_STORAGE_ACCOUNTS", "DATA_STORE", "AZURE_STORAGE_ACCOUNTS", "storagePublicBlobAccess", true, false, Map.of(), Map.of()));
         fixtures.add(new Fixture("049", "AZURE_STORAGE_ACCOUNTS", "DATA_STORE", "AZURE_STORAGE_ACCOUNTS", "storageSharedKeyAccess", true, false, Map.of(), Map.of()));
         fixtures.add(new Fixture("052", "AZURE_STORAGE_ACCOUNTS", "DATA_STORE", "AZURE_STORAGE_ACCOUNTS", "storagePrivateNetworkBoundary", false, true, Map.of(), Map.of()));
+        fixtures.add(new Fixture("009", "AZURE_AI_ACCOUNTS", OTHER, "AZURE_AI_ACCOUNTS", "tags", Map.of("environment", "prod"),
+                Map.of("environment", "prod", "criticality", "high"), Map.of(), Map.of()));
+        fixtures.add(new Fixture("012", "AZURE_FOUNDRY_DEPLOYMENTS", "AI_MODEL", "AZURE_FOUNDRY_DEPLOYMENTS", "raiPolicyName", "", "strict", Map.of(), Map.of()));
+        fixtures.add(new Fixture("017", "AZURE_FOUNDRY_AGENTS", "AI_AGENT", "AZURE_FOUNDRY_AGENTS", "codeInterpreterEnabled", true, false, Map.of(), Map.of()));
+        fixtures.add(new Fixture("021", "AZURE_FOUNDRY_AGENT_TOOLS", "AI_TOOL", "AZURE_FOUNDRY_AGENT_TOOLS", "toolType", "mcp", "function",
+                Map.of(), Map.of("approvedToolTypes", "function")));
+        fixtures.add(new Fixture("022", "AZURE_ML_ENDPOINTS", OTHER, "AZURE_ML_ENDPOINTS", "mlLocalAuthEnabled", true, false, Map.of(), Map.of()));
+        fixtures.add(new Fixture("024", "AZURE_ML_DEPLOYMENTS", OTHER, "AZURE_ML_DEPLOYMENTS", "instanceType", "big", "small",
+                Map.of("model", "m1"), Map.of("approvedComputeTypes", "small", "approvedModelReferences", "m1")));
+        fixtures.add(new Fixture("024", "AZURE_ML_DEPLOYMENTS", OTHER, "AZURE_ML_DEPLOYMENTS", "model", "m2", "m1",
+                Map.of("instanceType", "small"), Map.of("approvedComputeTypes", "small", "approvedModelReferences", "m1")));
+        fixtures.add(new Fixture("026", "AZURE_SEARCH_SERVICES", OTHER, "AZURE_SEARCH_SERVICES", "searchLocalAuthEnabled", true, false, Map.of(), Map.of()));
         for (Fixture fixture : fixtures) check(tenant, fixture);
     }
 
@@ -102,7 +114,7 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
             assertEquals("UNKNOWN", run(tenant, preview, f, f.base(), Instant.now(), ScopeStatus.COMPLETE), name + " missing");
             assertEquals("UNKNOWN", run(tenant, preview, f, good, Instant.now().minusSeconds(172_800), ScopeStatus.COMPLETE), name + " old");
             // ML workspaces and search services keep their last reading for 24 hours, like every rule without its own permission.
-            if (Set.of("AZURE_ML_WORKSPACES", "AZURE_SEARCH_SERVICES").contains(f.kind())) return;
+            if (Set.of("AZURE_ML_WORKSPACES", "AZURE_SEARCH_SERVICES").contains(f.kind()) && !"026".equals(f.rule())) return;
             // Denied: the scan sees the resource but not its setting. A pass from an earlier scan must not survive.
             run(tenant, preview, f, good, Instant.now(), ScopeStatus.COMPLETE);
             assertEquals("UNKNOWN", run(tenant, preview, f, with(f.base(), f.setting(), null), Instant.now(), ScopeStatus.PARTIAL), name + " denied");
@@ -196,7 +208,8 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
                 f.family() + run, observedAt, status,
                 List.of(new ArtifactObservation("one-" + f.kind(), f.type(), f.kind(), "subject", settings)), List.of(), List.of()));
         capabilities.finalizeRun(tenant, run);
-        Set<String> rules = Set.of("001", "002", "018", "019", "027", "028", "030", "031", "035", "036", "040", "048", "049", "052")
+        Set<String> rules = Set.of("001", "002", "018", "019", "027", "028", "030", "031", "035", "036", "040", "048", "049", "052",
+                "009", "012", "017", "021", "022", "024", "026")
                 .stream().map(rule -> "AGCF-AZR-" + rule).collect(java.util.stream.Collectors.toSet());
         tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, rules));
     }
