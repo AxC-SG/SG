@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AZR-008",
   "version": "1.0.0",
-  "name": "Managed AI resource lacks a confirmed owner tag",
-  "description": "Detects when managed AI resource lacks a confirmed owner tag using only declared evidence.",
+  "name": "Azure AI resource has no owner tag",
+  "description": "The resource has no owner tag, or it is blank. This does not check that the named owner is right.",
   "securityIntent": "Prevent the risk condition described by AGCF-AZR-008.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Add a tag named owner with the responsible team or person. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -28,7 +28,9 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "OTHER_AI_ARTIFACT"
+  ],
   "nativeKinds": [
     "AZURE_AI_ACCOUNTS",
     "AZURE_ML_WORKSPACES",
@@ -58,5 +60,7 @@
       "rationale": "This shipped policy partially contributes to the OWASP model lifecycle and governance control."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-008/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-008/1.0.0.json",
+  "trueMeans": "The owner tag is missing or blank.",
+  "falseMeans": "The owner tag has a value."
 }

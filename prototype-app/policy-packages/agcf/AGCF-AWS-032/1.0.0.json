@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AWS-032",
   "version": "1.0.0",
-  "name": "AgentCore target outbound authorization is NONE, UNKNOWN, or outside the approved types",
-  "description": "Detects when agentCore target outbound authorization is NONE, UNKNOWN, or outside the approved types using only declared evidence.",
+  "name": "AgentCore gateway calls a tool without a login",
+  "description": "The gateway target has no login configured.",
   "securityIntent": "Prevent the risk condition described by AGCF-AWS-032.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Add a credential provider to the gateway target. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -16,10 +16,14 @@
     "artifactFacts": {
       "predicate": {
         "fact": "mcp.outbound_auth_type",
+        "eq": "NONE"
+      },
+      "passRequires": {
+        "fact": "mcp.outbound_auth_type",
         "in": [
-          "NONE",
-          "UNKNOWN",
-          ""
+          "GATEWAY_IAM_ROLE",
+          "OAUTH",
+          "API_KEY"
         ]
       }
     }
@@ -67,5 +71,9 @@
       "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-032/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-032/1.0.0.json",
+  "trueMeans": "The gateway target has no login configured.",
+  "falseMeans": "The target uses an IAM role, OAuth or an API key. Any other or unread login type is unknown.",
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null
 }

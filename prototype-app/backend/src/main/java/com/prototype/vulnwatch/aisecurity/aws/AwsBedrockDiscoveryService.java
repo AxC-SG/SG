@@ -1925,17 +1925,22 @@ public class AwsBedrockDiscoveryService {
         return map;
     }
 
-    private String minimumStrength(List<GuardrailContentFilter> filters) {
+    /** The weakest filter strength. Null when AWS returned a strength this code does not know. */
+    static String minimumStrength(List<GuardrailContentFilter> filters) {
         List<String> order = List.of("NONE", "LOW", "MEDIUM", "HIGH");
         int minimum = order.indexOf("HIGH");
         if (filters == null || filters.isEmpty()) {
             return "NONE";
         }
         for (GuardrailContentFilter filter : filters) {
-            minimum = Math.min(minimum, order.indexOf(filter.inputStrengthAsString()));
-            minimum = Math.min(minimum, order.indexOf(filter.outputStrengthAsString()));
+            int input = Boolean.FALSE.equals(filter.inputEnabled()) ? 0 : order.indexOf(filter.inputStrengthAsString());
+            // AWS applies the prompt-attack filter to input only and requires its output strength to be NONE.
+            int output = "PROMPT_ATTACK".equals(filter.typeAsString()) ? order.indexOf("HIGH")
+                    : Boolean.FALSE.equals(filter.outputEnabled()) ? 0 : order.indexOf(filter.outputStrengthAsString());
+            if (input < 0 || output < 0) return null;
+            minimum = Math.min(minimum, Math.min(input, output));
         }
-        return minimum < 0 ? "NONE" : order.get(minimum);
+        return order.get(minimum);
     }
 
     private ObservationEnvelopeV1 envelope(
@@ -2134,6 +2139,12 @@ public class AwsBedrockDiscoveryService {
     ) {
         Map<String, Object> attributes = new LinkedHashMap<>();
         attributes.put(referenceFlagKey, true);
+        // A custom model, an inference profile or any other ARN names no foundation model, so it has no identifier here.
+        if (hasText(apiModelIdentifier)) {
+            int start = apiModelIdentifier.indexOf(":foundation-model/");
+            if (start >= 0) attributes.put("modelIdentifier", apiModelIdentifier.substring(start + ":foundation-model/".length()));
+            else if (!apiModelIdentifier.startsWith("arn:")) attributes.put("modelIdentifier", apiModelIdentifier);
+        }
         attributes.putAll(foundationModelFacts(bedrock, cache, apiModelIdentifier));
         return new ArtifactObservation(modelResourceId, "AI_MODEL", "AWS_BEDROCK_MODEL", displayName, attributes);
     }

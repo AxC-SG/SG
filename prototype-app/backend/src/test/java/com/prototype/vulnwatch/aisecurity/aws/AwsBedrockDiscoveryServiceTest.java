@@ -46,6 +46,23 @@ class AwsBedrockDiscoveryServiceTest {
             false, 10_000);
 
     @Test
+    void theWeakestRealFilterStrengthIsUsed() {
+        var attack = strength("PROMPT_ATTACK", "HIGH", "NONE").build();
+        assertEquals("HIGH", AwsBedrockDiscoveryService.minimumStrength(List.of(attack)));
+        assertEquals("LOW", AwsBedrockDiscoveryService.minimumStrength(List.of(attack, strength("HATE", "HIGH", "LOW").build())));
+        assertEquals("NONE", AwsBedrockDiscoveryService.minimumStrength(List.of(strength("HATE", "HIGH", "HIGH").inputEnabled(false).build())));
+        assertEquals("NONE", AwsBedrockDiscoveryService.minimumStrength(List.of()));
+        org.junit.jupiter.api.Assertions.assertNull(
+                AwsBedrockDiscoveryService.minimumStrength(List.of(strength("HATE", "EXTREME", "HIGH").build())));
+    }
+
+    private static software.amazon.awssdk.services.bedrock.model.GuardrailContentFilter.Builder strength(
+            String type, String input, String output) {
+        return software.amazon.awssdk.services.bedrock.model.GuardrailContentFilter.builder()
+                .type(type).inputStrength(input).outputStrength(output);
+    }
+
+    @Test
     void routingPaginationRetainsDraftLineageWithoutTreatingItAsServing() {
         assertEquals(List.of("bedrock:ListAgents","bedrock:ListAgentVersions","bedrock:ListAgentAliases"),
                 new AwsPolicyPermissionMatrix().family("BEDROCK_AGENT_ROUTES").requiredActions());

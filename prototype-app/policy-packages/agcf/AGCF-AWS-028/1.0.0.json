@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AWS-028",
   "version": "1.0.0",
-  "name": "Model provider or model identifier is outside the approved allowlist",
-  "description": "Detects when model provider or model identifier is outside the approved allowlist using only declared evidence.",
+  "name": "AI uses a Bedrock model you did not approve",
+  "description": "The model provider or the model ID is not on your approved list.",
   "securityIntent": "Prevent the risk condition described by AGCF-AWS-028.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Switch to an approved model, or add this provider and model ID to your approved lists. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -15,13 +15,25 @@
     "mode": "ARTIFACT_FACTS",
     "artifactFacts": {
       "predicate": {
-        "not": {
-          "fact": "model.provider_name_observed",
-          "in": {
-            "parameter": "approvedModelProviders"
+        "any": [
+          {
+            "fact": "model.provider_name_observed",
+            "not_in_list": {
+              "parameter": "approvedModelProviders"
+            }
+          },
+          {
+            "fact": "model.identifier_observed",
+            "not_in_list": {
+              "parameter": "approvedModels"
+            }
           }
-        }
-      }
+        ]
+      },
+      "requiredParameters": [
+        "approvedModelProviders",
+        "approvedModels"
+      ]
     }
   },
   "baseEvidenceTiers": [
@@ -32,7 +44,9 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "AI_MODEL"
+  ],
   "nativeKinds": [
     "AWS_BEDROCK_MODEL"
   ],
@@ -44,6 +58,14 @@
   "requiredFacts": [
     {
       "factKey": "model.provider_name_observed",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    },
+    {
+      "factKey": "model.identifier_observed",
       "valueType": "STRING",
       "evidenceClasses": [
         "CONFIGURATION"
@@ -67,19 +89,15 @@
       "defaultValue": [
         "Amazon"
       ]
+    },
+    {
+      "key": "approvedModels",
+      "type": "STRING_LIST",
+      "defaultValue": []
     }
   ],
-  "certificationParameterProfile": {
-    "immutable": true,
-    "pass": {
-      "approvedModelProviders": [
-        "Amazon"
-      ]
-    },
-    "fail": {
-      "approvedModelProviders": []
-    },
-    "invalid": {}
-  },
-  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-028/1.0.0.json"
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-028/1.0.0.json",
+  "trueMeans": "The provider or the model ID is not on its list.",
+  "falseMeans": "Both the provider and the model ID are on their lists. With an empty list the answer is unknown."
 }

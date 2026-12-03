@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AWS-038",
   "version": "1.0.0",
-  "name": "Bedrock flow is failed or outside the approved lifecycle state",
-  "description": "Detects when bedrock flow is failed or outside the approved lifecycle state using only declared evidence.",
+  "name": "Bedrock flow has failed",
+  "description": "AWS reports the flow as failed.",
   "securityIntent": "Prevent the risk condition described by AGCF-AWS-038.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Open the flow in the Bedrock console, read the validation errors, fix them and prepare the flow. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -17,8 +17,15 @@
       "predicate": {
         "fact": "resource.status_observed",
         "in": [
-          "FAILED",
-          "STOPPED"
+          "FAILED"
+        ]
+      },
+      "passRequires": {
+        "fact": "resource.status_observed",
+        "in": [
+          "PREPARED",
+          "PREPARING",
+          "NOTPREPARED"
         ]
       }
     }
@@ -31,12 +38,14 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "OTHER_AI_ARTIFACT"
+  ],
   "nativeKinds": [
     "AWS_BEDROCK_FLOW"
   ],
   "requiredCapabilities": [
-    "BEDROCK_AGENTS"
+    "BEDROCK_PROMPTS_TOOLS"
   ],
   "requiredRelationships": [],
   "requiredResourceFamilies": [],
@@ -59,5 +68,7 @@
       "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-038/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-038/1.0.0.json",
+  "trueMeans": "The status is Failed.",
+  "falseMeans": "The flow has any other known AWS status. Any other status, or one that was not read, is unknown."
 }

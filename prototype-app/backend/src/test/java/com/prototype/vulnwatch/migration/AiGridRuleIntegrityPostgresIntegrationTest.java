@@ -42,8 +42,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 class AiGridRuleIntegrityPostgresIntegrationTest {
 
     private static final Path MODULE = Path.of("src/main/java/com/prototype/vulnwatch/aisecurity");
+    private static final String ATTACK_PATHS = "select md5(string_agg(to_jsonb(v)::text || to_jsonb(d)::text, '' order by v.policy_id))"
+            + " from platform.ai_grid_policy_versions v join platform.ai_grid_policy_distribution d using (policy_id) where policy_id like 'AGCF-XSP-%'";
+    private static final String SEVERITIES = "select md5(string_agg(concat(v.policy_id, v.version, v.severity, v.default_selection, d.default_selection), ''"
+            + " order by v.policy_id, v.version)) from platform.ai_grid_policy_versions v left join platform.ai_grid_policy_distribution d using (policy_id)";
     private static final Pattern ATTRIBUTE_TO_FACT = Pattern.compile(
-            "(?:copy\\(input,\\s*|\\{)\"([A-Za-z0-9]+)\",\\s*\"([a-z0-9_]+(?:\\.[a-z0-9_]+)+)\"");
+            "(?:copy(?:Word|Status)?\\(input,\\s*|\\{)\"([A-Za-z0-9]+)\",\\s*\"([a-z0-9_]+(?:\\.[a-z0-9_]+)+)\"");
     private LocalPostgresTestDatabase.DatabaseConfig database;
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -61,8 +65,16 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
         String versionsBefore = text("select md5(string_agg((to_jsonb(v) - 'framework_mappings_json' - 'package_digest')::text, '' order by policy_id, version))"
                 + " from platform.ai_grid_policy_versions v where release_wave is distinct from 'PROVEN_RULES_1'");
 
+        flyway("39").migrate();
+        String attackPaths = text(ATTACK_PATHS);
+        String severities = text(SEVERITIES);
+        assertEquals(versionsBefore, text("select md5(string_agg((to_jsonb(v) - 'framework_mappings_json' - 'package_digest')::text, '' order by policy_id, version))"
+                + " from platform.ai_grid_policy_versions v where release_wave is distinct from 'PROVEN_RULES_1'"), "Immutable package versions must not change");
+
         flyway("latest").migrate();
 
+        assertEquals(attackPaths, text(ATTACK_PATHS), "Attack-path rules must not change");
+        assertEquals(severities, text(SEVERITIES), "Severities and default selections must not change");
         Map<String, String> after = unwiredRules();
         assertTrue(after.isEmpty(), () -> "Available AI Grid rules that can never be evaluated: " + after);
         // Platform V38 also hides ten AWS and fourteen Azure rules; nothing else may change.
@@ -71,10 +83,14 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
         for (String number : "001 002 009 012 017 018 021 022 023 024 026 030 031 032".split(" ")) {
             assertTrue(otherRules.remove("AGCF-AZR-" + number), number);
         }
+        // Platform V40 hides six duplicates and one rule with no collected resource, and shows a corrected one.
+        for (String hidden : ("AWS_BEDROCK_GUARDRAIL_NOT_ATTACHED AZURE_AI_LOCAL_AUTH_ENABLED AZURE_RAI_POLICY_NON_BLOCKING_FILTER"
+                + " AWS_BEDROCK_PUBLIC_KB_S3 AWS_BEDROCK_WEAK_GUARDRAIL AZURE_AI_DIAGNOSTIC_LOGGING_DISABLED AGCF-AZR-025").split(" ")) {
+            assertTrue(otherRules.remove(hidden), hidden);
+        }
+        otherRules.add("AGCF-AWS-024");
         assertEquals(otherRules, availableRules(), "Working rules must stay available");
-        assertEquals(versionsBefore, text("select md5(string_agg((to_jsonb(v) - 'framework_mappings_json' - 'package_digest')::text, '' order by policy_id, version))"
-                + " from platform.ai_grid_policy_versions v where release_wave is distinct from 'PROVEN_RULES_1'"), "Immutable package versions must not change");
-        assertEquals("89", text("select count(*) from platform.ai_grid_policy_distribution"
+        assertEquals("88", text("select count(*) from platform.ai_grid_policy_distribution"
                 + " where not available and rollout_stage='PAUSED' and pinned_version is null"
                 + " and updated_by='platform-v35-no-evidence'"));
     }
@@ -87,12 +103,12 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
                 database.url(), database.username(), database.password());
         String count = "select count(*) from platform.ai_grid_policy_distribution"
                 + " where not available and updated_by='platform-v35-no-evidence'";
-        assertEquals("89", text(count));
+        assertEquals("88", text(count));
 
         new AiGridDemoPolicyAutoPublishService(new NamedParameterJdbcTemplate(source),
                 new TransactionTemplate(new DataSourceTransactionManager(source)), true).autoPublishBundledPolicies();
 
-        assertEquals("89", text(count));
+        assertEquals("88", text(count));
         assertTrue(unwiredRules().isEmpty());
     }
 
@@ -149,8 +165,7 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
         assertEquals(Set.of("AGCF-AWS-005", "AGCF-AWS-006", "AGCF-AWS-008", "AGCF-AWS-009", "AGCF-AWS-013", "AGCF-AWS-021",
                 "AGCF-AWS-019", "AGCF-AWS-022", "AGCF-AWS-034", "AGCF-AWS-035", "AGCF-AWS-037"), mistypedAwsRules(true));
         flyway("latest").migrate();
-        // AGCF-AWS-019 still runs, on knowledge bases instead of data sources; it moves with the health checks.
-        assertEquals(Set.of("AGCF-AWS-019"), mistypedAwsRules(true));
+        assertEquals(Set.of(), mistypedAwsRules(true));
         assertEquals(Set.of(), mistypedAwsRules(false), "New versions must name the right type too");
     }
 

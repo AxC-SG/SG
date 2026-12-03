@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AWS-019",
   "version": "1.0.0",
-  "name": "Bedrock data source is failed or unavailable",
-  "description": "Detects when bedrock data source is failed or unavailable using only declared evidence.",
+  "name": "Bedrock data source has failed",
+  "description": "AWS reports that the data source failed or could not be deleted.",
   "securityIntent": "Prevent the risk condition described by AGCF-AWS-019.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Open the data source in the Bedrock console, read the failure reason and fix it. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -18,8 +18,16 @@
         "fact": "resource.status_observed",
         "in": [
           "FAILED",
-          "DELETE_UNSUCCESSFUL",
-          "UNAVAILABLE"
+          "DELETE_UNSUCCESSFUL"
+        ]
+      },
+      "passRequires": {
+        "fact": "resource.status_observed",
+        "in": [
+          "AVAILABLE",
+          "CREATING",
+          "UPDATING",
+          "DELETING"
         ]
       }
     }
@@ -32,7 +40,9 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "DATA_SOURCE"
+  ],
   "nativeKinds": [
     "AWS_BEDROCK_DATA_SOURCE"
   ],
@@ -67,5 +77,7 @@
       "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-019/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-019/1.0.0.json",
+  "trueMeans": "The status is FAILED or DELETE_UNSUCCESSFUL.",
+  "falseMeans": "The data source has any other known AWS status. Any other status, or one that was not read, is unknown."
 }

@@ -41,6 +41,33 @@ class AiGridFactProducerTest {
     }
 
     @Test
+    void statusesAreCapitalLettersAndUnknownWordsAreNoAnswer() throws Exception {
+        for (boolean aws : new boolean[] {true, false}) {
+            var known = new AiGridFactProducer.FactInput(aws ? "AWS" : "AZURE", "F", "T", "K",
+                    mapper.readTree("{\"status\":\"Update_Failed\"}"), null, null, Instant.now());
+            assertEquals("UPDATE_FAILED", fact(aws, known, "resource.status_observed").value().asText());
+            for (String word : new String[] {"", " ", "unknown", "UNKNOWN"}) {
+                var unknown = new AiGridFactProducer.FactInput(aws ? "AWS" : "AZURE", "F", "T", "K",
+                        mapper.readTree("{\"status\":\"" + word + "\"}"), null, null, Instant.now());
+                assertEquals("UNKNOWN", fact(aws, unknown, "resource.status_observed").state());
+            }
+        }
+        for (String word : new String[] {"", "UNKNOWN"}) {
+            var login = new AiGridFactProducer.FactInput("AWS", "F", "T", "K",
+                    mapper.readTree("{\"inboundAuthType\":\"" + word + "\"}"), null, null, Instant.now());
+            assertEquals("UNKNOWN", fact(true, login, "mcp.inbound_auth_type").state());
+            var azure = new AiGridFactProducer.FactInput("AZURE", "F", "T", "K",
+                    mapper.readTree("{\"configuredAuthType\":\"" + word + "\"}"), null, null, Instant.now());
+            assertEquals("UNKNOWN", fact(false, azure, "mcp.configured_auth_type").state());
+        }
+    }
+
+    private static AiGridFactProducer.ProducedFact fact(boolean aws, AiGridFactProducer.FactInput input, String key) {
+        return (aws ? new AwsAiGridFactProducer() : new AzureAiGridFactProducer()).produce(input).stream()
+                .filter(fact -> key.equals(fact.factKey())).findFirst().orElseThrow();
+    }
+
+    @Test
     void unknownSensitivityIsExplicitEvidenceNotAFalseNegative() {
         var input = new AiGridFactProducer.FactInput("AZURE", "AZURE_PURVIEW", "DATA_STORE", "AZURE_SEARCH_INDEX",
                 mapper.createObjectNode(), "UNKNOWN", "AZURE_PURVIEW", Instant.now());

@@ -762,9 +762,9 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
         if ("AZURE_AI_ACCOUNTS".equals(family)) {
             boolean disableLocalAuth = resource.properties().path("disableLocalAuth").asBoolean(false);
             values.put("disableLocalAuth", disableLocalAuth);
-            values.put("localAuthEnabled", !disableLocalAuth);
-            values.put("customerManagedKey", "Microsoft.KeyVault".equalsIgnoreCase(
-                    text(resource.properties().path("encryption").path("keySource"))));
+            values.put("localAuthEnabled", wasRead(resource) ? !disableLocalAuth : null);
+            values.put("customerManagedKey", wasRead(resource) ? "Microsoft.KeyVault".equalsIgnoreCase(
+                    text(resource.properties().path("encryption").path("keySource"))) : null);
             values.put("diagnosticLoggingEnabled", diagnosticLoggingEnabled(resource.id(), snapshot));
         }
         if ("AZURE_FOUNDRY_DEPLOYMENTS".equals(family)) {
@@ -788,7 +788,7 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
             AzureRaiPolicyAnalyzer.Analysis analysis = raiPolicyAnalyzer.analyze(resource.properties());
             values.put("raiPolicyMode", nullToEmpty(text(resource.properties().path("mode"))));
             values.put("raiBasePolicyName", nullToEmpty(text(resource.properties().path("basePolicyName"))));
-            values.put("raiFilterCount", analysis.filterCount());
+            values.put("raiFilterCount", resource.properties().path("contentFilters").isArray() ? analysis.filterCount() : null);
             values.put("raiNonBlockingFilterCount", analysis.nonBlockingFilterCount());
             values.put("raiCustomBlocklistCount", size(resource.properties().path("customBlocklists")));
             values.put("raiFilterEvidenceComplete", analysis.nonBlockingFilterObserved().isPresent());
@@ -851,9 +851,7 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
                 }
             }
             values.put("diagnosticLoggingEnabled", logsEnabled);
-            values.put("hasDestination", text(resource.properties().path("workspaceId")) != null
-                    || text(resource.properties().path("storageAccountId")) != null
-                    || text(resource.properties().path("eventHubAuthorizationRuleId")) != null);
+            values.put("hasDestination", wasRead(resource) ? hasLogDestination(resource) : null);
         }
         if ("AZURE_RBAC_GLOBAL".equals(family)) {
             values.put("principalId", nullToEmpty(text(resource.properties().path("principalId"))));
@@ -883,12 +881,18 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
         values.put("digestKeyVersion", text(properties.path("digestKeyVersion")));
     }
 
-    private boolean diagnosticLoggingEnabled(
+    private static boolean hasLogDestination(AzureResource setting) {
+        return java.util.stream.Stream.of("workspaceId", "storageAccountId", "eventHubAuthorizationRuleId", "marketplacePartnerId")
+                .anyMatch(field -> text(setting.properties().path(field)) != null);
+    }
+
+    /** Null when the log settings were not asked for, or could not all be read and none of those read is on. */
+    private Boolean diagnosticLoggingEnabled(
             String resourceId,
             AzureAiManagementClient.DiscoverySnapshot snapshot
     ) {
-        if (resourceId == null) return false;
-        return snapshot.resources().getOrDefault("AZURE_DIAGNOSTIC_SETTINGS", List.of()).stream()
+        if (resourceId == null) return null;
+        boolean on = snapshot.resources().getOrDefault("AZURE_DIAGNOSTIC_SETTINGS", List.of()).stream()
                 .filter(setting -> resourceId.equalsIgnoreCase(setting.parentId()))
                 .anyMatch(setting -> {
                     boolean enabled = false;
@@ -898,11 +902,10 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
                             enabled |= log.path("enabled").asBoolean(false);
                         }
                     }
-                    boolean destination = text(setting.properties().path("workspaceId")) != null
-                            || text(setting.properties().path("storageAccountId")) != null
-                            || text(setting.properties().path("eventHubAuthorizationRuleId")) != null;
-                    return enabled && destination;
+                    return enabled && hasLogDestination(setting);
                 });
+        if (on) return true;
+        return snapshot.settingsRead() && !snapshot.failures().containsKey("AZURE_DIAGNOSTIC_SETTINGS") ? Boolean.FALSE : null;
     }
 
     private List<AzureResource> agentTools(List<AzureResource> agents) {
