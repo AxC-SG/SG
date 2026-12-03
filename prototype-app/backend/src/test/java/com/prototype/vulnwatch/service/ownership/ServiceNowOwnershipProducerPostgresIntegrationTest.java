@@ -128,8 +128,10 @@ class ServiceNowOwnershipProducerPostgresIntegrationTest {
     @Test
     void aRunThatWouldChangeTooManyClaimsPausesWithAReviewItem() {
         // Plan 12.3: at least 100 changes and at least 10 % of active claims. 120 of 400 is 30 %.
+        // Taken before the inserts: on a slow machine they last longer than a second.
+        Instant first = Instant.now().minusSeconds(1);
         for (int i = 0; i < 400; i++) ci("sn-" + i, "Payments");
-        producer.publish(tenant.getId(), Instant.now().minusSeconds(1), true, false);
+        producer.publish(tenant.getId(), first, true, false);
         enter();
         Instant run = Instant.now().plusSeconds(1);
         for (int i = 0; i < 400; i++) touch("sn-" + i, i < 120 ? "Identity" : "Payments", run.plusSeconds(1));
@@ -148,8 +150,9 @@ class ServiceNowOwnershipProducerPostgresIntegrationTest {
 
     @Test
     void aSmallChangeBelowTheHundredChangeMinimumDoesNotPause() {
+        Instant first = Instant.now().minusSeconds(1);
         for (int i = 0; i < 60; i++) ci("sn-" + i, "Payments");
-        producer.publish(tenant.getId(), Instant.now().minusSeconds(1), true, false);
+        producer.publish(tenant.getId(), first, true, false);
         enter();
         Instant run = Instant.now().plusSeconds(1);
         // 30 of 60 is 50 % but only 30 changes: under the 100-change minimum, so it must apply.
