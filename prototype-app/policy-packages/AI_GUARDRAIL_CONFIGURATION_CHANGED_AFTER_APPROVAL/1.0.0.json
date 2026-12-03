@@ -75,15 +75,7 @@
   },
   "reasonCode": "CONTROL_CONFIGURATION_CHANGED_AFTER_APPROVAL",
   "remediation": "Review the approved and current version-bound configuration; reapprove only after reviewing the change. Missing or incomparable evidence remains UNKNOWN.",
-  "frameworkMappings": [
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "AIS-09",
-      "mappingType": "PARTIAL",
-      "rationale": "Tracks approved control configuration integrity; it does not verify runtime protection effectiveness."
-    }
-  ],
+  "frameworkMappings": [],
   "packageSourceRef": "policy-packages/AI_GUARDRAIL_CONFIGURATION_CHANGED_AFTER_APPROVAL/1.0.0.json",
   "evaluationOwner": "AiSecurityDigestBaselineService",
   "evidenceContract": {

@@ -78,27 +78,6 @@
       "controlId": "LLM04",
       "mappingType": "DIRECT",
       "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "TVM-06",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "CCC-06",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "MDS-11",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
   "parameterDefinitions": [

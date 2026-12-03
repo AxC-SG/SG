@@ -54,27 +54,6 @@
       "controlId": "LLM02",
       "mappingType": "PARTIAL",
       "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "LOG-03",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "LOG-07",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "LOG-09",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
   "packageSourceRef": "policy-packages/agcf/AGCF-AZR-005/1.0.0.json"

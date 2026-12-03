@@ -4,7 +4,7 @@
     {
       "policyId": "AGCF-RT-001",
       "version": "1.0.0",
-      "digest": "d6ee4427efd3d05d4edff304df0cb95bd69946792cec2122559984c9f2159bc6",
+      "digest": "edd6551147a901c5f4781c58dc22b9b0372960eadecfb8ee79f5de0fcbdae937",
       "provider": "MULTI_CLOUD",
       "controlObjectiveId": "AGCF-OBJ-RT-001",
       "evaluationMode": "RUNTIME_FACTS",
@@ -16,7 +16,7 @@
     {
       "policyId": "AGCF-RT-002",
       "version": "1.0.0",
-      "digest": "5d389bae812adc6cb08c3602ce96f73413d59ea50111fcc036d59dbfaee34f3d",
+      "digest": "8eb7f01e91ec9f7b4915e5afd6d8585a6199a12898a2bc2683f5f2c1965c29a1",
       "provider": "MULTI_CLOUD",
       "controlObjectiveId": "AGCF-OBJ-RT-002",
       "evaluationMode": "RUNTIME_FACTS",
@@ -28,7 +28,7 @@
     {
       "policyId": "AGCF-RT-003",
       "version": "1.0.0",
-      "digest": "3447b938212d713e2101a2945144b3c0e21d21181033bee0209721457b12b728",
+      "digest": "e3c774654d83e7675e23142292781255212705a424fbfa60cde9fb7282524d9f",
       "provider": "MULTI_CLOUD",
       "controlObjectiveId": "AGCF-OBJ-RT-003",
       "evaluationMode": "RUNTIME_FACTS",
@@ -40,7 +40,7 @@
     {
       "policyId": "AGCF-RT-004",
       "version": "1.0.0",
-      "digest": "9d9278f70b03d2300f798ff62af27cfae2eb8ab4c4b93638481b79e92852e0c6",
+      "digest": "d1cfae889ac22d1ba0eb93448c83a5e87b26067a0434ff12149f6b2fdd2acade",
       "provider": "MULTI_CLOUD",
       "controlObjectiveId": "AGCF-OBJ-RT-004",
       "evaluationMode": "RUNTIME_COVERAGE",
@@ -52,7 +52,7 @@
     {
       "policyId": "AGCF-RT-005",
       "version": "1.0.0",
-      "digest": "20c1d61535f4b0475e578f83a88f1cce91df5237b6da2e40cbaf289fdc6ad999",
+      "digest": "294569f3b14534a7780a6787983a2cd3cd3b157ec7e47bbd635874cc0090f451",
       "provider": "MULTI_CLOUD",
       "controlObjectiveId": "AGCF-OBJ-RT-005",
       "evaluationMode": "RUNTIME_SEQUENCE",
@@ -64,7 +64,7 @@
     {
       "policyId": "AGCF-RT-006",
       "version": "1.0.0",
-      "digest": "a58ba2bb2b844573336445121847059017db4d2267194eb08a3d92dc7b86ad7c",
+      "digest": "6ddfc4a923cf9a5e362893cb7646ee14e455495204f6a492da7b60b4bde1a88e",
       "provider": "MULTI_CLOUD",
       "controlObjectiveId": "AGCF-OBJ-RT-006",
       "evaluationMode": "RUNTIME_SEQUENCE",
@@ -76,7 +76,7 @@
     {
       "policyId": "AGCF-RT-007",
       "version": "1.0.0",
-      "digest": "0054ddb33e5783008f3a1ff7001e23bebd88f155e5de2e6e5c7f6a3b4318d8c6",
+      "digest": "f54994085109240a6a9344e461435e00888b118e17a73da28bb6cb85e61d8a1e",
       "provider": "MULTI_CLOUD",
       "controlObjectiveId": "AGCF-OBJ-RT-007",
       "evaluationMode": "RUNTIME_SEQUENCE",
@@ -88,7 +88,7 @@
     {
       "policyId": "AGCF-RT-008",
       "version": "1.0.0",
-      "digest": "8397505ef3a4819109d423b366a5b0a02469fce894ca1d6c5abe072284f8762c",
+      "digest": "bfb1b2ccfa95b338fdcb6a9edab003d1178c5f1db5f2e03fb7e3d7972e01727a",
       "provider": "MULTI_CLOUD",
       "controlObjectiveId": "AGCF-OBJ-RT-008",
       "evaluationMode": "RUNTIME_SEQUENCE",
@@ -100,7 +100,7 @@
     {
       "policyId": "AGCF-RT-009",
       "version": "1.0.0",
-      "digest": "c80006c1c1f4446f36e978496adfcf32ec92ad6eb0e012e5bbb7428a64fb0660",
+      "digest": "c9168ca96b0d1f0fd207963659be5b690fd6e066561bcfe239c06e2f0a850637",
       "provider": "MULTI_CLOUD",
       "controlObjectiveId": "AGCF-OBJ-RT-009",
       "evaluationMode": "RUNTIME_AGGREGATE",

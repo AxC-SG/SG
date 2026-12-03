@@ -57,7 +57,8 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
                 "AGCF-AZR-027", "AGCF-AZR-048", "AGCF-XSP-007", "AGCF-XSP-012")));
         Set<String> otherRules = new TreeSet<>(availableRules());
         otherRules.removeAll(before.keySet());
-        String versionsBefore = text("select md5(string_agg(row_to_json(v)::text, '' order by policy_id, version))"
+        // Platform V39 rewrites only framework mappings and the digest.
+        String versionsBefore = text("select md5(string_agg((to_jsonb(v) - 'framework_mappings_json' - 'package_digest')::text, '' order by policy_id, version))"
                 + " from platform.ai_grid_policy_versions v where release_wave is distinct from 'PROVEN_RULES_1'");
 
         flyway("latest").migrate();
@@ -71,7 +72,7 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
             assertTrue(otherRules.remove("AGCF-AZR-" + number), number);
         }
         assertEquals(otherRules, availableRules(), "Working rules must stay available");
-        assertEquals(versionsBefore, text("select md5(string_agg(row_to_json(v)::text, '' order by policy_id, version))"
+        assertEquals(versionsBefore, text("select md5(string_agg((to_jsonb(v) - 'framework_mappings_json' - 'package_digest')::text, '' order by policy_id, version))"
                 + " from platform.ai_grid_policy_versions v where release_wave is distinct from 'PROVEN_RULES_1'"), "Immutable package versions must not change");
         assertEquals("89", text("select count(*) from platform.ai_grid_policy_distribution"
                 + " where not available and rollout_stage='PAUSED' and pinned_version is null"

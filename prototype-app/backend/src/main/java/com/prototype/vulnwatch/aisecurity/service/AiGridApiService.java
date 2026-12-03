@@ -308,7 +308,7 @@ public class AiGridApiService {
                        p.base_evidence_tiers_json::text base_evidence_tiers_json,
                        p.conditional_capabilities_json::text conditional_capabilities_json,
                        p.required_capabilities_json::text required_capabilities_json,
-                       p.framework_mappings_json::text framework_mappings_json,
+                       platform.ai_grid_registered_framework_mappings(p.framework_mappings_json)::text framework_mappings_json,
                        coalesce(readiness.readiness, 'NOT_EVALUATED') readiness,
                        assessment_totals.failed_artifacts,
                        assessment_totals.total_artifacts
@@ -363,7 +363,7 @@ public class AiGridApiService {
                        p.base_evidence_tiers_json::text base_evidence_tiers_json,
                        p.conditional_capabilities_json::text conditional_capabilities_json,
                        p.required_capabilities_json::text required_capabilities_json,
-                       p.framework_mappings_json::text framework_mappings_json
+                       platform.ai_grid_registered_framework_mappings(p.framework_mappings_json)::text framework_mappings_json
                   from platform.ai_grid_policy_versions p
                   left join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id
                   left join ai_grid_policy_selections s on s.policy_id = p.policy_id

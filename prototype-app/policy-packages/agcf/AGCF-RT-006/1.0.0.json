@@ -72,13 +72,6 @@
       "controlId": "ASI05",
       "mappingType": "DIRECT",
       "rationale": "A denial that does not stop the action is unchecked autonomy."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "GRC-05",
-      "mappingType": "PARTIAL",
-      "rationale": "Denial enforcement is a governance control."
     }
   ],
   "parameterDefinitions": [],

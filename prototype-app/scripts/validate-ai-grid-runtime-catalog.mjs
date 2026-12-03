@@ -12,7 +12,6 @@ const fail = (message) => { throw new Error(`Invalid runtime wave contract: ${me
 const frameworkVersions = new Map([
   ['OWASP_GENAI_LLM_TOP_10', '2026'],
   ['OWASP_AGENTIC_TOP_10', '2026'],
-  ['CSA_AICM', '1.1'],
 ]);
 const runtimeModes = new Set(['RUNTIME_FACTS', 'RUNTIME_SEQUENCE', 'RUNTIME_AGGREGATE', 'RUNTIME_COVERAGE']);
 const sequenceOperators = new Set(['EQ', 'NE', 'IN', 'NOT_IN', 'EXISTS']);
@@ -55,7 +54,7 @@ for (const entry of contract.policies) {
     fail(`${entry.policyId} has an invalid runtime evaluation mode`);
   }
   if (!body.requiredCapabilities?.length) fail(`${entry.policyId} must declare required capabilities`);
-  if (!body.frameworkMappings?.length) fail(`${entry.policyId} must declare framework mappings`);
+  if (!Array.isArray(body.frameworkMappings)) fail(`${entry.policyId} must declare a framework mapping list`);
   for (const map of body.frameworkMappings) {
     if (frameworkVersions.get(map.framework) !== map.frameworkVersion
         || !['DIRECT', 'PARTIAL', 'SUPPORTING'].includes(map.mappingType)
