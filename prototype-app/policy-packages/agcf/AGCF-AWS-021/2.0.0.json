@@ -1,0 +1,125 @@
+{
+  "policyId": "AGCF-AWS-021",
+  "version": "2.0.0",
+  "name": "Knowledge base reads from a source type you did not approve",
+  "description": "The source type is not on the approved list.",
+  "severity": "MEDIUM",
+  "severityReason": "An unapproved source could feed the agent content you did not review.",
+  "trueMeans": "The source type is not on the approved list.",
+  "falseMeans": "The source type is on the approved list. Without an approved list the result is unknown.",
+  "securityIntent": "Prevent the risk condition described by AGCF-AWS-021.",
+  "remediationIntent": "Remove the data source, or approve its type. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-AWS-021",
+  "provider": "AWS",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "all": [
+          {
+            "fact": "data.source_type",
+            "neq": "UNKNOWN"
+          },
+          {
+            "fact": "data.source_type",
+            "neq": ""
+          },
+          {
+            "fact": "data.source_type",
+            "not_in_list": {
+              "parameter": "approvedSourceTypes"
+            }
+          }
+        ]
+      },
+      "requiredParameters": [
+        "approvedSourceTypes"
+      ],
+      "passRequires": {
+        "not": {
+          "fact": "data.source_type",
+          "in": [
+            "UNKNOWN",
+            ""
+          ]
+        }
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "DISABLED",
+  "releaseFamily": "AGCF_PHASE_2",
+  "wave": "PROVEN_RULES_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "DATA_SOURCE"
+  ],
+  "nativeKinds": [
+    "AWS_BEDROCK_DATA_SOURCE"
+  ],
+  "requiredCapabilities": [
+    "BEDROCK_KNOWLEDGE_BASES"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "data.source_type",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "reasonCode": "AGCF_AWS_021_V2",
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM04",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM05",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "CSA_AICM",
+      "frameworkVersion": "1.1",
+      "controlId": "STA-08",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "CSA_AICM",
+      "frameworkVersion": "1.1",
+      "controlId": "DSP-20",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [
+    {
+      "key": "approvedSourceTypes",
+      "label": "Approved source types",
+      "type": "STRING_LIST",
+      "defaultValue": [],
+      "helpText": "For example S3 or CONFLUENCE, separated by commas."
+    }
+  ],
+  "certificationParameterProfile": null,
+  "mergedPolicyIds": [],
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-021/2.0.0.json"
+}

@@ -1332,7 +1332,8 @@ public class AiSecurityApiService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "Unsupported value for parameter " + spec.key());
             }
-            validated.put(spec.key(), value.toUpperCase(Locale.ROOT));
+            // Lists hold names and addresses, where capital letters matter.
+            validated.put(spec.key(), "STRING_LIST".equals(spec.type()) ? value.trim() : value.toUpperCase(Locale.ROOT));
         }
         reevaluationService.preflight(tenant, policyId, new LinkedHashMap<>(validated));
         return tenantExecution.run(tenant, () -> transactionTemplate.execute(status -> {

@@ -853,6 +853,7 @@ import type {
   AiGridExposureDetail,
   AiExposureIntelligenceOverview,
   AiExposurePriority,
+  AiHealthProblem,
   AiActionQueueItem,
   AiAssetPosture,
   PolicyAssistExplanation,
@@ -2071,6 +2072,7 @@ export const api = {
   },
   getAiExposureIntelligenceOverview: () => request<AiExposureIntelligenceOverview>('/ai-overview'),
   listAiExposurePriorities: () => request<AiExposurePriority[]>('/ai-exposure-priorities'),
+  listAiHealthProblems: () => request<AiHealthProblem[]>('/ai-health-problems'),
   listAiActionQueue: () => request<AiActionQueueItem[]>('/ai-action-queue'),
   getAiAssetPosture: (artifactId: string) => request<AiAssetPosture>(
     `/ai-assets/${encodeURIComponent(artifactId)}/posture`,

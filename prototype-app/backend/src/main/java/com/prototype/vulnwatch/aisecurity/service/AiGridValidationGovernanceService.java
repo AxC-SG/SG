@@ -724,12 +724,12 @@ public class AiGridValidationGovernanceService {
     }
 
     public String policyDigest(String policyId) {
-        String version = TenantContext.runAsPlatform(() -> singleCurrentVersion(policyId));
+        String version = TenantContext.runAsPlatform(() -> liveOrOnlyVersion(policyId));
         return policyDigest(policyId, version);
     }
 
     public ReleaseReadiness releaseReadiness(String policyId) {
-        String version = TenantContext.runAsPlatform(() -> singleCurrentVersion(policyId));
+        String version = TenantContext.runAsPlatform(() -> liveOrOnlyVersion(policyId));
         return releaseReadiness(policyId, version);
     }
 
@@ -1124,6 +1124,15 @@ public class AiGridValidationGovernanceService {
                 .addValue("answerKey", answerKey == null ? null : answerKey.runId())
                 .addValue("precision", precision == null ? null : precision.id())
                 .addValue("reason", reason).addValue("actor", actor).addValue("digest", approvedDigest));
+    }
+
+    /** Read-only lookups show the live version; approving or publishing still needs exactly one version. */
+    private String liveOrOnlyVersion(String policyId) {
+        List<String> live = jdbc.query("""
+                select version from platform.ai_grid_policy_versions
+                 where policy_id=:policyId and lifecycle in ('PUBLISHED','CANARY')
+                """, Map.of("policyId", policyId), (rs, row) -> rs.getString(1));
+        return live.size() == 1 ? live.get(0) : singleCurrentVersion(policyId);
     }
 
     private String singleCurrentVersion(String policyId) {

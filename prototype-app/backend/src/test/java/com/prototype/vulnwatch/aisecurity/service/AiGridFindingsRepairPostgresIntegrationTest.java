@@ -62,7 +62,11 @@ class AiGridFindingsRepairPostgresIntegrationTest {
                      where d.available and d.rollout_stage='GENERAL_AVAILABILITY' and old.version<>d.pinned_version
                        and d.policy_id not like 'RESOLUTION_%'
                     """,(rs,row) -> rs.getString(1));
-            assertEquals(16,mismatches.size(),"Seeded unpublished replacements previously displaced sixteen pins");
+            Integer proven=jdbc.queryForObject("select count(*) from platform.ai_grid_policy_versions v join platform.ai_grid_policy_distribution d"
+                    + " on d.policy_id=v.policy_id where v.release_wave='PROVEN_RULES_1' and d.available and d.rollout_stage='GENERAL_AVAILABILITY'"
+                    + " and d.pinned_version<>v.version and v.policy_id not in (:seeded)",Map.of("seeded",jdbc.queryForList(
+                    "select policy_id from platform.ai_grid_policy_versions where version='1.0.1' and lifecycle='VALIDATED' and policy_id like 'AGCF-%'",Map.of(),String.class)),Integer.class);
+            assertEquals(16+proven,mismatches.size(),"Seeded unpublished replacements previously displaced sixteen pins");
             Map<String,String> resolved=new java.util.HashMap<>();
             jdbc.query("select policy_id,version from "+AiGridPolicyResolution.versions(":tenantId")+" p",
                     Map.of("tenantId",tenant.getId()),rs -> { resolved.put(rs.getString(1),rs.getString(2)); });

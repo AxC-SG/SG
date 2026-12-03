@@ -503,7 +503,6 @@ public class AiSecurityObservationService {
                    and not exists (
                        select 1 from ai_security_artifact_sources current_source
                         where current_source.artifact_id = a.id
-                          and current_source.scope_key = :scopeKey
                           and current_source.run_id = :runId
                    )
                 """, params);

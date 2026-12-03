@@ -28,6 +28,19 @@ class AiGridFactProducerTest {
     }
 
     @Test
+    void anUnreadRoleNeverReusesPermissionsStoredEarlier() throws Exception {
+        for (boolean available : new boolean[] {true, false}) {
+            var input = new AiGridFactProducer.FactInput("AWS", "SAGEMAKER_COMPUTE", "SUPPORTING_RESOURCE", "AWS_IAM_ROLE",
+                    mapper.readTree("{\"iamEvidenceAvailable\":" + available
+                            + ",\"iamWildcardActions\":false,\"iamPassRole\":false}"), null, null, Instant.now());
+            var keys = new AwsAiGridFactProducer().produce(input).stream()
+                    .map(AiGridFactProducer.ProducedFact::factKey).toList();
+            assertEquals(available, keys.contains("identity.wildcard_permission_observed"));
+            assertEquals(available, keys.contains("identity.pass_role_pattern_observed"));
+        }
+    }
+
+    @Test
     void unknownSensitivityIsExplicitEvidenceNotAFalseNegative() {
         var input = new AiGridFactProducer.FactInput("AZURE", "AZURE_PURVIEW", "DATA_STORE", "AZURE_SEARCH_INDEX",
                 mapper.createObjectNode(), "UNKNOWN", "AZURE_PURVIEW", Instant.now());

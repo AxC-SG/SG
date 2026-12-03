@@ -101,7 +101,7 @@ family_permissions:
     role: Certified definition-only custom role required
     actions: [Microsoft.Search/searchServices/indexers/read]
   AZURE_SEARCH_DATA_SOURCES:
-    api_version: "2024-07-01"
+    api_version: "2026-04-01"
     role: Certified definition-only custom role required
     actions: [Microsoft.Search/searchServices/dataSources/read]
   AZURE_SEARCH_KNOWLEDGE_BASES:
@@ -131,7 +131,7 @@ family_permissions:
   AZURE_RBAC_GLOBAL:
     api_version: "2022-04-01"
     role: Reader
-    actions: [Microsoft.Authorization/roleAssignments/read]
+    actions: [Microsoft.Authorization/roleAssignments/read, Microsoft.Authorization/roleDefinitions/read]
   AZURE_STORAGE_ACCOUNTS:
     api_version: "2023-01-01"
     role: Reader

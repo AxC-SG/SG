@@ -55,6 +55,7 @@ public class AiGridFindingService {
     public boolean reconcile(Tenant tenant, AssessmentResult assessment) {
         if ("EXECUTION".equals(assessment.subjectType())
                 || AiRuntimeScope.runtimePolicy(assessment.policyId(), null)) return false;
+        if (AiGridHealthCheckService.RULES.contains(assessment.policyId())) return false;
         boolean workflowEnabled = "REQUIRED".equals(assessment.selection())
                 || "ENABLED".equals(assessment.selection());
         if (!workflowEnabled) return closeForPolicyDowngrade(tenant, assessment);
@@ -106,6 +107,77 @@ public class AiGridFindingService {
             refreshProjectionAfterCommit(tenant);
         }
         return candidates.size();
+    }
+
+    /** Closes a finding that another rule now reports, without claiming that anything was fixed. */
+    public boolean closeCovered(Tenant tenant, AssessmentResult assessment, String coveringPolicyId) {
+        Finding finding = findings.findByTenantAndFingerprint(tenant, assessment.fingerprint()).orElse(null);
+        if (finding == null || (finding.getStatus() != FindingStatus.OPEN
+                && finding.getStatus() != FindingStatus.SUPPRESSED)) return false;
+        workflow.autoCloseFinding(finding, FindingCloseReason.AUTO_DUPLICATE,
+                "AI finding auto-closed because " + coveringPolicyId + " now reports this problem",
+                Map.of("policyId", assessment.policyId(), "reportedBy", coveringPolicyId,
+                        "assessmentId", assessment.assessmentId(), "runId", assessment.runId()), Instant.now());
+        finding.setAssessmentId(assessment.assessmentId());
+        finding.setPolicyVersion(assessment.policyVersion());
+        finding.setReasonCode(assessment.reasonCode());
+        findings.save(finding);
+        return true;
+    }
+
+    /** Closes a finding whose resource the rule no longer covers, without claiming that anything was fixed. */
+    public boolean closeOutsideScope(Tenant tenant, AssessmentResult assessment) {
+        Finding finding = findings.findByTenantAndFingerprint(tenant, assessment.fingerprint()).orElse(null);
+        if (finding == null || (finding.getStatus() != FindingStatus.OPEN
+                && finding.getStatus() != FindingStatus.SUPPRESSED)) return false;
+        workflow.autoCloseFinding(finding, FindingCloseReason.AUTO_NOT_OBSERVED,
+                "AI finding auto-closed because the rule no longer applies to this resource",
+                Map.of("policyId", assessment.policyId(), "assessmentId", assessment.assessmentId(),
+                        "runId", assessment.runId()), Instant.now());
+        finding.setAssessmentId(assessment.assessmentId());
+        finding.setPolicyVersion(assessment.policyVersion());
+        finding.setReasonCode(assessment.reasonCode());
+        findings.save(finding);
+        return true;
+    }
+
+    /** Moves open health findings to the health view. Findings that are already closed keep their history. */
+    public int closeForHealthView(Tenant tenant, String policyId) {
+        if (!AiGridHealthCheckService.RULES.contains(policyId)) return 0;
+        List<Finding> open = findings.findOpenAiFindingsByTenantAndPolicy(tenant, policyId);
+        for (Finding finding : open) workflow.autoCloseFinding(finding, FindingCloseReason.AUTO_POLICY_NOT_OWNER_FACING,
+                "AI finding auto-closed because this check is now shown as resource health",
+                Map.of("policyId", policyId), Instant.now());
+        if (!open.isEmpty()) {
+            findings.saveAll(open);
+            refreshProjectionAfterCommit(tenant);
+        }
+        return open.size();
+    }
+
+    /** Closes findings on a kind of resource that the rule's current version no longer checks. History is kept. */
+    public int closeForMovedSubjects(Tenant tenant, String policyId) {
+        java.util.Set<java.util.UUID> moved = new java.util.HashSet<>(jdbc.queryForList("""
+                select s.finding_id from finding_subjects s
+                  join findings f on f.id=s.finding_id and f.policy_id=:policyId and f.status in ('OPEN','SUPPRESSED')
+                   and f.finding_kind='AI_POSTURE'
+                  join ai_security_artifacts a on a.id=s.subject_id
+                  join %s p on p.policy_id=f.policy_id and p.version<>f.policy_version
+                 where s.subject_type='ARTIFACT' and s.subject_role='PRIMARY'
+                   and jsonb_array_length(p.native_kinds_json)>0
+                   and not jsonb_exists(p.native_kinds_json,a.native_kind)
+                """.formatted(AiGridPolicyResolution.versions(":tenantId")),
+                Map.of("policyId", policyId, "tenantId", tenant.getId()), java.util.UUID.class));
+        if (moved.isEmpty()) return 0;
+        List<Finding> closing = findings.findOpenAiFindingsByTenantAndPolicy(tenant, policyId).stream()
+                .filter(finding -> moved.contains(finding.getId())).toList();
+        Instant closedAt = Instant.now();
+        for (Finding finding : closing) workflow.autoCloseFinding(finding, FindingCloseReason.AUTO_POLICY_VERSION_SUPERSEDED,
+                "AI finding auto-closed because the rule now checks a different kind of resource",
+                Map.of("policyId", policyId), closedAt);
+        findings.saveAll(closing);
+        refreshProjectionAfterCommit(tenant);
+        return closing.size();
     }
 
     private boolean openOrUpdate(Tenant tenant, AssessmentResult assessment) {

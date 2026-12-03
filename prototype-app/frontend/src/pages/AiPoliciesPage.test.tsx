@@ -163,6 +163,16 @@ describe('AiPoliciesPage', () => {
     expect(screen.queryByText(/Unknown 2/)).not.toBeInTheDocument();
   });
 
+  it('says when a rule found no matching resource', async () => {
+    vi.mocked(api.getLatestAiGridAssessmentStates).mockResolvedValue([{
+      policyId: 'AGCF-AWS-001', policyVersion: '1.0.0', pass: 0, fail: 0, unknown: 0, notAssessed: 0, noMatchingResource: true,
+    }]);
+    vi.spyOn(api, 'listAiGridPolicies').mockResolvedValue([buildPolicy()]);
+    renderPoliciesPage();
+
+    expect(await screen.findByText('Not assessed: no matching resource found')).toBeInTheDocument();
+  });
+
   it('does not request or show runtime telemetry readiness', async () => {
     vi.spyOn(api, 'listAiGridPolicies').mockResolvedValue([buildPolicy()]);
     renderPoliciesPage();

@@ -108,12 +108,18 @@ public class AwsPolicyPermissionMatrix {
         add(result, "LAMBDA_URLS", "REGIONAL", "LAMBDA", List.of("lambda:ListFunctions", "lambda:GetFunctionUrlConfig"),
                 List.of("lambda:GetPolicy"), List.of("LAMBDA_URLS"));
         add(result, "S3_EXPOSURE", "REGIONAL", "S3", List.of("s3:ListAllMyBuckets", "s3:GetBucketPolicyStatus"),
-                List.of("s3:GetPublicAccessBlock"), List.of("AWS_LINKED_DATA_STORES"));
+                List.of("s3:GetBucketPublicAccessBlock", "s3:GetAccountPublicAccessBlock", "s3:GetBucketPolicy",
+                        "s3:GetBucketAcl"), List.of("AWS_LINKED_DATA_STORES"));
+        add(result, "AWS_VECTOR_STORES", "REGIONAL", "VECTOR_STORES", List.of("bedrock:ListKnowledgeBases",
+                "bedrock:GetKnowledgeBase", "aoss:ListCollections", "aoss:ListSecurityPolicies",
+                "aoss:GetSecurityPolicy"), List.of(), List.of("AWS_VECTOR_STORES"));
         add(result, "AWS_MACIE_PII", "REGIONAL", "MACIE", List.of(
                 "macie2:GetMacieSession", "macie2:ListFindings", "macie2:GetFindings"), List.of(), List.of("MACIE_CLASSIFICATION"));
 
         addSageMaker(result, "SAGEMAKER_DOMAINS", "sagemaker:ListDomains", "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS");
         addSageMaker(result, "SAGEMAKER_SPACES", "sagemaker:ListSpaces", "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS");
+        add(result, "SAGEMAKER_MODELS", "REGIONAL", "SAGEMAKER_MODELS",
+                List.of("sagemaker:ListModels", "sagemaker:DescribeModel"), List.of(), List.of("AWS_MODEL_DATA_PROVENANCE"));
         addSageMaker(result, "SAGEMAKER_MODEL_REGISTRY", "sagemaker:ListModelPackages", "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS");
         addSageMaker(result, "SAGEMAKER_ENDPOINTS", "sagemaker:ListEndpoints", "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS");
         addSageMaker(result, "SAGEMAKER_ENDPOINT_CONFIGURATIONS", "sagemaker:ListEndpointConfigs", "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS");

@@ -1,0 +1,99 @@
+{
+  "policyId": "AGCF-AWS-031",
+  "version": "2.0.0",
+  "name": "AgentCore gateway lets anyone in without a login",
+  "description": "The gateway's login type is NONE.",
+  "severity": "HIGH",
+  "severityReason": "Anyone who can reach the gateway can call its tools. A policy engine may still block some calls.",
+  "trueMeans": "The gateway's login type is NONE.",
+  "falseMeans": "The gateway uses AWS IAM or a JWT login. Any other or unread login type is unknown.",
+  "securityIntent": "Prevent the risk condition described by AGCF-AWS-031.",
+  "remediationIntent": "Set the gateway's authorizer to AWS IAM or custom JWT. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-AWS-031",
+  "provider": "AWS",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "mcp.inbound_auth_type",
+        "eq": "NONE"
+      },
+      "passRequires": {
+        "fact": "mcp.inbound_auth_type",
+        "in": [
+          "AWS_IAM",
+          "CUSTOM_JWT"
+        ]
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "REQUIRED",
+  "releaseFamily": "AGCF_PHASE_2",
+  "wave": "PROVEN_RULES_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [],
+  "nativeKinds": [
+    "AWS_AGENTCORE_GATEWAY"
+  ],
+  "requiredCapabilities": [
+    "AGENTCORE_GATEWAYS_TARGETS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "mcp.inbound_auth_type",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "reasonCode": "AGCF_AWS_031_V2",
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM03",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "CSA_AICM",
+      "frameworkVersion": "1.1",
+      "controlId": "IAM-13",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "CSA_AICM",
+      "frameworkVersion": "1.1",
+      "controlId": "IAM-15",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "CSA_AICM",
+      "frameworkVersion": "1.1",
+      "controlId": "AIS-08",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "mergedPolicyIds": [
+    "AGCF-AWS-063",
+    "AGCF-AWS-071"
+  ],
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-031/2.0.0.json"
+}
