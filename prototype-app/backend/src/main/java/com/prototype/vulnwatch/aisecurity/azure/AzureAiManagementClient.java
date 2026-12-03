@@ -35,6 +35,8 @@ public class AzureAiManagementClient {
     private static final String GRAPH_SCOPE = "https://graph.microsoft.com/.default";
     private static final String SEARCH_SCOPE = "https://search.azure.com/.default";
     private static final String FOUNDRY_SCOPE = "https://ai.azure.com/.default";
+    static final List<String> AI_IDENTITY_FAMILIES = List.of("AZURE_AI_ACCOUNTS", "AZURE_FOUNDRY_PROJECTS",
+            "AZURE_ML_WORKSPACES", "AZURE_ML_ENDPOINTS", "AZURE_BOT_SERVICES");
     private static final int MAX_PAGES = 100;
     private static final int MAX_BODY_CHARS = 4_000_000;
     private static final int MAX_ATTEMPTS = 3;
@@ -156,7 +158,9 @@ public class AzureAiManagementClient {
         if (requested.contains("AZURE_BOT_IDENTITIES")) {
             collectAgentIdentities(credential, subscriptionId, resources, failures);
         }
-        return new DiscoverySnapshot(resources, failures);
+        RoleEvidence roles = requested.contains("AZURE_RBAC_GLOBAL")
+                ? collectRoleEvidence(credential, subscriptionId, resources, failures) : RoleEvidence.NONE;
+        return new DiscoverySnapshot(resources, failures, roles);
     }
 
     private void collectAgentIdentities(
@@ -211,7 +215,8 @@ public class AzureAiManagementClient {
                 String family = entry.getKey();
                 if (!requested.contains(family) || failures.containsKey(family)) continue;
                 try {
-                    String apiVersion = family.startsWith("AZURE_SEARCH_KNOWLEDGE_") ? "2026-04-01" : "2024-07-01";
+                    String apiVersion = family.startsWith("AZURE_SEARCH_KNOWLEDGE_")
+                            || "AZURE_SEARCH_DATA_SOURCES".equals(family) ? "2026-04-01" : "2024-07-01";
                     for (JsonNode node : searchList(credential, base + "/" + entry.getValue() + "?api-version=" + apiVersion)) {
                         AzureResource definition = searchResource(node, service, family).withParentId(service.id());
                         resources.get(family).add(definition);
@@ -631,6 +636,59 @@ public class AzureAiManagementClient {
         }
     }
 
+    /** Reads role definitions, and for each AI identity its assignments, including those it gets through a group. */
+    private RoleEvidence collectRoleEvidence(
+            TokenCredential credential,
+            String subscriptionId,
+            Map<String, List<AzureResource>> resources,
+            Map<String, AzureApiFailure> failures
+    ) {
+        Set<String> principals = aiPrincipals(resources);
+        Map<String, AzureRoleReachAnalyzer.RoleAccess> access = new LinkedHashMap<>();
+        principals.forEach(principal -> access.put(principal, null));
+        Map<String, JsonNode> definitions = new LinkedHashMap<>();
+        String base = "/subscriptions/" + encode(subscriptionId) + "/providers/Microsoft.Authorization/";
+        String version = permissionMatrix.family("AZURE_RBAC_GLOBAL").apiVersion();
+        try {
+            for (JsonNode node : list(credential, managementUrl(base + "roleDefinitions", version))) {
+                definitions.put(AzureRoleReachAnalyzer.roleId(text(node.path("id"))), node);
+            }
+        } catch (AzureApiException exception) {
+            failures.putIfAbsent("AZURE_RBAC_GLOBAL", exception.failure());
+            return new RoleEvidence(access, Map.of());
+        }
+        for (String principal : principals) {
+            try {
+                access.put(principal, AzureRoleReachAnalyzer.access(list(credential,
+                        managementUrl(base + "roleAssignments", version) + "&$filter="
+                                + encode("assignedTo('" + principal + "')")), definitions));
+            } catch (AzureApiException exception) {
+                failures.putIfAbsent("AZURE_RBAC_GLOBAL", exception.failure());
+            }
+        }
+        return new RoleEvidence(access, definitions);
+    }
+
+    /** The identities that AI resources run as. */
+    private static Set<String> aiPrincipals(Map<String, List<AzureResource>> resources) {
+        Set<String> result = new java.util.TreeSet<>();
+        for (String family : AI_IDENTITY_FAMILIES) {
+            for (AzureResource resource : resources.getOrDefault(family, List.of())) {
+                addPrincipal(result, resource.identity().path("principalId").asText(""));
+                resource.identity().path("userAssignedIdentities")
+                        .forEach(identity -> addPrincipal(result, identity.path("principalId").asText("")));
+            }
+        }
+        for (AzureResource agent : resources.getOrDefault("AZURE_BOT_IDENTITIES", List.of())) {
+            addPrincipal(result, agent.properties().path("id").asText(""));
+        }
+        return result;
+    }
+
+    private static void addPrincipal(Set<String> principals, String value) {
+        if (value.matches("[0-9a-fA-F-]{36}")) principals.add(value.toLowerCase(Locale.ROOT));
+    }
+
     private boolean neededBaseFamily(String family, Set<String> requested) {
         if (requested.contains(family)) return true;
         if ("AZURE_AI_ACCOUNTS".equals(family)) {
@@ -1039,8 +1097,17 @@ public class AzureAiManagementClient {
 
     public record DiscoverySnapshot(
             Map<String, List<AzureResource>> resources,
-            Map<String, AzureApiFailure> failures
+            Map<String, AzureApiFailure> failures,
+            RoleEvidence roles
     ) {
+        public DiscoverySnapshot(Map<String, List<AzureResource>> resources, Map<String, AzureApiFailure> failures) {
+            this(resources, failures, RoleEvidence.NONE);
+        }
+    }
+
+    /** Access is null for an AI identity whose roles could not be read. */
+    record RoleEvidence(Map<String, AzureRoleReachAnalyzer.RoleAccess> access, Map<String, JsonNode> definitions) {
+        static final RoleEvidence NONE = new RoleEvidence(Map.of(), Map.of());
     }
 
     public record AzureResource(

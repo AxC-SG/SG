@@ -18,6 +18,11 @@ import org.springframework.stereotype.Service;
 @Service
 public class AiGridCapabilityService {
     private static final List<String> DECISIVE = List.of("COMPLETE");
+    /**
+     * Collected once for the subscription. RBAC_ASSIGNMENTS and BOT_CONFIGURATION are still registered by region on
+     * purpose: registering them here would turn on live rules that give wrong answers.
+     */
+    private static final Set<String> AZURE_GLOBAL_CAPABILITIES = Set.of("AZURE_EFFECTIVE_ACCESS", "AZURE_SEARCH_MCP_SECURITY");
     private static final Set<String> AWS_GLOBAL_FAMILIES = Set.of("IAM_GLOBAL");
     private final NamedParameterJdbcTemplate jdbc;
     private final TenantSchemaExecutionService tenantExecution;
@@ -138,12 +143,14 @@ public class AiGridCapabilityService {
             }
             List<String> effectiveRegions = regions == null || regions.isEmpty() ? List.of("GLOBAL") : regions;
             for (Map.Entry<String, List<String>> entry : familiesByCapability.entrySet()) {
-                boolean global = "AWS".equalsIgnoreCase(provider)
+                boolean azureGlobal = "AZURE".equalsIgnoreCase(provider)
+                        && AZURE_GLOBAL_CAPABILITIES.contains(entry.getKey());
+                boolean global = azureGlobal || "AWS".equalsIgnoreCase(provider)
                         && entry.getValue().stream().allMatch(AWS_GLOBAL_FAMILIES::contains);
                 for (String region : global ? List.of("GLOBAL") : effectiveRegions) {
                     List<String> scopeKeys = entry.getValue().stream().map(family -> scopeKey(
                             provider, accountId,
-                            "AWS".equalsIgnoreCase(provider) && AWS_GLOBAL_FAMILIES.contains(family)
+                            azureGlobal || "AWS".equalsIgnoreCase(provider) && AWS_GLOBAL_FAMILIES.contains(family)
                                     ? "GLOBAL" : region,
                             family)).distinct().sorted().toList();
                     jdbc.update("""
@@ -330,8 +337,10 @@ public class AiGridCapabilityService {
             if (family.startsWith("AZURE_FOUNDRY_AGENTS") || family.startsWith("AZURE_FOUNDRY_AGENT_TOOLS")) return List.of("FOUNDRY_AGENTS_TOOLS");
             if (family.startsWith("AZURE_ML_")) return List.of("ML_WORKSPACES_ENDPOINTS");
             if (family.startsWith("AZURE_SEARCH")) return List.of("SEARCH_CONTROL_PLANE");
+            if ("AZURE_BOT_SERVICES".equals(family)) return List.of("BOT_CONFIGURATION", "AZURE_SEARCH_MCP_SECURITY");
             if (family.startsWith("AZURE_BOT")) return List.of("BOT_CONFIGURATION");
-            if (family.startsWith("AZURE_RBAC")) return List.of("RBAC_ASSIGNMENTS");
+            if (family.startsWith("AZURE_STORAGE")) return List.of("AZURE_LINKED_DATA_STORES");
+            if (family.startsWith("AZURE_RBAC")) return List.of("RBAC_ASSIGNMENTS", "AZURE_EFFECTIVE_ACCESS");
             if (family.startsWith("AZURE_PURVIEW")) return List.of("PURVIEW_CLASSIFICATION");
         }
         if ("MICROSOFT_COPILOT".equalsIgnoreCase(provider) && "COPILOT_STUDIO".equals(family)) {

@@ -39,7 +39,12 @@ INSERT INTO platform.ai_grid_fact_definitions
 VALUES
 ('data.s3_external_account_ids', '1.0.0', 'ARRAY', 'Other AWS accounts that the bucket policy allows.', '["CONFIGURATION"]', '["POSTURE_FINDING"]', 86400),
 ('data.s3_external_accounts_complete', '1.0.0', 'BOOLEAN', 'True when the list of other accounts is known to be complete.', '["CONFIGURATION"]', '["POSTURE_FINDING"]', 86400),
-('identity.ai_runtime_role', '1.0.0', 'BOOLEAN', 'An AgentCore or SageMaker resource uses this role.', '["CONFIGURATION"]', '["POSTURE_FINDING"]', 86400);
+('identity.ai_runtime_role', '1.0.0', 'BOOLEAN', 'An AI resource uses this role or identity.', '["CONFIGURATION"]', '["POSTURE_FINDING"]', 86400),
+('identity.privileged_role_scopes', '1.0.0', 'ARRAY', 'Azure places where the identity holds an owner-like role.', '["CONFIGURATION"]', '["POSTURE_FINDING"]', 86400),
+('identity.privileged_role_scopes_complete', '1.0.0', 'BOOLEAN', 'True when the list of places is known to be complete.', '["CONFIGURATION"]', '["POSTURE_FINDING"]', 86400),
+('identity.assignment_on_ai_resource', '1.0.0', 'BOOLEAN', 'The role is given directly on an Azure AI resource.', '["CONFIGURATION"]', '["POSTURE_FINDING"]', 86400),
+('identity.privileged_role_assigned', '1.0.0', 'BOOLEAN', 'The assigned role is owner-like.', '["CONFIGURATION"]', '["POSTURE_FINDING"]', 86400),
+('network.private_endpoint_approved', '1.0.0', 'BOOLEAN', 'At least one private endpoint connection is approved.', '["CONFIGURATION"]', '["POSTURE_FINDING"]', 86400);
 
 INSERT INTO platform.ai_grid_resource_family_definitions (resource_family, provider, scope_semantics, lifecycle, description)
 VALUES ('SAGEMAKER_MODELS', 'AWS', 'REGIONAL', 'ACTIVE', 'SageMaker model discovery.'),

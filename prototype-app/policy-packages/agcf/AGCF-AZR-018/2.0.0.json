@@ -1,0 +1,109 @@
+{
+  "policyId": "AGCF-AZR-018",
+  "version": "2.0.0",
+  "name": "Foundry agent uses a model deployment you did not approve",
+  "description": "The agent names a model deployment that is not on your list.",
+  "severity": "MEDIUM",
+  "severityReason": "An unapproved model may handle data in a way nobody reviewed.",
+  "trueMeans": "The agent names a model deployment that is not on your list.",
+  "falseMeans": "The named deployment is on your list. No list or no named deployment is unknown.",
+  "securityIntent": "Prevent the risk condition described by AGCF-AZR-018.",
+  "remediationIntent": "Use an approved model deployment, or add it to your list. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-AZR-018",
+  "provider": "AZURE",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "all": [
+          {
+            "fact": "agent.model_deployment_configured",
+            "non_empty": true
+          },
+          {
+            "fact": "agent.model_deployment_configured",
+            "not_in_list": {
+              "parameter": "approvedModelDeployments"
+            }
+          }
+        ]
+      },
+      "requiredParameters": [
+        "approvedModelDeployments"
+      ],
+      "passRequires": {
+        "fact": "agent.model_deployment_configured",
+        "non_empty": true
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "ENABLED",
+  "releaseFamily": "AGCF_PHASE_2",
+  "wave": "PROVEN_RULES_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "AI_AGENT"
+  ],
+  "nativeKinds": [
+    "AZURE_FOUNDRY_AGENTS"
+  ],
+  "requiredCapabilities": [
+    "FOUNDRY_AGENTS_TOOLS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "agent.model_deployment_configured",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "reasonCode": "AGCF_AZR_018_V2",
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM04",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "CSA_AICM",
+      "frameworkVersion": "1.1",
+      "controlId": "STA-08",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "CSA_AICM",
+      "frameworkVersion": "1.1",
+      "controlId": "AIS-11",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [
+    {
+      "key": "approvedModelDeployments",
+      "label": "Approved model deployments",
+      "type": "STRING_LIST",
+      "defaultValue": [],
+      "helpText": "Deployment names, separated by commas. Without a list this rule gives no result."
+    }
+  ],
+  "certificationParameterProfile": null,
+  "mergedPolicyIds": [],
+  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-018/2.0.0.json"
+}

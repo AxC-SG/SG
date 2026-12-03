@@ -184,6 +184,7 @@ export type AiGridPolicyAssessmentStateSummary = {
   fail: number;
   unknown: number;
   notAssessed: number;
+  noMatchingResource?: boolean;
 };
 
 export type AiGridBulkPolicySelectionResult = {

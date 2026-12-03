@@ -454,6 +454,7 @@ function PolicyRows({ policy, canManage, saving, detailPath, onOpen, onSelect, s
           {assessmentState.unknown > 0 ? <span className={statusClass('UNKNOWN')}>Unknown {assessmentState.unknown}</span> : null}
           {assessmentState.pass > 0 ? <span className={statusClass('PASS')}>Pass {assessmentState.pass}</span> : null}
           {assessmentState.notAssessed > 0 ? <span className={statusClass('NOT_ASSESSED')}>Not assessed {assessmentState.notAssessed}</span> : null}
+          {assessmentState.noMatchingResource ? <span className={statusClass('NOT_ASSESSED')}>Not assessed: no matching resource found</span> : null}
         </div> : <small>Not evaluated</small>}</td>
         <td>
           <div className="ai-policy-provider-logos" aria-label={`Applicable providers: ${providers.join(', ')}`}>
