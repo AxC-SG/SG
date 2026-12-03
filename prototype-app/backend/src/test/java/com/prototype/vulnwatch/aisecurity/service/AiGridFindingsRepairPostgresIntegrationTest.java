@@ -45,6 +45,15 @@ class AiGridFindingsRepairPostgresIntegrationTest {
 
     @Test void allSeededVersionMismatchesResolveToTheDistributedVersion() {
         Tenant tenant=tenant();
+        // Platform V35 hides these rules, so put their original pins back while checking version resolution.
+        String seeded=" where policy_id in (select policy_id from platform.ai_grid_policy_versions where version='1.0.1' and lifecycle='VALIDATED' and policy_id like 'AGCF-%')";
+        assertEquals(16,TenantContext.runAsPlatform(() -> jdbc.update("update platform.ai_grid_policy_distribution set available=true,rollout_stage='GENERAL_AVAILABILITY',pinned_version='1.0.0'"+seeded,Map.of())));
+        try { assertSeededPinsResolve(tenant); } finally {
+            TenantContext.runAsPlatform(() -> jdbc.update("update platform.ai_grid_policy_distribution set available=false,rollout_stage='PAUSED',pinned_version=null"+seeded,Map.of()));
+        }
+    }
+
+    private void assertSeededPinsResolve(Tenant tenant) {
         execution.run(tenant,() -> {
             List<String> mismatches=jdbc.query("""
                     select d.policy_id from platform.ai_grid_policy_distribution d

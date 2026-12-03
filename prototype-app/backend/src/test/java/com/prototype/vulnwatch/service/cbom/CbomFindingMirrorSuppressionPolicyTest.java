@@ -22,6 +22,7 @@ import com.prototype.vulnwatch.service.FindingListProjectionService;
 import com.prototype.vulnwatch.service.FindingSlaService;
 import com.prototype.vulnwatch.service.FindingWorkflowService;
 import com.prototype.vulnwatch.service.RiskPolicyService;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -69,7 +70,7 @@ class CbomFindingMirrorSuppressionPolicyTest {
         canonical.setFindingKind("CRYPTO");
         canonical.setFingerprint("cbom:" + source.getId());
         canonical.setStatus(FindingStatus.SUPPRESSED);
-        canonical.setSuppressedUntil(Instant.parse("2026-12-01T00:00:00Z"));
+        canonical.setSuppressedUntil(Instant.now().plus(Duration.ofDays(30)));
         canonical.setSeverityOverride("CRITICAL");
         when(cbomFindings.findByTenant_Id(tenant.getId())).thenReturn(List.of(source));
         when(findings.findByFingerprint(any())).thenReturn(Optional.of(canonical));
