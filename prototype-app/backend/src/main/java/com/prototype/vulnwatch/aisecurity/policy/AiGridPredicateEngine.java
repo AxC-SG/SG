@@ -102,6 +102,7 @@ public class AiGridPredicateEngine {
             case "eq" -> value.equals(expected);
             case "neq" -> !value.equals(expected);
             case "in" -> contains(expected, value);
+            case "not_in_list" -> !values(expected).contains(value.asText());
             case "any_not_in" -> anyNotIn(value, expected);
             case "gt" -> compare(value, expected) > 0;
             case "gte" -> compare(value, expected) >= 0;
@@ -127,7 +128,7 @@ public class AiGridPredicateEngine {
         while (fields.hasNext()) {
             String field = fields.next();
             if ("fact".equals(field)) continue;
-            if (!java.util.Set.of("exists", "eq", "neq", "in", "any_not_in", "gt", "gte", "lt", "lte", "strength_lt",
+            if (!java.util.Set.of("exists", "eq", "neq", "in", "any_not_in", "not_in_list", "gt", "gte", "lt", "lte", "strength_lt",
                     "empty", "non_empty", "count_gt", "count_gte", "count_lt", "count_lte", "count_eq", "age_gt_seconds", "age_gte_seconds").contains(field)
                     || found != null) {
                 throw new IllegalArgumentException("Leaf predicate requires exactly one allowed operator");

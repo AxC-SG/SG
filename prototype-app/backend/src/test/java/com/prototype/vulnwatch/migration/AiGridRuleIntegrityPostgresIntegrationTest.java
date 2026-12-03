@@ -64,6 +64,9 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
 
         Map<String, String> after = unwiredRules();
         assertTrue(after.isEmpty(), () -> "Available AI Grid rules that can never be evaluated: " + after);
+        // Platform V38 also hides ten rules, checked below; nothing else may change.
+        otherRules.removeAll(Set.of("AGCF-AWS-005", "AGCF-AWS-006", "AGCF-AWS-008", "AGCF-AWS-009", "AGCF-AWS-013",
+                "AGCF-AWS-021", "AGCF-AWS-022", "AGCF-AWS-034", "AGCF-AWS-035", "AGCF-AWS-037"));
         assertEquals(otherRules, availableRules(), "Working rules must stay available");
         assertEquals(versionsBefore, text("select md5(string_agg(row_to_json(v)::text, '' order by policy_id, version))"
                 + " from platform.ai_grid_policy_versions v where release_wave is distinct from 'PROVEN_RULES_1'"), "Immutable package versions must not change");
@@ -103,7 +106,7 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
         try (Connection connection = connect(); Statement statement = connection.createStatement();
              ResultSet rows = statement.executeQuery("""
                      select d.policy_id, v.native_kinds_json::text, v.required_facts_json::text,
-                            v.evaluation_definition_json::text
+                            v.evaluation_definition_json::text, v.artifact_types_json::text
                        from platform.ai_grid_policy_distribution d
                        join platform.ai_grid_policy_versions v
                          on v.policy_id=d.policy_id and v.version=d.pinned_version
@@ -129,6 +132,52 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
                     }
                 }
                 if (!problems.isEmpty()) result.put(rows.getString(1), String.join("; ", problems));
+            }
+        }
+        return result;
+    }
+
+    /** Names a rule whose resource type differs from the one the AWS collector gives the same kind. */
+    @Test
+    void everyAvailableAwsRuleNamesTheTypeItsCollectorCreates() throws Exception {
+        database = LocalPostgresTestDatabase.provision("ai_grid_rule_types");
+        flyway("37").migrate();
+        assertEquals(Set.of("AGCF-AWS-005", "AGCF-AWS-006", "AGCF-AWS-008", "AGCF-AWS-009", "AGCF-AWS-013", "AGCF-AWS-021",
+                "AGCF-AWS-019", "AGCF-AWS-022", "AGCF-AWS-034", "AGCF-AWS-035", "AGCF-AWS-037"), mistypedAwsRules(true));
+        flyway("latest").migrate();
+        // AGCF-AWS-019 still runs, on knowledge bases instead of data sources; it moves with the health checks.
+        assertEquals(Set.of("AGCF-AWS-019"), mistypedAwsRules(true));
+        assertEquals(Set.of(), mistypedAwsRules(false), "New versions must name the right type too");
+    }
+
+    private Set<String> mistypedAwsRules(boolean available) throws Exception {
+        Map<String, Set<String>> typesByKind = new HashMap<>();
+        Matcher created = Pattern.compile("\"([A-Z_]+)\",\\s*\"(AWS_[A-Z_]+)\"").matcher(source("aws"));
+        while (created.find()) typesByKind.computeIfAbsent(created.group(2), ignored -> new HashSet<>()).add(created.group(1));
+        Set<String> result = new TreeSet<>();
+        try (Connection connection = connect(); Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery("select v.policy_id, v.version, v.native_kinds_json::text,"
+                     + " v.artifact_types_json::text from platform.ai_grid_policy_versions v"
+                     + " join platform.ai_grid_policy_distribution d on d.policy_id=v.policy_id where v.provider='AWS' and "
+                     + (available ? "d.available and d.pinned_version=v.version" : "v.release_wave='PROVEN_RULES_1'"))) {
+            while (rows.next()) {
+                JsonNode types = json(rows.getString(4));
+                JsonNode kinds = json(rows.getString(3));
+                if (kinds.isEmpty()) {
+                    // Older rules were installed without kinds; their package still names them.
+                    kinds = json(Files.readString(Path.of("../policy-packages/agcf/" + rows.getString(1) + "/"
+                            + rows.getString(2) + ".json"))).path("nativeKinds");
+                }
+                if (types.isEmpty() || kinds.isEmpty()) continue;
+                boolean matches = false;
+                boolean known = true;
+                for (JsonNode kind : kinds) {
+                    if ("AWS_BEDROCK_AGENT".equals(kind.asText()) && kinds.size() > 1) continue;
+                    Set<String> made = typesByKind.get(kind.asText());
+                    if (made == null) known = false;
+                    else for (JsonNode type : types) matches |= made.contains(type.asText());
+                }
+                if (known && !matches) result.add(rows.getString(1));
             }
         }
         return result;

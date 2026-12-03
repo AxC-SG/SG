@@ -1,0 +1,119 @@
+{
+  "policyId": "AGCF-AWS-008",
+  "version": "2.0.0",
+  "name": "Agent uses a Lambda function you did not approve",
+  "description": "The function is not on the approved list.",
+  "severity": "MEDIUM",
+  "severityReason": "An unapproved tool may do things you did not review.",
+  "trueMeans": "The function is not on the approved list.",
+  "falseMeans": "The function is on the approved list. Without an approved list the result is unknown.",
+  "securityIntent": "Prevent the risk condition described by AGCF-AWS-008.",
+  "remediationIntent": "Remove the function from the agent, or approve it. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-AWS-008",
+  "provider": "AWS",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "all": [
+          {
+            "fact": "compute.lambda_target_arn_configured",
+            "neq": "UNKNOWN"
+          },
+          {
+            "fact": "compute.lambda_target_arn_configured",
+            "neq": ""
+          },
+          {
+            "fact": "compute.lambda_target_arn_configured",
+            "not_in_list": {
+              "parameter": "approvedLambdaTargets"
+            }
+          }
+        ]
+      },
+      "requiredParameters": [
+        "approvedLambdaTargets"
+      ],
+      "passRequires": {
+        "not": {
+          "fact": "compute.lambda_target_arn_configured",
+          "in": [
+            "UNKNOWN",
+            ""
+          ]
+        }
+      },
+      "listAgents": true
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "DISABLED",
+  "releaseFamily": "AGCF_PHASE_2",
+  "wave": "PROVEN_RULES_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "SUPPORTING_RESOURCE"
+  ],
+  "nativeKinds": [
+    "AWS_LAMBDA_FUNCTION"
+  ],
+  "requiredCapabilities": [
+    "LAMBDA_URLS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "compute.lambda_target_arn_configured",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "reasonCode": "AGCF_AWS_008_V2",
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM03",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "CSA_AICM",
+      "frameworkVersion": "1.1",
+      "controlId": "IAM-18",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "CSA_AICM",
+      "frameworkVersion": "1.1",
+      "controlId": "AIS-11",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [
+    {
+      "key": "approvedLambdaTargets",
+      "label": "Approved Lambda functions",
+      "type": "STRING_LIST",
+      "defaultValue": [],
+      "helpText": "Full ARNs, separated by commas."
+    }
+  ],
+  "certificationParameterProfile": null,
+  "mergedPolicyIds": [],
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-008/2.0.0.json"
+}

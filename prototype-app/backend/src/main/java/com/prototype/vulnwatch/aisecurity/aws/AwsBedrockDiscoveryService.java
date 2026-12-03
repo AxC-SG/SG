@@ -301,6 +301,7 @@ public class AwsBedrockDiscoveryService {
         collectDeployableBedrockResources(config, credentials, region, scopes);
         collectSageMaker(config, credentials, region, scopes);
         collectIam(config, credentials, agents, securityCorrelationVersions, scopes);
+        ownSettingsFirst(scopes, "LAMBDA_URLS");
         return new RegionContext(scopes);
     }
 
@@ -1120,6 +1121,14 @@ public class AwsBedrockDiscoveryService {
         ScopeStatus status = left.status() == right.status() ? left.status() : ScopeStatus.PARTIAL;
         return new ScopePayload(left.family(), true, status, List.copyOf(artifacts.values()),
                 List.copyOf(relationships), List.copyOf(diagnostics));
+    }
+
+    /** The scope that reads a resource's settings goes first, or another scope would reuse the last run's settings. */
+    static void ownSettingsFirst(List<ScopePayload> scopes, String family) {
+        scopes.stream().filter(scope -> family.equals(scope.family())).findFirst().ifPresent(owner -> {
+            scopes.remove(owner);
+            scopes.add(0, owner);
+        });
     }
 
     private void collectLambdaUrls(

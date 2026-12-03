@@ -289,6 +289,70 @@ class AiGridProvenRulesPostgresIntegrationTest {
         tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, java.util.Set.of()));
     }
 
+    @Test
+    void correctedRulesJudgeTheResourceTheScannerCreates() {
+        Tenant tenant = provision("Corrected Rules Co", "corrected-rules-co");
+        corrected(tenant, "AGCF-AWS-005", "IAM_GLOBAL", "SUPPORTING_RESOURCE", "AWS_IAM_ROLE", "iamWildcardActions",
+                Map.of(), Map.of(true, "FAIL", false, "PASS"));
+        corrected(tenant, "AGCF-AWS-006", "LAMBDA_URLS", "SUPPORTING_RESOURCE", "AWS_LAMBDA_FUNCTION", "functionUrlAuthType",
+                Map.of(), Map.of("NONE", "FAIL", "AWS_IAM", "PASS", "ABSENT", "PASS", "NEW", "UNKNOWN"));
+        corrected(tenant, "AGCF-AWS-008", "LAMBDA_URLS", "SUPPORTING_RESOURCE", "AWS_LAMBDA_FUNCTION", "lambdaArn",
+                Map.of("approvedLambdaTargets", "arn:Good, arn:Other"), Map.of("arn:Good", "PASS", "arn:good", "FAIL", "", "UNKNOWN"));
+        corrected(tenant, "AGCF-AWS-009", "BEDROCK_INVOCATION_LOGGING", "ACCOUNT_CONFIGURATION", "AWS_BEDROCK_INVOCATION_LOGGING",
+                "invocationLoggingEnabled", Map.of(), Map.of(false, "FAIL", true, "PASS"));
+        corrected(tenant, "AGCF-AWS-021", "BEDROCK_KNOWLEDGE_BASES", "DATA_SOURCE", "AWS_BEDROCK_DATA_SOURCE", "sourceType",
+                Map.of("approvedSourceTypes", "S3"), Map.of("S3", "PASS", "WEB", "FAIL", "UNKNOWN", "UNKNOWN"));
+        corrected(tenant, "AGCF-AWS-022", "BEDROCK_KNOWLEDGE_BASES", "DATA_SOURCE", "AWS_BEDROCK_DATA_SOURCE", "deletionPolicy",
+                Map.of("approvedDeletionPolicies", "DELETE"), Map.of("DELETE", "PASS", "RETAIN", "FAIL"));
+        corrected(tenant, "AGCF-AWS-034", "AWS_AGENTCORE_GATEWAY_TARGETS", "MCP_TARGET", "AWS_AGENTCORE_GATEWAY_TARGET",
+                "configurationSubtype", Map.of("approvedMcpTargetSubtypes", "MCP", "approvedMcpServerHosts", "good.example"),
+                Map.of("MCP", "PASS", "LAMBDA", "FAIL", "UNKNOWN", "UNKNOWN"));
+        corrected(tenant, "AGCF-AWS-034", "AWS_AGENTCORE_GATEWAY_TARGETS", "MCP_SERVER", "AWS_AGENTCORE_MCP_SERVER",
+                "endpointHost", Map.of("approvedMcpTargetSubtypes", "MCP", "approvedMcpServerHosts", "good.example"),
+                Map.of("good.example", "PASS", "bad.example", "FAIL"));
+        corrected(tenant, "AGCF-AWS-035", "SAGEMAKER_DOMAINS", "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_DOMAIN", "vpcId",
+                Map.of(), Map.of("", "FAIL", "vpc-1", "PASS"));
+        corrected(tenant, "AGCF-AWS-037", "SAGEMAKER_COMPUTE", "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_NOTEBOOK_INSTANCE", "instanceType",
+                Map.of("approvedComputeTypes", "ml.t3.medium"), Map.of("ml.t3.medium", "PASS", "ml.p5.48xlarge", "FAIL"));
+    }
+
+    private void corrected(Tenant tenant, String rule, String family, String type, String kind, String setting,
+                           Map<String, Object> list, Map<Object, String> expected) {
+        for (boolean configured : list.isEmpty() ? new boolean[] {true} : new boolean[] {true, false}) {
+            UUID preview = previews.start(rule, new AiGridRulePreviewService.StartCommand("2.0.0", List.of(tenant.getId()),
+                    "corrected", configured ? list : Map.of()), "platform-owner").id();
+            try {
+                expected.forEach((value, decision) -> {
+                    scanFamily(tenant, family, new ArtifactObservation("one-" + kind, type, kind, "subject", Map.of(setting, value)));
+                    assertEquals(configured ? decision : "UNKNOWN", resultOf(tenant, preview, kind), rule + " " + value);
+                });
+                if (!"AWS_AGENTCORE_MCP_SERVER".equals(kind)) {
+                    scanFamily(tenant, family, new ArtifactObservation("one-" + kind, type, kind, "subject", Map.of()));
+                    assertEquals("UNKNOWN", resultOf(tenant, preview, kind), rule + " missing");
+                }
+            } finally {
+                previews.end(preview, "platform-owner");
+            }
+        }
+    }
+
+    private String resultOf(Tenant tenant, UUID preview, String kind) {
+        String raw = tenantExecution.run(tenant, () -> jdbc.queryForObject("select r.decision from ai_grid_preview_results r"
+                + " join ai_security_artifacts a on a.id=r.artifact_id where r.preview_id=:id and a.native_kind=:kind",
+                Map.of("id", preview, "kind", kind), String.class));
+        return "NO_DECISION".equals(raw) ? "UNKNOWN" : raw;
+    }
+
+    private void scanFamily(Tenant tenant, String family, ArtifactObservation artifact) {
+        UUID connector = connectors.save(tenant, new AiSecurityAwsConnectorService.ConnectorConfigRequest("123456789012",
+                "arn:aws:iam::123456789012:role/NoScanPilotReadOnly", null, List.of("us-east-1"), true)).id();
+        UUID run = runs.start(tenant).getId();
+        capabilities.registerRun(tenant, run, "AWS", connector, "123456789012", List.of("us-east-1"), List.of(family));
+        ingest(tenant, connector, run, family, Instant.now(), List.of(artifact), List.of());
+        capabilities.finalizeRun(tenant, run);
+        tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, java.util.Set.of()));
+    }
+
     private void check(Tenant tenant, String rule, String id, String type, String kind, String setting, boolean bad,
                        Map<String, Object> base) {
         UUID preview = previews.start(rule, new AiGridRulePreviewService.StartCommand("2.0.0", List.of(tenant.getId()),
