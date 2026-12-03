@@ -2,10 +2,10 @@
 -- Remove the control-mapping framework (the only one of that kind) from the registry, from stored policy versions and
 -- from policy candidates. Stored versions are normally immutable; the owner approved this one rewrite. It keeps each
 -- version's digest equal to its package file and keeps every approval and distribution bound to that digest.
-CREATE TEMPORARY TABLE framework_digest_map (
+CREATE TABLE platform.ai_grid_framework_digest_map (
     policy_id varchar(128), policy_version varchar(32), old_digest varchar(64) PRIMARY KEY, new_digest varchar(64)
-) ON COMMIT DROP;
-INSERT INTO framework_digest_map VALUES
+);
+INSERT INTO platform.ai_grid_framework_digest_map VALUES
     ('AGCF-AWS-001', '1.0.0', '57781735b507f8f284472af507020181380e71ae41716fd70ba84a904e2697b1', 'f42e27691c86076c0843f256cab9df096e81020b35ab5b8f216d2a99f0583f0a'),
     ('AGCF-AWS-002', '1.0.0', 'c12b96252a146d3e49dfb137130bf02888d2aafd01490fb94cf97f72e30b6a2a', '074105fd691212ca5746046328a0711d7696a9c3750383cc4fba19f97494e9dd'),
     ('AGCF-AWS-003', '1.0.0', '9feb9672faee1c0cbac3301be20f69bfde67b30cd8373932260fe36404e32487', 'd6dbb37f2e9d744f4b237587e4b6ea4a305354ab1b0672de3ec7b209332f61b6'),
@@ -225,7 +225,7 @@ INSERT INTO framework_digest_map VALUES
     ('AGCF-XSP-011', '1.0.0', '762dce72867d65581ee9a27b48940d002d71571a473db671bae76feb73d09064', 'f8a2e9ad8c0b6c2f6a54d28a6e4a3cec34b55644f70b9b7dc87128562dd5b130'),
     ('AGCF-XSP-012', '1.0.0', '91886fbbcabb756256ba2cc63451b299b15ab5dad6208d2a077892a73159af80', '2713066be75f575be8c123ba9c3c48bb73f5590ff5a460a3887d2d2c42166f12');
 
-CREATE TEMPORARY TABLE current_preview ON COMMIT DROP AS
+CREATE TABLE platform.ai_grid_current_preview_map AS
 SELECT release_family FROM platform.ai_grid_phase_1_preview_release r
  WHERE manifest_digest = (SELECT md5(string_agg(coalesce(package_digest, ''), ',' ORDER BY policy_id, version))
           FROM platform.ai_grid_policy_versions v WHERE v.release_family = r.release_family);
@@ -254,29 +254,32 @@ UPDATE platform.ai_grid_policy_candidates p
  WHERE jsonb_typeof(p.framework_mappings_json) = 'array';
 
 UPDATE platform.ai_grid_policy_versions t SET package_digest = m.new_digest
-  FROM framework_digest_map m WHERE t.package_digest = m.old_digest AND t.policy_id = m.policy_id;
+  FROM platform.ai_grid_framework_digest_map m WHERE t.package_digest = m.old_digest AND t.policy_id = m.policy_id;
 UPDATE platform.ai_grid_policy_release_decisions t SET package_digest = m.new_digest
-  FROM framework_digest_map m WHERE t.package_digest = m.old_digest AND t.policy_id = m.policy_id;
+  FROM platform.ai_grid_framework_digest_map m WHERE t.package_digest = m.old_digest AND t.policy_id = m.policy_id;
 UPDATE platform.ai_grid_policy_release_decisions t SET approved_package_digest = m.new_digest
-  FROM framework_digest_map m WHERE t.approved_package_digest = m.old_digest AND t.policy_id = m.policy_id;
+  FROM platform.ai_grid_framework_digest_map m WHERE t.approved_package_digest = m.old_digest AND t.policy_id = m.policy_id;
 UPDATE platform.ai_grid_policy_release_bindings t SET approved_package_digest = m.new_digest
-  FROM framework_digest_map m WHERE t.approved_package_digest = m.old_digest AND t.policy_id = m.policy_id;
+  FROM platform.ai_grid_framework_digest_map m WHERE t.approved_package_digest = m.old_digest AND t.policy_id = m.policy_id;
 UPDATE platform.ai_grid_policy_distribution t SET approved_package_digest = m.new_digest
-  FROM framework_digest_map m WHERE t.approved_package_digest = m.old_digest AND t.policy_id = m.policy_id;
+  FROM platform.ai_grid_framework_digest_map m WHERE t.approved_package_digest = m.old_digest AND t.policy_id = m.policy_id;
 UPDATE platform.ai_grid_policy_rollouts t SET package_digest = m.new_digest
-  FROM framework_digest_map m WHERE t.package_digest = m.old_digest AND t.policy_id = m.policy_id;
+  FROM platform.ai_grid_framework_digest_map m WHERE t.package_digest = m.old_digest AND t.policy_id = m.policy_id;
 UPDATE platform.ai_grid_policy_rollouts t SET approved_package_digest = m.new_digest
-  FROM framework_digest_map m WHERE t.approved_package_digest = m.old_digest AND t.policy_id = m.policy_id;
+  FROM platform.ai_grid_framework_digest_map m WHERE t.approved_package_digest = m.old_digest AND t.policy_id = m.policy_id;
 UPDATE platform.ai_grid_policy_previews t SET package_digest = m.new_digest
-  FROM framework_digest_map m WHERE t.package_digest = m.old_digest AND t.policy_id = m.policy_id;
+  FROM platform.ai_grid_framework_digest_map m WHERE t.package_digest = m.old_digest AND t.policy_id = m.policy_id;
 UPDATE platform.ai_grid_phase_1_preview_release r SET manifest_digest = (SELECT md5(string_agg(coalesce(package_digest, ''), ',' ORDER BY policy_id, version))
           FROM platform.ai_grid_policy_versions v WHERE v.release_family = r.release_family)
- WHERE release_family IN (SELECT release_family FROM current_preview);
+ WHERE release_family IN (SELECT release_family FROM platform.ai_grid_current_preview_map);
 
 ALTER TABLE platform.ai_grid_policy_versions ENABLE TRIGGER USER;
 ALTER TABLE platform.ai_grid_policy_release_decisions ENABLE TRIGGER USER;
 ALTER TABLE platform.ai_grid_policy_distribution ENABLE TRIGGER USER;
 ALTER TABLE platform.ai_grid_policy_rollouts ENABLE TRIGGER USER;
+
+DROP TABLE platform.ai_grid_framework_digest_map;
+DROP TABLE platform.ai_grid_current_preview_map;
 
 DELETE FROM platform.ai_grid_frameworks WHERE reporting_kind = 'CONTROL_MAPPING';
 
