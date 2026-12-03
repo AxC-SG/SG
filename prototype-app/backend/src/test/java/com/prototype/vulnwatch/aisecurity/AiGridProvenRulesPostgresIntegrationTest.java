@@ -45,6 +45,10 @@ class AiGridProvenRulesPostgresIntegrationTest {
             LocalPostgresTestDatabase.provision("ai_grid_s3_rules");
     private static final String BUCKET = "arn:aws:s3:::rule-bucket";
     private static final String KB = "arn:aws:bedrock:us-east-1:123456789012:knowledge-base/kb";
+    /** Only these rules are run, so the test stays quick. */
+    private static final java.util.Set<String> CHECKED = java.util.stream.Stream.of("005", "006", "008", "009", "013", "017",
+            "018", "021", "022", "023", "024", "031", "032", "034", "035", "037", "040", "041", "043", "046", "048", "065",
+            "067").map(number -> "AGCF-AWS-" + number).collect(java.util.stream.Collectors.toSet());
     private static final List<String> RULES = List.of("AGCF-AWS-017", "AGCF-AWS-023", "AGCF-AWS-024",
             "AGCF-AWS-043", "AGCF-AWS-046");
 
@@ -64,6 +68,7 @@ class AiGridProvenRulesPostgresIntegrationTest {
     @Autowired private AiGridCapabilityService capabilities;
     @Autowired private AiGridAssessmentService assessments;
     @Autowired private AiGridRulePreviewService previews;
+    @Autowired private com.prototype.vulnwatch.aisecurity.service.AiGridHealthCheckService healthChecks;
     @Autowired private NamedParameterJdbcTemplate jdbc;
 
     @Test
@@ -244,7 +249,7 @@ class AiGridProvenRulesPostgresIntegrationTest {
         ingest(tenant, connector, run, families.get(0), Instant.now(), List.of(artifact), List.of());
         ingest(tenant, connector, run, families.get(1), Instant.now(), List.of(), List.of());
         capabilities.finalizeRun(tenant, run);
-        tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, java.util.Set.of()));
+        tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, CHECKED));
     }
 
     @Test
@@ -286,7 +291,7 @@ class AiGridProvenRulesPostgresIntegrationTest {
                         new RelationshipObservation(KB, source, "USES_DATA_SOURCE", Map.of()),
                         new RelationshipObservation(source, BUCKET, "BACKED_BY_DATA_STORE", Map.of())));
         capabilities.finalizeRun(tenant, run);
-        tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, java.util.Set.of()));
+        tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, CHECKED));
     }
 
     @Test
@@ -350,7 +355,50 @@ class AiGridProvenRulesPostgresIntegrationTest {
         capabilities.registerRun(tenant, run, "AWS", connector, "123456789012", List.of("us-east-1"), List.of(family));
         ingest(tenant, connector, run, family, Instant.now(), List.of(artifact), List.of());
         capabilities.finalizeRun(tenant, run);
-        tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, java.util.Set.of()));
+        tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, CHECKED));
+    }
+
+    @Test
+    void healthProblemsAreShownAsHealthAndOldFindingsCloseWithHistory() {
+        Tenant tenant = provision("Health View Co", "health-view-co");
+        ArtifactObservation failed = new ArtifactObservation(KB, "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE", "Broken KB",
+                Map.of("status", "FAILED"));
+        UUID artifact = tenantExecution.run(tenant, () -> {
+            scanFamily(tenant, "BEDROCK_KNOWLEDGE_BASES", failed);
+            return jdbc.queryForObject("select id from ai_security_artifacts where provider_resource_id=:id", Map.of("id", KB), UUID.class);
+        });
+        // A finding opened before the move.
+        UUID finding = UUID.randomUUID();
+        UUID resolved = UUID.randomUUID();
+        seedFinding(tenant, finding, "OPEN", artifact);
+        seedFinding(tenant, resolved, "RESOLVED", artifact);
+
+        scanFamily(tenant, "BEDROCK_KNOWLEDGE_BASES", failed);
+
+        assertEquals("AUTO_CLOSED", findingStatus(tenant, finding));
+        assertEquals("RESOLVED", findingStatus(tenant, resolved), "Closed history must not change");
+        var problems = healthChecks.problems(tenant);
+        assertEquals(List.of("AGCF-AWS-018"), problems.stream().map(problem -> problem.policyId()).toList());
+        assertEquals("Broken KB", problems.get(0).resourceName());
+
+        scanFamily(tenant, "BEDROCK_KNOWLEDGE_BASES", new ArtifactObservation(KB, "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE",
+                "Broken KB", Map.of("status", "ACTIVE")));
+        assertEquals(List.of(), healthChecks.problems(tenant));
+    }
+
+    private void seedFinding(Tenant tenant, UUID id, String status, UUID artifact) {
+        tenantExecution.run(tenant, () -> jdbc.update("""
+                insert into findings (id, display_id, tenant_id, finding_kind, fingerprint, workflow_class, policy_id, policy_version, status,
+                    decision_state, creation_source, matched_by, confidence_score, risk_score, severity_override,
+                    first_observed_at, last_observed_at, created_at, updated_at)
+                values (:id, :display, :tenant, 'AI_POSTURE', :fingerprint, 'POSTURE_FINDING', 'AGCF-AWS-018', '1.0.0', :status,
+                    'AFFECTED', 'AI_SECURITY', 'ai-grid-policy', 1, 8, 'HIGH', now(), now(), now(), now())
+                """, Map.of("id", id, "tenant", tenant.getId(), "display", "H-" + id.toString().substring(0, 8),
+                "fingerprint", "health-" + id, "status", status)));
+    }
+
+    private String findingStatus(Tenant tenant, UUID id) {
+        return tenantExecution.run(tenant, () -> jdbc.queryForObject("select status from findings where id=:id", Map.of("id", id), String.class));
     }
 
     private void check(Tenant tenant, String rule, String id, String type, String kind, String setting, boolean bad,
@@ -392,7 +440,7 @@ class AiGridProvenRulesPostgresIntegrationTest {
         capabilities.registerRun(tenant, run, "AWS", connector, "123456789012", List.of("us-east-1"), List.of(family));
         ingest(tenant, connector, run, family, observedAt, List.of(artifact), List.of());
         capabilities.finalizeRun(tenant, run);
-        tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, java.util.Set.of()));
+        tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, CHECKED));
     }
 
     private void release(Tenant tenant, String... rules) {
@@ -439,7 +487,7 @@ class AiGridProvenRulesPostgresIntegrationTest {
                 List.of(new RelationshipObservation(source, BUCKET, "BACKED_BY_DATA_STORE", Map.of())));
         if (macie) ingest(tenant, connector, run, "AWS_MACIE_PII", observedAt, List.of(), List.of());
         capabilities.finalizeRun(tenant, run);
-        tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, java.util.Set.of()));
+        tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, CHECKED));
     }
 
     private static ArtifactObservation bucketArtifact(Map<String, Object> settings, String pii) {

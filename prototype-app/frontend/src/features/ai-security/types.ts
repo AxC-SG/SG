@@ -1036,6 +1036,17 @@ export type AiExposureIntelligenceOverview = {
   topPriorities: AiExposurePriority[]; recentActivity: AiOverviewActivity[];
 };
 
+export type AiHealthProblem = {
+  policyId: string;
+  title: string;
+  artifactId: string;
+  resourceName: string;
+  nativeKind: string;
+  provider: string;
+  region: string | null;
+  observedAt: string;
+};
+
 export type AiActionQueueItem = {
   id: string; kind: 'VALIDATED_EXPOSURE' | 'POLICY_FINDING'; title: string; severity: string;
   priority: number; owner: string; provider: string; accountId: string; remediation: string;

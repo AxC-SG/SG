@@ -103,6 +103,7 @@ public class AiGridAssessmentService {
                     lockTenant(tenant);
                     deliveryGuard.run();
                     findings.closeForMovedSubjects(tenant, policyId);
+                    findings.closeForHealthView(tenant, policyId);
                 });
                 if (applicable == null || applicable == 0) continue;
                 Integer count = isolated.execute(status -> {

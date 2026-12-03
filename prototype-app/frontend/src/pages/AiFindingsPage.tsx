@@ -4,11 +4,11 @@ import React from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { AsyncSection } from '../components/AsyncSection';
-import { pathForAiFindingDetail, pathForAiFindings, pathForFindingDetail } from '../app/routes';
+import { pathForAiFindingDetail, pathForAiFindings, pathForFindingDetail, pathForInventoryAiAsset } from '../app/routes';
 import { timeAgo } from '../lib/time';
 import type { AiProvider } from '../features/ai-security/types';
 
-type AiFindingsTab = 'violations' | 'vulnerabilities';
+type AiFindingsTab = 'violations' | 'vulnerabilities' | 'health';
 
 function AiFindingsTabBar({ tab }: { tab: AiFindingsTab }) {
   const navigate = useNavigate();
@@ -25,6 +25,12 @@ function AiFindingsTabBar({ tab }: { tab: AiFindingsTab }) {
         onClick={() => navigate(pathForAiFindings('vulnerabilities'))}
       >
         Software Vulnerabilities
+      </button>
+      <button
+        className={`fd3-tab${tab === 'health' ? ' fd3-tab--active' : ''}`}
+        onClick={() => navigate(`${pathForAiFindings('violations')}?view=health`)}
+      >
+        Resource Health
       </button>
     </div>
   );
@@ -95,6 +101,48 @@ function SoftwareVulnerabilitiesTab() {
           </table>
         </section>
       )}
+    </>
+  );
+}
+
+function ResourceHealthTab() {
+  const healthQuery = useQuery({ queryKey: ['ai-health-problems'], queryFn: api.listAiHealthProblems });
+  const items = healthQuery.data ?? [];
+  return (
+    <>
+      <section className="ai-security-hero findings">
+        <div>
+          <span className="ai-security-kicker">Not security findings</span>
+          <h2>Resource Health</h2>
+          <p>AI resources that failed or are not available.</p>
+        </div>
+      </section>
+      <section className="panel ai-security-table-panel">
+        <AsyncSection
+          state={!healthQuery.data ? (healthQuery.isError ? 'error' : 'pending') : items.length === 0 ? 'empty' : 'ready'}
+          loadingLabel="Loading resource health…"
+          emptyMessage="No resource health problems were found in the latest results."
+          errorMessage="Resource health could not be loaded."
+          refreshError={healthQuery.isError && healthQuery.data ? 'Resource health could not be refreshed; showing the last loaded results.' : undefined}
+          onRetry={() => void healthQuery.refetch()}
+          retryLabel="Retry resource health"
+          retrying={healthQuery.isFetching}
+        >
+          <table className="data-table">
+            <thead><tr><th>Resource</th><th>Problem</th><th>Cloud</th><th>Checked</th></tr></thead>
+            <tbody>
+              {items.map((item) => (
+                <tr key={`${item.policyId}-${item.artifactId}`}>
+                  <td><Link to={pathForInventoryAiAsset(item.artifactId)}>{item.resourceName}</Link><small>{item.nativeKind}</small></td>
+                  <td>{item.title}<small>{item.policyId}</small></td>
+                  <td>{item.provider}<small>{item.region}</small></td>
+                  <td>{timeAgo(item.observedAt) ?? 'Unknown'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </AsyncSection>
+      </section>
     </>
   );
 }
@@ -227,12 +275,14 @@ function PolicyViolationsTab() {
 
 export function AiFindingsPage() {
   const location = useLocation();
-  const tab: AiFindingsTab = location.pathname.endsWith('/vulnerabilities') ? 'vulnerabilities' : 'violations';
+  const [searchParams] = useSearchParams();
+  const tab: AiFindingsTab = location.pathname.endsWith('/vulnerabilities') ? 'vulnerabilities'
+    : searchParams.get('view') === 'health' ? 'health' : 'violations';
 
   return (
     <div className="ai-security-page ui2-findings-family">
       <AiFindingsTabBar tab={tab} />
-      {tab === 'vulnerabilities' ? <SoftwareVulnerabilitiesTab /> : <PolicyViolationsTab />}
+      {tab === 'vulnerabilities' ? <SoftwareVulnerabilitiesTab /> : tab === 'health' ? <ResourceHealthTab /> : <PolicyViolationsTab />}
     </div>
   );
 }

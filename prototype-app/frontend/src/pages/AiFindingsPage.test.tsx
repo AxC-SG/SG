@@ -193,4 +193,29 @@ describe('AiFindingsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry AI findings' }));
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   });
+
+  it('shows resource health apart from findings and reports a load failure', async () => {
+    const health = vi.spyOn(api, 'listAiHealthProblems').mockRejectedValueOnce(new Error('down')).mockResolvedValue([{
+      policyId: 'AGCF-AWS-003', title: 'Bedrock agent is not working', artifactId: 'artifact-9', resourceName: 'Claims agent',
+      nativeKind: 'AWS_BEDROCK_AGENT', provider: 'AWS', region: 'us-east-1', observedAt: '2026-12-03T00:00:00Z',
+    }]);
+    const list = vi.spyOn(api, 'listAiSecurityFindings');
+    renderWithProviders(<AiFindingsPage />, { route: '/findings/ai?view=health' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry resource health' }));
+    expect(await screen.findByRole('link', { name: 'Claims agent' })).toHaveAttribute('href', expect.stringContaining('artifact-9'));
+    expect(screen.getByText('Bedrock agent is not working')).toBeInTheDocument();
+    expect(health).toHaveBeenCalledTimes(2);
+    expect(list).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Policy Violations' }));
+    expect(navigateMock).toHaveBeenCalledWith('/findings/ai');
+  });
+
+  it('opens the resource health tab', async () => {
+    vi.spyOn(api, 'listAiHealthProblems').mockResolvedValue([]);
+    vi.spyOn(api, 'listAiSecurityFindings').mockResolvedValue({ items: [], page: 0, size: 100, total: 0 });
+    vi.spyOn(api, 'listAiActionQueue').mockResolvedValue([]);
+    renderWithProviders(<AiFindingsPage />, { route: '/findings/ai' });
+    fireEvent.click(screen.getByRole('button', { name: 'Resource Health' }));
+    expect(navigateMock).toHaveBeenCalledWith('/findings/ai?view=health');
+  });
 });

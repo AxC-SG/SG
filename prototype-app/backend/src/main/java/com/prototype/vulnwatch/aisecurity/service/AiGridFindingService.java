@@ -55,6 +55,7 @@ public class AiGridFindingService {
     public boolean reconcile(Tenant tenant, AssessmentResult assessment) {
         if ("EXECUTION".equals(assessment.subjectType())
                 || AiRuntimeScope.runtimePolicy(assessment.policyId(), null)) return false;
+        if (AiGridHealthCheckService.RULES.contains(assessment.policyId())) return false;
         boolean workflowEnabled = "REQUIRED".equals(assessment.selection())
                 || "ENABLED".equals(assessment.selection());
         if (!workflowEnabled) return closeForPolicyDowngrade(tenant, assessment);
@@ -138,6 +139,20 @@ public class AiGridFindingService {
         finding.setReasonCode(assessment.reasonCode());
         findings.save(finding);
         return true;
+    }
+
+    /** Moves open health findings to the health view. Findings that are already closed keep their history. */
+    public int closeForHealthView(Tenant tenant, String policyId) {
+        if (!AiGridHealthCheckService.RULES.contains(policyId)) return 0;
+        List<Finding> open = findings.findOpenAiFindingsByTenantAndPolicy(tenant, policyId);
+        for (Finding finding : open) workflow.autoCloseFinding(finding, FindingCloseReason.AUTO_POLICY_NOT_OWNER_FACING,
+                "AI finding auto-closed because this check is now shown as resource health",
+                Map.of("policyId", policyId), Instant.now());
+        if (!open.isEmpty()) {
+            findings.saveAll(open);
+            refreshProjectionAfterCommit(tenant);
+        }
+        return open.size();
     }
 
     /** Closes findings on a kind of resource that the rule's current version no longer checks. History is kept. */
