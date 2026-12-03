@@ -54,20 +54,6 @@
       "controlId": "LLM09",
       "mappingType": "PARTIAL",
       "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "DSP-03",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "DSP-05",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
   "packageSourceRef": "policy-packages/agcf/AGCF-AWS-020/1.0.0.json"

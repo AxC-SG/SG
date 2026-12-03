@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import { AsyncSection } from '../components/AsyncSection';
+import { FrameworkLogos } from '../features/ai-security/FrameworkLogos';
 import { pathForPlatformPolicyDetail } from '../app/routes';
 import type { AiGridPolicyDistribution, AiGridPolicySelection } from '../features/ai-security/types';
 
@@ -14,20 +15,6 @@ function owaspMappings(value?: string): string {
     return (JSON.parse(value ?? '[]') as Array<{ framework?: string; controlId?: string; mappingType?: string }>)
       .filter((mapping) => mapping.framework?.startsWith('OWASP_') && Boolean(mapping.controlId))
       .map((mapping) => `${mapping.controlId} (${mapping.mappingType === 'INFORMATIVE' ? 'SUPPORTING (legacy)' : mapping.mappingType})`).join(', ') || '—';
-  } catch { return '—'; }
-}
-
-function frameworkMappings(value?: string, labels: Map<string, string> = new Map()): string {
-  try {
-    const mappings = JSON.parse(value ?? '[]') as Array<{ framework?: string; frameworkVersion?: string; controlId?: string; mappingType?: string }>;
-    return mappings.map((mapping) => {
-      const framework = labels.get(`${mapping.framework}:${mapping.frameworkVersion}`)
-        ?? (mapping.framework ?? 'Unknown framework').replace(/_/g, ' ');
-      const version = mapping.frameworkVersion ? ` ${mapping.frameworkVersion}` : '';
-      const control = mapping.controlId ? ` · ${mapping.controlId}` : '';
-      const kind = mapping.mappingType ? ` (${mapping.mappingType === 'INFORMATIVE' ? 'SUPPORTING (legacy)' : mapping.mappingType})` : '';
-      return `${framework}${version}${control}${kind}`;
-    }).filter(Boolean).join(', ') || '—';
   } catch { return '—'; }
 }
 
@@ -61,8 +48,6 @@ export function PlatformAiPolicyStudio() {
     mutationFn: api.retryPlatformAiGridPolicyRollout,
     onSuccess: () => void client.invalidateQueries({ queryKey: ['platform-ai-grid-policy-rollouts'] }),
   });
-  const frameworkLabels = React.useMemo(() => new Map((frameworks.data ?? [])
-    .map((framework) => [`${framework.framework}:${framework.frameworkVersion}`, framework.displayName])), [frameworks.data]);
   const frameworkControls = React.useMemo(() => (frameworks.data ?? []).flatMap((framework) => framework.controls), [frameworks.data]);
   const policies = React.useMemo(() => (catalog.data ?? []).filter((item) => {
     const searchable = `${item.name} ${item.policyId} ${item.provider} ${owaspMappings(item.frameworkMappingsJson)}`.toLowerCase();
@@ -117,7 +102,7 @@ export function PlatformAiPolicyStudio() {
         <div className="table-scroll policy-catalog-table"><table className="data-table"><thead><tr><th>Policy</th><th>Applicability</th><th>Native types</th><th>Framework mapping</th><th>Availability</th><th>Default selection</th><th>Rollout</th><th>Lifecycle</th><th aria-label="Actions" /></tr></thead>
           <tbody>{policies.length === 0 ? <tr><td colSpan={9} className="policy-empty-cell">No policies match the selected filters. <button type="button" className="btn btn-secondary btn-sm" onClick={clearFilters}>Clear filters</button></td></tr> : policies.map((policy) => <tr key={policy.policyId} className="policy-catalog-row">
             <td><strong>{policy.name}</strong><br /><small>{policy.policyId} · {policy.provider} · {policy.severity}</small></td>
-            <td>{jsonLabels(policy.artifactTypesJson)}</td><td>{jsonLabels(policy.nativeKindsJson)}</td><td>{frameworkMappings(policy.frameworkMappingsJson, frameworkLabels)}</td><td><span className={statusClass(policy.available ? 'available' : 'unavailable')}>{policy.available ? 'Available' : 'Unavailable'}</span></td>
+            <td>{jsonLabels(policy.artifactTypesJson)}</td><td>{jsonLabels(policy.nativeKindsJson)}</td><td><FrameworkLogos mappingsJson={policy.frameworkMappingsJson} /></td><td><span className={statusClass(policy.available ? 'available' : 'unavailable')}>{policy.available ? 'Available' : 'Unavailable'}</span></td>
             <td><span className={statusClass(policy.defaultSelection)}>{policy.defaultSelection}</span><br /><small>Tenant default</small></td><td><span className={statusClass(policy.rolloutStage)}>{rolloutLabel(policy.rolloutStage)}</span></td><td><span className={statusClass(policy.lifecycle)}>{policy.lifecycle}</span></td>
             <td><Link className="btn btn-secondary btn-sm" aria-label={`Open policy: ${policy.name}`} to={pathForPlatformPolicyDetail(policy.policyId)}>Open policy</Link></td>
           </tr>)}</tbody></table></div>

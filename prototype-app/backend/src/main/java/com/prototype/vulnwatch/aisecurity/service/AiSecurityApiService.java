@@ -1424,7 +1424,7 @@ public class AiSecurityApiService {
     private List<PolicyDefinition> catalogPolicies(Tenant tenant) {
         return jdbc.query("""
                 select distinct on (p.policy_id) p.policy_id,p.version,p.name,p.severity,p.artifact_types_json::text,
-                       p.required_resource_families_json::text,p.description,p.remediation,p.framework_mappings_json::text
+                       p.required_resource_families_json::text,p.description,p.remediation,platform.ai_grid_registered_framework_mappings(p.framework_mappings_json)::text
                   from %s p
                   join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id
                  where coalesce(p.evaluation_mode, '') not like 'RUNTIME_%%' and p.policy_id not like 'AGCF-RT-%%'
@@ -1439,7 +1439,7 @@ public class AiSecurityApiService {
     private java.util.Optional<PolicyDefinition> catalogDefinition(Tenant tenant, String policyId) {
         List<PolicyDefinition> definitions = jdbc.query("""
                 select p.policy_id,p.version,p.name,p.severity,p.artifact_types_json::text,
-                       p.required_resource_families_json::text,p.description,p.remediation,p.framework_mappings_json::text
+                       p.required_resource_families_json::text,p.description,p.remediation,platform.ai_grid_registered_framework_mappings(p.framework_mappings_json)::text
                   from %s p
                   join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id
                  where p.policy_id=:id and coalesce(p.evaluation_mode, '') not like 'RUNTIME_%%' and p.policy_id not like 'AGCF-RT-%%'

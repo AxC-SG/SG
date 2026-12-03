@@ -4,7 +4,7 @@
     {
       "policyId": "AGCF-AWS-039",
       "version": "1.0.0",
-      "digest": "f65fb7507d1e5625e4a32f4014d03f520cba80c5eb48f67478469a1ad0781623",
+      "digest": "e90d31e00b481b5608e89693c69abd9cc82264900aeb71e349283c5fb81b5ee1",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-039",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -16,7 +16,7 @@
     {
       "policyId": "AGCF-AWS-040",
       "version": "1.0.0",
-      "digest": "dc51be86de53ca4594aa1d24b2154dc9754bdd9c9fdd624c0b2ecda6494e8bae",
+      "digest": "c7bf8715027989a576fc2ada171e6bbfc6f22fa378fb4107c3536fed3affe710",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-040",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -28,7 +28,7 @@
     {
       "policyId": "AGCF-AWS-041",
       "version": "1.0.0",
-      "digest": "2f70c284e52f484754686fea1ccf9db91ca3c448a641410eee9896e199ccbdd3",
+      "digest": "1a9884d70014bd5a5d56bbd1040fcca05f5795589078f7b5192b5012ae795cbe",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-041",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -40,7 +40,7 @@
     {
       "policyId": "AGCF-AWS-042",
       "version": "1.0.0",
-      "digest": "0dc897d54f3830b093789a4233df1d78c21d3897a1b6235f8b42243353e2ae5b",
+      "digest": "146984ec071c8b660aaa457b17f9f497f6578d5f973b9d5de2d8f62bda1c6526",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-042",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -52,7 +52,7 @@
     {
       "policyId": "AGCF-AWS-043",
       "version": "1.0.0",
-      "digest": "a4c50aa5003455b38f9f2c48952062c3c9d89a76a6255b460ebdf8451490655d",
+      "digest": "70b8175af4a80bcf8fd9a3a4efdcea30679e328ce747275b6831d00d64339e19",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-043",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -64,7 +64,7 @@
     {
       "policyId": "AGCF-AWS-044",
       "version": "1.0.0",
-      "digest": "05a02f13eee7643f7bc75b58fe1a9079797a8507eb4f79d241a7aabf28d68e51",
+      "digest": "4f08c6fa092dadc68867c10950c62946f8a99efd0976a58f59fe06d0dca7d309",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-044",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -76,7 +76,7 @@
     {
       "policyId": "AGCF-AWS-045",
       "version": "1.0.0",
-      "digest": "568301c4417b9b7726722add6a9b4b1cca2ad9bb3755c2b8186e6a11cf0ca3b5",
+      "digest": "3d3717698bc81cc574050a5d5b54c7628a67da2acd44c4688aedd7cd004b1424",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-045",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -88,7 +88,7 @@
     {
       "policyId": "AGCF-AWS-046",
       "version": "1.0.0",
-      "digest": "4a2e475e377d89afe650a69065cd045019ba0bafa4164f598726bc3770eb5bc9",
+      "digest": "aadf72d014256bd02e770c4760f0f4033410cb5a2ddaa2e8809c016ff7723755",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-046",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -100,7 +100,7 @@
     {
       "policyId": "AGCF-AWS-047",
       "version": "1.0.0",
-      "digest": "99cfd58324c35c39ee91af86462ed4ba8b6005561e4579cbd27cefe3edaf1a9d",
+      "digest": "0017690ba3efb13f6ff8f0bc51c23c8ef92601ddd3a8997b3a94b15f8e3ba82e",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-047",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -112,7 +112,7 @@
     {
       "policyId": "AGCF-AWS-048",
       "version": "1.0.0",
-      "digest": "ba738411028ebcceedb01f44d74ae96a0010d3ef1a9e85c2479b8c4a4a125d32",
+      "digest": "8f39a9957b4f6633c44def79d1a50538b751b9535e9386747618ee19dfc990e1",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-048",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -124,7 +124,7 @@
     {
       "policyId": "AGCF-AWS-049",
       "version": "1.0.0",
-      "digest": "d346a10537f2e6cf0e6e0a78bf69bd64529e1c21cf8c4fd4e978b093721abebb",
+      "digest": "e6eadfbc1ab663b690add66f3c94a84b7be6b40885a7e8cd7f811e47a78c9734",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-049",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -136,7 +136,7 @@
     {
       "policyId": "AGCF-AWS-050",
       "version": "1.0.0",
-      "digest": "4ef980e6a022d78ff83a2ef042f92e51b9a9013f3e44b66789fef6fd8ac6ff58",
+      "digest": "551e2b8f77724dfd0c29b12b351bbe2bf877418888114431085e2be070010cb3",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-050",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -148,7 +148,7 @@
     {
       "policyId": "AGCF-AWS-051",
       "version": "1.0.0",
-      "digest": "6c6418efcd439c170bcf5cf68d1691c71f40a5d55a1daaeaab79dcaeabda1d4f",
+      "digest": "fe3928319b61ba3b40a9448cc9cc4bc7aca7eebb397d5e9105921e4d4c73733d",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-051",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -160,7 +160,7 @@
     {
       "policyId": "AGCF-AWS-052",
       "version": "1.0.0",
-      "digest": "6a8eb00ba0c2971b2edfd6943e11ca50f72cc5d981b325a06b0094b44f7f1fe0",
+      "digest": "2712204a85918072029ba89bdfe2ae2e173ff97e64cb7902c2b8743b72e00996",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-052",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -172,7 +172,7 @@
     {
       "policyId": "AGCF-AWS-053",
       "version": "1.0.0",
-      "digest": "816a3b1ffd6622d4fa2896f33695ff58b6474dd900c4f4abbfbad2b0e498632b",
+      "digest": "1abe6f7494b19118ae3b7f2b88476d106f0bb73f69bfa7e144790528b049410f",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-053",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -184,7 +184,7 @@
     {
       "policyId": "AGCF-AWS-054",
       "version": "1.0.0",
-      "digest": "4b1a97e38b1d182bdeb22fda62d4273071940660b5ae4f68a13c14c7db578340",
+      "digest": "c09eefe3d7f30635ef033205286b5ebace9052e487e9c938b1f83fb45b912f2e",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-054",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -196,7 +196,7 @@
     {
       "policyId": "AGCF-AWS-055",
       "version": "1.0.0",
-      "digest": "7e671e094188d22f289ee1a6708daf9e49fc0475d310d9a8275aa405de9070f7",
+      "digest": "e6288c9c86f381f699583c74d60fcce3b5bf41ae989d578ffbba261ca69fdc3f",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-055",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -208,7 +208,7 @@
     {
       "policyId": "AGCF-AWS-056",
       "version": "1.0.0",
-      "digest": "725539d6b65c7952d4aee935e4f8973f73da00920c2704d54ae3e6ec83b594e1",
+      "digest": "2ed4bbd3d2c78811d3a99bdb7cb491b56d75418a570db5bc2f24bbe31cbc14dd",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-056",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -220,7 +220,7 @@
     {
       "policyId": "AGCF-AWS-057",
       "version": "1.0.0",
-      "digest": "4ebf2481c85b86751e5559850be809c1bbb6a6cabfe4f55f3013ee22575b75f7",
+      "digest": "c5c61e750b9c8796ea79fbc1e7016ead35fc4ee970640679eacb5a5b2c874bfd",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-057",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -232,7 +232,7 @@
     {
       "policyId": "AGCF-AWS-058",
       "version": "1.0.0",
-      "digest": "e82012c3453635e1024af03d6b16f52629b71ed65c22aaa965fa473d38243d28",
+      "digest": "91e0edef76bca46f7f27e13f33dd06d1f1b68f7e02f2d9eaaccb3132ae090640",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-058",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -244,7 +244,7 @@
     {
       "policyId": "AGCF-AWS-059",
       "version": "1.0.0",
-      "digest": "1245dc9f019ba7cab57df7a0e1dcaf9262437915dc7b81c9bf8d474d5f835986",
+      "digest": "9ae0a9fc4cdba333fe18191240e052f99a5aae3636aa57d87ba0642f51c18cdb",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-059",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -256,7 +256,7 @@
     {
       "policyId": "AGCF-AWS-060",
       "version": "1.0.0",
-      "digest": "e2d673b71ed7fd5785c588c1a90fb3a26c8d6db42a5274e4b87dd4fb0454577d",
+      "digest": "313ecd701ba7769d62523cbbc36cb9126cb5bcd2d6da29d144c7ad7a318a341f",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-060",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -268,7 +268,7 @@
     {
       "policyId": "AGCF-AWS-061",
       "version": "1.0.0",
-      "digest": "ea22a87f5e05e89b16b3b044f6c1f0c1118dc472d6cc4b0d7247c1dce44cd92c",
+      "digest": "0b32acd059bc0ed53a536aabeddfab1bbfb84c7e926b2ad90a538fc1a208e5a7",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-061",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -280,7 +280,7 @@
     {
       "policyId": "AGCF-AWS-062",
       "version": "1.0.0",
-      "digest": "b50d61c519e83a4dc6b97480d28ede27ab41562ac98f7acbc17f7feaf7208265",
+      "digest": "a6ef8eb41c64f53c74674c67cb5224f0d6f5c9a18cb0ce669a6608ae221f9887",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-062",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -292,7 +292,7 @@
     {
       "policyId": "AGCF-AWS-063",
       "version": "1.0.0",
-      "digest": "ca0390e0157638dc7eba759b7c7d5e4841a5a85fcc4356e511af8540e9c7ab80",
+      "digest": "9fb7d3e270944fdc5aa5e6492fb4fe081bbea9b054d923b235a83b5a3529da45",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-063",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -304,7 +304,7 @@
     {
       "policyId": "AGCF-AWS-064",
       "version": "1.0.0",
-      "digest": "0604be8c6c7822a05f6527acd80443dd2c8a423b5171172a16a60a4bc7b591e5",
+      "digest": "a80c458df599c7d1df1d817d9140c7d9d999fae8981ec564ebbe9f0bd68f6277",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-064",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -316,7 +316,7 @@
     {
       "policyId": "AGCF-AWS-065",
       "version": "1.0.0",
-      "digest": "00868538a96e53778413aa54530378d8aa363a1ea14adf0bc7d8c960ac9a343e",
+      "digest": "ae30561a9827dffbb98d9f1680edfae13c607f21c1cbc50368a0a762029096e5",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-065",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -328,7 +328,7 @@
     {
       "policyId": "AGCF-AWS-066",
       "version": "1.0.0",
-      "digest": "7cde89aba8accd3367cd452614defc11c66f83679c6285a877f82a5499c9afd7",
+      "digest": "767d38f32bc718b86e96d12e959edf057bf6151cc13fba06da72de965dd24aa8",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-066",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -340,7 +340,7 @@
     {
       "policyId": "AGCF-AWS-067",
       "version": "1.0.0",
-      "digest": "8f78ac884e75213443cf552ff01f538c90ed3e69feac1778f50781f05ba8e1c6",
+      "digest": "bd68a66afbc21d49fec1894c18df1fd444a145376d8447f2476473fc74647ead",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-067",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -352,7 +352,7 @@
     {
       "policyId": "AGCF-AWS-068",
       "version": "1.0.0",
-      "digest": "38fe98563122b0f80f02a78fb6945e6ebc127e137b96ae7a201c5be8efd7ec0b",
+      "digest": "d471ca6089f2caed18a4322312948a0be65fa40d32b8a8fa8f594d5457d4f671",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-068",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -364,7 +364,7 @@
     {
       "policyId": "AGCF-AZR-033",
       "version": "1.0.0",
-      "digest": "5e82e65006e3da5e89d9d8434d8b60d755346c2d8bad321e4c84dd1360761574",
+      "digest": "601118451fbde24eadbd2f69735e9c11fc79628143c903177cd35f6ba9b7e1ca",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-033",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -376,7 +376,7 @@
     {
       "policyId": "AGCF-AZR-034",
       "version": "1.0.0",
-      "digest": "b83b09e4a30b83798f1437128487e27d41207fcd678d9f7e686e372655693a91",
+      "digest": "120f3951d72b3a55de02ca0485b7925c3016a74faf2083d1c40a73ed619365b3",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-034",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -388,7 +388,7 @@
     {
       "policyId": "AGCF-AZR-035",
       "version": "1.0.0",
-      "digest": "dbaef20696b1421c7317995dfc6f4da96247edf8f4bbb1554f6921aa92ef49dd",
+      "digest": "f1f10a299c13d0a0f3253c849382a2ecec8c494fece12473e7a579d11193d9ea",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-035",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -400,7 +400,7 @@
     {
       "policyId": "AGCF-AZR-036",
       "version": "1.0.0",
-      "digest": "65195885a5619fe3a73b2e3ab3347ed95753683d7bdef486b438fd339cb0efe5",
+      "digest": "9ede2c415fbc7cbb870fbb334700f6e7dd3999fd8162cd049bd49b5b32e29bed",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-036",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -412,7 +412,7 @@
     {
       "policyId": "AGCF-AZR-037",
       "version": "1.0.0",
-      "digest": "4e751fda2d083554bc1023bac70e8323813872b8edfc158dab7354a86a9b2cd1",
+      "digest": "20b81d8c39c257e4d56d4a6fbe044a9d08993b1154ad4a35b4678e78bc9e7b5d",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-037",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -424,7 +424,7 @@
     {
       "policyId": "AGCF-AZR-038",
       "version": "1.0.0",
-      "digest": "bff48e1563aaa8090c6d9a915c40e72dd1307c8ed56535c72c3529ac6d3bf290",
+      "digest": "61e8f9cdf2248e2b9744b7255787723111c714e7f0e2d51e5712cab749941c4e",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-038",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -436,7 +436,7 @@
     {
       "policyId": "AGCF-AZR-039",
       "version": "1.0.0",
-      "digest": "b13e699106326a27eccbd9cd7e2d63b292ac1218d0c5cff0d72a8f985e9f1f4c",
+      "digest": "c80150ceddda455fd898ae96779a3fa952ecc7fa8f15c0f0a058b9b2cb52bb7b",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-039",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -448,7 +448,7 @@
     {
       "policyId": "AGCF-AZR-040",
       "version": "1.0.0",
-      "digest": "c6723ee8888588f091002423ed3cfa0de7e7e6a5ea5811c69075299b37373624",
+      "digest": "b43bc8133eaad8e677f759743c7df0d6fbdb716eeeac1b7ce75fd3d6c1084394",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-040",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -460,7 +460,7 @@
     {
       "policyId": "AGCF-AZR-041",
       "version": "1.0.0",
-      "digest": "3793eae46d61e0829fbbca9ca844a3b14f6fbcf91ae5b74aa02978b9dcc979de",
+      "digest": "3e2201da50e77749e46b14466c5c22798b1a4e0231f9f09731e58734e2412d9e",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-041",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -472,7 +472,7 @@
     {
       "policyId": "AGCF-AZR-042",
       "version": "1.0.0",
-      "digest": "ba202b1b71c4d8765f48a840d670ee1e06977926a5f7a2131d967256d5c9d70c",
+      "digest": "3fb2d292365beb28754a6acba95ef998d0bd30eb891c3fd7e9cdf5dc26f9d2f3",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-042",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -484,7 +484,7 @@
     {
       "policyId": "AGCF-AZR-043",
       "version": "1.0.0",
-      "digest": "bf535779c6ad183ba407495f8f5698b60db12fafc5db2cc99cd7de24cab4b68a",
+      "digest": "8678ef124c3c75d3e1d1d9b4ab1d912eadb03973995734ace965c4876027386b",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-043",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -496,7 +496,7 @@
     {
       "policyId": "AGCF-AZR-044",
       "version": "1.0.0",
-      "digest": "c2c4e0d6e10540e01845d1a670099c0234a31e8b7dc089e12abee4d3a7a8c565",
+      "digest": "955976a99ec8b2800436ba076fea5096842211678026c5a2158870523876ddaf",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-044",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -508,7 +508,7 @@
     {
       "policyId": "AGCF-AZR-045",
       "version": "1.0.0",
-      "digest": "84f7987ca19ad9cf69bf7ef3a7eb59265f1d8ee3f12f287fc401ef0c8248e898",
+      "digest": "c7b66356155b982d77d9d0b54ab8b9e436ae2ea2a2ffbaf48974240f2c0760f2",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-045",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -520,7 +520,7 @@
     {
       "policyId": "AGCF-AZR-046",
       "version": "1.0.0",
-      "digest": "fe6b8e09e3f66b43a8aadb0eaec06129c94dffbf275c230e129d3ed5a56b88f2",
+      "digest": "b922fd941ffd2d5fdd9fb435efdf956ab44f1b923ccbbe5b1bffbfe77efb1cd2",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-046",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -532,7 +532,7 @@
     {
       "policyId": "AGCF-AZR-047",
       "version": "1.0.0",
-      "digest": "335a98f32fe7a5a7e12b9a5c3bab773890bbc1b85b75b4bc51bc88fb2c059a21",
+      "digest": "1fd8e147eb67d4047b1c3a97115e993cc2a3c7119552f6f2c6d0c43b800ef747",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-047",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -544,7 +544,7 @@
     {
       "policyId": "AGCF-AZR-048",
       "version": "1.0.0",
-      "digest": "b01c06b890df243e2b8645dd0534a871a1cd0b7c6457c8f6cb4428c3d6bc6c1d",
+      "digest": "dba0ebd9d991ec02b4cdb15ca5fc5d353b4e36ba01c0105cc4abc4a452284982",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-048",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -556,7 +556,7 @@
     {
       "policyId": "AGCF-AZR-049",
       "version": "1.0.0",
-      "digest": "9616857c48f05dc504b81711b31e55ebcff91fc4c39ae9ac69f49b41450ed909",
+      "digest": "254f03203b7404be8a284139ca95e7f5cd6dbba8f1de6a47feb177e66bb0ff0e",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-049",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -568,7 +568,7 @@
     {
       "policyId": "AGCF-AZR-050",
       "version": "1.0.0",
-      "digest": "faa4944111b07d7bf826b730aa8b9778ee765e64948ecf173adb3321d53dc352",
+      "digest": "ba71a08f26a3463aaa0e3bf7f4b00205de6d8631912600df9861194d96734852",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-050",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -580,7 +580,7 @@
     {
       "policyId": "AGCF-AZR-051",
       "version": "1.0.0",
-      "digest": "02273a88d7435c80f5c6b9afa47798dec110352c5fd624f6a103578eeeda3fc6",
+      "digest": "6a9937dd21eca8ed9fe7f908f85c4a755e16b70e918dcedad468b5bdc4d8a760",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-051",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -592,7 +592,7 @@
     {
       "policyId": "AGCF-AZR-052",
       "version": "1.0.0",
-      "digest": "e97e5df9fe344b33075c07d3ea9f578b4313bf6b50efa8bd3fa77902543b3901",
+      "digest": "e100e74ab7c7a78d9d0a0f868c77a9330b93e8b354e1263064477c9ad0b1acc2",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-052",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -604,7 +604,7 @@
     {
       "policyId": "AGCF-AZR-053",
       "version": "1.0.0",
-      "digest": "8b7e98a5a1ffbbe0a5c5cce0e416eccdcd0a3e821f5aee4ab19f86773c816ded",
+      "digest": "dc7f831719df373a93a0ec0ecc4405558cd11dc929ae3ee2067dc5903f84b4d8",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-053",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -616,7 +616,7 @@
     {
       "policyId": "AGCF-AZR-054",
       "version": "1.0.0",
-      "digest": "9ff00b52ec011a1d5ea3575274a3fc978c8321a7f347e8fbfdae631dc04c1f4a",
+      "digest": "9ec25b11ac8f7b59785f1c1019bd1af79988c0b8ba2cadfac50af5f319ed95e0",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-054",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -628,7 +628,7 @@
     {
       "policyId": "AGCF-AZR-055",
       "version": "1.0.0",
-      "digest": "87e7d4025ef67aec744a3a3ab56db267a01142f8e0a1b9022267ea675f1e3167",
+      "digest": "11268ceaa5fb0a129f3e89377bf40a3d4623d03c64e2dab02fc323c864296ba1",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-055",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -640,7 +640,7 @@
     {
       "policyId": "AGCF-AZR-056",
       "version": "1.0.0",
-      "digest": "c65d68a6c45b28ff8c17d943824bfb226e0521362ece941a7b877a4ed9951357",
+      "digest": "e71bd90a6ac7477313801cd410ea0cdddc38cdfa337944c94233b1bde13f8a74",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-056",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -652,7 +652,7 @@
     {
       "policyId": "AGCF-AZR-057",
       "version": "1.0.0",
-      "digest": "438e0b4d0376f3173e23efd7f2c87b213d3135397b86b8ca1349620b515e95ef",
+      "digest": "4110e972b69bdeb8c72d65b372136462e5ffd222a21f67c26e8d5bfad909ba9f",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-057",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -664,7 +664,7 @@
     {
       "policyId": "AGCF-AZR-058",
       "version": "1.0.0",
-      "digest": "751f3c437672b737fe172e13153c2b93430103b705d41899452b625b41c6a3ad",
+      "digest": "edef222660d8f5ef21c12a6f43b9b1aa8844556627718916d882e60e36737bcb",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-058",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -676,7 +676,7 @@
     {
       "policyId": "AGCF-AZR-059",
       "version": "1.0.0",
-      "digest": "0e2a862d3ac3e53cfb9df8a8f3b4346d8c13d1d22bb4836caf84ead67e4735d2",
+      "digest": "7302c6492f6fe27f440281127923f3043b1e59608ce6bd215a2dd35dbd729045",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-059",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -688,7 +688,7 @@
     {
       "policyId": "AGCF-AZR-060",
       "version": "1.0.0",
-      "digest": "1720a4c88e6095ddc109e67f074a0726a1722e3e11294402b87b94646a674524",
+      "digest": "bcf4aa1d80e1add47edb9a3dfd9e174f8e1beb2998174e1eccda6f8a97ad712f",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-060",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -700,7 +700,7 @@
     {
       "policyId": "AGCF-AZR-061",
       "version": "1.0.0",
-      "digest": "3fbe44e7f135abc0cddf72358ea9588b6481931d1b9f18114727211b058451a0",
+      "digest": "0194cbf7c92b0d9622a9608aecda38da689921a2977700d6ad4a2067ef6a2192",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-061",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -712,7 +712,7 @@
     {
       "policyId": "AGCF-AZR-062",
       "version": "1.0.0",
-      "digest": "ee8b9effd3f9dbca12106a0e96c853b9707d0c2b8b88e431e4d0da4f4ccae159",
+      "digest": "fc27d610d36fd1f46db18d16fa2740d9a1f4d55960ce63811263bb879c0a3a9e",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-062",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -724,7 +724,7 @@
     {
       "policyId": "AGCF-AZR-063",
       "version": "1.0.0",
-      "digest": "206baff9f75fa53e5cf9effc18a96fd5f60ff2322ac1911fb53aecf4159a904f",
+      "digest": "b39683ad58e8613e7720cbb8f97760407103fce9b10504e55cd1ae6a5ab38e7f",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-063",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -736,7 +736,7 @@
     {
       "policyId": "AGCF-AZR-064",
       "version": "1.0.0",
-      "digest": "3e31720f666b0c5d3853700db8ddfb339f7e4bc2cb6330f14c2c377ce35a16e1",
+      "digest": "cf68129deccece6225d7a2f058f9ca688b4440944d8cc4d2374475b194843c5b",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-064",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -748,7 +748,7 @@
     {
       "policyId": "AGCF-AZR-065",
       "version": "1.0.0",
-      "digest": "58a09b7cb68fb30b08ae12af745a5a69a20446df7587fde75b704c4b0483cdda",
+      "digest": "8da7f0a7e34197de4dbd89d4ae49f20d440ea35de4f08e29c34b33e9289c8c12",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-065",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -760,7 +760,7 @@
     {
       "policyId": "AGCF-AZR-066",
       "version": "1.0.0",
-      "digest": "c2cbf73d5bb0ffa5aad29f15ac50b3d8421397b4db8a03639e32f96c86165860",
+      "digest": "1653c75cde112d6a22536088f185eb17fb8836bc39b177c9452789bfcf814a62",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-066",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -772,7 +772,7 @@
     {
       "policyId": "AGCF-AZR-067",
       "version": "1.0.0",
-      "digest": "bdcc7f582f83ee92d4d84fb97d63970e01ab8bada67035519aa1304eda7cebb3",
+      "digest": "1bcb027c7e4a7bea460fb592f4fa66aca977cee5fb1cf32bf55ca4cadab91abe",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-067",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -784,7 +784,7 @@
     {
       "policyId": "AGCF-AZR-068",
       "version": "1.0.0",
-      "digest": "f73b582a881bf256f67e31f504ea706fac65942f89fa91ce7f637dd3033363b3",
+      "digest": "41f83537b16cfe9023c8df64db53955f2ca94a25b0ffdc14a4a1800e1d4bf2aa",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-068",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -796,7 +796,7 @@
     {
       "policyId": "AGCF-AZR-069",
       "version": "1.0.0",
-      "digest": "771ef58fc5c984f1d67964649d97600fd772f19dad0a2298f01f0733ca5cd3d3",
+      "digest": "6da5d38daa5a4f4187a90d944963d5307806e06eeb3b7e7cbf7e9a763b5a3aee",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-069",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -808,7 +808,7 @@
     {
       "policyId": "AGCF-AWS-069",
       "version": "1.0.0",
-      "digest": "fc7c1e8d34741a61e9a276409fe868e632c653c64ba8a2511257cf0ad5ec7761",
+      "digest": "a330dd57d6e0bee1cab463c5af5e2fd67e9122618fd24f3848a7d72f13719a55",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-069",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -820,7 +820,7 @@
     {
       "policyId": "AGCF-AWS-070",
       "version": "1.0.0",
-      "digest": "d64d01a0d1b951006359f5321fb7fa85ded55a242e0c0076a2224c82075f9963",
+      "digest": "b4fd3bcc3872e6a2e35f311b04e647e47f8f2f10dfdcb26c1af9fd393de34e48",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-070",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -832,7 +832,7 @@
     {
       "policyId": "AGCF-AWS-071",
       "version": "1.0.0",
-      "digest": "56c5d728cf1d7eade6a455cce0484baebbfbc3e355ddc0adfa515b75e3857f25",
+      "digest": "2d5413a1133e9d55ee8fe2e253b5fc46c4b5a5239ff7dd115ce5c519204c1b7c",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-071",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -844,7 +844,7 @@
     {
       "policyId": "AGCF-AWS-072",
       "version": "1.0.0",
-      "digest": "4be06c4433280d058f82ef2e437179d3c96404aa828cb76b0351da4ab1f32238",
+      "digest": "ff09e62bb5c8616ce4494edebcc324074e5765c45ea05b05987dda81c6c84820",
       "provider": "AWS",
       "controlObjectiveId": "AGCF-OBJ-P2-AWS-072",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -856,7 +856,7 @@
     {
       "policyId": "AGCF-AZR-070",
       "version": "1.0.0",
-      "digest": "0aa2935fe1f01465f87fcd3e74f5878faa0746da947b2930a51c5edc7f8dda45",
+      "digest": "4dd46ad23842f6402db1efc63f733496bb9d671f111bd7bc0beded25e6d0a4ad",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-070",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -868,7 +868,7 @@
     {
       "policyId": "AGCF-AZR-071",
       "version": "1.0.0",
-      "digest": "5875020211d7f6a177a017a7a61dba4369e099a50698db5bb02a631531a7a9a4",
+      "digest": "06d10582412602fa780019baf9ccc4297489064ef57715f15c13b4ea440d7d8c",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-071",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -880,7 +880,7 @@
     {
       "policyId": "AGCF-AZR-072",
       "version": "1.0.0",
-      "digest": "848568738e9733674a5b6cb76a9438a35742919b644799c1c65567473836a499",
+      "digest": "6ae99e90821211b930bb5f606b44ecc5c2909a5ecaada41f814778d0b207759f",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-072",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -892,7 +892,7 @@
     {
       "policyId": "AGCF-AZR-073",
       "version": "1.0.0",
-      "digest": "7cc28e0d9f5e84b4d368e6097eb45ae09206a979938a51a7c1ae7aaff6b658ef",
+      "digest": "040ddd8b413d590418677fa2d7b36575812272bce7fc15c1c204031dad0ffab6",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-073",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -904,7 +904,7 @@
     {
       "policyId": "AGCF-AZR-074",
       "version": "1.0.0",
-      "digest": "c0e4f1952361bd54103cb1a76265c74afb7115bd2e5e7675a2dce114aef1191f",
+      "digest": "54f16fd3f5689e1da4dab34ba48678963fc0441a67063b621ae2ec75e8610dd0",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-074",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -916,7 +916,7 @@
     {
       "policyId": "AGCF-AZR-075",
       "version": "1.0.0",
-      "digest": "c82fa5e59641fdcdd4266de421986006f2bd956e656aaf766b8626e09df9528d",
+      "digest": "d01b9188bbfc6fd47e4ce4db7c8d003dd552f3de12c7f153e7c000bc6948f709",
       "provider": "AZURE",
       "controlObjectiveId": "AGCF-OBJ-P2-AZURE-075",
       "evaluationMode": "ARTIFACT_FACTS",
@@ -928,7 +928,7 @@
     {
       "policyId": "AGCF-XSP-007",
       "version": "1.0.0",
-      "digest": "38295898e29907ea76b52a7479ec72a4afdf5540c774064cc4472bda9785349a",
+      "digest": "85c8028933f2cb35c53f3030da2a93ded4dd16045d2ffb5aef0bf9609f44e50e",
       "provider": "MULTI_CLOUD",
       "controlObjectiveId": "AGCF-OBJ-P2-XSP-007",
       "evaluationMode": "CORRELATION_PATH",
@@ -940,7 +940,7 @@
     {
       "policyId": "AGCF-XSP-008",
       "version": "1.0.0",
-      "digest": "fedfbfb21240fd6dd5e9da910cfac2fae4599aeb383a55618ec87e76c56c955b",
+      "digest": "8e291fbcbe698749336c98d395961407aa03da77dbccff9b0fbc5a41ccf783aa",
       "provider": "MULTI_CLOUD",
       "controlObjectiveId": "AGCF-OBJ-P2-XSP-008",
       "evaluationMode": "CORRELATION_PATH",
@@ -952,7 +952,7 @@
     {
       "policyId": "AGCF-XSP-009",
       "version": "1.0.0",
-      "digest": "2cee0cc2e9ebef9f2b57106b67ff555e68b41ac3b5b09a0f5f06e4667e5f181e",
+      "digest": "dc28ad7f99437af1c28b8363e43d55789fe0e23fe3efe6650b9adca5021bcc38",
       "provider": "MULTI_CLOUD",
       "controlObjectiveId": "AGCF-OBJ-P2-XSP-009",
       "evaluationMode": "CORRELATION_PATH",
@@ -964,7 +964,7 @@
     {
       "policyId": "AGCF-XSP-010",
       "version": "1.0.0",
-      "digest": "50abb49aeb5585c9a0b06f94bf61ff4c6445681490ea3dbc07f8e4bc5fc7d89a",
+      "digest": "e603c05d65060b88a63c4c48b36558950997cd1cc2b7d2bd7883a62671a6384f",
       "provider": "MULTI_CLOUD",
       "controlObjectiveId": "AGCF-OBJ-P2-XSP-010",
       "evaluationMode": "CORRELATION_PATH",
@@ -976,7 +976,7 @@
     {
       "policyId": "AGCF-XSP-011",
       "version": "1.0.0",
-      "digest": "762dce72867d65581ee9a27b48940d002d71571a473db671bae76feb73d09064",
+      "digest": "f8a2e9ad8c0b6c2f6a54d28a6e4a3cec34b55644f70b9b7dc87128562dd5b130",
       "provider": "MULTI_CLOUD",
       "controlObjectiveId": "AGCF-OBJ-P2-XSP-011",
       "evaluationMode": "CORRELATION_PATH",
@@ -988,7 +988,7 @@
     {
       "policyId": "AGCF-XSP-012",
       "version": "1.0.0",
-      "digest": "91886fbbcabb756256ba2cc63451b299b15ab5dad6208d2a077892a73159af80",
+      "digest": "2713066be75f575be8c123ba9c3c48bb73f5590ff5a460a3887d2d2c42166f12",
       "provider": "MULTI_CLOUD",
       "controlObjectiveId": "AGCF-OBJ-P2-XSP-012",
       "evaluationMode": "CORRELATION_PATH",

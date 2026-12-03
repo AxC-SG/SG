@@ -62,20 +62,6 @@
       "controlId": "LLM02",
       "mappingType": "PARTIAL",
       "rationale": "AWS STORE evidence contributes directly to this risk but is not a certification claim."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "DSP-17",
-      "mappingType": "PARTIAL",
-      "rationale": "AWS STORE normalized evidence contributes to this control."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "I&S-03",
-      "mappingType": "PARTIAL",
-      "rationale": "AWS STORE normalized evidence contributes to this control."
     }
   ],
   "parameterDefinitions": [],
