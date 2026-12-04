@@ -53,7 +53,7 @@ public final class AiSecurityFieldContract {
             "invocationLoggingEnabled", "invocationState", "jobName", "jobType", "kind", "kmsKeyArn", "lambdaArn", "lambdaUrlAuthType",
             "lastSynchronizedAt", "localAuthEnabled", "location", "managed", "managedIdentityAssigned",
             "minimumStrength", "mlLocalAuthEnabled", "model", "modelArn", "modelDeployment", "modelFormat",
-            "modelKmsKeyArn", "modelLifecycleStatus", "modelName", "modelPublisher", "modelType", "modelVersion",
+            "modelIdentifier", "modelKmsKeyArn", "modelLifecycleStatus", "modelName", "modelPublisher", "modelType", "modelVersion",
             "msaAppType", "nativeKind", "networkDefaultAction", "originalArmId", "outboundAuthType", "outputModalities",
             "memoryId", "ownerAccountId", "permissionBoundaryAttached", "piiEntities", "piiEntityCount", "policyEngineMode", "principalType", "privateEndpoint", "privateEndpointCount",
             "productionVariants", "profanityFilterEnabled", "protocol", "provider", "providerName", "provisioningState",

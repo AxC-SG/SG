@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AWS-030",
   "version": "1.0.0",
-  "name": "Provisioned model or inference profile is in an unhealthy state",
-  "description": "Detects when provisioned model or inference profile is in an unhealthy state using only declared evidence.",
+  "name": "Bedrock provisioned model has failed",
+  "description": "AWS reports the provisioned model as failed.",
   "securityIntent": "Prevent the risk condition described by AGCF-AWS-030.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Open Provisioned Throughput in the Bedrock console, read the failure message and create it again. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -17,9 +17,15 @@
       "predicate": {
         "fact": "resource.status_observed",
         "in": [
-          "FAILED",
-          "STOPPED",
-          "UNHEALTHY"
+          "FAILED"
+        ]
+      },
+      "passRequires": {
+        "fact": "resource.status_observed",
+        "in": [
+          "CREATING",
+          "INSERVICE",
+          "UPDATING"
         ]
       }
     }
@@ -32,10 +38,11 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "AI_MODEL"
+  ],
   "nativeKinds": [
-    "AWS_BEDROCK_PROVISIONED_MODEL",
-    "AWS_BEDROCK_INFERENCE_PROFILE"
+    "AWS_BEDROCK_PROVISIONED_MODEL"
   ],
   "requiredCapabilities": [
     "BEDROCK_MODELS_JOBS"
@@ -61,5 +68,7 @@
       "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-030/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-030/1.0.0.json",
+  "trueMeans": "The status is FAILED.",
+  "falseMeans": "The provisioned model has any other known AWS status. Any other status, or one that was not read, is unknown."
 }

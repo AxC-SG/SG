@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AZR-007",
   "version": "1.0.0",
-  "name": "Managed AI resource provisioning state is failed or non-succeeded",
-  "description": "Detects when managed AI resource provisioning state is failed or non-succeeded using only declared evidence.",
+  "name": "Azure AI resource setup failed or was canceled",
+  "description": "Azure reports that the last setup or change failed or was canceled.",
   "securityIntent": "Prevent the risk condition described by AGCF-AZR-007.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Open the resource in the Azure portal, read the failed operation in the activity log and repeat it. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -18,8 +18,21 @@
         "fact": "resource.provisioning_state_observed",
         "in": [
           "FAILED",
-          "CANCELED",
-          "DELETING"
+          "CANCELED"
+        ]
+      },
+      "passRequires": {
+        "fact": "resource.provisioning_state_observed",
+        "in": [
+          "SUCCEEDED",
+          "ACCEPTED",
+          "CREATING",
+          "PROVISIONING",
+          "UPDATING",
+          "MOVING",
+          "DELETING",
+          "RESOLVINGDNS",
+          "SOFTDELETED"
         ]
       }
     }
@@ -32,7 +45,9 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "OTHER_AI_ARTIFACT"
+  ],
   "nativeKinds": [
     "AZURE_AI_ACCOUNTS",
     "AZURE_ML_WORKSPACES",
@@ -62,5 +77,7 @@
       "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-007/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-007/1.0.0.json",
+  "trueMeans": "The provisioning state is Failed or Canceled.",
+  "falseMeans": "The resource has any other known state. Any other status, or one that was not read, is unknown."
 }

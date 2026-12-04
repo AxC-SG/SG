@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AWS-036",
   "version": "1.0.0",
-  "name": "SageMaker endpoint, model package, or execution space is in a failed terminal state",
-  "description": "Detects when sageMaker endpoint, model package, or execution space is in a failed terminal state using only declared evidence.",
+  "name": "SageMaker endpoint, model package or space has failed",
+  "description": "AWS reports the resource as failed, or the endpoint as out of service.",
   "securityIntent": "Prevent the risk condition described by AGCF-AWS-036.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Open the resource in the SageMaker console, read the failure reason and fix or delete it. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -18,7 +18,24 @@
         "fact": "resource.status_observed",
         "in": [
           "FAILED",
-          "STOPPED"
+          "OUTOFSERVICE",
+          "UPDATEROLLBACKFAILED",
+          "UPDATE_FAILED",
+          "DELETE_FAILED"
+        ]
+      },
+      "passRequires": {
+        "fact": "resource.status_observed",
+        "in": [
+          "CREATING",
+          "UPDATING",
+          "SYSTEMUPDATING",
+          "ROLLINGBACK",
+          "INSERVICE",
+          "DELETING",
+          "PENDING",
+          "INPROGRESS",
+          "COMPLETED"
         ]
       }
     }
@@ -61,5 +78,7 @@
       "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-036/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-036/1.0.0.json",
+  "trueMeans": "The status is Failed, OutOfService, UpdateRollbackFailed, Update_Failed or Delete_Failed.",
+  "falseMeans": "The resource has any other known AWS status. Any other status, or one that was not read, is unknown."
 }

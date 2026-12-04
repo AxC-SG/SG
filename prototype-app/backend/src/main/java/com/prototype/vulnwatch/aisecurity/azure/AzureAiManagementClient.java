@@ -160,7 +160,7 @@ public class AzureAiManagementClient {
         }
         RoleEvidence roles = requested.contains("AZURE_RBAC_GLOBAL")
                 ? collectRoleEvidence(credential, subscriptionId, resources, failures) : RoleEvidence.NONE;
-        return new DiscoverySnapshot(resources, failures, roles);
+        return new DiscoverySnapshot(resources, failures, roles, requested.contains("AZURE_DIAGNOSTIC_SETTINGS"));
     }
 
     private void collectAgentIdentities(
@@ -1098,10 +1098,17 @@ public class AzureAiManagementClient {
     public record DiscoverySnapshot(
             Map<String, List<AzureResource>> resources,
             Map<String, AzureApiFailure> failures,
-            RoleEvidence roles
+            RoleEvidence roles,
+            boolean settingsRead
     ) {
         public DiscoverySnapshot(Map<String, List<AzureResource>> resources, Map<String, AzureApiFailure> failures) {
             this(resources, failures, RoleEvidence.NONE);
+        }
+
+        /** Settings read says whether this scan asked Azure for log settings. */
+        public DiscoverySnapshot(Map<String, List<AzureResource>> resources, Map<String, AzureApiFailure> failures,
+                                 RoleEvidence roles) {
+            this(resources, failures, roles, false);
         }
     }
 

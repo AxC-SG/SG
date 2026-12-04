@@ -63,6 +63,15 @@ class AiSecurityPolicyConfigurationPostgresIntegrationTest {
     @MockitoBean private IngestionJobWorkerService ingestionJobWorkerService;
     @MockitoBean private FindingDeltaQueueService findingDeltaQueueService;
 
+    /** Platform V40 hides these older rules; this test uses them only as examples of how the engine works. */
+    @org.junit.jupiter.api.BeforeEach
+    void showExampleRules() {
+        com.prototype.vulnwatch.service.TenantContext.runAsPlatform(() -> jdbc.update("update platform.ai_grid_policy_distribution d"
+                + " set available=true, rollout_stage='GENERAL_AVAILABILITY', pinned_version=v.version from platform.ai_grid_policy_versions v"
+                + " where v.policy_id=d.policy_id and v.lifecycle='PUBLISHED' and not d.available and d.policy_id in"
+                + " ('AWS_BEDROCK_WEAK_GUARDRAIL','AZURE_RAI_POLICY_NON_BLOCKING_FILTER')", Map.of()));
+    }
+
     @Test
     void excludingAnArtifactSuppressesItsOpenFindingAndReincludingReopensIt() {
         Tenant tenant = provision("Scope Exceptions Co", "scope-exceptions-co");

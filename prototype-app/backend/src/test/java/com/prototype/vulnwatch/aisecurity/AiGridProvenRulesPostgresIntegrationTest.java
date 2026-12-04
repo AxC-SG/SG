@@ -122,7 +122,7 @@ class AiGridProvenRulesPostgresIntegrationTest {
             assertTrue(RULES.stream().noneMatch(rule -> "PASS".equals(result(tenant, ids.get(rule)))));
 
             tenantExecution.run(tenant, () -> assertEquals(0, jdbc.queryForObject(
-                    "select count(*) from findings where policy_id in ('AGCF-AWS-023','AGCF-AWS-024','AGCF-AWS-043','AGCF-AWS-046')",
+                    "select count(*) from findings where policy_version='2.0.0' and policy_id in ('AGCF-AWS-023','AGCF-AWS-024','AGCF-AWS-043','AGCF-AWS-046')",
                     Map.of(), Integer.class)));
         } finally {
             ids.values().forEach(id -> previews.end(id, "platform-owner"));
@@ -149,8 +149,8 @@ class AiGridProvenRulesPostgresIntegrationTest {
         Tenant tenant = provision("S3 Live Co", "s3-live-co");
         Map<String, Object> open = bucket(true, true, List.of(), true);
         scan(tenant, open, "SCANNED_CLEAN", true);
-        // Version 1.0.0 is live and reports the knowledge base.
-        assertEquals(List.of("OPEN:AWS_BEDROCK_KNOWLEDGE_BASE"), findings(tenant, "AGCF-AWS-017"));
+        // Version 1.0.0 is live and reports the bucket too.
+        assertEquals(List.of("OPEN:AWS_S3_BUCKET"), findings(tenant, "AGCF-AWS-017"));
 
         List<Map<String, Object>> saved = TenantContext.runAsPlatform(() -> jdbc.queryForList(
                 "select policy_id,row_to_json(d)::text saved from platform.ai_grid_policy_distribution d"
@@ -158,9 +158,8 @@ class AiGridProvenRulesPostgresIntegrationTest {
         try {
             release(tenant, "AGCF-AWS-017", "AGCF-AWS-024", "AGCF-AWS-043");
             scan(tenant, open, "SCANNED_CLEAN", true);
-            assertEquals(List.of("AUTO_CLOSED:AWS_BEDROCK_KNOWLEDGE_BASE", "OPEN:AWS_S3_BUCKET"), findings(tenant, "AGCF-AWS-017"));
+            assertEquals(List.of("OPEN:AWS_S3_BUCKET"), findings(tenant, "AGCF-AWS-017"));
             assertEquals(List.of(), findings(tenant, "AGCF-AWS-043"));
-            assertEquals("AUTO_POLICY_VERSION_SUPERSEDED", closedReason(tenant, "AGCF-AWS-017", "AWS_BEDROCK_KNOWLEDGE_BASE"));
             String evidence = tenantExecution.run(tenant, () -> jdbc.queryForObject(
                     "select evidence::text from findings where policy_id='AGCF-AWS-017' and status='OPEN'", Map.of(), String.class));
             assertTrue(evidence.contains("First agent") && evidence.contains("Second agent"), evidence);
@@ -168,7 +167,7 @@ class AiGridProvenRulesPostgresIntegrationTest {
             // Sensitive data is confirmed: 024 takes over and 017 is closed as a duplicate, not as fixed.
             scan(tenant, open, "SCANNED_PII_FOUND", true);
             assertEquals(List.of("OPEN:AWS_S3_BUCKET"), findings(tenant, "AGCF-AWS-024"));
-            assertEquals(List.of("AUTO_CLOSED:AWS_BEDROCK_KNOWLEDGE_BASE", "AUTO_CLOSED:AWS_S3_BUCKET"), findings(tenant, "AGCF-AWS-017"));
+            assertEquals(List.of("AUTO_CLOSED:AWS_S3_BUCKET"), findings(tenant, "AGCF-AWS-017"));
             assertEquals("AUTO_DUPLICATE", closedReason(tenant, "AGCF-AWS-017", "AWS_S3_BUCKET"));
 
             // The tenant turns 024 off, so 017 must report the public bucket again.

@@ -114,6 +114,36 @@ class AzureRuleSettingsTest {
     }
 
     @Test
+    void accountSettingsThatWereNotReadAreNotGuessed() throws Exception {
+        Map<String, Object> unread = attributes("AZURE_AI_ACCOUNTS", resource("r", "{}", "{}"), RoleEvidence.NONE);
+        for (String key : List.of("localAuthEnabled", "customerManagedKey", "diagnosticLoggingEnabled")) assertNull(unread.get(key), key);
+        Map<String, Object> read = attributes("AZURE_AI_ACCOUNTS", resource("r", "{\"x\":1}", "{}"), RoleEvidence.NONE);
+        assertEquals(true, read.get("localAuthEnabled"));
+        assertEquals(false, read.get("customerManagedKey"));
+        assertNull(attributes("AZURE_RAI_POLICIES", resource("r", "{\"x\":1}", "{}"), RoleEvidence.NONE).get("raiFilterCount"));
+        assertEquals(0, attributes("AZURE_RAI_POLICIES", resource("r", "{\"contentFilters\":[]}", "{}"), RoleEvidence.NONE).get("raiFilterCount"));
+    }
+
+    @Test
+    void loggingIsOffOnlyWhenEveryLogSettingWasRead() throws Exception {
+        AzureResource account = resource("r", "{\"x\":1}", "{}");
+        AzureResource on = resource("r/s", "{\"logs\":[{\"enabled\":true}],\"marketplacePartnerId\":\"p\"}", "{}").withParentId("r");
+        var denied = Map.of("AZURE_DIAGNOSTIC_SETTINGS", new AzureAiManagementClient.AzureApiFailure("denied", "denied", false, 403));
+        assertEquals(false, logging(account, List.of(), Map.of(), true));
+        assertEquals(true, logging(account, List.of(on), Map.of(), true));
+        assertNull(logging(account, List.of(), denied, true));
+        assertEquals(true, logging(account, List.of(on), denied, true));
+        assertNull(logging(account, List.of(), Map.of(), false));
+    }
+
+    private Object logging(AzureResource account, List<AzureResource> settings,
+                           Map<String, AzureAiManagementClient.AzureApiFailure> failures, boolean asked) {
+        Map<String, Object> values = ReflectionTestUtils.invokeMethod(service, "attributes", account, "AZURE_AI_ACCOUNTS",
+                new DiscoverySnapshot(Map.of("AZURE_DIAGNOSTIC_SETTINGS", settings), failures, RoleEvidence.NONE, asked));
+        return values.get("diagnosticLoggingEnabled");
+    }
+
+    @Test
     void storageBehindFoundryAndMachineLearningIsLinked() throws Exception {
         String id = "/subscriptions/11111111-1111-1111-1111-111111111111/resourcegroups/rg/providers/microsoft.storage/storageaccounts/docs";
         Map<String, List<AzureResource>> resources = Map.of("AZURE_STORAGE_ACCOUNTS", List.of(resource(id, "{\"allowBlobPublicAccess\":true}", "{}")),

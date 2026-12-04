@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AWS-029",
   "version": "1.0.0",
-  "name": "Bedrock custom/imported model or customization job is in a failed terminal state",
-  "description": "Detects when bedrock custom/imported model or customization job is in a failed terminal state using only declared evidence.",
+  "name": "Bedrock custom model or customization job has failed",
+  "description": "AWS reports the custom model or the customization job as failed.",
   "securityIntent": "Prevent the risk condition described by AGCF-AWS-029.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Open the job or model in the Bedrock console, read the failure message, fix the cause and run it again. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -17,7 +17,17 @@
       "predicate": {
         "fact": "resource.status_observed",
         "in": [
-          "FAILED",
+          "FAILED"
+        ]
+      },
+      "passRequires": {
+        "fact": "resource.status_observed",
+        "in": [
+          "ACTIVE",
+          "CREATING",
+          "INPROGRESS",
+          "COMPLETED",
+          "STOPPING",
           "STOPPED"
         ]
       }
@@ -34,7 +44,6 @@
   "artifactTypes": [],
   "nativeKinds": [
     "AWS_BEDROCK_CUSTOM_MODEL",
-    "AWS_BEDROCK_IMPORTED_MODEL",
     "AWS_BEDROCK_MODEL_CUSTOMIZATION_JOB"
   ],
   "requiredCapabilities": [
@@ -68,5 +77,7 @@
       "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-029/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-029/1.0.0.json",
+  "trueMeans": "The status is FAILED.",
+  "falseMeans": "The resource has any other known AWS status. A stopped job is not a failure. Any other status, or one that was not read, is unknown."
 }

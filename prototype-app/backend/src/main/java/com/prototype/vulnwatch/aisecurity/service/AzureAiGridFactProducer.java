@@ -11,8 +11,8 @@ public class AzureAiGridFactProducer implements AiGridFactProducer {
     public List<ProducedFact> produce(FactInput input) {
         if (!"AZURE".equalsIgnoreCase(input.provider())) return List.of();
         List<ProducedFact> facts = AiGridFactProducerSupport.facts();
-        AiGridFactProducerSupport.copy(input, "provisioningState", "resource.provisioning_state_observed", facts);
-        AiGridFactProducerSupport.copy(input, "status", "resource.status_observed", facts);
+        AiGridFactProducerSupport.copyStatus(input, "provisioningState", "resource.provisioning_state_observed", facts);
+        AiGridFactProducerSupport.copyStatus(input, "status", "resource.status_observed", facts);
         copyPublicAccess(input, facts);
         AiGridFactProducerSupport.copy(input, "localAuthEnabled", "identity.local_auth_enabled_configured", facts);
         AiGridFactProducerSupport.copy(input, "diagnosticLoggingEnabled", "logging.diagnostic_enabled_configured", facts);
@@ -42,11 +42,7 @@ public class AzureAiGridFactProducer implements AiGridFactProducer {
         AiGridFactProducerSupport.copy(input, "modelVersion", "model.version_configured", facts);
         AiGridFactProducerSupport.copy(input, "versionUpgradeOption", "model.version_upgrade_option_configured", facts);
         AiGridFactProducerSupport.copy(input, "endpointHost", "mcp.server_hostname_configured", facts);
-        if ("UNKNOWN".equalsIgnoreCase(input.attributes().path("configuredAuthType").asText())) {
-            facts.add(AiGridFactProducerSupport.unknown("mcp.configured_auth_type", "configuredAuthType"));
-        } else {
-            AiGridFactProducerSupport.copy(input, "configuredAuthType", "mcp.configured_auth_type", facts);
-        }
+        AiGridFactProducerSupport.copyWord(input, "configuredAuthType", "mcp.configured_auth_type", facts);
 
         AiGridFactProducerSupport.copy(input, "toolType", "agent.tool_type_configured", facts);
         AiGridFactProducerSupport.copy(input, "traffic", "ml.endpoint_traffic_configured", facts);

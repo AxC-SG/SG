@@ -10,7 +10,7 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
     public List<ProducedFact> produce(FactInput input) {
         if (!"AWS".equalsIgnoreCase(input.provider())) return List.of();
         List<ProducedFact> facts = AiGridFactProducerSupport.facts();
-        AiGridFactProducerSupport.copy(input, "status", "resource.status_observed", facts);
+        AiGridFactProducerSupport.copyStatus(input, "status", "resource.status_observed", facts);
         AiGridFactProducerSupport.copy(input, "guardrailAttached", "bedrock.agent.guardrail_attached_configured", facts);
         // Bedrock discovery exposes this as guardrailMinimumStrength.  Keep the
         // normalized minimumStrength alias for package-driven inputs, but prefer
@@ -62,8 +62,9 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
         AiGridFactProducerSupport.copy(input, "deniedTopicCount", "guardrail.denied_topic_count_configured", facts);
         AiGridFactProducerSupport.copy(input, "updatedAt", "guardrail.updated_at_observed", facts);
         AiGridFactProducerSupport.copy(input, "deletionPolicy", "data.deletion_policy_configured", facts);
-        AiGridFactProducerSupport.copy(input, "providerName", "model.provider_name_observed", facts);
-        AiGridFactProducerSupport.copy(input, "modelLifecycleStatus", "model.lifecycle_status_observed", facts);
+        AiGridFactProducerSupport.copyWord(input, "providerName", "model.provider_name_observed", facts);
+        AiGridFactProducerSupport.copyWord(input, "modelIdentifier", "model.identifier_observed", facts);
+        AiGridFactProducerSupport.copyStatus(input, "modelLifecycleStatus", "model.lifecycle_status_observed", facts);
         AiGridFactProducerSupport.copy(input, "configurationSubtype", "mcp.target_subtype_configured", facts);
         AiGridFactProducerSupport.copy(input, "endpointHost", "mcp.server_hostname_configured", facts);
         if ("AWS_AGENTCORE_GATEWAY_TARGET".equals(input.nativeKind())
@@ -89,9 +90,9 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
             AiGridFactProducerSupport.copy(input, "endpointExposure", "mcp.endpoint_exposure", facts);
         }
         AiGridFactProducerSupport.copy(input, "configuredAuthType", "mcp.configured_auth_type", facts);
-        AiGridFactProducerSupport.copy(input, "inboundAuthType", "mcp.inbound_auth_type", facts);
-        AiGridFactProducerSupport.copy(input, "outboundAuthType", "mcp.outbound_auth_type", facts);
-        AiGridFactProducerSupport.copy(input, "status", "mcp.target_status", facts);
+        AiGridFactProducerSupport.copyWord(input, "inboundAuthType", "mcp.inbound_auth_type", facts);
+        AiGridFactProducerSupport.copyWord(input, "outboundAuthType", "mcp.outbound_auth_type", facts);
+        AiGridFactProducerSupport.copyStatus(input, "status", "mcp.target_status", facts);
         // Phase 2 normalized facts are deliberately scalar classifications.  The
         // connector may derive them from bounded IAM, S3, telemetry, registry, or
         // SageMaker calls; this producer never persists provider policy bodies.
@@ -141,7 +142,7 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
                     input.attributes().has("kmsKeyArn") ? "kmsKeyArn" : "modelKmsKeyArn"));
         }
         if ("AI_AGENT".equals(input.artifactType())) {
-            AiGridFactProducerSupport.copy(input, "status", "agent.status_observed", facts);
+            AiGridFactProducerSupport.copyStatus(input, "status", "agent.status_observed", facts);
             if (input.attributes().has("executionRoleArn")) {
                 boolean present = !input.attributes().path("executionRoleArn").asText("").isBlank();
                 facts.add(AiGridFactProducerSupport.known("identity.execution_role_present_configured",

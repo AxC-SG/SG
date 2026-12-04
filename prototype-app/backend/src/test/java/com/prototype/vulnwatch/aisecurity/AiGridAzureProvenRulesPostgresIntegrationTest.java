@@ -174,8 +174,8 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
                 Map.of("raiFilterEvidenceComplete", false), Instant.now(), ScopeStatus.COMPLETE);
         Map<String, Boolean> states = api.latestAssessmentStates(tenant).stream().collect(java.util.stream.Collectors.toMap(
                 state -> state.policyId(), state -> state.noMatchingResource()));
-        assertEquals(true, states.get("AZURE_AI_LOCAL_AUTH_ENABLED"));
-        assertEquals(false, states.getOrDefault("AZURE_RAI_POLICY_NON_BLOCKING_FILTER", false));
+        assertEquals(true, states.get("AGCF-AZR-003"));
+        assertEquals(false, states.getOrDefault("AGCF-AZR-010", false));
         assertEquals(false, states.keySet().stream().anyMatch(id -> id.startsWith("AGCF-AWS")));
     }
 

@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AZR-004",
   "version": "1.0.0",
-  "name": "Azure AI account lacks customer-managed-key encryption where required",
-  "description": "Detects when azure AI account lacks customer-managed-key encryption where required using only declared evidence.",
+  "name": "Azure AI account has no customer-managed key",
+  "description": "The account is not set to use your own key. Azure still encrypts with its own key. Turn this rule on only if you require your own.",
   "securityIntent": "Prevent the risk condition described by AGCF-AZR-004.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "In the account's encryption settings, choose a key from your Key Vault. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -28,7 +28,9 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "OTHER_AI_ARTIFACT"
+  ],
   "nativeKinds": [
     "AZURE_AI_ACCOUNTS"
   ],
@@ -63,22 +65,9 @@
       "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "parameterDefinitions": [
-    {
-      "key": "approvedBaseline",
-      "type": "STRING",
-      "defaultValue": "DEFAULT"
-    }
-  ],
-  "certificationParameterProfile": {
-    "immutable": true,
-    "pass": {
-      "approvedBaseline": "DEFAULT"
-    },
-    "fail": {
-      "approvedBaseline": "STRICT"
-    },
-    "invalid": {}
-  },
-  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-004/1.0.0.json"
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-004/1.0.0.json",
+  "trueMeans": "Encryption does not use a key from your Key Vault.",
+  "falseMeans": "Encryption uses a key from your Key Vault."
 }

@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AWS-018",
   "version": "1.0.0",
-  "name": "Bedrock knowledge base is failed or unavailable",
-  "description": "Detects when bedrock knowledge base is failed or unavailable using only declared evidence.",
+  "name": "Bedrock knowledge base has failed",
+  "description": "AWS reports that the knowledge base failed, or could not be updated or deleted.",
   "securityIntent": "Prevent the risk condition described by AGCF-AWS-018.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Open the knowledge base in the Bedrock console, read the failure reason and fix it. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -18,8 +18,17 @@
         "fact": "resource.status_observed",
         "in": [
           "FAILED",
-          "DELETE_UNSUCCESSFUL",
-          "UNAVAILABLE"
+          "UPDATE_UNSUCCESSFUL",
+          "DELETE_UNSUCCESSFUL"
+        ]
+      },
+      "passRequires": {
+        "fact": "resource.status_observed",
+        "in": [
+          "CREATING",
+          "ACTIVE",
+          "UPDATING",
+          "DELETING"
         ]
       }
     }
@@ -32,7 +41,9 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "KNOWLEDGE_BASE"
+  ],
   "nativeKinds": [
     "AWS_BEDROCK_KNOWLEDGE_BASE"
   ],
@@ -60,5 +71,7 @@
       "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-018/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-018/1.0.0.json",
+  "trueMeans": "The status is FAILED, UPDATE_UNSUCCESSFUL or DELETE_UNSUCCESSFUL.",
+  "falseMeans": "The knowledge base has any other known AWS status. Any other status, or one that was not read, is unknown."
 }

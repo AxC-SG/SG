@@ -24,7 +24,7 @@ public class AiGridHealthCheckService {
         this.tenantExecution = tenantExecution;
     }
 
-    /** Resources whose latest health result is a problem. AGCF-AWS-019 judges the wrong resource, so it is left out. */
+    /** Resources whose latest health result is a problem. */
     public List<HealthProblem> problems(Tenant tenant) {
         return tenantExecution.run(tenant, () -> jdbc.query("""
                 select latest.policy_id, p.name, a.id, coalesce(a.name, a.provider_resource_id), a.native_kind,
@@ -36,7 +36,7 @@ public class AiGridHealthCheckService {
                   join %s p on p.policy_id=latest.policy_id
                  where latest.decision='FAIL' order by 4, 2 limit 500
                 """.formatted(AiGridPolicyResolution.versions(":tenantId")),
-                Map.of("rules", RULES.stream().filter(rule -> !"AGCF-AWS-019".equals(rule)).toList(),
+                Map.of("rules", RULES,
                         "tenantId", tenant.getId().toString()),
                 (rs, row) -> new HealthProblem(rs.getString(1), rs.getString(2), rs.getObject(3, UUID.class),
                         rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7),
