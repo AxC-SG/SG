@@ -2,7 +2,7 @@
 
 Prepared October 21, 2026 on `codex/application-prerequisite-fixes`, HEAD `3541bb0f574c66ea0860fe60a112e5a7160f02cd`. The implementation and review-preparation changes are **uncommitted**. No files have been staged, no PR created and no deployment performed. This document describes a candidate for review, not a release approval.
 
-The [P01–P36 closure audit](AWS_APPLICATION_PREREQUISITES_IMPLEMENTATION_CLOSURE.md) records requirement-level source, tests and containment. The [release qualification checklist](PHASE_3_RELEASE_QUALIFICATION.md) records environment work. The formal register stays Open/Pending until its required revision, environment, result, date and reviewer evidence exists.
+The [P01–P36 closure audit](AWS_APPLICATION_PREREQUISITES_IMPLEMENTATION_CLOSURE.md) records requirement-level source, tests and containment. The [release qualification checklist](../../docs/release/PHASE_3_RELEASE_QUALIFICATION.md) records environment work. The formal register stays Open/Pending until its required revision, environment, result, date and reviewer evidence exists.
 
 ## Reconciliation and P30 repair outcome
 

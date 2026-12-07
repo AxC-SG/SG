@@ -29,11 +29,11 @@ Versions above describe declared package constraints; `package-lock.json` pins r
 
 The app is a pure SPA. There is no SSR. All pages are lazy-loaded via `React.lazy`. The dev server runs strictly on port 5173 (`--strictPort`). Vite proxies `/api/**` to `http://localhost:8080` in dev so the frontend calls the backend without a separate CORS config.
 
-**Quality gate order:** `lint` → `typecheck` → `build` → `test:coverage`. Pull request browser CI builds and checks the UI 2 artifact and runs fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full route and accessibility sweep and screenshot comparison. See [browser gates](<../Working Knowledge/New UI 2.0/ui2-styles-and-rollback.md#browser-gates>).
+**Quality gate order:** `lint` → `typecheck` → `build` → `test:coverage`. Pull request browser CI builds and checks the UI 2 artifact and runs fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full route and accessibility sweep and screenshot comparison.
 
-**New development:** follow [the UI development standard](<../Working Knowledge/New UI 2.0/ui-development-standard.md>) for architecture, component reuse, state/accessibility coverage and approval for departures. UI 2.0 is the only app/auth presentation; the public `/demo` boundary is intentional.
+**New development:** reuse the shared shell, components and tokens, cover loading/error/permission states and accessibility, and get approval for departures. UI 2.0 is the only app/auth presentation; the public `/demo` boundary is intentional.
 
-The sidebar uses route links with `aria-current` and separate disclosure buttons with `aria-expanded`. Subsections start collapsed and reset on workspace changes. `AppShell` renders the authenticated page’s single `h1` and `main`. Pages register a record-specific title or actions with `usePageHeader` when needed. See the [shell and heading contracts](<../Working Knowledge/New UI 2.0/ui-development-standard.md#reuse-what-exists>).
+The sidebar uses route links with `aria-current` and separate disclosure buttons with `aria-expanded`. Subsections start collapsed and reset on workspace changes. `AppShell` renders the authenticated page’s single `h1` and `main`. Pages register a record-specific title or actions with `usePageHeader` when needed.
 
 ---
 
@@ -81,7 +81,7 @@ frontend/src/
     index.ts                Re-exports only — source of truth is always the feature directory
     ownership.ts            OwnershipSummary type
   styles/
-    index.css               Single entry: public sheets, then ui2/index.css (see ui2-styles-and-rollback.md)
+    index.css               Single entry: public sheets, then ui2/index.css
     public*.css             Public marketing/blog/demo presentation (html:not([data-ui='2']))
     ui2/                    App presentation: tokens, shell, primitives, per-family sheets, scope.test.ts
   test/
@@ -324,7 +324,7 @@ Files: `types.ts`, `queries.ts`
 
 **Connector catalog card-grid rework (`ConnectPage`, `/connect/sources`):** the catalog no longer stacks connectors in a fixed two-column list; cards center in an auto-fill grid (the scoped `ui2/connect-base.css` and `ui2/connect.css` own its responsive layout; both load eagerly through the UI 2 entry, so it must not rely on a retired or lazy stylesheet). Cards show each connector's real vendor mark as inline SVG (Microsoft's four squares, the `aws` wordmark, Azure's triangle, ServiceNow's `NOW` tile, BigFix's slate-blue "b", Tanium's red-disc "T") rather than a generic icon-well glyph, so no third-party logo files are committed to the repo. There's no room in the card for a stacked "Last sync · 2h ago" / "Failed · …" line, so connector health now lives on the status dot's `title`/`aria-label` — assert against the accessible label in tests, not card body text, when checking a failed-connector state.
 
-Three connector-card sections render under `sources`: **Inventory** (CMDB, cloud — including `gcp-discovery` / `GcpDiscoveryConnectorPage` — and entitlement-gated static AI sources), **BOM Management** (`sbom-endpoint`, `bom-management`) and **Incident & Ticketing Tools** (`jira-ticketing`, rendered by `JiraTicketingConnectorPage` using `useJiraTicketingConfigQuery` / `useTicketingProviderStatusQuery`; its card health comes from the last connection test via `buildTicketingConnectorStatus`, not a sync timestamp). Ticket creation from the CVE workbench and AI finding detail uses the provider-neutral `cveWorkbenchApi.createCveTickets` / `api.createFindingTicket`, and the UI labels each ticket with the provider named in the response. Unsupported Patch Management IDs/cards and detail branches were removed; `SccmPatchConnectorPage`, `BigFixPatchConnectorPage`, `TaniumPatchConnectorPage` and the unused `PatchConnectorPage` mock catalog were retired, removing all their input/credential logging. The URL is the single selection source: only catalog IDs are accepted, invalid IDs are removed without dropping other query parameters, and direct unsupported `/connect/:connectView` paths normalize to Sources. Catalog, query, app-route and in-page navigation regressions cover this containment. See [repair evidence](<../Working Knowledge/AWS/DOCUMENTATION_RECONCILIATION.md#p30-frontend-repair>). Backend patch scaffolding remains unwired.
+Three connector-card sections render under `sources`: **Inventory** (CMDB, cloud — including `gcp-discovery` / `GcpDiscoveryConnectorPage` — and entitlement-gated static AI sources), **BOM Management** (`sbom-endpoint`, `bom-management`) and **Incident & Ticketing Tools** (`jira-ticketing`, rendered by `JiraTicketingConnectorPage` using `useJiraTicketingConfigQuery` / `useTicketingProviderStatusQuery`; its card health comes from the last connection test via `buildTicketingConnectorStatus`, not a sync timestamp). Ticket creation from the CVE workbench and AI finding detail uses the provider-neutral `cveWorkbenchApi.createCveTickets` / `api.createFindingTicket`, and the UI labels each ticket with the provider named in the response. Unsupported Patch Management IDs/cards and detail branches were removed; `SccmPatchConnectorPage`, `BigFixPatchConnectorPage`, `TaniumPatchConnectorPage` and the unused `PatchConnectorPage` mock catalog were retired, removing all their input/credential logging. The URL is the single selection source: only catalog IDs are accepted, invalid IDs are removed without dropping other query parameters, and direct unsupported `/connect/:connectView` paths normalize to Sources. Catalog, query, app-route and in-page navigation regressions cover this containment. Backend patch scaffolding remains unwired.
 
 ### operations (`src/features/operations/`)
 
@@ -409,7 +409,7 @@ Ownership MVP Release 1 (PR #71). `OwnershipDirectoryHub` renders inside the Con
 - **Host detail:** Resolved ownership and Observed ownership evidence panels; the raw `ownerTeam`/`ownerEmail`/`supportGroup` evidence is never relabelled.
 - **Findings:** an Ownership Status column (Owned, Unowned, Conflict). Owner-team and ownership-status filters filter by stable team ID and are carried by filter chips and saved views (`ownerTeamId`, `ownershipStatus`).
 
-Tests: `OwnershipDirectoryHub.test.tsx`, `resolvedOwnership.test.ts`, and the Configurations, Findings, Inventory and HostAssetDetail page tests. [The Phase 0A design](ownership-phase-0a-design.md) §11.3 lists the hub's browser verification (journeys, visual baselines, axe, a live session and screenshots) as not yet done.
+Tests: `OwnershipDirectoryHub.test.tsx`, `resolvedOwnership.test.ts`, and the Configurations, Findings, Inventory and HostAssetDetail page tests. The hub's browser verification (journeys, visual baselines, axe, a live session and screenshots) is not yet done.
 
 ### ai-security (`src/features/ai-security/`)
 
@@ -494,7 +494,7 @@ Each `FilterBuilderField` has: `key`, `label`, `categoryKey`, `description`, `ty
 
 ### ConfirmDialog (`src/components/ConfirmDialog.tsx`)
 
-Confirmation wrapper around the shared native `Dialog`. Escape and backdrop clicks call `onCancel`. See the [modal contract](<../Working Knowledge/New UI 2.0/ui-development-standard.md#reuse-what-exists>) for focus and pending-write behavior.
+Confirmation wrapper around the shared native `Dialog`. Escape and backdrop clicks call `onCancel`.
 
 Props: `isOpen`, `title`, `message`, `confirmLabel?` (default `'Confirm'`), `cancelLabel?` (default `'Cancel'`), `confirmDisabled?`, `onConfirm`, `onCancel`
 
@@ -514,7 +514,7 @@ Props: `options: MultiGroupByOption[]`, `value: string[]`, `onChange: (next: str
 
 A selected CVE opens six peer tabs at `/vuln-repo/org-cves/:cveId` with Overview, Investigation, Applicability, Impacted Assets, Fixes and Notify Groups. `workbenchLocation.ts` owns `tab` and Investigation's `task` query parameters. Overview omits both parameters. Missing or invalid Investigation tasks resolve to the first task. The adapter preserves unrelated query parameters.
 
-Inactive panels unmount. The CVE-keyed Workbench retains the drafts it owns and prompts before a dirty tab change or a guarded link leaves the record. **Save and continue** is available when all affected sections have a save operation. Notify Groups downloads local drafts for manual delivery. Full shell and browser-history exit guards are tracked under N07a. See the [Stage 4 implementation record](<../Working Knowledge/New UI 2.0/UI 2.0 improvements/UI_IMPLEMENTATION_PLAN.md#stage-4-implementation-record--october-29-2026>).
+Inactive panels unmount. The CVE-keyed Workbench retains the drafts it owns and prompts before a dirty tab change or a guarded link leaves the record. **Save and continue** is available when all affected sections have a save operation. Notify Groups downloads local drafts for manual delivery. Full shell and browser-history exit guards are tracked under N07a.
 
 ### CVEInvestigationSummary (`src/components/CVEInvestigationSummary.tsx`)
 
@@ -840,7 +840,7 @@ Two themes: `light` and `dark`. `AppShell` defaults to dark when `scoutai-theme`
 
 ### Tokens, fonts and CSS file organization
 
-App styles use `--dp-*` tokens from `src/styles/ui2/tokens.css`, scoped to `html[data-ui='2']`. `main.tsx` imports only `styles/index.css`, which loads public styles followed by `ui2/index.css`; all application styles are eager. The legacy `base.css`, `shared.css`, page stylesheet imports, compatibility bridge and version switch are retired. App token stacks are `--dp-font` (Inter/system fallbacks) and `--dp-mono` (JetBrains Mono/monospace fallbacks); declaring them does not bundle those fonts. The entry still contains the original public Google Fonts import, which is not a new dependency to copy into app screens. See [stylesheet ownership and browser gates](<../Working Knowledge/New UI 2.0/ui2-styles-and-rollback.md>) and the required [UI development standard](<../Working Knowledge/New UI 2.0/ui-development-standard.md>).
+App styles use `--dp-*` tokens from `src/styles/ui2/tokens.css`, scoped to `html[data-ui='2']`. `main.tsx` imports only `styles/index.css`, which loads public styles followed by `ui2/index.css`; all application styles are eager. The legacy `base.css`, `shared.css`, page stylesheet imports, compatibility bridge and version switch are retired. App token stacks are `--dp-font` (Inter/system fallbacks) and `--dp-mono` (JetBrains Mono/monospace fallbacks); declaring them does not bundle those fonts. The entry still contains the original public Google Fonts import, which is not a new dependency to copy into app screens.
 
 ### CSS class naming patterns
 

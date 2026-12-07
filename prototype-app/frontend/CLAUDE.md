@@ -2,9 +2,7 @@
 
 ## Ownership Release 2 integration — November 17, 2026
 
-The combined ownership/AWS/CI/CD candidate is **lab-only and release-blocked**; see the
-[integration review](<../Working Knowledge/Ownership/ownership-release-2-integration-review.md>) and
-[qualification scorecard](<../Working Knowledge/Ownership/ownership-release-2-qualification.md>). Use the paired frontend/backend release path
+The combined ownership/AWS/CI/CD candidate is **lab-only and release-blocked**. Use the paired frontend/backend release path
 from main; do not promote the ownership UI independently of its V27 backend. Ownership has one model: every
 reader uses the effective assignment. CUSTOM campaign emails require tenant encryption and may return 503 with the default disabled
 wrapper. Every ticket create, including the CVE workbench's, goes through the routing preview and its hash.
@@ -15,9 +13,9 @@ qualification remains open. Local checks do not establish deployed or real-provi
 The fixture browser router must explicitly model Release 2 CLOUD_BOM qualification, finding ticket attempts and campaign
 members/owner buckets/reconciliation, including outcome/current-ownership fields. Keep unexpected API enforcement and
 journey assertions enabled; generic paginated fallbacks do not satisfy those API contracts. Remote verification is
-tracked in [PR #136](https://github.com/AxC-SG/SG/pull/136) and the integration review.
+tracked in [PR #136](https://github.com/AxC-SG/SG/pull/136).
 
-> **Current prerequisite contract (October 21, 2026):** [implementation closure](<../Working Knowledge/AWS/AWS_APPLICATION_PREREQUISITES_IMPLEMENTATION_CLOSURE.md>) and [release qualification](<../Working Knowledge/AWS/PHASE_3_RELEASE_QUALIFICATION.md>). Generic Azure, local archive operations, tenant OSV, runtime evidence and destructive tenant purge remain contained; Fix Intelligence and the patch connectors are re-enabled (tenant V9) but not yet release-qualified; deployed pilot generative assistance remains off. The unsupported Patch Management mock forms and credential-logging handlers have been retired; see [review handoff](<../Working Knowledge/AWS/AWS_APPLICATION_PREREQUISITES_REVIEW_HANDOFF.md>). Documentation completion is not release qualification.
+> **Current prerequisite contract (October 21, 2026):** release is not qualified. Generic Azure, local archive operations, tenant OSV, runtime evidence and destructive tenant purge remain contained; Fix Intelligence and the patch connectors are re-enabled (tenant V9) but not yet release-qualified; deployed pilot generative assistance remains off. The unsupported Patch Management mock forms and credential-logging handlers have been retired. Documentation completion is not release qualification.
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
@@ -25,7 +23,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## UI 2.0: required reading for new screens
 
-Follow [the UI development standard](<../Working Knowledge/New UI 2.0/ui-development-standard.md>) for every new or substantially changed screen. It defines the architecture, reusable React components and CSS primitives, required states, accessibility, responsive checks and the approval process for changing a shared pattern. [UI 2 styles and rollback](<../Working Knowledge/New UI 2.0/ui2-styles-and-rollback.md>) defines the exact import order, route boundary and browser commands.
+Every new or substantially changed screen reuses the shared shell, React components and CSS primitives, covers loading/empty/error/permission states, accessibility and responsive checks, and needs user approval before changing a shared pattern.
 
 Use the existing `AppShell` inside `src/App.tsx`; compose route pages from feature modules and shared components. UI 2.0 is always active on app/auth routes; `/demo` routes have the intentional public presentation. No `VITE_UI_VERSION`, `uiVersion.ts`, legacy stylesheet imports or `legacy-bridge.css` remain. Styles load eagerly once from `main.tsx` through `styles/index.css`; do not add page-local CSS imports.
 
@@ -45,7 +43,7 @@ npm run test:coverage # vitest run --coverage (enforces line/branch thresholds)
 npx vitest run src/pages/FindingsPage.test.tsx
 ```
 
-Quality gates in order: `lint` → `typecheck` → `build` → `test:coverage`. Browser CI builds and checks the UI 2 artifact and runs fixture journeys. The scheduled and on-demand workflow runs the route and accessibility sweep at four widths in both themes, plus screenshot comparison. Run `npm run e2e:build` before browser commands. Visual/affected/update commands require the pinned Playwright container. See [browser gates](<../Working Knowledge/New UI 2.0/ui2-styles-and-rollback.md#browser-gates>); `e2e:live` requires approved disposable accounts/data and is separate from default CI.
+Quality gates in order: `lint` → `typecheck` → `build` → `test:coverage`. Browser CI builds and checks the UI 2 artifact and runs fixture journeys. The scheduled and on-demand workflow runs the route and accessibility sweep at four widths in both themes, plus screenshot comparison. Run `npm run e2e:build` before browser commands. Visual/affected/update commands require the pinned Playwright container. `e2e:live` requires approved disposable accounts/data and is separate from default CI.
 
 ## Environment variables
 

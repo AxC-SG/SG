@@ -19,7 +19,7 @@ identity/team/claim APIs").
 
 **Spec:** [ownership-release-3-plan.md](ownership-release-3-plan.md), governed by the whole of
 [ownership-capability-mvp-plan.md](ownership-capability-mvp-plan.md) (§1–§22) and
-[ownership-phase-0b-contracts.md](ownership-phase-0b-contracts.md) §1 and §4.9. Where this plan and the MVP plan
+[ownership-phase-0b-contracts.md](../../docs/ownership/ownership-phase-0b-contracts.md) §1 and §4.9. Where this plan and the MVP plan
 disagree, the MVP plan wins unless T0.1 records an approved deviation. The table at the end of this document maps every
 Release 3 requirement in the MVP plan to its task.
 

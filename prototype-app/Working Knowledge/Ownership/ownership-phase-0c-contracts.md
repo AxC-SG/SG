@@ -5,7 +5,7 @@ tasks after T0.1
 Plan: [ownership-capability-mvp-plan.md](ownership-capability-mvp-plan.md) §16.3 (rolling contracts) and §16.6 (Release 3)  
 Spec: [ownership-release-3-plan.md](ownership-release-3-plan.md)  
 Implementation plan: [ownership-release-3-implementation-plan.md](ownership-release-3-implementation-plan.md)  
-Built so far: [ownership-phase-0a-design.md](ownership-phase-0a-design.md) and [ownership-phase-0b-contracts.md](ownership-phase-0b-contracts.md)
+Built so far: [ownership-phase-0a-design.md](../../docs/ownership/ownership-phase-0a-design.md) and [ownership-phase-0b-contracts.md](../../docs/ownership/ownership-phase-0b-contracts.md)
 
 Release 3 needs one contract before any task after T0.1 starts. This document states what is fixed, which existing
 schema and code each section builds on, and what stays **OPEN** until a task or a canary closes it. Signatures and

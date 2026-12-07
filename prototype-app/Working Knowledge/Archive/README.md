@@ -4,9 +4,9 @@ Updated October 28, 2026 against the UI 2.0 source in this checkout. Runtime cod
 
 | Document | Use it for |
 |---|---|
-| [UI development standard](<../New UI 2.0/ui-development-standard.md>) | Required architecture, reusable components, screen composition, consistency checks and approval for departures |
+| [UI development standard](../../docs/ui/ui-development-standard.md) | Required architecture, reusable components, screen composition, consistency checks and approval for departures |
 | [Frontend](../../docs/frontend.md) | Routes, feature modules, auth, query state, component APIs and local development |
-| [UI 2 styles and rollback](<../New UI 2.0/ui2-styles-and-rollback.md>) | Exact stylesheet ownership/order, presentation boundary, browser gates and retained rollback artifacts |
+| [UI 2 styles](../../docs/ui/ui2-styles.md) | Exact stylesheet ownership/order, presentation boundary, browser gates and UI 1 retirement |
 | [UI improvement package](<../New UI 2.0/UI 2.0 improvements/README.md>) | UI-only reviews, ranked adoption plan, shared UI proposal, Workbench journey and separate non-UI ledger |
 | [Architecture](../../docs/architecture.md) | System boundaries, tenant isolation, pipelines and deployment shape |
 | [Backend](../../docs/backend.md) | Controllers, services, authorization, capabilities and operations |

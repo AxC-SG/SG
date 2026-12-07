@@ -17,7 +17,7 @@ Existing unrelated local edits to CI, moved documents, frontend dependencies, AP
 
 ## Verification
 
-Final frozen-source backend and frontend checks passed. Machine-readable counts and migration fingerprints are in [verification-results.json](verification-results.json).
+Final frozen-source backend and frontend checks passed. Machine-readable counts and migration fingerprints are in verification-results.json.
 
 | Check | Result |
 | --- | --- |
@@ -55,7 +55,7 @@ The local QA app used a separately bootstrapped database and the restricted runt
 
 A focused real-service check also verified that disabled NVD/KEV/EPSS evidence cannot leak severity, CVSS, exploitation probability, KEV membership, derived CVSS risk metrics or score contributions into a tenant result; tenant resolution leaves the central canonical entity unchanged.
 
-Screenshots: [publication and processing](qa-publication.png), [automatic SG Internal finding](qa-automatic-finding.png). They contain synthetic data and no activation credentials.
+Screenshots: publication and processing, automatic SG Internal finding. They contain synthetic data and no activation credentials.
 
 ## Operator release and recovery
 

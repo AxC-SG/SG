@@ -5,6 +5,9 @@ useDefault = true
 
 # Exceptions must be path-and-rule scoped and documented in the pull request.
 # Do not suppress a detected secret by value.
+#
+# The first four allowlists cover evidence files that were removed from the tree on
+# 2026-11-28. They stay because a scan without a base SHA reads the whole history.
 
 [[allowlists]]
 description = "SHA-256 checksums of reviewed PNG baselines in the Standard candidate manifest"
