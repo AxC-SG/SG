@@ -56,20 +56,6 @@
       "controlId": "LLM03",
       "mappingType": "PARTIAL",
       "rationale": "MULTI_CLOUD XSP evidence contributes directly to this risk but is not a certification claim."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "IAM-18",
-      "mappingType": "PARTIAL",
-      "rationale": "MULTI_CLOUD XSP normalized evidence contributes to this control."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "DSP-17",
-      "mappingType": "PARTIAL",
-      "rationale": "MULTI_CLOUD XSP normalized evidence contributes to this control."
     }
   ],
   "parameterDefinitions": [],

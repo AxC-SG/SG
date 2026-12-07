@@ -35,7 +35,7 @@ class AzurePolicyPermissionMatrixTest {
     @Test
     void familyReportPreservesExactApiVersionRoleAndAction() {
         var search = matrix.family("AZURE_SEARCH_DATA_SOURCES");
-        assertEquals("2024-07-01", search.apiVersion());
+        assertEquals("2026-04-01", search.apiVersion());
         assertTrue(search.role().contains("custom role"));
         assertEquals(
                 java.util.List.of("Microsoft.Search/searchServices/dataSources/read"),

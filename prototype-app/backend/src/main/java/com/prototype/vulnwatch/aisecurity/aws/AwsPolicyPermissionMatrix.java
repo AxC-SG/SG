@@ -18,17 +18,17 @@ public class AwsPolicyPermissionMatrix {
             "iam:PassRole", "cloudformation:*", "cloudtrail:PutEventSelectors",
             "logs:Put*", "s3:Put*", "s3:Delete*", "xray:Put*");
     private static final Map<String, List<String>> POLICIES_BY_CAPABILITY = Map.ofEntries(
-            Map.entry("BEDROCK_GUARDRAILS", List.of("AGCF-AWS-001", "AGCF-AWS-002", "AGCF-AWS-010",
-                    "AGCF-AWS-011", "AGCF-AWS-012", "AGCF-AWS-013", "AGCF-AWS-016")),
-            Map.entry("BEDROCK_AGENTS", List.of("AGCF-AWS-003", "AGCF-AWS-004", "AGCF-AWS-005",
-                    "AGCF-AWS-014", "AGCF-AWS-015", "AGCF-AWS-020", "AGCF-AWS-021", "AGCF-AWS-022",
-                    "AGCF-AWS-038")),
+            Map.entry("BEDROCK_GUARDRAILS", List.of("AGCF-AWS-002", "AGCF-AWS-010",
+                    "AGCF-AWS-011", "AGCF-AWS-012", "AGCF-AWS-013", "AGCF-AWS-014", "AGCF-AWS-015", "AGCF-AWS-016")),
+            Map.entry("BEDROCK_AGENTS", List.of("AGCF-AWS-001", "AGCF-AWS-003", "AGCF-AWS-004", "AGCF-AWS-005",
+                    "AGCF-AWS-021", "AGCF-AWS-022")),
+            Map.entry("BEDROCK_PROMPTS_TOOLS", List.of("AGCF-AWS-038")),
             Map.entry("IAM_ROLE_POLICIES", List.of("AGCF-AWS-004", "AGCF-AWS-005")),
             Map.entry("LAMBDA_URLS", List.of("AGCF-AWS-006", "AGCF-AWS-008")),
             Map.entry("BEDROCK_MODELS_JOBS", List.of("AGCF-AWS-007", "AGCF-AWS-009", "AGCF-AWS-025",
                     "AGCF-AWS-026", "AGCF-AWS-027", "AGCF-AWS-028", "AGCF-AWS-029", "AGCF-AWS-030")),
             Map.entry("BEDROCK_KNOWLEDGE_BASES", List.of("AGCF-AWS-017", "AGCF-AWS-018", "AGCF-AWS-019",
-                    "AGCF-AWS-023", "AGCF-AWS-024")),
+                    "AGCF-AWS-020", "AGCF-AWS-023", "AGCF-AWS-024")),
             Map.entry("AGENTCORE_GATEWAYS_TARGETS", List.of("AGCF-AWS-031", "AGCF-AWS-032", "AGCF-AWS-033",
                     "AGCF-AWS-034")),
             Map.entry("SAGEMAKER_DOMAINS_MODELS_ENDPOINTS", List.of("AGCF-AWS-035", "AGCF-AWS-036",
@@ -108,12 +108,18 @@ public class AwsPolicyPermissionMatrix {
         add(result, "LAMBDA_URLS", "REGIONAL", "LAMBDA", List.of("lambda:ListFunctions", "lambda:GetFunctionUrlConfig"),
                 List.of("lambda:GetPolicy"), List.of("LAMBDA_URLS"));
         add(result, "S3_EXPOSURE", "REGIONAL", "S3", List.of("s3:ListAllMyBuckets", "s3:GetBucketPolicyStatus"),
-                List.of("s3:GetPublicAccessBlock"), List.of("AWS_LINKED_DATA_STORES"));
+                List.of("s3:GetBucketPublicAccessBlock", "s3:GetAccountPublicAccessBlock", "s3:GetBucketPolicy",
+                        "s3:GetBucketAcl"), List.of("AWS_LINKED_DATA_STORES"));
+        add(result, "AWS_VECTOR_STORES", "REGIONAL", "VECTOR_STORES", List.of("bedrock:ListKnowledgeBases",
+                "bedrock:GetKnowledgeBase", "aoss:ListCollections", "aoss:ListSecurityPolicies",
+                "aoss:GetSecurityPolicy"), List.of(), List.of("AWS_VECTOR_STORES"));
         add(result, "AWS_MACIE_PII", "REGIONAL", "MACIE", List.of(
                 "macie2:GetMacieSession", "macie2:ListFindings", "macie2:GetFindings"), List.of(), List.of("MACIE_CLASSIFICATION"));
 
         addSageMaker(result, "SAGEMAKER_DOMAINS", "sagemaker:ListDomains", "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS");
         addSageMaker(result, "SAGEMAKER_SPACES", "sagemaker:ListSpaces", "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS");
+        add(result, "SAGEMAKER_MODELS", "REGIONAL", "SAGEMAKER_MODELS",
+                List.of("sagemaker:ListModels", "sagemaker:DescribeModel"), List.of(), List.of("AWS_MODEL_DATA_PROVENANCE"));
         addSageMaker(result, "SAGEMAKER_MODEL_REGISTRY", "sagemaker:ListModelPackages", "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS");
         addSageMaker(result, "SAGEMAKER_ENDPOINTS", "sagemaker:ListEndpoints", "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS");
         addSageMaker(result, "SAGEMAKER_ENDPOINT_CONFIGURATIONS", "sagemaker:ListEndpointConfigs", "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS");

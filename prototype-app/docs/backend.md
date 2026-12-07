@@ -532,7 +532,11 @@ The independent CVE Workbench `FixRecordService` remains subject to normal autho
 | GET | `/ai-framework-coverage?framework=&version=` | Tenant framework breadth/effective coverage for the current or requested retained coverage epoch |
 | GET | `/ai-policy-readiness`, `/ai-setup-actions` | Per-policy readiness + prioritized setup queue |
 | GET | `/ai-runtime-telemetry-readiness` | Tenant Program 2 numeric entry gate over the rolling pilot window (HTTP 410 while runtime is out of scope) |
-| GET | `/ai-assessment-states/latest` | Latest per-policy-version totals in the customer vocabulary PASS/FAIL/UNKNOWN/NOT_ASSESSED |
+| GET | `/ai-assessment-states/latest` | Latest per-policy-version totals in the customer vocabulary PASS/FAIL/UNKNOWN/NOT_ASSESSED. `noMatchingResource` is true when a scanned cloud has nothing for the rule to check |
+| GET | `/ai-health-problems` | Resources whose latest health check failed (`AiGridHealthCheckService`); these rules never open findings |
+| POST | `/platform/ai-grid/validation/policies/{policyId}/previews` | Run one exact rule version for named test tenants beside the live version |
+| POST | `/platform/ai-grid/validation/previews/{previewId}/end` | End a preview |
+| GET | `/platform/ai-grid/validation/previews/{previewId}/results` | Latest result per resource for one preview |
 | GET | `/ai-assessment-runs`, `/ai-assessment-runs/{id}/metrics` | Run history + economics telemetry |
 | POST | `/ai-assessment-runs/{id}/replay` | Re-run the latest assessment after a policy edit |
 | GET | `/ai-policies`, `/ai-policies/{id}` | Canonical governed policy summaries and rich policy detail |

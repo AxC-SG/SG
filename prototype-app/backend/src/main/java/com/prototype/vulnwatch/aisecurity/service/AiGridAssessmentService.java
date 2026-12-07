@@ -99,6 +99,12 @@ public class AiGridAssessmentService {
                         AiGridPolicyResolution.versions(":tenantId")),
                         new MapSqlParameterSource().addValue("tenantId", tenant.getId()).addValue("policyId", policyId)
                                 .addValue("runId", runId).addValue("current", current), Integer.class);
+                if (current) isolated.executeWithoutResult(status -> {
+                    lockTenant(tenant);
+                    deliveryGuard.run();
+                    findings.closeForMovedSubjects(tenant, policyId);
+                    findings.closeForHealthView(tenant, policyId);
+                });
                 if (applicable == null || applicable == 0) continue;
                 Integer count = isolated.execute(status -> {
                     lockTenant(tenant);
@@ -128,7 +134,37 @@ public class AiGridAssessmentService {
                 });
             }
         }
+        if (current) evaluatePreviews(tenant, runId, filter, deliveryGuard);
         return new AssessmentSummary(evaluated, subjects, List.copyOf(failures));
+    }
+
+    /** Previews run after live rules; a broken preview is audited and never changes the live outcome. */
+    private void evaluatePreviews(Tenant tenant, UUID runId, Set<String> filter, Runnable deliveryGuard) {
+        for (Policy preview : loadPreviewPolicies(tenant)) {
+            if (filter != null && !filter.isEmpty() && !filter.contains(preview.id())) continue;
+            try {
+                isolated.executeWithoutResult(status -> {
+                    lockTenant(tenant);
+                    deliveryGuard.run();
+                    Instant startedAt = Instant.now();
+                    evaluatePolicies(tenant, runId, Set.of(preview.id()), List.of(preview), true);
+                    // A resource that is gone or no longer matches must not keep its old result.
+                    jdbc.update("delete from ai_grid_preview_results where preview_id=:id and evaluated_at<:startedAt",
+                            Map.of("id", preview.previewId(), "startedAt", Timestamp.from(startedAt)));
+                });
+            } catch (RuntimeException error) {
+                if (error instanceof AiGridAssessmentWorker.LeaseLostException) throw error;
+                isolated.executeWithoutResult(status -> {
+                    lockTenant(tenant);
+                    deliveryGuard.run();
+                    // No result is better than an out-of-date one that looks like a pass.
+                    jdbc.update("delete from ai_grid_preview_results where preview_id=:id", Map.of("id", preview.previewId()));
+                    audit.recordExplicitActor(tenant.getId(), "ai-grid-assessment", "SYSTEM",
+                            "ai_grid.policy.preview_failed", "ai_security_policy", preview.id(),
+                            json(PolicyFailure.from(preview.id(), error)), "FAILURE");
+                });
+            }
+        }
     }
 
     void lockTenant(Tenant tenant) {
@@ -217,7 +253,11 @@ public class AiGridAssessmentService {
     }
 
     private int evaluatePolicyRun(Tenant tenant, UUID runId, Set<String> policyIds, boolean current) {
-        List<Policy> policies = loadPublishedPolicies(tenant, policyIds);
+        return evaluatePolicies(tenant, runId, policyIds, loadPublishedPolicies(tenant, policyIds), current);
+    }
+
+    private int evaluatePolicies(Tenant tenant, UUID runId, Set<String> policyIds, List<Policy> policies,
+                                 boolean current) {
         // Runtime policies have an EXECUTION subject and read the runtime metadata tables, not
         // snapshot facts. Evaluating them in the artifact loop would bind them to the wrong
         // subject and run their predicate through the leaf fact engine.
@@ -288,6 +328,7 @@ public class AiGridAssessmentService {
                                     String selection, RunEvaluationCache cache,
                                     Map<String, String> overrides, Map<String, Object> parameters,
                                     Map<AiGridCapabilityService.CapabilityKey, AiGridCapabilityService.CapabilityState> capabilityIndex) {
+        boolean live = cache.current && policy.previewId() == null;
         boolean inScope = AiSecurityPolicyScopeMatcher.isInScope(policyScope,
                 new ArtifactScopeFacts(artifact.provider(), artifact.region(), artifact.accountId(),
                         artifact.artifactType(), artifact.nativeKind(), artifact.name()),
@@ -296,7 +337,7 @@ public class AiGridAssessmentService {
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
                     policy, artifact, "DISABLED", "NOT_APPLICABLE", "READY", "NO_DECISION",
                     "OUT_OF_SCOPE", List.of(), Map.of());
-            return cache.current && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
+            return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
         }
         List<String> capabilityGaps = capabilities.gaps(capabilityIndex, artifact.provider(), artifact.accountId(),
                 artifact.region(), policy.requiredCapabilities(),evaluationAsOf);
@@ -304,9 +345,9 @@ public class AiGridAssessmentService {
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
                     policy, artifact, selection, "APPLICABLE", "CAPABILITY_UNAVAILABLE", "NO_DECISION",
                     "CAPABILITY_UNAVAILABLE", capabilityGaps, Map.of());
-            if (cache.current) upsertGap(tenant, runId, artifact.id(), policy.id(), "CAPABILITY_UNAVAILABLE", capabilityGaps,
+            if (live) upsertGap(tenant, runId, artifact.id(), policy.id(), "CAPABILITY_UNAVAILABLE", capabilityGaps,
                     capabilities.remediation(policy.requiredCapabilities()));
-            return cache.current && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
+            return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
         }
         List<String> requiredScopes = new ArrayList<>(policy.requiredFamilies());
         if ("NATIVE_KIND_PLUS_STATIC".equals(policy.scopeResolution())) {
@@ -320,8 +361,8 @@ public class AiGridAssessmentService {
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
                     policy, artifact, selection, "APPLICABLE", "INCOMPLETE_SCOPE",
                     "NO_DECISION", "INCOMPLETE_SCOPE", missing, Map.of());
-            if (cache.current) upsertGap(tenant, runId, artifact.id(), policy.id(), "INCOMPLETE_SCOPE", missing);
-            return cache.current && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
+            if (live) upsertGap(tenant, runId, artifact.id(), policy.id(), "INCOMPLETE_SCOPE", missing);
+            return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
         }
         if (cache.current) {
             Map<String,Object> scopeAges=new LinkedHashMap<>();
@@ -336,11 +377,30 @@ public class AiGridAssessmentService {
             }
             if (!staleScopes.isEmpty()) {
                 var result=persist(tenant,runId,evaluationAsOf,policy,artifact,selection,"APPLICABLE","STALE","NO_DECISION","STALE_SCOPE_EVIDENCE",staleScopes,scopeAges);
-                upsertGap(tenant,runId,artifact.id(),policy.id(),"STALE_EVIDENCE",staleScopes);
-                return findings.reconcile(tenant,result);
+                if (live) upsertGap(tenant,runId,artifact.id(),policy.id(),"STALE_EVIDENCE",staleScopes);
+                return live && findings.reconcile(tenant,result);
             }
         }
+        JsonNode rule = policy.evaluationDefinition().path("artifactFacts");
+        List<String> unset = strings(rule.path("requiredParameters")).stream()
+                .filter(key -> AiGridPredicateEngine.values(objectMapper.valueToTree(parameters.get(key))).isEmpty()).toList();
+        if (!unset.isEmpty()) {
+            List<String> missing = unset.stream().map(key -> "parameter:" + key + ":NOT_CONFIGURED").toList();
+            AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf, policy, artifact,
+                    selection, "APPLICABLE", "MISSING_FACTS", "NO_DECISION", "PARAMETER_NOT_CONFIGURED", missing, Map.of());
+            if (live) upsertGap(tenant, runId, artifact.id(), policy.id(), "MISSING_FACTS", missing,
+                    "Set this rule's required settings and reassess");
+            return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
+        }
         Map<String, Fact> availableFacts = cache.facts().getOrDefault(artifact.id(), Map.of());
+        // A collector sets this marker even when it cannot read anything else about the resource.
+        String onlyWith = rule.path("onlyWithFact").asText("");
+        if (!onlyWith.isEmpty() && !availableFacts.containsKey(onlyWith)) {
+            AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf, policy, artifact,
+                    selection, "NOT_APPLICABLE", "READY", "NOT_APPLICABLE", "OUTSIDE_RULE_SCOPE", List.of(), Map.of());
+            if (live) resolveGap(tenant, artifact.id(), policy.id());
+            return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
+        }
         List<FactIssue> factIssues = new ArrayList<>();
         Map<String, JsonNode> predicateFacts = new LinkedHashMap<>();
         Map<String, Object> evidence = new LinkedHashMap<>();
@@ -373,8 +433,8 @@ public class AiGridAssessmentService {
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
                     policy, artifact, selection, "APPLICABLE", readiness,
                     decision, decision.equals("ERROR") ? "FACT_COLLECTION_ERROR" : readiness, missing, evidence);
-            if (cache.current) upsertGap(tenant, runId, artifact.id(), policy.id(), gapState(readiness), missing);
-            return cache.current && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
+            if (live) upsertGap(tenant, runId, artifact.id(), policy.id(), gapState(readiness), missing);
+            return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
         }
         // Graph access is deliberately after capability and fact readiness. A
         // posture policy with no relationship contract must not pay for a graph
@@ -386,16 +446,16 @@ public class AiGridAssessmentService {
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
                     policy, artifact, selection, "NOT_APPLICABLE", "READY",
                     "NOT_APPLICABLE", "REQUIRED_RELATIONSHIP_ABSENT", relationships.issues(), Map.of());
-            if (cache.current) resolveGap(tenant, artifact.id(), policy.id());
-            return cache.current && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
+            if (live) resolveGap(tenant, artifact.id(), policy.id());
+            return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
         }
         if (relationships.status() == AiGridGraphEvidenceResolver.Status.STALE) {
             List<String> missing = relationships.issues().stream().map(type -> "relationship:" + type + ":STALE").toList();
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
                     policy, artifact, selection, "APPLICABLE", "STALE", "NO_DECISION",
                     "STALE_RELATIONSHIP_EVIDENCE", missing, Map.of());
-            if (cache.current) upsertGap(tenant, runId, artifact.id(), policy.id(), "STALE_EVIDENCE", missing);
-            return cache.current && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
+            if (live) upsertGap(tenant, runId, artifact.id(), policy.id(), "STALE_EVIDENCE", missing);
+            return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
         }
         DirectDecision direct = directDecision(policy, evaluationAsOf, predicateFacts, parameters, cache.facts(),
                 relationships.relationships(), evidence);
@@ -403,17 +463,135 @@ public class AiGridAssessmentService {
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
                     policy, artifact, selection, "APPLICABLE", direct.readiness(), direct.decision(),
                     direct.reason(), direct.missing(), evidence);
-            if (cache.current) upsertGap(tenant, runId, artifact.id(), policy.id(), gapState(direct.readiness()), direct.missing());
-            return cache.current && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
+            if (live) upsertGap(tenant, runId, artifact.id(), policy.id(), gapState(direct.readiness()), direct.missing());
+            return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
+        }
+        JsonNode reach = rule.path("onlyWhenUsersReach");
+        if (reach.isObject()) {
+            Boolean reaches = usersReach(artifact.id(), reach, cache, evaluationAsOf);
+            if (reaches == null) {
+                List<String> missing = List.of("fact:" + reach.path("fact").asText() + ":MISSING");
+                AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf, policy, artifact,
+                        selection, "APPLICABLE", "MISSING_FACTS", "NO_DECISION", "EVIDENCE_INCOMPLETE", missing, evidence);
+                if (live) upsertGap(tenant, runId, artifact.id(), policy.id(), "MISSING_FACTS", missing);
+                return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
+            }
+            if (!reaches) {
+                AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf, policy, artifact,
+                        selection, "NOT_APPLICABLE", "READY", "NOT_APPLICABLE", "OUTSIDE_RULE_SCOPE", List.of(), evidence);
+                if (live) resolveGap(tenant, artifact.id(), policy.id());
+                return live && !"SUPERSEDED".equals(result.reasonCode())
+                        && findings.closeOutsideScope(tenant, result);
+            }
         }
         boolean failure = direct == null ? evaluatePredicate(policy.predicate(), predicateFacts, parameters,evaluationAsOf) : direct.failure();
+        if (!failure && rule.path("passRequires").isObject()
+                && !evaluatePredicate(rule.path("passRequires"), predicateFacts, parameters, evaluationAsOf)) {
+            List<String> missing = List.of("evidence:INCOMPLETE");
+            AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf, policy, artifact,
+                    selection, "APPLICABLE", "MISSING_FACTS", "NO_DECISION", "EVIDENCE_INCOMPLETE", missing, evidence);
+            if (live) upsertGap(tenant, runId, artifact.id(), policy.id(), "MISSING_FACTS", missing);
+            return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
+        }
+        String coveredBy = failure ? coveredBy(tenant, policy, artifact, rule.path("coveredBy"), availableFacts,
+                parameters, evaluationAsOf, cache) : null;
+        if (coveredBy != null) {
+            AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf, policy, artifact,
+                    selection, "NOT_APPLICABLE", "READY", "NOT_APPLICABLE", "REPORTED_BY_" + coveredBy, List.of(), evidence);
+            if (live) resolveGap(tenant, artifact.id(), policy.id());
+            return live && !"SUPERSEDED".equals(result.reasonCode())
+                    && findings.closeCovered(tenant, result, coveredBy);
+        }
+        if (failure && rule.path("listAgents").asBoolean(false)) {
+            evidence.put("usedByAgents", Map.of("value", agentsUsing(artifact.id(), cache, evaluationAsOf), "state", "KNOWN"));
+        }
         String decision = failure ? "FAIL" : "PASS";
         AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
                 policy, artifact, selection,
                 "APPLICABLE", "READY", decision, failure ? policy.reasonCode() : "CONTROL_SATISFIED",
                 List.of(), evidence);
-        if (cache.current) resolveGap(tenant, artifact.id(), policy.id());
-        return cache.current && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
+        if (live) resolveGap(tenant, artifact.id(), policy.id());
+        return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
+    }
+
+    /**
+     * Names the rule that already reports this problem, so one problem makes one finding. A rule stands in only
+     * when this tenant runs it, with findings on, for this resource; otherwise the problem would go unreported.
+     */
+    private String coveredBy(Tenant tenant, Policy policy, Artifact artifact, JsonNode covers, Map<String, Fact> facts,
+                             Map<String, Object> parameters, Instant asOf, RunEvaluationCache cache) {
+        for (JsonNode cover : covers) {
+            Map<String, JsonNode> known = new LinkedHashMap<>();
+            boolean ready = true;
+            for (FactRequirement requirement : requirements(cover.path("requiredFacts").toString())) {
+                Fact fact = facts.get(requirement.factKey());
+                if (issue(fact, requirement, asOf) != null) ready = false;
+                else known.put(requirement.factKey(), fact.value());
+            }
+            if (!ready || !evaluatePredicate(cover.path("when"), known, parameters, asOf)) continue;
+            String coverId = cover.path("policyId").asText();
+            for (Policy candidate : cache.coveringRules(tenant, coverId, policy.previewId() != null)) {
+                if (!candidate.nativeKinds().contains(artifact.nativeKind())) continue;
+                boolean inScope = AiSecurityPolicyScopeMatcher.isInScope(
+                        loadScopes(Set.of(coverId)).getOrDefault(coverId, ScopeConfig.all()),
+                        new ArtifactScopeFacts(artifact.provider(), artifact.region(), artifact.accountId(),
+                                artifact.artifactType(), artifact.nativeKind(), artifact.name()),
+                        loadOverrides().getOrDefault(coverId, Map.of()).get(artifact.id().toString()));
+                if (inScope) return coverId;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Says whether whatever uses this resource also reaches a data store with the wanted value. Null means a
+     * reached store is not known; false means every reached store is known and none has the value.
+     */
+    private Boolean usersReach(UUID artifactId, JsonNode reach, RunEvaluationCache cache, Instant asOf) {
+        Set<UUID> seen = new HashSet<>();
+        Set<UUID> frontier = new HashSet<>();
+        List<AiGridGraphEvidenceResolver.Relationship> edges = cache.relationships(asOf);
+        for (var edge : edges) if (edge.targetArtifactId().equals(artifactId)) frontier.add(edge.sourceArtifactId());
+        Set<UUID> stores = new HashSet<>();
+        for (int hop = 0; hop < 6 && !frontier.isEmpty(); hop++) {
+            seen.addAll(frontier);
+            Set<UUID> next = new HashSet<>();
+            for (var edge : edges) {
+                if (!frontier.contains(edge.sourceArtifactId()) || "VERSION_OF".equals(edge.type())) continue;
+                if ("BACKED_BY_DATA_STORE".equals(edge.type())) stores.add(edge.targetArtifactId());
+                if (!seen.contains(edge.targetArtifactId())) next.add(edge.targetArtifactId());
+            }
+            frontier = next;
+        }
+        boolean unknown = false;
+        for (UUID store : stores) {
+            Fact fact = cache.facts().getOrDefault(store, Map.of()).get(reach.path("fact").asText());
+            boolean current = fact != null && "KNOWN".equals(fact.state()) && !fact.observedAt().plusSeconds(86400).isBefore(asOf);
+            if (current && reach.path("eq").equals(fact.value())) return true;
+            if (!current || !strings(reach.path("noneWhen")).contains(fact.value().asText())) unknown = true;
+        }
+        return unknown ? null : Boolean.FALSE;
+    }
+
+    /** Names every agent whose stored relationships lead to this resource. */
+    private List<String> agentsUsing(UUID artifactId, RunEvaluationCache cache, Instant asOf) {
+        Set<UUID> seen = new HashSet<>(Set.of(artifactId));
+        List<UUID> frontier = List.of(artifactId);
+        for (int hop = 0; hop < 6 && !frontier.isEmpty(); hop++) {
+            List<UUID> next = new ArrayList<>();
+            for (AiGridGraphEvidenceResolver.Relationship edge : cache.relationships(asOf)) {
+                // A version points at its agent; every other edge points from the user to what it uses.
+                boolean version = "VERSION_OF".equals(edge.type());
+                UUID used = version ? edge.sourceArtifactId() : edge.targetArtifactId();
+                UUID user = version ? edge.targetArtifactId() : edge.sourceArtifactId();
+                if (frontier.contains(used) && seen.add(user)) next.add(user);
+            }
+            frontier = next;
+        }
+        return jdbc.queryForList("""
+                select distinct coalesce(name, provider_resource_id) agent from ai_security_artifacts
+                 where id in (:ids) and (artifact_type='AI_AGENT' or native_kind='AWS_AGENTCORE_RUNTIME') and active order by agent limit 100
+                """, Map.of("ids", seen), String.class);
     }
 
     private Map<String,Object> effectiveParameters(Policy policy,Map<String,Object> overrides) {
@@ -437,10 +615,39 @@ public class AiGridAssessmentService {
         return predicates.evaluate(predicate, facts, parameters,evaluationAsOf);
     }
 
+    private AiGridFindingService.AssessmentResult persistPreview(Tenant tenant, UUID runId, Instant evaluationAsOf,
+            Policy policy, Artifact artifact, String applicability, String readiness, String decision,
+            String reason, List<String> missing, Map<String, Object> evidence) {
+        jdbc.update("""
+                insert into ai_grid_preview_results (tenant_id, preview_id, artifact_id, policy_id, policy_version, run_id,
+                    applicability, evidence_readiness, decision, reason_code, missing_evidence_json, input_facts_json,
+                    evaluated_at)
+                values (:tenantId, :previewId, :artifactId, :policyId, :version, :runId, :applicability, :readiness,
+                    :decision, :reason, cast(:missing as jsonb), cast(:evidence as jsonb), :evaluatedAt)
+                on conflict (tenant_id, preview_id, artifact_id) do update set run_id=excluded.run_id,
+                    applicability=excluded.applicability, evidence_readiness=excluded.evidence_readiness,
+                    decision=excluded.decision, reason_code=excluded.reason_code,
+                    missing_evidence_json=excluded.missing_evidence_json,
+                    input_facts_json=excluded.input_facts_json, evaluated_at=excluded.evaluated_at
+                """, new MapSqlParameterSource().addValue("tenantId", tenant.getId())
+                .addValue("previewId", policy.previewId()).addValue("artifactId", artifact.id())
+                .addValue("policyId", policy.id()).addValue("version", policy.version()).addValue("runId", runId)
+                .addValue("applicability", applicability).addValue("readiness", readiness)
+                .addValue("decision", decision).addValue("reason", reason).addValue("missing", json(missing))
+                .addValue("evidence", json(evidence)).addValue("evaluatedAt", Timestamp.from(evaluationAsOf)));
+        return new AiGridFindingService.AssessmentResult(policy.previewId(), runId, policy.id(), policy.version(),
+                policy.name(), policy.severity(), "PREVIEW", decision, reason, artifact.id(),
+                postureFindingFingerprint(tenant.getId(), policy.id(), artifact.id()), evidence);
+    }
+
     private AiGridFindingService.AssessmentResult persist(Tenant tenant, UUID runId, Instant evaluationAsOf,
             Policy policy,
             Artifact artifact, String selection, String applicability, String readiness, String decision,
             String reason, List<String> missing, Map<String, Object> evidence) {
+        if (policy.previewId() != null) {
+            return persistPreview(tenant, runId, evaluationAsOf, policy, artifact, applicability, readiness, decision,
+                    reason, missing, evidence);
+        }
         UUID assessmentId = UUID.randomUUID();
         String findingFingerprint = postureFindingFingerprint(tenant.getId(), policy.id(), artifact.id());
         String decisionFingerprint = decisionFingerprint(policy.version(), decision, evidence);
@@ -514,12 +721,36 @@ public class AiGridAssessmentService {
                    and platform.ai_grid_policy_visible_to_tenant(
                            d.available, d.rollout_stage, d.canary_tenant_ids_json, cast(:tenantId as uuid))
                  order by p.policy_id, p.published_at desc, p.version desc
-                """.formatted(AiGridPolicyResolution.versions(":tenantId")), Map.of("tenantId", tenant.getId().toString(), "policyIds", policyIds), (rs, n) -> new Policy(rs.getString("policy_id"), rs.getString("version"), rs.getString("name"),
+                """.formatted(AiGridPolicyResolution.versions(":tenantId")), Map.of("tenantId", tenant.getId().toString(), "policyIds", policyIds), (rs, n) -> policy(rs, null));
+    }
+
+    private List<Policy> loadPreviewPolicies(Tenant tenant) {
+        return jdbc.query("""
+                select p.policy_id, p.version, p.name, p.severity, p.default_selection, p.artifact_types_json::text,
+                       p.native_kinds_json::text, p.scope_resolution, p.required_capabilities_json::text,
+                       p.required_relationships_json::text, p.required_resource_families_json::text,
+                       p.required_facts_json::text, p.predicate_json::text, p.parameter_definitions_json::text,
+                       p.reason_code, p.evaluation_mode, p.evaluation_definition_json::text, p.provider,
+                       preview.id preview_id, preview.parameters_json::text preview_parameters
+                  from platform.ai_grid_policy_previews preview
+                  join platform.ai_grid_policy_versions p on p.policy_id=preview.policy_id
+                   and p.version=preview.policy_version and p.package_digest=preview.package_digest
+                 where preview.ended_at is null and p.lifecycle in ('VALIDATED','APPROVED')
+                   and jsonb_exists(preview.target_tenant_ids_json, :tenantId)
+                 order by p.policy_id
+                """, Map.of("tenantId", tenant.getId().toString()),
+                (rs, n) -> policy(rs, rs.getObject("preview_id", UUID.class)));
+    }
+
+    private Policy policy(java.sql.ResultSet rs, UUID previewId) throws java.sql.SQLException {
+        Map<String, Object> parameters = new LinkedHashMap<>(defaults(rs.getString("parameter_definitions_json")));
+        if (previewId != null) parameters.putAll(readMap(rs.getString("preview_parameters")));
+        return new Policy(rs.getString("policy_id"), rs.getString("version"), rs.getString("name"),
                 rs.getString("severity"), rs.getString("default_selection"), strings(rs.getString("artifact_types_json")),
                 strings(rs.getString("native_kinds_json")), rs.getString("scope_resolution"),
                 strings(rs.getString("required_capabilities_json")), strings(rs.getString("required_relationships_json")), strings(rs.getString("required_resource_families_json")),
-                requirements(rs.getString("required_facts_json")), tree(rs.getString("predicate_json")), defaults(rs.getString("parameter_definitions_json")),
-                rs.getString("reason_code"), rs.getString("evaluation_mode"), tree(rs.getString("evaluation_definition_json")), rs.getString("provider")));
+                requirements(rs.getString("required_facts_json")), tree(rs.getString("predicate_json")), parameters,
+                rs.getString("reason_code"), rs.getString("evaluation_mode"), tree(rs.getString("evaluation_definition_json")), rs.getString("provider"), previewId);
     }
 
     private Map<String, String> loadSelections() {
@@ -816,6 +1047,7 @@ public class AiGridAssessmentService {
         private Map<UUID, Map<String, Fact>> facts;
         private Map<ScopeKey,Instant> scopeTimes;
         private AiGridGraphEvidenceResolver.DirectIndex directRelationships;
+        private final Map<String, List<Policy>> coveringRules = new LinkedHashMap<>();
 
         private RunEvaluationCache(UUID runId, boolean current) { this.runId = runId; this.current = current; }
         Map<UUID, Map<String, Fact>> facts() {
@@ -825,6 +1057,20 @@ public class AiGridAssessmentService {
         Set<ScopeKey> completedScopes() {
             if (scopeTimes==null) scopeTimes=loadScopeTimes(runId,current);
             return scopeTimes.keySet();
+        }
+        /** Rules this tenant runs with findings on. A preview may also rely on another preview. */
+        List<Policy> coveringRules(Tenant tenant, String policyId, boolean preview) {
+            return coveringRules.computeIfAbsent(policyId, id -> {
+                List<Policy> rules = new ArrayList<>(loadPublishedPolicies(tenant, Set.of(id)).stream()
+                        .filter(rule -> Set.of("REQUIRED", "ENABLED").contains(
+                                loadSelections().getOrDefault(id, rule.defaultSelection()))).toList());
+                if (preview) loadPreviewPolicies(tenant).stream().filter(rule -> id.equals(rule.id())).forEach(rules::add);
+                return rules;
+            });
+        }
+        List<AiGridGraphEvidenceResolver.Relationship> relationships(Instant asOf) {
+            if (directRelationships == null) directRelationships = current ? graphEvidence.directIndexForCurrent(asOf) : graphEvidence.directIndexForRun(runId, asOf);
+            return directRelationships.bySource().values().stream().flatMap(List::stream).toList();
         }
         Instant scopeObservedAt(ScopeKey scope) { completedScopes(); return scopeTimes.get(scope); }
         AiGridGraphEvidenceResolver.DirectEvidence directEvidence(UUID sourceArtifactId, List<String> requiredTypes, Instant asOf) {
@@ -838,7 +1084,7 @@ public class AiGridAssessmentService {
                           List<String> artifactTypes, List<String> nativeKinds, String scopeResolution,
                           List<String> requiredCapabilities, List<String> requiredRelationships, List<String> requiredFamilies,
                           List<FactRequirement> requiredFacts, JsonNode predicate, Map<String,Object> parameterDefaults, String reasonCode,
-                          String evaluationMode, JsonNode evaluationDefinition, String provider) {}
+                          String evaluationMode, JsonNode evaluationDefinition, String provider, UUID previewId) {}
     private record DirectDefinition(JsonNode sourcePredicate, JsonNode targetPredicate, List<String> edgeConstraints) {}
     record DirectDecision(boolean failure, String decision, String readiness, String reason, List<String> missing) {
         static DirectDecision ready(boolean failure) { return new DirectDecision(failure, failure ? "FAIL" : "PASS", "READY", "", List.of()); }

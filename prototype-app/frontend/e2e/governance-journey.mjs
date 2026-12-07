@@ -80,13 +80,11 @@ for (const theme of themes) {
   const tenant = await newPage(theme, 1440);
   const { page, requests } = tenant;
   await page.goto(`${base}/policies`, { waitUntil: 'networkidle' });
-  await page.getByText('Framework risk coverage').waitFor();
+  await page.getByRole('region', { name: 'Policies mapped to each framework' }).waitFor();
   await settle(page);
   const policyRows = () => page.locator('.ai-security-table-panel .data-table tbody tr').count();
   check(tag('policies list renders 8 policies'), (await policyRows()) === 8, String(await policyRows()));
-  check(tag('framework coverage renders both frameworks'), (await page.getByText('OWASP Top 10 for LLM Applications 2025').isVisible())
-    && (await page.getByText('OWASP Agentic Security Top 10').isVisible()));
-  check(tag('coverage blockers are user-readable'), await page.getByText('Required connector data is unavailable: diagnostic logging configuration.').first().isVisible());
+  check(tag('framework counts render'), await page.getByRole('region', { name: 'Policies mapped to each framework' }).getByText(/polic(y|ies) mapped/).first().isVisible());
   check(tag('policy insights show estate 8'), (await page.locator('.ai-policy-insight-card', { hasText: 'Policy estate' }).locator('.ai-policy-insight-value').textContent()) === '8');
   await shot(page, tag('policies'));
 
@@ -177,7 +175,7 @@ for (const theme of themes) {
   // ── Role and entitlement restrictions ─────────────────────────────────────
   const auditor = await newPage(theme, 1440, { ...actor, roles: ['READ_ONLY_AUDITOR'] });
   await auditor.page.goto(`${base}/policies`, { waitUntil: 'networkidle' });
-  await auditor.page.getByText('Framework risk coverage').waitFor();
+  await auditor.page.getByRole('region', { name: 'Policies mapped to each framework' }).waitFor();
   await settle(auditor.page);
   const toggles = auditor.page.locator('.ai-policy-toggle input');
   const disabledToggles = await toggles.evaluateAll((inputs) => inputs.filter((input) => input.disabled).length);

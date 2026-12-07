@@ -10,7 +10,7 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
     public List<ProducedFact> produce(FactInput input) {
         if (!"AWS".equalsIgnoreCase(input.provider())) return List.of();
         List<ProducedFact> facts = AiGridFactProducerSupport.facts();
-        AiGridFactProducerSupport.copy(input, "status", "resource.status_observed", facts);
+        AiGridFactProducerSupport.copyStatus(input, "status", "resource.status_observed", facts);
         AiGridFactProducerSupport.copy(input, "guardrailAttached", "bedrock.agent.guardrail_attached_configured", facts);
         // Bedrock discovery exposes this as guardrailMinimumStrength.  Keep the
         // normalized minimumStrength alias for package-driven inputs, but prefer
@@ -22,6 +22,7 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
             AiGridFactProducerSupport.copy(input, "minimumStrength",
                     "bedrock.guardrail.minimum_strength_configured", facts);
         }
+        AiGridFactProducerSupport.copy(input, "aiRuntimeRole", "identity.ai_runtime_role", facts);
         copyPublicAccess(input, facts);
         AiGridFactProducerSupport.copy(input, "s3Public", "data.s3_public_access_configured", facts);
         if (input.attributes().hasNonNull("functionUrlAuthType")) {
@@ -31,7 +32,6 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
         }
         AiGridFactProducerSupport.copy(input, "foundationModel", "model.foundation_identifier_configured", facts);
         AiGridFactProducerSupport.copy(input, "lambdaArn", "compute.lambda_target_arn_configured", facts);
-        AiGridFactProducerSupport.copy(input, "iamWildcardActions", "identity.wildcard_permission_observed", facts);
         String[][] iamPatterns = {
                 {"iamWildcardResources", "identity.wildcard_resource_pattern_observed"},
                 {"iamPassRole", "identity.pass_role_pattern_observed"},
@@ -39,10 +39,17 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
                 {"iamNotResource", "identity.not_resource_pattern_observed"},
                 {"permissionBoundaryAttached", "identity.permission_boundary_attached_configured"},
                 {"crossAccountTrust", "identity.cross_account_trust_pattern_observed"},
-                {"trustConditionsPresent", "identity.trust_condition_present_configured"}
+                {"trustConditionsPresent", "identity.trust_condition_present_configured"},
+                {"crossAccountSensitiveAccess", "identity.cross_account_sensitive_access_observed"},
+                {"unapprovedPrivilegedRoleAccess", "identity.unapproved_privileged_role_access"}
         };
         // These are policy-document patterns, never effective authorization decisions.
-        for (String[] mapping : iamPatterns) AiGridFactProducerSupport.copy(input, mapping[0], mapping[1], facts);
+        // A role that could not be read this run must not reuse permissions stored by an earlier read.
+        if (!input.attributes().path("iamEvidenceAvailable").isBoolean()
+                || input.attributes().path("iamEvidenceAvailable").asBoolean()) {
+            AiGridFactProducerSupport.copy(input, "iamWildcardActions", "identity.wildcard_permission_observed", facts);
+            for (String[] mapping : iamPatterns) AiGridFactProducerSupport.copy(input, mapping[0], mapping[1], facts);
+        }
 
         AiGridFactProducerSupport.copy(input, "invocationLoggingEnabled", "logging.model_invocation_enabled_configured", facts);
         AiGridFactProducerSupport.copy(input, "customerManagedKey", "data.customer_managed_key_configured", facts);
@@ -55,8 +62,9 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
         AiGridFactProducerSupport.copy(input, "deniedTopicCount", "guardrail.denied_topic_count_configured", facts);
         AiGridFactProducerSupport.copy(input, "updatedAt", "guardrail.updated_at_observed", facts);
         AiGridFactProducerSupport.copy(input, "deletionPolicy", "data.deletion_policy_configured", facts);
-        AiGridFactProducerSupport.copy(input, "providerName", "model.provider_name_observed", facts);
-        AiGridFactProducerSupport.copy(input, "modelLifecycleStatus", "model.lifecycle_status_observed", facts);
+        AiGridFactProducerSupport.copyWord(input, "providerName", "model.provider_name_observed", facts);
+        AiGridFactProducerSupport.copyWord(input, "modelIdentifier", "model.identifier_observed", facts);
+        AiGridFactProducerSupport.copyStatus(input, "modelLifecycleStatus", "model.lifecycle_status_observed", facts);
         AiGridFactProducerSupport.copy(input, "configurationSubtype", "mcp.target_subtype_configured", facts);
         AiGridFactProducerSupport.copy(input, "endpointHost", "mcp.server_hostname_configured", facts);
         if ("AWS_AGENTCORE_GATEWAY_TARGET".equals(input.nativeKind())
@@ -82,16 +90,14 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
             AiGridFactProducerSupport.copy(input, "endpointExposure", "mcp.endpoint_exposure", facts);
         }
         AiGridFactProducerSupport.copy(input, "configuredAuthType", "mcp.configured_auth_type", facts);
-        AiGridFactProducerSupport.copy(input, "inboundAuthType", "mcp.inbound_auth_type", facts);
-        AiGridFactProducerSupport.copy(input, "outboundAuthType", "mcp.outbound_auth_type", facts);
-        AiGridFactProducerSupport.copy(input, "status", "mcp.target_status", facts);
+        AiGridFactProducerSupport.copyWord(input, "inboundAuthType", "mcp.inbound_auth_type", facts);
+        AiGridFactProducerSupport.copyWord(input, "outboundAuthType", "mcp.outbound_auth_type", facts);
+        AiGridFactProducerSupport.copyStatus(input, "status", "mcp.target_status", facts);
         // Phase 2 normalized facts are deliberately scalar classifications.  The
         // connector may derive them from bounded IAM, S3, telemetry, registry, or
         // SageMaker calls; this producer never persists provider policy bodies.
         String[][] phase2Attributes = {
                 {"effectiveAccessExceedsApprovedMatrix", "identity.effective_access_exceeds_approved_matrix"},
-                {"crossAccountSensitiveAccess", "identity.cross_account_sensitive_access_observed"},
-                {"unapprovedPrivilegedRoleAccess", "identity.unapproved_privileged_role_access"},
                 {"restrictionControlsIncomplete", "identity.restriction_controls_incomplete"},
                 {"s3EffectiveBlockPublicAccessIncomplete", "data.s3_effective_block_public_access_incomplete"},
                 {"s3DefaultEncryptionConfigured", "data.s3_default_encryption_configured"},
@@ -120,7 +126,10 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
                 {"sagemakerRootAccessEnabled", "model.sagemaker_root_access_enabled"},
                 {"sagemakerImageBaselinePass", "model.sagemaker_image_baseline_pass"},
                 {"effectivePublicAccess", "data.s3_effective_public_access"},
+                {"externalAccountIds", "data.s3_external_account_ids"},
+                {"externalAccountsComplete", "data.s3_external_accounts_complete"},
                 {"effectivePublicContentAccess", "data.s3_effective_public_content_access"},
+                {"policyEngineMode", "mcp.policy_engine_mode_configured"},
                 {"inboundAuthAuthoritative", "mcp.inbound_auth_authoritative"},
                 {"outboundAuthAuthoritative", "mcp.outbound_auth_authoritative"},
         };
@@ -133,7 +142,7 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
                     input.attributes().has("kmsKeyArn") ? "kmsKeyArn" : "modelKmsKeyArn"));
         }
         if ("AI_AGENT".equals(input.artifactType())) {
-            AiGridFactProducerSupport.copy(input, "status", "agent.status_observed", facts);
+            AiGridFactProducerSupport.copyStatus(input, "status", "agent.status_observed", facts);
             if (input.attributes().has("executionRoleArn")) {
                 boolean present = !input.attributes().path("executionRoleArn").asText("").isBlank();
                 facts.add(AiGridFactProducerSupport.known("identity.execution_role_present_configured",

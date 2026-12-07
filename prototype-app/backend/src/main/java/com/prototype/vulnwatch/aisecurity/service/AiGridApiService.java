@@ -210,12 +210,29 @@ public class AiGridApiService {
                     default -> stateCounts[3]++;
                 }
             }
-            return counts.entrySet().stream().map(entry -> {
-                PolicyKey key = entry.getKey();
-                long[] value = entry.getValue();
-                return new PolicyAssessmentStateSummary(key.policyId(), key.policyVersion(),
-                        value[0], value[1], value[2], value[3]);
-            }).toList();
+            // A rule with nothing to check says so instead of showing old results or a blank. A cloud that was never
+            // scanned is left out, because nothing is known about it yet. Older rules name their cloud only in their ID.
+            java.util.Set<PolicyKey> unmatched = new java.util.LinkedHashSet<>(jdbc.query("""
+                    select p.policy_id, p.version from %s p
+                     where (p.evaluation_mode is null or p.evaluation_mode = 'ARTIFACT_FACTS')
+                       and exists (select 1 from ai_security_artifacts scanned where scanned.provider = coalesce(nullif(p.provider, ''), split_part(p.policy_id, '_', 1)))
+                       and not exists (
+                           select 1 from ai_security_artifacts a
+                            where a.active and a.provider = coalesce(nullif(p.provider, ''), split_part(p.policy_id, '_', 1))
+                              and (jsonb_array_length(p.artifact_types_json) = 0
+                                   or jsonb_exists(p.artifact_types_json, a.artifact_type))
+                              and (jsonb_array_length(p.native_kinds_json) = 0
+                                   or jsonb_exists(p.native_kinds_json, a.native_kind)))
+                     order by p.policy_id
+                    """.formatted(AiGridPolicyResolution.versions(":tenantId")), Map.of("tenantId", tenant.getId().toString()),
+                    (rs, n) -> new PolicyKey(rs.getString(1), rs.getString(2))));
+            List<PolicyAssessmentStateSummary> result = new java.util.ArrayList<>();
+            counts.forEach((key, value) -> {
+                if (!unmatched.contains(key)) result.add(new PolicyAssessmentStateSummary(key.policyId(),
+                        key.policyVersion(), value[0], value[1], value[2], value[3], false));
+            });
+            unmatched.forEach(key -> result.add(new PolicyAssessmentStateSummary(key.policyId(), key.policyVersion(), 0, 0, 0, 0, true)));
+            return List.copyOf(result);
         });
     }
 
@@ -291,7 +308,7 @@ public class AiGridApiService {
                        p.base_evidence_tiers_json::text base_evidence_tiers_json,
                        p.conditional_capabilities_json::text conditional_capabilities_json,
                        p.required_capabilities_json::text required_capabilities_json,
-                       p.framework_mappings_json::text framework_mappings_json,
+                       platform.ai_grid_registered_framework_mappings(p.framework_mappings_json)::text framework_mappings_json,
                        coalesce(readiness.readiness, 'NOT_EVALUATED') readiness,
                        assessment_totals.failed_artifacts,
                        assessment_totals.total_artifacts
@@ -346,7 +363,7 @@ public class AiGridApiService {
                        p.base_evidence_tiers_json::text base_evidence_tiers_json,
                        p.conditional_capabilities_json::text conditional_capabilities_json,
                        p.required_capabilities_json::text required_capabilities_json,
-                       p.framework_mappings_json::text framework_mappings_json
+                       platform.ai_grid_registered_framework_mappings(p.framework_mappings_json)::text framework_mappings_json
                   from platform.ai_grid_policy_versions p
                   left join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id
                   left join ai_grid_policy_selections s on s.policy_id = p.policy_id
@@ -767,7 +784,8 @@ public class AiGridApiService {
     public record BulkPolicySelectionResult(int distributedPolicies, int changedPolicies,
                                             int enabledPolicies, int requiredPolicies) {}
     public record PolicyAssessmentStateSummary(String policyId, String policyVersion, long pass,
-                                               long fail, long unknown, long notAssessed) {}
+                                               long fail, long unknown, long notAssessed,
+                                               boolean noMatchingResource) {}
     public record PolicyView(String policyId, String version, String name, String severity,
                              String lifecycle, String workflowClass, String selection,
                              String controlObjectiveId, String provider, String evaluationMode,

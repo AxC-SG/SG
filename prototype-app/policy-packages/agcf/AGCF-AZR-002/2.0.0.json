@@ -1,0 +1,93 @@
+{
+  "policyId": "AGCF-AZR-002",
+  "version": "2.0.0",
+  "name": "Azure AI resource has no approved private endpoint",
+  "description": "No private endpoint connection is approved.",
+  "severity": "LOW",
+  "severityReason": "Traffic can cross the public address, but the resource is not open to everyone.",
+  "trueMeans": "No private endpoint connection is approved.",
+  "falseMeans": "At least one private endpoint connection is approved. A list that was not returned is unknown.",
+  "securityIntent": "Prevent the risk condition described by AGCF-AZR-002.",
+  "remediationIntent": "Add a private endpoint and approve it. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-AZR-002",
+  "provider": "AZURE",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "network.private_endpoint_approved",
+        "eq": false
+      },
+      "coveredBy": [
+        {
+          "policyId": "AGCF-AZR-001",
+          "when": {
+            "fact": "network.effective_public_network_exposure",
+            "eq": true
+          },
+          "requiredFacts": [
+            {
+              "factKey": "network.effective_public_network_exposure",
+              "valueType": "BOOLEAN",
+              "evidenceClasses": [
+                "CONFIGURATION"
+              ],
+              "maxAgeSeconds": 86400
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "DISABLED",
+  "releaseFamily": "AGCF_PHASE_2",
+  "wave": "PROVEN_RULES_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "OTHER_AI_ARTIFACT"
+  ],
+  "nativeKinds": [
+    "AZURE_AI_ACCOUNTS",
+    "AZURE_ML_WORKSPACES",
+    "AZURE_SEARCH_SERVICES"
+  ],
+  "requiredCapabilities": [
+    "AI_ACCOUNTS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "network.private_endpoint_approved",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "reasonCode": "AGCF_AZR_002_V2",
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM02",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "mergedPolicyIds": [
+    "AGCF-AZR-071"
+  ],
+  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-002/2.0.0.json"
+}

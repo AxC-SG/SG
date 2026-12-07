@@ -50,14 +50,6 @@ function buildPolicy(overrides: Partial<AiGridPolicy> = {}): AiGridPolicy {
 
 describe('AiPoliciesPage', () => {
   beforeEach(() => {
-    vi.spyOn(api, 'getAiFrameworks').mockResolvedValue([{
-      framework: 'OWASP_GENAI_LLM_TOP_10', frameworkVersion: '2026', displayName: 'OWASP GenAI LLM Top 10', controls: [],
-    }]);
-    vi.spyOn(api, 'getAiFrameworkCoverage').mockResolvedValue({
-      framework: 'OWASP_GENAI_LLM_TOP_10', frameworkVersion: '2026', coverageEpochId: null, runId: null,
-      tenantSchemaReady: true, blockers: ['NO_COVERAGE_EPOCH'], controls: [],
-      legacyCompatibility: { policies: 21, distributed: 21, required: 13, enabled: 0, preview: 8 },
-    });
     vi.spyOn(api, 'getAiRuntimeTelemetryReadiness').mockResolvedValue({
       windowStart: '2026-01-01T00:00:00Z', windowEnd: '2026-01-15T00:00:00Z', windowDays: 14,
       minimumFillRate: 0.95, minimumAgentCorrelationRate: 0.9, minimumVersionCorrelationRate: 0.8,
@@ -82,6 +74,24 @@ describe('AiPoliciesPage', () => {
     expect(screen.getByText('aws')).toBeInTheDocument();
   });
 
+  it('shows one logo per linked framework and names it on hover', async () => {
+    vi.spyOn(api, 'listAiGridPolicies').mockResolvedValue([buildPolicy({ frameworkMappingsJson: JSON.stringify([
+      { framework: 'OWASP_GENAI_LLM_TOP_10', frameworkVersion: '2026', controlId: 'LLM02' },
+      { framework: 'OWASP_GENAI_LLM_TOP_10', frameworkVersion: '2026', controlId: 'LLM03' },
+      { framework: 'OWASP_AGENTIC_TOP_10', frameworkVersion: '2026', controlId: 'ASI01' },
+    ]) }), buildPolicy({ policyId: 'LEGACY', name: 'Legacy', frameworkMappingsJson: '{"OWASP_LLM_TOP_10": ["LLM06"]}' }), buildPolicy({ policyId: 'NONE', name: 'Unmapped' })]);
+    renderPoliciesPage();
+
+    expect(await screen.findByRole('img', { name: 'OWASP GenAI LLM Top 10 2026: LLM02, LLM03' }))
+      .toHaveAttribute('title', 'OWASP GenAI LLM Top 10 2026: LLM02, LLM03');
+    expect(screen.getByTitle('OWASP Top 10 for Agentic Applications 2026: ASI01')).toBeInTheDocument();
+    expect(screen.getByTitle('OWASP LLM Top 10: LLM06')).toBeInTheDocument();
+    const counts = screen.getByRole('region', { name: 'Policies mapped to each framework' });
+    expect(within(counts).getAllByText('policy mapped')).toHaveLength(3);
+    expect(within(counts).getByText('OWASP GenAI LLM Top 10 2026')).toBeInTheDocument();
+    expect(within(counts).getByText('policy not mapped')).toBeInTheDocument();
+  });
+
   it('renders legacy catalog policies that have no provider instead of crashing', async () => {
     vi.spyOn(api, 'listAiGridPolicies').mockResolvedValue([
       buildPolicy(),
@@ -91,7 +101,7 @@ describe('AiPoliciesPage', () => {
 
     expect(await screen.findByText('Legacy weak guardrail')).toBeInTheDocument();
     expect(screen.getByText('Public knowledge-base S3 source')).toBeInTheDocument();
-    expect(screen.getByText('Framework risk coverage')).toBeInTheDocument();
+    expect(screen.queryByText('Framework risk coverage')).not.toBeInTheDocument();
   });
 
   it('navigates to the policy detail page when a row is clicked', async () => {
@@ -137,8 +147,7 @@ describe('AiPoliciesPage', () => {
     await screen.findByText('Sensitive-data agent lacks PII guardrail');
     // Policies from all providers share one table; provider is shown in its column.
     expect(screen.queryByRole('heading', { name: 'AWS policies' })).not.toBeInTheDocument();
-    // Nine policy columns plus five framework-coverage and nine telemetry columns.
-    expect(screen.getAllByRole('columnheader')).toHaveLength(14);
+    expect(screen.getAllByRole('columnheader')).toHaveLength(9);
     expect(screen.getByRole('checkbox', { name: 'Select Sensitive-data agent lacks PII guardrail' })).toBeInTheDocument();
     // A conditional-capability policy is flagged, but metadata is no longer inline.
     expect(screen.getByText(/needs capability/)).toBeInTheDocument();
@@ -163,34 +172,22 @@ describe('AiPoliciesPage', () => {
     expect(screen.queryByText(/Unknown 2/)).not.toBeInTheDocument();
   });
 
+  it('says when a rule found no matching resource', async () => {
+    vi.mocked(api.getLatestAiGridAssessmentStates).mockResolvedValue([{
+      policyId: 'AGCF-AWS-001', policyVersion: '1.0.0', pass: 0, fail: 0, unknown: 0, notAssessed: 0, noMatchingResource: true,
+    }]);
+    vi.spyOn(api, 'listAiGridPolicies').mockResolvedValue([buildPolicy()]);
+    renderPoliciesPage();
+
+    expect(await screen.findByText('Not assessed: no matching resource found')).toBeInTheDocument();
+  });
+
   it('does not request or show runtime telemetry readiness', async () => {
     vi.spyOn(api, 'listAiGridPolicies').mockResolvedValue([buildPolicy()]);
     renderPoliciesPage();
     await screen.findByText(buildPolicy().name);
     expect(api.getAiRuntimeTelemetryReadiness).not.toHaveBeenCalled();
     expect(screen.queryByText('Runtime telemetry gate')).not.toBeInTheDocument();
-  });
-
-  it('turns internal framework blocker codes into customer-readable explanations', async () => {
-    vi.mocked(api.getAiFrameworkCoverage).mockResolvedValue({
-      framework: 'OWASP_GENAI_LLM_TOP_10', frameworkVersion: '2026', coverageEpochId: 'epoch-1', runId: 'run-1',
-      tenantSchemaReady: true, blockers: [],
-      controls: [{
-        controlId: 'LLM01', name: 'Prompt Injection', coverageStatus: 'NOT_ASSESSED',
-        mappedPolicies: 1, distributedPolicies: 1, selectedPolicies: 1, previewPolicies: 0,
-        previewDecisionReadyPolicies: 0, effectivePolicies: 0, applicableCount: 10, decisionReadyCount: 0,
-        blockers: ['assessment:9a8d8d7c-6b5a-4e3f-8d7c-6b5a4e3f8d7c', 'capability:FOUNDRY_DEPLOYMENTS_RAI:MISSING'],
-        mappings: [],
-      }],
-      legacyCompatibility: { policies: 21, distributed: 21, required: 13, enabled: 0, preview: 8 },
-    });
-    vi.spyOn(api, 'listAiGridPolicies').mockResolvedValue([buildPolicy()]);
-    renderPoliciesPage();
-
-    expect(await screen.findByText(/mapped policy has not yet produced decision-ready assessment evidence/i)).toBeInTheDocument();
-    expect(screen.getByText(/required connector data is unavailable: azure ai foundry deployment and responsible-ai policy data/i)).toBeInTheDocument();
-    expect(screen.queryByText(/assessment:9a8d8d7c/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/capability:FOUNDRY_DEPLOYMENTS_RAI:MISSING/i)).not.toBeInTheDocument();
   });
 
   it('links each policy name to its detail page', async () => {

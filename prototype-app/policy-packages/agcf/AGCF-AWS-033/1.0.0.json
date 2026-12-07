@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AWS-033",
   "version": "1.0.0",
-  "name": "AgentCore target is failed, unsynchronized, or stale beyond the configured age",
-  "description": "Detects when agentCore target is failed, unsynchronized, or stale beyond the configured age using only declared evidence.",
+  "name": "AgentCore gateway target failed to update or sync",
+  "description": "AWS reports that the target failed, or could not be updated or synchronized.",
   "securityIntent": "Prevent the risk condition described by AGCF-AWS-033.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Open the gateway target in the AgentCore console, read the status reasons, fix the target and synchronize it. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -18,7 +18,21 @@
         "fact": "mcp.target_status",
         "in": [
           "FAILED",
-          "UNSYNCHRONIZED"
+          "UPDATE_UNSUCCESSFUL",
+          "SYNCHRONIZE_UNSUCCESSFUL"
+        ]
+      },
+      "passRequires": {
+        "fact": "mcp.target_status",
+        "in": [
+          "CREATING",
+          "UPDATING",
+          "DELETING",
+          "READY",
+          "SYNCHRONIZING",
+          "CREATE_PENDING_AUTH",
+          "UPDATE_PENDING_AUTH",
+          "SYNCHRONIZE_PENDING_AUTH"
         ]
       }
     }
@@ -32,7 +46,9 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "MCP_TARGET"
+  ],
   "nativeKinds": [
     "AWS_AGENTCORE_GATEWAY_TARGET"
   ],
@@ -58,21 +74,9 @@
       "controlId": "LLM03",
       "mappingType": "PARTIAL",
       "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "AIS-11",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "LOG-14",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-033/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-033/1.0.0.json",
+  "trueMeans": "The status is FAILED, UPDATE_UNSUCCESSFUL or SYNCHRONIZE_UNSUCCESSFUL.",
+  "falseMeans": "The target has any other known AWS status, including waiting for authorization. Any other status, or one that was not read, is unknown."
 }

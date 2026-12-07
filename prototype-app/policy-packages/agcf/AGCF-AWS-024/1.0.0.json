@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AWS-024",
   "version": "1.0.0",
-  "name": "Macie-confirmed sensitive AI data store permits public content access",
-  "description": "Detects when macie-confirmed sensitive AI data store permits public content access using only declared evidence.",
+  "name": "S3 bucket used by AI is public and holds confirmed sensitive data",
+  "description": "The bucket is open to the public and Macie found sensitive data in it.",
   "securityIntent": "Prevent the risk condition described by AGCF-AWS-024.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Turn on all four S3 Block Public Access settings now. Review who read the data, then remove the public policy statement or access-list grant. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -17,15 +17,28 @@
       "predicate": {
         "all": [
           {
-            "fact": "data.sensitivity_confirmed",
+            "fact": "data.s3_effective_public_access",
             "eq": true
           },
           {
-            "fact": "data.source_public_content_access",
-            "eq": true
+            "fact": "data.source_sensitivity",
+            "eq": "SENSITIVE_CONFIRMED"
           }
         ]
-      }
+      },
+      "passRequires": {
+        "any": [
+          {
+            "fact": "data.s3_effective_public_access",
+            "eq": false
+          },
+          {
+            "fact": "data.source_sensitivity",
+            "eq": "NO_SENSITIVE_SIGNAL"
+          }
+        ]
+      },
+      "listAgents": true
     }
   },
   "baseEvidenceTiers": [
@@ -38,18 +51,20 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "DATA_STORE"
+  ],
   "nativeKinds": [
-    "AWS_S3_DATA_STORE"
+    "AWS_S3_BUCKET"
   ],
   "requiredCapabilities": [
-    "BEDROCK_KNOWLEDGE_BASES"
+    "AWS_LINKED_DATA_STORES"
   ],
   "requiredRelationships": [],
   "requiredResourceFamilies": [],
   "requiredFacts": [
     {
-      "factKey": "data.sensitivity_confirmed",
+      "factKey": "data.s3_effective_public_access",
       "valueType": "BOOLEAN",
       "evidenceClasses": [
         "CONFIGURATION"
@@ -57,8 +72,8 @@
       "maxAgeSeconds": 86400
     },
     {
-      "factKey": "data.source_public_content_access",
-      "valueType": "BOOLEAN",
+      "factKey": "data.source_sensitivity",
+      "valueType": "STRING",
       "evidenceClasses": [
         "CONFIGURATION"
       ],
@@ -72,21 +87,11 @@
       "controlId": "LLM02",
       "mappingType": "DIRECT",
       "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "DSP-17",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "I&S-03",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-024/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-024/1.0.0.json",
+  "trueMeans": "The bucket is open to the public and Macie found sensitive data in it.",
+  "falseMeans": "The bucket is closed to the public, or Macie checked it and found nothing. A public bucket that was not checked is unknown.",
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null
 }

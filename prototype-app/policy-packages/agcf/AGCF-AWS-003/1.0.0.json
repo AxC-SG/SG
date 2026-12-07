@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AWS-003",
   "version": "1.0.0",
-  "name": "Bedrock agent is not in an approved operational state",
-  "description": "Detects when bedrock agent is not in an approved operational state using only declared evidence.",
+  "name": "Bedrock agent has failed",
+  "description": "AWS reports the agent as failed.",
   "securityIntent": "Prevent the risk condition described by AGCF-AWS-003.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Open the agent in the Bedrock console, read the failure reasons, fix them and prepare the agent. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -17,9 +17,19 @@
       "predicate": {
         "fact": "agent.status_observed",
         "in": [
-          "FAILED",
+          "FAILED"
+        ]
+      },
+      "passRequires": {
+        "fact": "agent.status_observed",
+        "in": [
+          "CREATING",
+          "PREPARING",
+          "PREPARED",
+          "NOT_PREPARED",
           "DELETING",
-          "PREPARE_FAILED"
+          "VERSIONING",
+          "UPDATING"
         ]
       }
     }
@@ -32,7 +42,9 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "AI_AGENT"
+  ],
   "nativeKinds": [
     "AWS_BEDROCK_AGENT"
   ],
@@ -58,21 +70,9 @@
       "controlId": "LLM03",
       "mappingType": "PARTIAL",
       "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "AIS-11",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "MDS-11",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-003/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-003/1.0.0.json",
+  "trueMeans": "The agent status is FAILED.",
+  "falseMeans": "The agent has any other known AWS status. Any other status, or one that was not read, is unknown."
 }

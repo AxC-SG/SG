@@ -41,13 +41,13 @@ class AwsMaciePiiLookupServiceTest {
     }
 
     @Test
-    void reportsNotScannedWhenMacieIsNotEnabledForTheAccount() {
+    void reportsUnknownWhenMacieDeniesTheCall() {
         Macie2Client macie = mock(Macie2Client.class);
         when(macie.getMacieSession(any(GetMacieSessionRequest.class)))
                 .thenThrow(AccessDeniedException.builder().message("Macie is not enabled").build());
 
         var result = service.lookup(macie, "my-bucket");
-        assertEquals("NOT_SCANNED", result.status());
+        assertEquals("UNKNOWN", result.status());
     }
 
     @Test

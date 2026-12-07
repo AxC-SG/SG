@@ -1,0 +1,90 @@
+{
+  "policyId": "AGCF-AZR-036",
+  "version": "2.0.0",
+  "name": "AI identity has a custom role that is too broad",
+  "description": "A custom role of the identity reaches a powerful action through a wildcard.",
+  "severity": "HIGH",
+  "severityReason": "A wildcard gives powers the agent does not need, such as reading keys.",
+  "trueMeans": "A custom role of the identity reaches a powerful action through a wildcard.",
+  "falseMeans": "No custom role does this. Conditions and unread roles are unknown.",
+  "securityIntent": "Prevent the risk condition described by AGCF-AZR-036.",
+  "remediationIntent": "Replace the wildcard with the exact actions the identity needs. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-P2-AZURE-036",
+  "provider": "AZURE",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "identity.high_impact_wildcard_permission",
+        "eq": true
+      },
+      "onlyWithFact": "identity.ai_runtime_role",
+      "coveredBy": [
+        {
+          "policyId": "AGCF-AZR-035",
+          "when": {
+            "fact": "identity.can_elevate_access",
+            "eq": true
+          },
+          "requiredFacts": [
+            {
+              "factKey": "identity.can_elevate_access",
+              "valueType": "BOOLEAN",
+              "evidenceClasses": [
+                "CONFIGURATION"
+              ],
+              "maxAgeSeconds": 86400
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "DISABLED",
+  "releaseFamily": "AGCF_PHASE_2",
+  "wave": "PROVEN_RULES_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "OTHER_AI_ARTIFACT"
+  ],
+  "nativeKinds": [
+    "AZURE_IDENTITY"
+  ],
+  "requiredCapabilities": [
+    "AZURE_EFFECTIVE_ACCESS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "identity.high_impact_wildcard_permission",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "reasonCode": "AGCF_AZR_036_V2",
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM03",
+      "mappingType": "PARTIAL",
+      "rationale": "AZURE IAM evidence contributes directly to this risk but is not a certification claim."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "mergedPolicyIds": [],
+  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-036/2.0.0.json"
+}

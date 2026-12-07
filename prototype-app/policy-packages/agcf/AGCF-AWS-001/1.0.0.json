@@ -2,9 +2,9 @@
   "policyId": "AGCF-AWS-001",
   "version": "1.0.0",
   "name": "Bedrock agent has no guardrail attached",
-  "description": "Detects when bedrock agent has no guardrail attached using only declared evidence.",
+  "description": "The agent's settings name no guardrail. This does not show whether an attached guardrail works.",
   "securityIntent": "Prevent the risk condition described by AGCF-AWS-001.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Open the agent in the Bedrock console, choose a guardrail and a version, save, and prepare the agent. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -28,12 +28,14 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "AI_AGENT"
+  ],
   "nativeKinds": [
     "AWS_BEDROCK_AGENT"
   ],
   "requiredCapabilities": [
-    "BEDROCK_GUARDRAILS"
+    "BEDROCK_AGENTS"
   ],
   "requiredRelationships": [],
   "requiredResourceFamilies": [],
@@ -54,21 +56,9 @@
       "controlId": "LLM01",
       "mappingType": "PARTIAL",
       "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "TVM-13",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "AIS-09",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-001/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-001/1.0.0.json",
+  "trueMeans": "No guardrail is configured on the agent.",
+  "falseMeans": "A guardrail is configured on the agent."
 }

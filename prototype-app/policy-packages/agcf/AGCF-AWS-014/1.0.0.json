@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AWS-014",
   "version": "1.0.0",
-  "name": "Grounded-generation baseline requires contextual grounding filters, but none are configured",
-  "description": "Detects when grounded-generation baseline requires contextual grounding filters, but none are configured using only declared evidence.",
+  "name": "Bedrock guardrail has no grounding filter",
+  "description": "The guardrail's settings list no contextual grounding filter. Turn this rule on only if you require one.",
   "securityIntent": "Prevent the risk condition described by AGCF-AWS-014.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Open the guardrail in the Bedrock console and add a contextual grounding check. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -28,12 +28,14 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "AI_GUARDRAIL"
+  ],
   "nativeKinds": [
     "AWS_BEDROCK_GUARDRAIL"
   ],
   "requiredCapabilities": [
-    "BEDROCK_AGENTS"
+    "BEDROCK_GUARDRAILS"
   ],
   "requiredRelationships": [],
   "requiredResourceFamilies": [],
@@ -54,38 +56,11 @@
       "controlId": "LLM07",
       "mappingType": "PARTIAL",
       "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "TVM-13",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "GRC-13",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "parameterDefinitions": [
-    {
-      "key": "approvedBaseline",
-      "type": "STRING",
-      "defaultValue": "DEFAULT"
-    }
-  ],
-  "certificationParameterProfile": {
-    "immutable": true,
-    "pass": {
-      "approvedBaseline": "DEFAULT"
-    },
-    "fail": {
-      "approvedBaseline": "STRICT"
-    },
-    "invalid": {}
-  },
-  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-014/1.0.0.json"
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-014/1.0.0.json",
+  "trueMeans": "The number of grounding filters is zero.",
+  "falseMeans": "At least one grounding filter is configured."
 }

@@ -1,0 +1,134 @@
+{
+  "policyId": "AGCF-AZR-030",
+  "version": "2.0.0",
+  "name": "AI identity has a powerful role outside the places you approved",
+  "description": "The identity holds an owner-like role on a place that is not on your list or below it.",
+  "severity": "HIGH",
+  "severityReason": "A tricked agent may be able to change or delete resources far from the AI system.",
+  "trueMeans": "The identity holds an owner-like role on a place that is not on your list or below it.",
+  "falseMeans": "Every owner-like role is on an approved place. No list, conditions or unread roles are unknown.",
+  "securityIntent": "Prevent the risk condition described by AGCF-AZR-030.",
+  "remediationIntent": "Remove the role or give it only on the AI resource. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-AZR-030",
+  "provider": "AZURE",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "identity.privileged_role_scopes",
+        "any_not_under": {
+          "parameter": "approvedAiResourceScopes"
+        }
+      },
+      "requiredParameters": [
+        "approvedAiResourceScopes"
+      ],
+      "onlyWithFact": "identity.ai_runtime_role",
+      "passRequires": {
+        "fact": "identity.privileged_role_scopes_complete",
+        "eq": true
+      },
+      "coveredBy": [
+        {
+          "policyId": "AGCF-AZR-035",
+          "when": {
+            "fact": "identity.can_elevate_access",
+            "eq": true
+          },
+          "requiredFacts": [
+            {
+              "factKey": "identity.can_elevate_access",
+              "valueType": "BOOLEAN",
+              "evidenceClasses": [
+                "CONFIGURATION"
+              ],
+              "maxAgeSeconds": 86400
+            }
+          ]
+        },
+        {
+          "policyId": "AGCF-AZR-036",
+          "when": {
+            "fact": "identity.high_impact_wildcard_permission",
+            "eq": true
+          },
+          "requiredFacts": [
+            {
+              "factKey": "identity.high_impact_wildcard_permission",
+              "valueType": "BOOLEAN",
+              "evidenceClasses": [
+                "CONFIGURATION"
+              ],
+              "maxAgeSeconds": 86400
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "REQUIRED",
+  "releaseFamily": "AGCF_PHASE_2",
+  "wave": "PROVEN_RULES_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "OTHER_AI_ARTIFACT"
+  ],
+  "nativeKinds": [
+    "AZURE_IDENTITY"
+  ],
+  "requiredCapabilities": [
+    "AZURE_EFFECTIVE_ACCESS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "identity.privileged_role_scopes",
+      "valueType": "ARRAY",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    },
+    {
+      "factKey": "identity.privileged_role_scopes_complete",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "reasonCode": "AGCF_AZR_030_V2",
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM03",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [
+    {
+      "key": "approvedAiResourceScopes",
+      "label": "Approved Azure places",
+      "type": "STRING_LIST",
+      "defaultValue": [],
+      "helpText": "Subscription, resource group or resource IDs, separated by commas. Without a list this rule gives no result."
+    }
+  ],
+  "certificationParameterProfile": null,
+  "mergedPolicyIds": [
+    "AGCF-AZR-073"
+  ],
+  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-030/2.0.0.json"
+}

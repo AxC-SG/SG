@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AWS-017",
   "version": "1.0.0",
-  "name": "Bedrock knowledge base uses an S3 source with public policy exposure",
-  "description": "Detects when bedrock knowledge base uses an S3 source with public policy exposure using only declared evidence.",
+  "name": "S3 bucket used by AI is open to the public",
+  "description": "The bucket policy or access list lets the public in and no public-access block stops it.",
   "securityIntent": "Prevent the risk condition described by AGCF-AWS-017.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Turn on all four S3 Block Public Access settings for the bucket or account. Remove the bucket policy statement or access-list grant that names everyone. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -15,9 +15,45 @@
     "mode": "ARTIFACT_FACTS",
     "artifactFacts": {
       "predicate": {
-        "fact": "data.s3_public_access_configured",
+        "fact": "data.s3_effective_public_access",
         "eq": true
-      }
+      },
+      "coveredBy": [
+        {
+          "policyId": "AGCF-AWS-024",
+          "when": {
+            "all": [
+              {
+                "fact": "data.s3_effective_public_access",
+                "eq": true
+              },
+              {
+                "fact": "data.source_sensitivity",
+                "eq": "SENSITIVE_CONFIRMED"
+              }
+            ]
+          },
+          "requiredFacts": [
+            {
+              "factKey": "data.s3_effective_public_access",
+              "valueType": "BOOLEAN",
+              "evidenceClasses": [
+                "CONFIGURATION"
+              ],
+              "maxAgeSeconds": 86400
+            },
+            {
+              "factKey": "data.source_sensitivity",
+              "valueType": "STRING",
+              "evidenceClasses": [
+                "CONFIGURATION"
+              ],
+              "maxAgeSeconds": 86400
+            }
+          ]
+        }
+      ],
+      "listAgents": true
     }
   },
   "baseEvidenceTiers": [
@@ -28,18 +64,20 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "DATA_STORE"
+  ],
   "nativeKinds": [
-    "AWS_BEDROCK_KNOWLEDGE_BASE"
+    "AWS_S3_BUCKET"
   ],
   "requiredCapabilities": [
-    "BEDROCK_KNOWLEDGE_BASES"
+    "AWS_LINKED_DATA_STORES"
   ],
   "requiredRelationships": [],
   "requiredResourceFamilies": [],
   "requiredFacts": [
     {
-      "factKey": "data.s3_public_access_configured",
+      "factKey": "data.s3_effective_public_access",
       "valueType": "BOOLEAN",
       "evidenceClasses": [
         "CONFIGURATION"
@@ -61,28 +99,11 @@
       "controlId": "LLM09",
       "mappingType": "DIRECT",
       "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "DSP-17",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "I&S-03",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "IAM-16",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-017/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-017/1.0.0.json",
+  "trueMeans": "The bucket policy or access list lets the public in and no public-access block stops it.",
+  "falseMeans": "Every public route was read and is closed.",
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null
 }

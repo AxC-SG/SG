@@ -124,6 +124,7 @@ All routes are registered in `src/App.tsx` using React Router v7 nested routes. 
 | `/inventory/ai/executions` | Redirect | Legacy bookmarks return to `/inventory/ai`; no runtime request |
 | `/inventory/ai/:assetId` | `AiAssetDetailPage` (via `InventoryAiAssetRoute`) | Single AI artifact detail — overview/policies/findings/relationships + dependency graph |
 | `/findings/ai` | `AiFindingsPage` | Deterministic AI policy-failure findings (separate stream from CVE findings) |
+| `/findings/ai` (Resource Health tab) | `AiFindingsPage` | Broken AI resources from `/ai-health-problems`; not findings |
 | `/findings/ai/vulnerabilities` | `AiFindingsPage` (Software Vulnerabilities tab) | Canonical `VULNERABILITY` findings affecting declared AI-BOM resources |
 | `/findings/ai/:findingId` | `AiFindingDetailPage` (via `AiFindingDetailRoute`) | AI finding detail — evidence, review workflow, ServiceNow incident creation |
 | `/findings/ai/exposures` | `AiExposuresPage` | Cross-system "AI Grid" validated exposure paths |

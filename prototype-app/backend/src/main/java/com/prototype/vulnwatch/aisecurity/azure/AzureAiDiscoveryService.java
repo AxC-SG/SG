@@ -52,6 +52,9 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
             "AZURE_SEARCH_KNOWLEDGE_BASES",
             "AZURE_SEARCH_KNOWLEDGE_SOURCES");
 
+    private static final List<String> AI_RESOURCE_FAMILIES = List.of("AZURE_AI_ACCOUNTS", "AZURE_FOUNDRY_PROJECTS",
+            "AZURE_ML_WORKSPACES", "AZURE_SEARCH_SERVICES", "AZURE_BOT_SERVICES");
+
     private final AiSecurityAzureConnectorService connectors;
     private final AiSecurityAzureCredentialService credentials;
     private final AzureAiManagementClient azure;
@@ -343,8 +346,7 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
         }
 
         if ("AZURE_BOT_IDENTITIES".equals(family)) {
-            for (String resourceFamily : List.of("AZURE_AI_ACCOUNTS", "AZURE_FOUNDRY_PROJECTS",
-                    "AZURE_ML_WORKSPACES", "AZURE_ML_ENDPOINTS", "AZURE_BOT_SERVICES")) {
+            for (String resourceFamily : AzureAiManagementClient.AI_IDENTITY_FAMILIES) {
                 for (AzureResource resource : snapshot.resources().getOrDefault(resourceFamily, List.of())) {
                     String principalId = text(resource.identity().path("principalId"));
                     if (principalId != null) {
@@ -510,13 +512,20 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
 
         for (AzureResource connection : snapshot.resources().getOrDefault("AZURE_FOUNDRY_CONNECTIONS", List.of())) {
             String category = text(connection.properties().path("category"));
-            if (!"AzureBlob".equalsIgnoreCase(category) && !"AzureDataLakeGen2".equalsIgnoreCase(category)) {
+            if (category == null || !Set.of("azureblob", "azuredatalakegen2", "azurestorageaccount")
+                    .contains(category.toLowerCase(Locale.ROOT))) {
                 continue;
             }
             String storageAccountId = text(connection.properties().path("metadata").path("ResourceId"));
             linkStorageAccount(artifacts, relationships, included, storageById, storageAccountId,
                     connection, "AZURE_FOUNDRY_CONNECTIONS", "Azure AI Foundry project connections API",
                     "properties.metadata.ResourceId", snapshot, connector, credential, piiByAccountId);
+        }
+
+        for (AzureResource workspace : snapshot.resources().getOrDefault("AZURE_ML_WORKSPACES", List.of())) {
+            linkStorageAccount(artifacts, relationships, included, storageById,
+                    text(workspace.properties().path("storageAccount")), workspace, "AZURE_ML_WORKSPACES",
+                    "Azure Resource Manager", "properties.storageAccount", snapshot, connector, credential, piiByAccountId);
         }
     }
 
@@ -573,8 +582,69 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
                                       AzureResource account, AzurePurviewClassificationClient.PiiLookupResult pii) {
         if (account == null || account.id() == null || !included.add(account.id())) return;
         artifacts.add(new ArtifactObservation(account.id(), "DATA_STORE", "AZURE_STORAGE_ACCOUNTS",
-                account.name() == null ? account.id() : account.name(), Map.of("storeType", "AZURE_STORAGE"),
+                account.name() == null ? account.id() : account.name(), storageSettings(account),
                 pii.status(), pii.source(), pii.infoTypes(), pii.findingCount(), pii.lastScannedAt()));
+    }
+
+    /**
+     * A setting that was not read is null, not left out: a partial scan merges with the last one, and null clears
+     * the value stored before. Azure documents what an empty value means for the last two only. */
+    static Map<String, Object> storageSettings(AzureResource account) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("storeType", "AZURE_STORAGE");
+        JsonNode properties = account.properties();
+        for (String key : List.of("storagePublicBlobAccess", "storageSharedKeyAccess", "storagePrivateNetworkBoundary")) {
+            values.put(key, null);
+        }
+        if (!wasRead(account)) return values;
+        JsonNode publicBlobs = properties.path("allowBlobPublicAccess");
+        if (publicBlobs.isBoolean()) values.put("storagePublicBlobAccess", publicBlobs.asBoolean());
+        values.put("storageSharedKeyAccess", properties.path("allowSharedKeyAccess").asBoolean(true));
+        String publicNetwork = text(properties.path("publicNetworkAccess"));
+        String defaultAction = text(properties.path("networkAcls").path("defaultAction"));
+        if (publicNetwork != null && !"Enabled".equalsIgnoreCase(publicNetwork)) {
+            values.put("storagePrivateNetworkBoundary", true);
+        } else if (defaultAction != null) {
+            values.put("storagePrivateNetworkBoundary", "Deny".equalsIgnoreCase(defaultAction));
+        }
+        return values;
+    }
+
+    /** The subscription listing has no settings, so a resource whose own read was denied has none here. */
+    private static boolean wasRead(AzureResource resource) {
+        return resource.properties().isObject() && !resource.properties().isEmpty();
+    }
+
+    /** True when any internet address can reach the resource. Null when a needed setting was not returned. */
+    static Boolean openToInternet(AzureResource resource, String family) {
+        if (!wasRead(resource)) return null;
+        JsonNode properties = resource.properties();
+        String publicNetwork = text(properties.path("publicNetworkAccess"));
+        if (publicNetwork == null) return null;
+        if (!"Enabled".equalsIgnoreCase(publicNetwork)) return false;
+        if ("AZURE_SEARCH_SERVICES".equals(family)) {
+            JsonNode rules = properties.path("networkRuleSet").path("ipRules");
+            return rules.isArray() ? Boolean.valueOf(rules.isEmpty()) : null;
+        }
+        if (properties.path("ipAllowlist").isArray() && !properties.path("ipAllowlist").isEmpty()) return false;
+        String defaultAction = text(properties.path("networkAcls").path("defaultAction"));
+        return defaultAction == null || "Allow".equalsIgnoreCase(defaultAction);
+    }
+
+    /**
+     * Azure never returns a data source's login. A named identity proves an identity login; a service with no
+     * identity of its own leaves only a key or password. Anything else is unknown.
+     */
+    private static Boolean usesKeyLogin(AzureResource source, AzureAiManagementClient.DiscoverySnapshot snapshot) {
+        JsonNode identity = source.properties().path("identity");
+        if (identity.isObject() && !identity.isEmpty()) {
+            return identity.path("@odata.type").asText("").endsWith("DataNoneIdentity") ? null : Boolean.FALSE;
+        }
+        return snapshot.resources().getOrDefault("AZURE_SEARCH_SERVICES", List.of()).stream()
+                .filter(service -> service.id().equalsIgnoreCase(source.parentId()) && wasRead(service)).findFirst()
+                .filter(service -> { String type = text(service.identity().path("type"));
+                    return type == null || "None".equalsIgnoreCase(type); })
+                .map(service -> Boolean.TRUE).orElse(null);
     }
 
     /** Only accepts an exact ARM resource ID, including the managed-identity `ResourceId=` form. */
@@ -642,6 +712,15 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
             values.put("principalType", "AgentIdentity".equals(resource.kind())
                     ? "AgentIdentity" : nullToEmpty(resource.kind()));
             values.put("identityType", nullToEmpty(resource.kind()));
+            String principal = resource.id().replaceFirst("^azure-identity:", "").toLowerCase(Locale.ROOT);
+            if (snapshot.roles().access().containsKey(principal)) {
+                values.put("aiRuntimeRole", true);
+                var access = snapshot.roles().access().get(principal);
+                values.put("canElevateAccess", access == null ? null : access.canElevate());
+                values.put("highImpactWildcardPermission", access == null ? null : access.broadCustomRole());
+                values.put("privilegedRoleScopes", access == null ? null : access.privilegedScopes());
+                values.put("privilegedRoleScopesComplete", access == null ? null : access.scopesComplete());
+            }
             if (resource.properties().has("accountEnabled")) {
                 values.put("accountEnabled", resource.properties().path("accountEnabled").asBoolean());
             }
@@ -665,13 +744,27 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
             values.put("networkDefaultAction", nullToEmpty(defaultAction));
             values.put("privateEndpointCount", privateEndpoints);
             values.put("publicNetworkUnrestricted", unrestricted);
+            values.put("effectivePublicNetworkExposure", openToInternet(resource, family));
+            JsonNode connections = resource.properties().path("privateEndpointConnections");
+            values.put("privateEndpointApproved", null);
+            if (wasRead(resource) && connections.isArray()) {
+                boolean approved = false;
+                for (JsonNode connection : connections) {
+                    JsonNode state = connection.path("properties").path("privateLinkServiceConnectionState");
+                    approved |= "Approved".equalsIgnoreCase(state.path("status").asText());
+                }
+                values.put("privateEndpointApproved", approved);
+            }
+        }
+        if ("AZURE_SEARCH_DATA_SOURCES".equals(family)) {
+            values.put("dataSourceKeyLogin", usesKeyLogin(resource, snapshot));
         }
         if ("AZURE_AI_ACCOUNTS".equals(family)) {
             boolean disableLocalAuth = resource.properties().path("disableLocalAuth").asBoolean(false);
             values.put("disableLocalAuth", disableLocalAuth);
-            values.put("localAuthEnabled", !disableLocalAuth);
-            values.put("customerManagedKey", "Microsoft.KeyVault".equalsIgnoreCase(
-                    text(resource.properties().path("encryption").path("keySource"))));
+            values.put("localAuthEnabled", wasRead(resource) ? !disableLocalAuth : null);
+            values.put("customerManagedKey", wasRead(resource) ? "Microsoft.KeyVault".equalsIgnoreCase(
+                    text(resource.properties().path("encryption").path("keySource"))) : null);
             values.put("diagnosticLoggingEnabled", diagnosticLoggingEnabled(resource.id(), snapshot));
         }
         if ("AZURE_FOUNDRY_DEPLOYMENTS".equals(family)) {
@@ -679,7 +772,8 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
             values.put("modelVersion", nullToEmpty(text(resource.properties().path("model").path("version"))));
             values.put("scaleType", nullToEmpty(text(resource.properties().path("scaleSettings").path("scaleType"))));
             values.put("capacity", resource.sku().path("capacity").asInt(0));
-            values.put("raiPolicyName", nullToEmpty(text(resource.properties().path("raiPolicyName"))));
+            values.put("raiPolicyName", wasRead(resource)
+                    ? nullToEmpty(text(resource.properties().path("raiPolicyName"))) : null);
             values.put("versionUpgradeOption", nullToEmpty(text(resource.properties().path("versionUpgradeOption"))));
             values.put("modelFormat", nullToEmpty(text(resource.properties().path("model").path("format"))));
             values.put("modelPublisher", nullToEmpty(text(resource.properties().path("model").path("publisher"))));
@@ -694,7 +788,7 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
             AzureRaiPolicyAnalyzer.Analysis analysis = raiPolicyAnalyzer.analyze(resource.properties());
             values.put("raiPolicyMode", nullToEmpty(text(resource.properties().path("mode"))));
             values.put("raiBasePolicyName", nullToEmpty(text(resource.properties().path("basePolicyName"))));
-            values.put("raiFilterCount", analysis.filterCount());
+            values.put("raiFilterCount", resource.properties().path("contentFilters").isArray() ? analysis.filterCount() : null);
             values.put("raiNonBlockingFilterCount", analysis.nonBlockingFilterCount());
             values.put("raiCustomBlocklistCount", size(resource.properties().path("customBlocklists")));
             values.put("raiFilterEvidenceComplete", analysis.nonBlockingFilterObserved().isPresent());
@@ -703,7 +797,9 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
         }
         if ("AZURE_FOUNDRY_AGENTS".equals(family) || "AZURE_CLASSIC_FOUNDRY_AGENTS".equals(family)) {
             values.put("modelDeployment", nullToEmpty(text(resource.properties().path("modelDeploymentName"))));
-            values.put("codeInterpreterEnabled", hasTool(resource.properties(), "code_interpreter"));
+            // Only a definition that names a model was read in full, so only that one can show the tool is absent.
+            values.put("codeInterpreterEnabled", hasTool(resource.properties(), "code_interpreter") ? Boolean.TRUE
+                    : text(resource.properties().path("modelDeploymentName")) == null ? null : Boolean.FALSE);
         }
         if ("AZURE_FOUNDRY_AGENT_TOOLS".equals(family) || "AZURE_CLASSIC_FOUNDRY_AGENT_TOOLS".equals(family)) {
             values.put("toolType", nullToEmpty(text(resource.properties().path("type"))));
@@ -712,7 +808,7 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
         if ("AZURE_ML_ENDPOINTS".equals(family)) {
             String authMode = text(resource.properties().path("authMode"));
             values.put("authMode", nullToEmpty(authMode));
-            values.put("mlLocalAuthEnabled", "key".equalsIgnoreCase(authMode));
+            values.put("mlLocalAuthEnabled", authMode == null ? null : "key".equalsIgnoreCase(authMode));
             values.put("traffic", toMap(resource.properties().path("traffic")));
         }
         if ("AZURE_ML_DEPLOYMENTS".equals(family)) {
@@ -729,7 +825,7 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
         if ("AZURE_SEARCH_SERVICES".equals(family)) {
             boolean disableLocalAuth = resource.properties().path("disableLocalAuth").asBoolean(false);
             values.put("disableLocalAuth", disableLocalAuth);
-            values.put("searchLocalAuthEnabled", !disableLocalAuth);
+            values.put("searchLocalAuthEnabled", wasRead(resource) ? !disableLocalAuth : null);
         }
         if ("AZURE_BOT_SERVICES".equals(family)) {
             String appType = text(resource.properties().path("msaAppType"));
@@ -738,6 +834,13 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
             values.put("managedIdentityAssigned", managedIdentity);
             values.put("botPasswordAuthWithoutManagedIdentity",
                     appType != null && !"UserAssignedMSI".equalsIgnoreCase(appType) && !managedIdentity);
+            // A bot that runs as a managed identity names it in its settings, not in the identity block.
+            values.put("botManagedIdentityConfigured", null);
+            if (appType != null) {
+                String identityType = text(resource.identity().path("type"));
+                values.put("botManagedIdentityConfigured", "UserAssignedMSI".equalsIgnoreCase(appType)
+                        || identityType != null && !"None".equalsIgnoreCase(identityType));
+            }
         }
         if ("AZURE_DIAGNOSTIC_SETTINGS".equals(family)) {
             boolean logsEnabled = false;
@@ -748,9 +851,7 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
                 }
             }
             values.put("diagnosticLoggingEnabled", logsEnabled);
-            values.put("hasDestination", text(resource.properties().path("workspaceId")) != null
-                    || text(resource.properties().path("storageAccountId")) != null
-                    || text(resource.properties().path("eventHubAuthorizationRuleId")) != null);
+            values.put("hasDestination", wasRead(resource) ? hasLogDestination(resource) : null);
         }
         if ("AZURE_RBAC_GLOBAL".equals(family)) {
             values.put("principalId", nullToEmpty(text(resource.properties().path("principalId"))));
@@ -758,6 +859,16 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
             values.put("roleDefinitionId", nullToEmpty(text(resource.properties().path("roleDefinitionId"))));
             values.put("assignmentScope", nullToEmpty(text(resource.properties().path("scope"))));
             values.put("conditionVersion", nullToEmpty(text(resource.properties().path("conditionVersion"))));
+            String scope = nullToEmpty(text(resource.properties().path("scope"))).toLowerCase(Locale.ROOT);
+            boolean onAiResource = AI_RESOURCE_FAMILIES.stream()
+                    .flatMap(type -> snapshot.resources().getOrDefault(type, List.of()).stream())
+                    .map(AzureResource::id)
+                    .anyMatch(id -> id != null && (scope.equals(id) || scope.startsWith(id + "/")));
+            if (onAiResource) {
+                values.put("aiResourceAssignment", true);
+                values.put("privilegedRole", AzureRoleReachAnalyzer.privileged(
+                        text(resource.properties().path("roleDefinitionId")), snapshot.roles().definitions()));
+            }
         }
         return values;
     }
@@ -770,12 +881,18 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
         values.put("digestKeyVersion", text(properties.path("digestKeyVersion")));
     }
 
-    private boolean diagnosticLoggingEnabled(
+    private static boolean hasLogDestination(AzureResource setting) {
+        return java.util.stream.Stream.of("workspaceId", "storageAccountId", "eventHubAuthorizationRuleId", "marketplacePartnerId")
+                .anyMatch(field -> text(setting.properties().path(field)) != null);
+    }
+
+    /** Null when the log settings were not asked for, or could not all be read and none of those read is on. */
+    private Boolean diagnosticLoggingEnabled(
             String resourceId,
             AzureAiManagementClient.DiscoverySnapshot snapshot
     ) {
-        if (resourceId == null) return false;
-        return snapshot.resources().getOrDefault("AZURE_DIAGNOSTIC_SETTINGS", List.of()).stream()
+        if (resourceId == null) return null;
+        boolean on = snapshot.resources().getOrDefault("AZURE_DIAGNOSTIC_SETTINGS", List.of()).stream()
                 .filter(setting -> resourceId.equalsIgnoreCase(setting.parentId()))
                 .anyMatch(setting -> {
                     boolean enabled = false;
@@ -785,11 +902,10 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
                             enabled |= log.path("enabled").asBoolean(false);
                         }
                     }
-                    boolean destination = text(setting.properties().path("workspaceId")) != null
-                            || text(setting.properties().path("storageAccountId")) != null
-                            || text(setting.properties().path("eventHubAuthorizationRuleId")) != null;
-                    return enabled && destination;
+                    return enabled && hasLogDestination(setting);
                 });
+        if (on) return true;
+        return snapshot.settingsRead() && !snapshot.failures().containsKey("AZURE_DIAGNOSTIC_SETTINGS") ? Boolean.FALSE : null;
     }
 
     private List<AzureResource> agentTools(List<AzureResource> agents) {
@@ -993,26 +1109,37 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
                         "Microsoft.Foundry/projects/agents/mcpServers", "FoundryMcpServer", agent.location(),
                         agent.subscriptionId(), agent.resourceGroup(), objectMapper.createObjectNode(),
                         objectMapper.createObjectNode(), objectMapper.createObjectNode(), Map.of(), agent.id());
+                String connectionRef = firstText(tool, "project_connection_id", "projectConnectionId", "connection_id", "connectionId");
+                AzureResource connection = connectionRef == null ? null : connections.get(connectionRef.toLowerCase(Locale.ROOT));
                 if (included.add(server.id())) {
                     // Attributes are constructed locally rather than copied from the tool definition.
                     // This is the only metadata persisted for a Foundry MCP server.
                     artifacts.add(new ArtifactObservation(server.id(), "MCP_SERVER", "AZURE_FOUNDRY_MCP_SERVER",
-                            endpointHost(endpoint), Map.of("endpointHost", endpointHost(endpoint),
-                            "endpointExposure", "EXTERNAL_ENDPOINT", "configuredAuthType", configuredAuthType)));
+                            endpointHost(endpoint), mcpServerSettings(endpoint, configuredAuthType, connection)));
                 }
                 relationships.add(direct(agent.id(), server.id(), "CONNECTS_TO_MCP",
                         "Foundry Agents v1 definition API", "tools[type=mcp].server_url"));
-                String connectionRef = firstText(tool, "project_connection_id", "projectConnectionId", "connection_id", "connectionId");
-                if (connectionRef != null) {
-                    AzureResource connection = connections.get(connectionRef.toLowerCase(Locale.ROOT));
-                    if (connection != null) {
-                        addArtifact(artifacts, included, connection, "AZURE_FOUNDRY_CONNECTIONS", snapshot);
-                        relationships.add(direct(agent.id(), connection.id(), "USES_DATA_CONNECTION",
-                                "Foundry Agents v1 definition API", "tools[type=mcp].project_connection_id"));
-                    }
+                if (connection != null) {
+                    addArtifact(artifacts, included, connection, "AZURE_FOUNDRY_CONNECTIONS", snapshot);
+                    relationships.add(direct(agent.id(), connection.id(), "USES_DATA_CONNECTION",
+                            "Foundry Agents v1 definition API", "tools[type=mcp].project_connection_id"));
                 }
             }
         }
+    }
+
+    /** A custom header or an unread connection does not prove a login, so the last value is then left out. */
+    static Map<String, Object> mcpServerSettings(String endpoint, String authType, AzureResource connection) {
+        Map<String, Object> values = new LinkedHashMap<>(Map.of("endpointHost", endpointHost(endpoint),
+                "endpointExposure", "EXTERNAL_ENDPOINT", "configuredAuthType", authType));
+        values.put("foundryAuthAuthoritative", null);
+        if ("NONE".equals(authType)) values.put("foundryAuthAuthoritative", false);
+        if ("OAUTH".equals(authType) || "MANAGED_IDENTITY".equals(authType)) values.put("foundryAuthAuthoritative", true);
+        String login = connection == null ? null : text(connection.properties().path("authType"));
+        if ("PROJECT_CONNECTION".equals(authType) && login != null) {
+            values.put("foundryAuthAuthoritative", !"None".equalsIgnoreCase(login));
+        }
+        return values;
     }
 
     static String configuredMcpAuthType(JsonNode tool) {

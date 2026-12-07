@@ -73,3 +73,11 @@ paths = [
 ]
 regexTarget = "match"
 regexes = ['''-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[^"]*"\s*\+|\\n[A-Za-z!]{1,8}\\n-----END)''']
+
+[[allowlists]]
+description = "AI Grid control objective IDs (public rule labels) in the generated rule versions migration"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^prototype-app/backend/src/main/resources/db/migration/postgres_reset/V37__ai_grid_proven_rule_versions\.sql$''']
+regexTarget = "secret"
+regexes = ['''^AGCF-OBJ-(P2-)?(AWS|AZR|AZURE)-[0-9]{3}$''']

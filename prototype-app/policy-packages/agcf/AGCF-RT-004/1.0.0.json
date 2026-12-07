@@ -38,15 +38,7 @@
   "requiredResourceFamilies": [],
   "requiredFacts": [],
   "reasonCode": "AGCF_RT_004_CONSEQUENTIAL_TELEMETRY_INCOMPLETE",
-  "frameworkMappings": [
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "LOG-05",
-      "mappingType": "PARTIAL",
-      "rationale": "Telemetry completeness is a logging and monitoring control."
-    }
-  ],
+  "frameworkMappings": [],
   "parameterDefinitions": [],
   "certificationParameterProfile": null,
   "packageSourceRef": "policy-packages/agcf/AGCF-RT-004/1.0.0.json",

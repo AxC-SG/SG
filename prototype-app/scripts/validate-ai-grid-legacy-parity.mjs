@@ -8,23 +8,24 @@ const packageRoot = resolve(root, 'policy-packages/agcf');
 const platformV1 = readFileSync(resolve(root, 'backend/src/main/resources/db/migration/postgres_reset/V1__platform_schema.sql'), 'utf8');
 const packageIds = new Set(readdirSync(packageRoot, { withFileTypes: true })
   .filter((entry) => entry.isDirectory()).map((entry) => entry.name));
-const copyStart = platformV1.indexOf('COPY platform.ai_grid_policy_versions ');
-const copyHeaderEnd = platformV1.indexOf(' FROM stdin;', copyStart);
-const headerStart = platformV1.indexOf('(', copyStart) + 1;
-const headerEnd = platformV1.lastIndexOf(')', copyHeaderEnd);
-const columnsByName = platformV1.slice(headerStart, headerEnd).split(',').map((column) => column.trim());
-const policyIdColumn = columnsByName.indexOf('policy_id');
-const versionColumn = columnsByName.indexOf('version');
-const releaseFamilyColumn = columnsByName.indexOf('release_family');
-if ([policyIdColumn, versionColumn, releaseFamilyColumn].some((index) => index < 0)) {
-  throw new Error('Policy-version COPY header is missing required columns');
+// V1 holds one INSERT per rule version, with the columns listed before the values.
+const installedLegacy = new Map();
+for (const line of platformV1.split('\n')) {
+  if (!line.startsWith('INSERT INTO platform.ai_grid_policy_versions (')) continue;
+  const names = line.slice(line.indexOf('(') + 1, line.indexOf(') VALUES (')).split(', ');
+  const values = [];
+  let value = '';
+  let quoted = false;
+  for (const character of line.slice(line.indexOf(') VALUES (') + 10, line.lastIndexOf(');'))) {
+    if (character === "'") quoted = !quoted;
+    if (character === ',' && !quoted) { values.push(value.trim()); value = ''; } else value += character;
+  }
+  values.push(value.trim());
+  if (values.length !== names.length) throw new Error(`Could not read a rule version: ${line.slice(0, 120)}`);
+  const column = (name) => values[names.indexOf(name)];
+  if (column('release_family') === 'NULL') installedLegacy.set(column('policy_id').slice(1, -1), column('version').slice(1, -1));
 }
-const dataStart = platformV1.indexOf('\n', copyStart) + 1;
-const dataEnd = platformV1.indexOf('\n\\.\n', dataStart);
-if (copyStart < 0 || dataStart === 0 || dataEnd < 0) throw new Error('Could not locate the policy-version COPY block');
-const installedLegacy = new Map(platformV1.slice(dataStart, dataEnd).split('\n').map((row) => row.split('\t'))
-  .filter((columns) => columns[releaseFamilyColumn] === '\\N')
-  .map((columns) => [columns[policyIdColumn], columns[versionColumn]]));
+if (installedLegacy.size === 0) throw new Error('Could not find the installed rule versions');
 if (parity.policies.length !== installedLegacy.size) {
   throw new Error(`Expected ${installedLegacy.size} parity entries, found ${parity.policies.length}`);
 }

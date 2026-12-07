@@ -184,6 +184,7 @@ export type AiGridPolicyAssessmentStateSummary = {
   fail: number;
   unknown: number;
   notAssessed: number;
+  noMatchingResource?: boolean;
 };
 
 export type AiGridBulkPolicySelectionResult = {
@@ -1034,6 +1035,17 @@ export type AiExposureIntelligenceOverview = {
   systemCount: number; assetCount: number; validatedExposureCount: number; criticalHighExposureCount: number;
   incompleteScopeCount: number; unsupportedScopeCount: number; authoritativeAt: string | null;
   topPriorities: AiExposurePriority[]; recentActivity: AiOverviewActivity[];
+};
+
+export type AiHealthProblem = {
+  policyId: string;
+  title: string;
+  artifactId: string;
+  resourceName: string;
+  nativeKind: string;
+  provider: string;
+  region: string | null;
+  observedAt: string;
 };
 
 export type AiActionQueueItem = {

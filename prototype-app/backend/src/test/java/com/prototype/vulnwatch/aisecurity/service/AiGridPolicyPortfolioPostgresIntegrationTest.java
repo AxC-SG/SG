@@ -63,7 +63,25 @@ class AiGridPolicyPortfolioPostgresIntegrationTest {
                     jdbc, new ObjectMapper(), mock(AuditEventService.class), execution);
             Tenant tenant = new Tenant(); tenant.setId(TENANT_ID); tenant.setSchemaName("tenant_default");
 
-            assertEquals(3, service.frameworks().size());
+            assertEquals(java.util.Set.of("OWASP_AGENTIC_TOP_10", "OWASP_GENAI_LLM_TOP_10"), service.frameworks().stream()
+                    .map(AiGridPolicyPortfolioService.FrameworkDefinition::framework)
+                    .collect(java.util.stream.Collectors.toSet()));
+            assertEquals(0, jdbc.queryForObject("""
+                    select count(*) from platform.ai_grid_policy_versions p
+                     cross join lateral jsonb_array_elements(case when jsonb_typeof(p.framework_mappings_json)='array'
+                         then p.framework_mappings_json
+                         else '[]'::jsonb end) m
+                     where m->>'framework' not like 'OWASP%'
+                    """, Map.of(), Integer.class));
+            assertEquals(0, jdbc.queryForObject("""
+                    select count(*) from platform.ai_grid_policy_distribution d
+                      join platform.ai_grid_policy_versions p on p.policy_id=d.policy_id and p.version=d.pinned_version
+                     where d.available and d.approved_package_digest is not null
+                       and (d.approved_package_digest <> p.package_digest
+                            or not platform.ai_grid_approved_decision_matches(d.policy_id, d.pinned_version,
+                                d.approved_package_digest, d.release_decision_id))
+                    """, Map.of(), Integer.class));
+            assertEquals(159, new AiGridPolicyShippingStatusService(jdbc, new ObjectMapper()).status().digestMatchedPolicies());
             var withoutEpoch = service.frameworkCoverage(tenant, "OWASP_GENAI_LLM_TOP_10", "2026", null);
             assertEquals(java.util.List.of("NO_COVERAGE_EPOCH"), withoutEpoch.blockers());
             assertTrue(withoutEpoch.controls().stream().filter(control -> control.mappedPolicies() > 0)
