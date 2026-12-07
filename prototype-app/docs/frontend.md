@@ -29,11 +29,11 @@ Versions above describe declared package constraints; `package-lock.json` pins r
 
 The app is a pure SPA. There is no SSR. All pages are lazy-loaded via `React.lazy`. The dev server runs strictly on port 5173 (`--strictPort`). Vite proxies `/api/**` to `http://localhost:8080` in dev so the frontend calls the backend without a separate CORS config.
 
-**Quality gate order:** `lint` → `typecheck` → `build` → `test:coverage`. Pull request browser CI builds and checks the UI 2 artifact and runs fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full route and accessibility sweep and screenshot comparison. See [browser gates](ui/ui2-styles.md#browser-gates).
+**Quality gate order:** `lint` → `typecheck` → `build` → `test:coverage`. Pull request browser CI builds and checks the UI 2 artifact and runs fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full route and accessibility sweep and screenshot comparison.
 
-**New development:** follow [the UI development standard](ui/ui-development-standard.md) for architecture, component reuse, state/accessibility coverage and approval for departures. UI 2.0 is the only app/auth presentation; the public `/demo` boundary is intentional.
+**New development:** reuse the shared shell, components and tokens, cover loading/error/permission states and accessibility, and get approval for departures. UI 2.0 is the only app/auth presentation; the public `/demo` boundary is intentional.
 
-The sidebar uses route links with `aria-current` and separate disclosure buttons with `aria-expanded`. Subsections start collapsed and reset on workspace changes. `AppShell` renders the authenticated page’s single `h1` and `main`. Pages register a record-specific title or actions with `usePageHeader` when needed. See the [shell and heading contracts](ui/ui-development-standard.md#reuse-what-exists).
+The sidebar uses route links with `aria-current` and separate disclosure buttons with `aria-expanded`. Subsections start collapsed and reset on workspace changes. `AppShell` renders the authenticated page’s single `h1` and `main`. Pages register a record-specific title or actions with `usePageHeader` when needed.
 
 ---
 
@@ -81,7 +81,7 @@ frontend/src/
     index.ts                Re-exports only — source of truth is always the feature directory
     ownership.ts            OwnershipSummary type
   styles/
-    index.css               Single entry: public sheets, then ui2/index.css (see docs/ui/ui2-styles.md)
+    index.css               Single entry: public sheets, then ui2/index.css
     public*.css             Public marketing/blog/demo presentation (html:not([data-ui='2']))
     ui2/                    App presentation: tokens, shell, primitives, per-family sheets, scope.test.ts
   test/
@@ -408,7 +408,7 @@ Ownership MVP Release 1 (PR #71). `OwnershipDirectoryHub` renders inside the Con
 - **Host detail:** Resolved ownership and Observed ownership evidence panels; the raw `ownerTeam`/`ownerEmail`/`supportGroup` evidence is never relabelled.
 - **Findings:** an Ownership Status column (Owned, Unowned, Conflict). Owner-team and ownership-status filters filter by stable team ID and are carried by filter chips and saved views (`ownerTeamId`, `ownershipStatus`).
 
-Tests: `OwnershipDirectoryHub.test.tsx`, `resolvedOwnership.test.ts`, and the Configurations, Findings, Inventory and HostAssetDetail page tests. [The Phase 0A design](ownership/ownership-phase-0a-design.md) §11.3 lists the hub's browser verification (journeys, visual baselines, axe, a live session and screenshots) as not yet done.
+Tests: `OwnershipDirectoryHub.test.tsx`, `resolvedOwnership.test.ts`, and the Configurations, Findings, Inventory and HostAssetDetail page tests. The hub's browser verification (journeys, visual baselines, axe, a live session and screenshots) is not yet done.
 
 ### ai-security (`src/features/ai-security/`)
 
@@ -493,7 +493,7 @@ Each `FilterBuilderField` has: `key`, `label`, `categoryKey`, `description`, `ty
 
 ### ConfirmDialog (`src/components/ConfirmDialog.tsx`)
 
-Confirmation wrapper around the shared native `Dialog`. Escape and backdrop clicks call `onCancel`. See the [modal contract](ui/ui-development-standard.md#reuse-what-exists) for focus and pending-write behavior.
+Confirmation wrapper around the shared native `Dialog`. Escape and backdrop clicks call `onCancel`.
 
 Props: `isOpen`, `title`, `message`, `confirmLabel?` (default `'Confirm'`), `cancelLabel?` (default `'Cancel'`), `confirmDisabled?`, `onConfirm`, `onCancel`
 
@@ -839,7 +839,7 @@ Two themes: `light` and `dark`. `AppShell` defaults to dark when `scoutai-theme`
 
 ### Tokens, fonts and CSS file organization
 
-App styles use `--dp-*` tokens from `src/styles/ui2/tokens.css`, scoped to `html[data-ui='2']`. `main.tsx` imports only `styles/index.css`, which loads public styles followed by `ui2/index.css`; all application styles are eager. The legacy `base.css`, `shared.css`, page stylesheet imports, compatibility bridge and version switch are retired. App token stacks are `--dp-font` (Inter/system fallbacks) and `--dp-mono` (JetBrains Mono/monospace fallbacks); declaring them does not bundle those fonts. The entry still contains the original public Google Fonts import, which is not a new dependency to copy into app screens. See [stylesheet ownership and browser gates](ui/ui2-styles.md) and the required [UI development standard](ui/ui-development-standard.md).
+App styles use `--dp-*` tokens from `src/styles/ui2/tokens.css`, scoped to `html[data-ui='2']`. `main.tsx` imports only `styles/index.css`, which loads public styles followed by `ui2/index.css`; all application styles are eager. The legacy `base.css`, `shared.css`, page stylesheet imports, compatibility bridge and version switch are retired. App token stacks are `--dp-font` (Inter/system fallbacks) and `--dp-mono` (JetBrains Mono/monospace fallbacks); declaring them does not bundle those fonts. The entry still contains the original public Google Fonts import, which is not a new dependency to copy into app screens.
 
 ### CSS class naming patterns
 

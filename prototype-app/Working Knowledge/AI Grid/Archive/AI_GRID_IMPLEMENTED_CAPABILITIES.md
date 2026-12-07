@@ -86,7 +86,7 @@ These foundations do not by themselves complete the proposed standalone policies
 
 ### 3.4 Framework reporting and certification preparation
 
-Framework registration includes `OWASP_GENAI_LLM_TOP_10` version `2026`, `OWASP_AGENTIC_TOP_10` version `2026` and `CSA_AICM` version `1.1`. These are repository catalog identifiers; this consolidation does not independently certify the external framework taxonomy or its mappings.
+Framework registration includes `OWASP_GENAI_LLM_TOP_10` version `2026` and `OWASP_AGENTIC_TOP_10` version `2026`. These are repository catalog identifiers; this consolidation does not independently certify the external framework taxonomy or its mappings.
 
 Coverage reporting distinguishes mapped breadth from effective coverage, exposes mapping type and rationale, separates preview policies, and carries applicability/readiness/distribution context. Paused policies cannot count as effective protection.
 
@@ -99,7 +99,7 @@ A 16-policy evidence-certification wave has new immutable **1.0.1** packages:
 
 Platform V4 installs this wave without enabling it. Its packages remain disabled/paused and require answer keys, precision review, independent mapping review, approval and canary rollout. Calling this a certification wave does not mean customer certification has occurred.
 
-The latest static package versions contain **52 direct and 142 partial OWASP LLM mappings**, replacing the older 36-direct figure. CSA mappings remain 102 direct and 223 partial. The static packages still have no Agentic mappings and no LLM08 mappings; registering the framework/control is not the same as completing the proposed mapping backfill. The runtime packages add eight Agentic mapping records, which remain subject to their paused release state.
+The latest static package versions contain **52 direct and 142 partial OWASP LLM mappings**, replacing the older 36-direct figure. The static packages still have no Agentic mappings and no LLM08 mappings; registering the framework/control is not the same as completing the proposed mapping backfill. The runtime packages add eight Agentic mapping records, which remain subject to their paused release state.
 
 ### 3.5 AWS connector maturity implemented beyond the original baseline
 

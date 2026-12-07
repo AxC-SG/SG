@@ -4,24 +4,23 @@ Last updated November 17, 2026 for the ownership Release 2/AWS/CI/CD integration
 
 ## Ownership Release 2 integration boundary
 
-**Lab-only; release blocked.** The [integration review](ownership/ownership-release-2-integration-review.md) records exact
-revisions and current validation. Platform head is V16 and tenant head/default compatibility is V27. Existing AWS
+**Lab-only; release blocked.** Platform head is V16 and tenant head/default compatibility is V27. Existing AWS
 runtime roles, CI checks and paired releases are retained; cloud discovery schedulers must receive the configured
 role policy through Spring. The V23 → V27 transition requires the forward schema release procedure.
 
 Release 2 adds `/api/ownership/identity-sources` (test/preview/enable/sync/pause/resume/disable),
 `/api/ownership/group-mappings` (preview/write/retire/dismiss), `/api/ownership/cloud-sources` (provider settings and
 Organizations-role test), occurrence owner assignment, campaign preview/membership/scope/reconciliation, and ticket
-routing preview. See controllers and the [contracts](ownership/ownership-phase-0b-contracts.md) for payloads and authorization.
+routing preview. See the controllers for payloads and authorization.
 Campaign writes and reconciliation always run (ownership has one model). V26 discards existing recipient
 emails; new custom email recipients require tenant keys and return 503 with the default disabled wrapper. Every ticket
-create routes by owner team and requires the routing preview's hash, including from the CVE workbench. See the [qualification runbook](ownership/ownership-release-2-qualification.md).
+create routes by owner team and requires the routing preview's hash, including from the CVE workbench.
 
 ## UI 2.0 integration boundary
 
 UI 2.0 is the active frontend presentation. Tenant Fix Intelligence uses the [Fix Intelligence API](#fix-intelligence).
 
-New API-driven screens follow [the UI development standard](ui/ui-development-standard.md), including explicit loading/error/unavailable states and real persistence checks. Use shared frontend HTTP/auth handling and backend enforcement; changes to shared UI conventions need user approval with pros/cons and an app-wide consistency plan.
+New API-driven screens reuse the shared UI 2.0 components, including explicit loading/error/unavailable states and real persistence checks. Use shared frontend HTTP/auth handling and backend enforcement; changes to shared UI conventions need user approval with pros/cons and an app-wide consistency plan.
 
 ## Tech Stack
 
@@ -73,13 +72,13 @@ The route summary above comes from `SecurityConfig`; controller roles, support r
 
 ## Durable work, scheduling and delivery
 
-`BackgroundTaskExecutionPolicy` requires an explicit `all`, `api`, `worker` or `schema-migrator` role. API and schema-migrator roles suppress background callbacks. All 36 cron annotations explicitly use UTC; the [schedule matrix](release/PHASE_3_SCHEDULE_MATRIX.md) inventories the callbacks and their flags/ownership/recovery. Manual triggers commit durable intent even on API nodes; an eligible worker performs the work. Role defaults are configuration, not evidence of actual service topology.
+`BackgroundTaskExecutionPolicy` requires an explicit `all`, `api`, `worker` or `schema-migrator` role. API and schema-migrator roles suppress background callbacks. All 36 cron annotations explicitly use UTC. Manual triggers commit durable intent even on API nodes; an eligible worker performs the work. Role defaults are configuration, not evidence of actual service topology.
 
 Source mutations and their queue/projection intents share a transaction. `TenantWorkRunner` selects the tenant before opening each transaction. Accepted jobs retain attempt/claim/lease identity, heartbeat and commit fencing; bounded recovery excludes healthy owners and stale owners cannot publish. Delta queue work uses its existing attempt identity and row locks. Rollout tasks preserve the exact accepted assessment request through WAITING_FOR_ASSESSMENT, bounded failed retries, explicit retry and revocation. Four task executors drain accepted work with a bounded default 20-second wait; actual host termination grace remains unqualified.
 
 `InvitationEmailOutboxService` persists encrypted immutable intent in `platform.invitation_email_outbox`; `CampaignEmailOutboxService` uses a separate tenant/RLS outbox. Retries reuse the logical delivery UUID/message, with at most eight automatic attempts and a conservative 23-hour replay cutoff. Uncertain acceptance becomes UNKNOWN for authorized operator reconciliation; provider acceptance does not prove inbox delivery. Terminal accepted/failed/cancelled payloads are removed. Expiry/rotation cancels never-attempted unavailable intent while preserving uncertain attempts and their outcomes. A late accepted old token cannot replace the current invitation, overwrite accepted/rejected request state or restore tenant access. There is no in-flight cancellation guarantee.
 
-New invitation links carry a token in a URL fragment and exchange it by POST; persisted invitation records contain SHA-256 digests and cleared legacy raw token values. Legacy path links require controlled reissue. Setup-password uses a bounded setup session cookie and CSRF. Reissue, controlled delivery, legacy credential conversion and provider reconciliation in an environment remain separately authorized operations. See [cleanup bounds](release/PHASE_3_CLEANUP_MATRIX.md) and [release qualification](release/PHASE_3_RELEASE_QUALIFICATION.md).
+New invitation links carry a token in a URL fragment and exchange it by POST; persisted invitation records contain SHA-256 digests and cleared legacy raw token values. Legacy path links require controlled reissue. Setup-password uses a bounded setup session cookie and CSRF. Reissue, controlled delivery, legacy credential conversion and provider reconciliation in an environment remain separately authorized operations.
 
 ---
 
@@ -954,7 +953,7 @@ The legacy `OwnershipRuleService` was removed (tenant V91); ownership comes only
 
 ### Canonical Ownership (Release 1)
 
-`service/ownership/` implements the ownership MVP; see [the Phase 0A design](ownership/ownership-phase-0a-design.md) §8.1 for the full as-built contract.
+`service/ownership/` implements the ownership MVP.
 
 - **Single writers.** `OwnershipSubjectService` (subjects and edges; rejects cycles and chains over 6 hops under a tenant advisory lock), `OwnershipClaimService` (claims), `OwnershipResolutionService` (the only writer of `ownership_assignment`; unchanged inputs write nothing), `OwnershipReviewService`, `OwnershipEvents` (append-only) and `OwnershipEffectiveCacheService` (cache and invalidation queue). `TeamNamespaceService` owns team names and aliases. `DirectoryService` and `DirectoryImportService` own people, groups, memberships and CSV imports.
 - **Resolution.** `OwnershipResolver.resolve` is a pure function with a `RESOLVER_VERSION`. Priority, lower wins: manual, ServiceNow, cloud account/project, AI Grid, cloud tag/label, Entra/Okta. A direct claim beats any inherited result; inheritance is applied only by the `ownership_effective_assignment` view. A claim is stale after twice its source's sync interval and ineligible after 7 days without re-observation; these thresholds still need product sign-off.
@@ -1013,7 +1012,7 @@ Per-tenant DDL now runs on its own Flyway line, separate from the platform's sta
 - **`TenantSchemaStatusService`** — reads/writes `platform.tenant_schema_versions` (list for the Platform Console, `readinessFailures(minVersion)` for the health indicator, `markMigrating`/`markCurrent`/`markFailure` called by the migration service).
 - **`PlatformSchemaStartupValidator` / `TenantSchemaReadinessHealthIndicator`** — when schema enforcement is enabled, startup/readiness share a read-only structural and SELECT-grant check for required platform work, the schedule-occurrence index and V6 waiting-state constraint. Missing shared dependencies fail startup or readiness. Readiness stays UP for compatible tenants while reporting `unreadyTenantCount`; an incompatible individual tenant is rejected at request entry. Required tenant floor and supported maximum are both V27, even if a lower minimum is configured. Platform head is V16. These checks do not establish actual deployed history or rollback compatibility.
 - **`TenantSchemaMigratorRunner`** — a legacy/test-only `ApplicationReadyEvent` listener, gated behind `app.schema-migration.legacy-test-runner-enabled=true` (off by default); superseded in production by `ProductionBootstrapCli` below but still used by some integration tests.
-- **`ProductionBootstrapCli`** (`com.prototype.vulnwatch.migration`) — standalone production bootstrap entry point; does **not** start Spring/JPA. Runs platform migrations, optionally reconciles the configured platform-owner identity (`APP_PLATFORM_OWNER_BOOTSTRAP_ENABLED`), registers/migrates the default tenant, migrates every other tenant (canary + batches of 10, same drift-checking as above), provisions/rotates the least-privilege `scout_runtime` Postgres role, verifies the full control-plane invariants (RLS coverage on every active tenant table, no unsafe role attributes, runtime role actually denied DDL at runtime), and — when `PLATFORM_OWNER_SETUP_LINK_ENABLED=true` — emails a one-time password-setup link via `ResendEmailClient`. Prints a single-line `production_bootstrap_report=<json>` summary and exits non-zero on any phase failure. Invoked via `/app/scripts/run-schema-migration.sh --run-once` in a standalone ECS task; `backend/scripts/provision-runtime-role.sql` is the equivalent automated role-provisioning script. See [bootstrap wrapper](../backend/scripts/run-schema-migration.sh), [runtime grants](../backend/scripts/provision-runtime-role.sql) and [qualification](release/PHASE_3_RELEASE_QUALIFICATION.md).
+- **`ProductionBootstrapCli`** (`com.prototype.vulnwatch.migration`) — standalone production bootstrap entry point; does **not** start Spring/JPA. Runs platform migrations, optionally reconciles the configured platform-owner identity (`APP_PLATFORM_OWNER_BOOTSTRAP_ENABLED`), registers/migrates the default tenant, migrates every other tenant (canary + batches of 10, same drift-checking as above), provisions/rotates the least-privilege `scout_runtime` Postgres role, verifies the full control-plane invariants (RLS coverage on every active tenant table, no unsafe role attributes, runtime role actually denied DDL at runtime), and — when `PLATFORM_OWNER_SETUP_LINK_ENABLED=true` — emails a one-time password-setup link via `ResendEmailClient`. Prints a single-line `production_bootstrap_report=<json>` summary and exits non-zero on any phase failure. Invoked via `/app/scripts/run-schema-migration.sh --run-once` in a standalone ECS task; `backend/scripts/provision-runtime-role.sql` is the equivalent automated role-provisioning script. See [bootstrap wrapper](../backend/scripts/run-schema-migration.sh), and [runtime grants](../backend/scripts/provision-runtime-role.sql).
 - **`TenantLifecycleGuardService`** — centralizes tenant-accessibility checks (demo-tenant detection/expiry, `DELETED`/`PURGING`/`EXPIRED`/non-`ACTIVE` status → `ResponseStatusException` with the appropriate HTTP status) previously duplicated across tenant-status filtering call sites.
 
 ---
@@ -1069,7 +1068,7 @@ Per-tenant DDL now runs on its own Flyway line, separate from the platform's sta
 
 ## Scheduled Jobs
 
-All cron times below are UTC. The [schedule matrix](release/PHASE_3_SCHEDULE_MATRIX.md) is the complete role/flag/claim inventory; deployed settings and replicas remain unverified.
+All cron times below are UTC. Deployed settings and replicas remain unverified.
 
 | Time | Job |
 |------|-----|
