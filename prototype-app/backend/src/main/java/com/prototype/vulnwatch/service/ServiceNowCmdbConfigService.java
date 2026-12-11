@@ -51,7 +51,9 @@ public class ServiceNowCmdbConfigService {
             "installed_on.managed_by",
             "installed_on.assigned_to",
             "installed_on.department",
-            "installed_on.support_group"
+            "installed_on.support_group",
+            "installed_on.serial_number",
+            "installed_on.object_id"
     );
 
     public static final String DEFAULT_DISCOVERY_FIELDS = String.join(",",

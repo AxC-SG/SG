@@ -1,5 +1,7 @@
 package com.prototype.vulnwatch.service.cmdbingestion;
 
+import com.prototype.vulnwatch.service.assetidentity.AssetIdentityObservationService;
+
 import com.prototype.vulnwatch.domain.Asset;
 import com.prototype.vulnwatch.domain.BusinessCriticality;
 import com.prototype.vulnwatch.domain.Ci;
@@ -47,6 +49,7 @@ public class CmdbInventoryIngestionRunner {
     private final SoftwareIdentitySummaryProjectionService softwareIdentitySummaryProjectionService;
     private final EntityManager entityManager;
     private final CmdbHostInventorySupportService supportService;
+    private final AssetIdentityObservationService identityObservations;
 
     public CmdbInventoryIngestionRunner(
             HostSoftwareNormalizationService hostSoftwareNormalizationService,
@@ -58,7 +61,8 @@ public class CmdbInventoryIngestionRunner {
             AssetLifecycleService assetLifecycleService,
             SoftwareIdentitySummaryProjectionService softwareIdentitySummaryProjectionService,
             EntityManager entityManager,
-            CmdbHostInventorySupportService supportService
+            CmdbHostInventorySupportService supportService,
+            AssetIdentityObservationService identityObservations
     ) {
         this.hostSoftwareNormalizationService = hostSoftwareNormalizationService;
         this.softwareIdentityService = softwareIdentityService;
@@ -69,6 +73,7 @@ public class CmdbInventoryIngestionRunner {
         this.assetLifecycleService = assetLifecycleService;
         this.softwareIdentitySummaryProjectionService = softwareIdentitySummaryProjectionService;
         this.entityManager = entityManager;
+        this.identityObservations = identityObservations;
         this.supportService = supportService;
     }
 
@@ -101,6 +106,7 @@ public class CmdbInventoryIngestionRunner {
         List<InventoryComponent> touchedComponents = new ArrayList<>();
         List<CmdbHostInventorySupportService.ResolvedInstallRow> resolvedRows = new ArrayList<>();
 
+        Map<Asset, AssetIdentityObservationService.HostSignals> identitySignals = new java.util.IdentityHashMap<>();
         int unmatchedDiscoveryRows = 0;
         int ciCreated = 0;
         int ciAliasesCreated = 0;
@@ -178,6 +184,9 @@ public class CmdbInventoryIngestionRunner {
                     ciAliasesCreated++;
                 }
                 resolvedRows.add(new CmdbHostInventorySupportService.ResolvedInstallRow(row, discoveryModel, ci));
+                if (ci != null && ci.getAsset() != null) {
+                    identitySignals.putIfAbsent(ci.getAsset(), hostSignals(row, hostName, normalizedSource));
+                }
                 resolvedHostRows++;
                 if (resolvedHostRows % INGEST_FLUSH_INTERVAL == 0) {
                     entityManager.flush();
@@ -185,6 +194,9 @@ public class CmdbInventoryIngestionRunner {
             }
 
             entityManager.flush();
+            // Asset dedup §7.2: one identity observation per host per run, after the hosts are flushed.
+            identitySignals.forEach((asset, signals) -> identityObservations.observeHost(asset.getId(), signals));
+            identitySignals.clear();
             entityManager.clear();
             Map<UUID, Map<String, SoftwareInstance>> existingInstancesByCiId = supportService.preloadSoftwareInstances(tenant, resolvedRows);
             Map<UUID, Map<String, InventoryComponent>> existingComponentsByAssetId = supportService.preloadInventoryComponents(resolvedRows);
@@ -421,5 +433,23 @@ public class CmdbInventoryIngestionRunner {
             if (sysId != null) return sysId;
         }
         return null;
+    }
+
+    /** Identity signals a CMDB row carries (ServiceNow dot-walked CI fields, SCCM BIOS columns, CSV columns). */
+    private AssetIdentityObservationService.HostSignals hostSignals(
+            CmdbHostInventorySupportService.ImportedRow row, String hostName, String sourceSystem) {
+        String ip = row.get("installed_on_ip_address", "ip_address");
+        String mac = row.get("installed_on_mac_address", "mac_address");
+        return new AssetIdentityObservationService.HostSignals(
+                sourceSystem,
+                null,
+                hostName,
+                row.get("installed_on_serial_number", "serial_number", "serial"),
+                row.get("installed_on_bios_uuid", "bios_uuid", "smbios_guid"),
+                row.get("installed_on_object_id", "object_id"),
+                null,
+                null,
+                mac == null ? List.of() : List.of(mac),
+                ip == null ? List.of() : List.of(ip));
     }
 }
