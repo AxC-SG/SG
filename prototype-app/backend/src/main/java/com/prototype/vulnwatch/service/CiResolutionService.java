@@ -1,5 +1,7 @@
 package com.prototype.vulnwatch.service;
 
+import com.prototype.vulnwatch.service.assetidentity.HostIdentityNormalizer;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.client.http.OutboundFailureDecision;
@@ -200,9 +202,9 @@ public class CiResolutionService {
             String normalizedHost = normalizeAlias(input.hostName());
             if (!normalizedHost.isBlank()) {
                 aliasNames.add(normalizedHost);
-                String shortHost = shortHost(normalizedHost);
-                if (!shortHost.equals(normalizedHost)) {
-                    aliasNames.add(shortHost);
+                String shortAlias = shortAlias(normalizedHost);
+                if (shortAlias != null) {
+                    aliasNames.add(shortAlias);
                 }
             }
         }
@@ -353,30 +355,40 @@ public class CiResolutionService {
                 normalized,
                 sourceSystem
         ).map(alias -> new Resolution(alias.getCi(), false, false, isLowConfidence(alias.getConfidence()), "alias-cache"))
-                .orElseGet(() -> {
-                    List<CiAlias> aliases = ciAliasRepository.findByTenant_IdAndNormalizedAliasName(tenant.getId(), normalized);
-                    if (aliases.isEmpty()) {
-                        String shortHost = shortHost(normalized);
-                        if (!shortHost.equals(normalized)) {
-                            aliases = ciAliasRepository.findByTenant_IdAndNormalizedAliasName(tenant.getId(), shortHost);
-                        }
-                    }
-                    if (aliases.isEmpty()) {
-                        return null;
-                    }
-                    CiAlias selected = aliases.stream()
-                            .sorted(Comparator
-                                    .comparing((CiAlias alias) -> matchesEnvironment(alias, environment)).reversed()
-                                    .thenComparing(alias -> isLowConfidence(alias.getConfidence()))
-                                    .thenComparing(alias -> alias.getCi().getSysId()))
-                            .findFirst()
-                            .orElse(null);
-                    if (selected == null || selected.getCi() == null) {
-                        return null;
-                    }
-                    boolean lowConfidence = aliases.size() > 1 || isLowConfidence(selected.getConfidence());
-                    return new Resolution(selected.getCi(), false, false, lowConfidence, aliases.size() > 1 ? "alias-ambiguous" : "alias");
-                }));
+                .orElseGet(() -> crossSourceAliasMatch(
+                        normalized,
+                        () -> ciAliasRepository.findByTenant_IdAndNormalizedAliasName(tenant.getId(), normalized))));
+    }
+
+    /**
+     * A match on another source's alias (asset dedup D1, D2, D3, D5). Only an exact name that is specific enough to
+     * match on is used: never an IP address, an instance ID or a generic name, and never a short name cut from an FQDN.
+     * When the name belongs to more than one CI the match is ambiguous and nothing is returned.
+     */
+    private Resolution crossSourceAliasMatch(String normalized, java.util.function.Supplier<List<CiAlias>> lookup) {
+        if (!usableCrossSourceName(normalized)) {
+            return null;
+        }
+        List<CiAlias> aliases = lookup.get().stream().filter(alias -> alias.getCi() != null).toList();
+        if (aliases.isEmpty()) {
+            return null;
+        }
+        // A CI created earlier in this batch may not have an ID yet; it is then its own key.
+        Set<Object> distinctCis = new LinkedHashSet<>();
+        aliases.forEach(alias -> distinctCis.add(alias.getCi().getId() != null ? alias.getCi().getId() : alias.getCi()));
+        if (distinctCis.size() > 1) {
+            return null;
+        }
+        CiAlias selected = aliases.stream()
+                .sorted(Comparator.comparing((CiAlias alias) -> isLowConfidence(alias.getConfidence())))
+                .findFirst()
+                .orElseThrow();
+        return new Resolution(selected.getCi(), false, false, isLowConfidence(selected.getConfidence()), "alias");
+    }
+
+    static boolean usableCrossSourceName(String normalized) {
+        HostIdentityNormalizer.HostName parsed = HostIdentityNormalizer.parse(normalized);
+        return parsed.shortHostname() != null && HostIdentityNormalizer.usableAsMatchKey(parsed.shortHostname());
     }
 
     private Resolution resolveByAlias(BatchResolutionContext context, String hostName, String environment, String sourceSystem) {
@@ -389,29 +401,7 @@ public class CiResolutionService {
         if (sourceAlias != null && sourceAlias.getCi() != null) {
             return new Resolution(sourceAlias.getCi(), false, false, isLowConfidence(sourceAlias.getConfidence()), "alias-cache");
         }
-
-        List<CiAlias> aliases = context.aliasesByNormalizedName().getOrDefault(normalized, List.of());
-        if (aliases.isEmpty()) {
-            String shortHost = shortHost(normalized);
-            if (!shortHost.equals(normalized)) {
-                aliases = context.aliasesByNormalizedName().getOrDefault(shortHost, List.of());
-            }
-        }
-        if (aliases.isEmpty()) {
-            return null;
-        }
-        CiAlias selected = aliases.stream()
-                .sorted(Comparator
-                        .comparing((CiAlias alias) -> matchesEnvironment(alias, environment)).reversed()
-                        .thenComparing(alias -> isLowConfidence(alias.getConfidence()))
-                        .thenComparing(alias -> alias.getCi().getSysId()))
-                .findFirst()
-                .orElse(null);
-        if (selected == null || selected.getCi() == null) {
-            return null;
-        }
-        boolean lowConfidence = aliases.size() > 1 || isLowConfidence(selected.getConfidence());
-        return new Resolution(selected.getCi(), false, false, lowConfidence, aliases.size() > 1 ? "alias-ambiguous" : "alias");
+        return crossSourceAliasMatch(normalized, () -> context.aliasesByNormalizedName().getOrDefault(normalized, List.of()));
     }
 
     private Resolution upsertCi(
@@ -468,20 +458,26 @@ public class CiResolutionService {
             }
         }
 
-        asset.setType(AssetType.HOST);
-        asset.setName(trimToFallback(hostName, sysId));
-        asset.setEnvironment(trimToNull(environment));
-        applyOwnership(asset, ownership);
-        asset.setBusinessCriticality(businessCriticality);
-        asset.setState(AssetState.ACTIVE);
+        // D8: package rows for a cloud-discovered host (AWS SSM) must not reset what discovery owns.
+        boolean discoveryOwned = isDiscoveryOwned(asset);
+        if (!discoveryOwned) {
+            asset.setType(AssetType.HOST);
+            asset.setName(trimToFallback(hostName, sysId));
+            asset.setEnvironment(trimToNull(environment));
+            applyOwnership(asset, ownership);
+            asset.setBusinessCriticality(businessCriticality);
+            asset.setState(AssetState.ACTIVE);
+        }
         asset.setLastCmdbSyncAt(now);
         asset = assetRepository.save(asset);
 
         ci.setAsset(asset);
-        ci.setDisplayName(trimToFallback(hostName, sysId));
-        ci.setEnvironment(trimToNull(environment));
-        applyOwnership(ci, ownership);
-        ci.setBusinessCriticality(businessCriticality);
+        if (!discoveryOwned) {
+            ci.setDisplayName(trimToFallback(hostName, sysId));
+            ci.setEnvironment(trimToNull(environment));
+            applyOwnership(ci, ownership);
+            ci.setBusinessCriticality(businessCriticality);
+        }
         ci.setLastCmdbSyncAt(now);
         ci.touch();
         ci = ciRepository.save(ci);
@@ -549,21 +545,27 @@ public class CiResolutionService {
             }
         }
 
-        asset.setType(AssetType.HOST);
-        asset.setName(trimToFallback(hostName, normalizedSysId));
-        asset.setEnvironment(trimToNull(environment));
-        applyOwnership(asset, ownership);
-        asset.setBusinessCriticality(businessCriticality);
-        asset.setState(AssetState.ACTIVE);
+        // D8: package rows for a cloud-discovered host (AWS SSM) must not reset what discovery owns.
+        boolean discoveryOwned = isDiscoveryOwned(asset);
+        if (!discoveryOwned) {
+            asset.setType(AssetType.HOST);
+            asset.setName(trimToFallback(hostName, normalizedSysId));
+            asset.setEnvironment(trimToNull(environment));
+            applyOwnership(asset, ownership);
+            asset.setBusinessCriticality(businessCriticality);
+            asset.setState(AssetState.ACTIVE);
+        }
         asset.setLastCmdbSyncAt(now);
         asset = assetRepository.save(asset);
         context.assetsByIdentifier().put(assetIdentifier, asset);
 
         ci.setAsset(asset);
-        ci.setDisplayName(trimToFallback(hostName, normalizedSysId));
-        ci.setEnvironment(trimToNull(environment));
-        applyOwnership(ci, ownership);
-        ci.setBusinessCriticality(businessCriticality);
+        if (!discoveryOwned) {
+            ci.setDisplayName(trimToFallback(hostName, normalizedSysId));
+            ci.setEnvironment(trimToNull(environment));
+            applyOwnership(ci, ownership);
+            ci.setBusinessCriticality(businessCriticality);
+        }
         ci.setLastCmdbSyncAt(now);
         ci.touch();
         ci = ciRepository.save(ci);
@@ -571,6 +573,11 @@ public class CiResolutionService {
 
         boolean aliasCreated = updateAlias(context, ci, hostName, normalizeAlias(hostName), sourceSystem, lowConfidence ? 0.5 : 1.0);
         return new Resolution(ci, created, aliasCreated, lowConfidence, method);
+    }
+
+    /** An existing asset created by cloud discovery: its state, criticality, name and owner evidence come from discovery. */
+    static boolean isDiscoveryOwned(Asset asset) {
+        return asset.getId() != null && asset.getCloudProvider() != null && !asset.getCloudProvider().isBlank();
     }
 
     private void applyOwnership(Asset asset, OwnershipDetails o) {
@@ -663,8 +670,8 @@ public class CiResolutionService {
         alias.setConfidence(confidence);
         ciAliasRepository.save(alias);
 
-        String shortHost = shortHost(normalizedAliasName);
-        if (hasText(shortHost) && !shortHost.equals(normalizedAliasName)) {
+        String shortHost = shortAlias(normalizedAliasName);
+        if (shortHost != null) {
             updateAlias(ci, shortHost, shortHost, sourceSystem, confidence);
         }
         return created;
@@ -707,8 +714,8 @@ public class CiResolutionService {
             aliases.add(alias);
         }
 
-        String shortHost = shortHost(normalizedAliasName);
-        if (hasText(shortHost) && !shortHost.equals(normalizedAliasName)) {
+        String shortHost = shortAlias(normalizedAliasName);
+        if (shortHost != null) {
             updateAlias(context, ci, shortHost, shortHost, sourceSystem, confidence);
         }
         return created;
@@ -864,15 +871,6 @@ public class CiResolutionService {
         return outboundPolicyFactory.forProvider("servicenow", 0L, null, null);
     }
 
-    private boolean matchesEnvironment(CiAlias alias, String environment) {
-        if (alias == null || alias.getCi() == null) {
-            return false;
-        }
-        String left = normalizeAlias(alias.getCi().getEnvironment());
-        String right = normalizeAlias(environment);
-        return hasText(left) && left.equals(right);
-    }
-
     private boolean isLowConfidence(Double confidence) {
         return confidence != null && confidence < 0.8;
     }
@@ -891,12 +889,16 @@ public class CiResolutionService {
         return trimToNull(node.asText(null));
     }
 
-    private String shortHost(String normalizedHost) {
-        if (!hasText(normalizedHost)) {
-            return "";
+    /**
+     * The short-name alias stored beside an FQDN, or null. An IP address is never cut at its first dot (D1), and a
+     * short name too generic to match on is not stored (D5).
+     */
+    static String shortAlias(String normalizedHost) {
+        HostIdentityNormalizer.HostName parsed = HostIdentityNormalizer.parse(normalizedHost);
+        if (parsed.fqdn() == null || !HostIdentityNormalizer.usableAsMatchKey(parsed.shortHostname())) {
+            return null;
         }
-        int dot = normalizedHost.indexOf('.');
-        return dot > 0 ? normalizedHost.substring(0, dot) : normalizedHost;
+        return parsed.shortHostname().equals(normalizedHost) ? null : parsed.shortHostname();
     }
 
     private String assetIdentifier(String sysId) {
