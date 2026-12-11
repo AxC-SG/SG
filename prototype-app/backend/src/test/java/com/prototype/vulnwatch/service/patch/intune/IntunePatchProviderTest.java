@@ -160,6 +160,20 @@ class IntunePatchProviderTest {
     }
 
     @Test
+    void reportsDeviceMacAddressesForAssetLinking() throws Exception {
+        List<JsonNode> devices = List.of(json.readTree("""
+                {"id":"m-1","deviceName":"WS-01","serialNumber":"SN1","ethernetMacAddress":"001A2B3C4D5E",
+                 "wiFiMacAddress":"001A2B3C4D5F"}"""), json.readTree("""
+                {"id":"m-2","deviceName":"WS-02","wiFiMacAddress":""}"""));
+
+        PatchSnapshot snapshot = IntuneMapper.snapshot(devices, List.of(), List.of(), Map.of(), NOW, true, List.of());
+
+        assertThat(snapshot.devices()).extracting(PatchSnapshot.Device::macAddresses)
+                .containsExactly(List.of("001A2B3C4D5E", "001A2B3C4D5F"), List.of());
+        assertThat(IntunePatchProvider.DEVICES).contains("wiFiMacAddress", "ethernetMacAddress");
+    }
+
+    @Test
     void deploymentStatesMapConservatively() {
         assertThat(IntuneMapper.deviceStatus("offering", NOW.minusSeconds(60), NOW)).isEqualTo(FixAssetStatus.IN_PROGRESS);
         assertThat(IntuneMapper.deviceStatus("faulted", null, NOW)).isEqualTo(FixAssetStatus.FAILED);

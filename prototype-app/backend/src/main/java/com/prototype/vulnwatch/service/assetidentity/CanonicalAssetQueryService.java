@@ -29,9 +29,10 @@ public class CanonicalAssetQueryService {
 
     public static final int MAX_PAGE_SIZE = 200;
 
+    /** {@code primaryAssetId} is the oldest member: the source asset whose detail page represents the canonical asset. */
     public record CanonicalAssetSummary(UUID id, String assetType, String displayName, String status, int memberCount,
                                         List<String> sources, boolean inCmdb, boolean inCloud, boolean inPatchTool,
-                                        List<String> gaps, Instant createdAt, Instant updatedAt) {
+                                        List<String> gaps, Instant createdAt, Instant updatedAt, UUID primaryAssetId) {
     }
 
     public record Page<T>(List<T> items, int page, int size, long total) {
@@ -58,7 +59,14 @@ public class CanonicalAssetQueryService {
     }
 
     public record ReviewItem(UUID id, String kind, String status, List<UUID> assetIds, Map<String, Object> evidence,
-                             String resolution, String resolvedBy, Instant resolvedAt, Instant createdAt, Instant lastSeenAt) {
+                             String resolution, String resolvedBy, Instant resolvedAt, Instant createdAt, Instant lastSeenAt,
+                             List<ReviewAsset> assets) {
+    }
+
+    /** One asset of a review item, with the signals a reviewer compares side by side (§11.2). */
+    public record ReviewAsset(UUID assetId, String name, String identifier, String assetType, String sourceSystem,
+                              String cloudInstanceId, String cmdbObjectId, String serialNumber, String biosUuid, String fqdn,
+                              String shortHostname, List<String> macAddresses, List<String> privateIps, UUID canonicalAssetId) {
     }
 
     public record CoverageGaps(long canonicalAssets, long missingCmdb, long missingPatchTool, Page<CanonicalAssetSummary> assets) {
@@ -71,7 +79,8 @@ public class CanonicalAssetQueryService {
                        coalesce(array_agg(DISTINCT o.source_system) FILTER (WHERE o.source_system IS NOT NULL), '{}') AS sources,
                        coalesce(bool_or(a.identifier LIKE 'ci:%'), false) AS in_cmdb,
                        coalesce(bool_or(a.cloud_provider IS NOT NULL), false) AS in_cloud,
-                       coalesce(bool_or(EXISTS (SELECT 1 FROM device_identities d WHERE d.asset_id = a.id)), false) AS in_patch
+                       coalesce(bool_or(EXISTS (SELECT 1 FROM device_identities d WHERE d.asset_id = a.id)), false) AS in_patch,
+                       (array_agg(a.id ORDER BY a.created_at, a.id) FILTER (WHERE a.id IS NOT NULL))[1] AS primary_asset_id
                   FROM canonical_asset c
                   LEFT JOIN canonical_asset_member m ON m.canonical_asset_id = c.id
                   LEFT JOIN assets a ON a.id = m.asset_id
@@ -175,9 +184,41 @@ public class CanonicalAssetQueryService {
                   FROM asset_link_review_item WHERE status = ?
                  ORDER BY last_seen_at DESC, id LIMIT ? OFFSET ?
                 """, (rs, i) -> new ReviewItem(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), uuids(rs.getArray(4)),
-                map(rs.getString(5)), rs.getString(6), rs.getString(7), instant(rs, 8), instant(rs, 9), instant(rs, 10)),
+                map(rs.getString(5)), rs.getString(6), rs.getString(7), instant(rs, 8), instant(rs, 9), instant(rs, 10), List.of()),
                 statusValue, pageSize, (long) pageNumber * pageSize);
-        return new Page<>(items, pageNumber, pageSize, total == null ? 0 : total);
+        Map<UUID, ReviewAsset> assets = reviewAssets(items.stream().flatMap(item -> item.assetIds().stream()).distinct().toList());
+        List<ReviewItem> withAssets = items.stream().map(item -> new ReviewItem(item.id(), item.kind(), item.status(), item.assetIds(),
+                item.evidence(), item.resolution(), item.resolvedBy(), item.resolvedAt(), item.createdAt(), item.lastSeenAt(),
+                item.assetIds().stream().map(assets::get).filter(java.util.Objects::nonNull).toList())).toList();
+        return new Page<>(withAssets, pageNumber, pageSize, total == null ? 0 : total);
+    }
+
+    private Map<UUID, ReviewAsset> reviewAssets(List<UUID> ids) {
+        Map<UUID, ReviewAsset> out = new java.util.HashMap<>();
+        if (ids.isEmpty()) return out;
+        jdbc.query("""
+                SELECT a.id, a.name, a.identifier, a.type, o.source_system, o.cloud_instance_id, o.cmdb_object_id, o.serial_number,
+                       o.bios_uuid, o.fqdn, o.short_hostname, o.mac_addresses, ARRAY(SELECT host(ip) FROM unnest(o.private_ips) ip),
+                       m.canonical_asset_id
+                  FROM assets a
+                  LEFT JOIN asset_identity_observation o ON o.asset_id = a.id
+                  LEFT JOIN canonical_asset_member m ON m.asset_id = a.id
+                 WHERE a.id = ANY (?)
+                """, rs -> {
+            out.put(rs.getObject(1, UUID.class), new ReviewAsset(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
+                    rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8), rs.getString(9),
+                    rs.getString(10), rs.getString(11), strings(rs.getArray(12)), strings(rs.getArray(13)),
+                    rs.getObject(14, UUID.class)));
+        }, (Object) ids.toArray(UUID[]::new));
+        return out;
+    }
+
+    private static List<String> strings(Array array) throws SQLException {
+        if (array == null) return List.of();
+        Object[] values = (Object[]) array.getArray();
+        List<String> out = new ArrayList<>(values.length);
+        for (Object value : values) if (value != null) out.add(value.toString());
+        return out;
     }
 
     public CoverageGaps coverageGaps(int page, int size) {
@@ -201,7 +242,7 @@ public class CanonicalAssetQueryService {
         List<String> sourceList = sources == null ? List.of() : List.of((String[]) sources.getArray());
         return new CanonicalAssetSummary(rs.getObject("id", UUID.class), rs.getString("asset_type"), rs.getString("display_name"),
                 rs.getString("status"), rs.getInt("member_count"), sourceList.stream().sorted().toList(), inCmdb, inCloud, inPatch,
-                gaps, instant(rs, "created_at"), instant(rs, "updated_at"));
+                gaps, instant(rs, "created_at"), instant(rs, "updated_at"), rs.getObject("primary_asset_id", UUID.class));
     }
 
     /** §10.4: state ACTIVE if any member is; environment and criticality from the CMDB member, then the cloud member. */

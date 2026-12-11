@@ -236,4 +236,72 @@ class CanonicalAssetControllerPostgresIntegrationTest {
         mockMvc.perform(withCreator(authedPut(BASE + "/settings")).contentType(MediaType.APPLICATION_JSON).content("{\"autoLinkPaused\":false}"))
                 .andExpect(status().isOk());
     }
+
+    @Test
+    void readersAreReadableByEveryRoleAndSwitchedOnlyByAdmins() throws Exception {
+        mockMvc.perform(authedGet(BASE + "/readers"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.FINDINGS_GROUPING").isBoolean());
+        mockMvc.perform(authedPut(BASE + "/readers/SLA").contentType(MediaType.APPLICATION_JSON).content("{\"enabled\":true}"))
+                .andExpect(status().isForbidden());
+        try {
+            mockMvc.perform(withCreator(authedPut(BASE + "/readers/SLA")).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"enabled\":true}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.SLA").value(true));
+            mockMvc.perform(withCreator(authedPut(BASE + "/readers/SLA")).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isBadRequest());
+            mockMvc.perform(withCreator(authedPut(BASE + "/readers/NOT_A_READER")).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"enabled\":true}"))
+                    .andExpect(status().isBadRequest());
+        } finally {
+            mockMvc.perform(withCreator(authedPut(BASE + "/readers/SLA")).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"enabled\":false}")).andExpect(status().isOk());
+        }
+    }
+
+    @Test
+    void findingGroupsOwnerAndCampaignCountsAreReadable() throws Exception {
+        mockMvc.perform(authedGet(BASE + "/finding-groups").param("status", "OPEN"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isArray())
+                .andExpect(jsonPath("$.total").isNumber());
+        mockMvc.perform(authedGet(BASE + "/" + canonical + "/owner"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNOWNED"));
+        mockMvc.perform(authedGet(BASE + "/" + UUID.randomUUID() + "/owner")).andExpect(status().isNotFound());
+        mockMvc.perform(authedGet(BASE + "/campaign-counts/" + UUID.randomUUID()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sourceFindings").value(0));
+        mockMvc.perform(get(BASE + "/finding-groups")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void exclusionsAreAdminOnlyValidatedAndRemovable() throws Exception {
+        mockMvc.perform(authedGet(BASE + "/exclusions")).andExpect(status().isForbidden());
+        mockMvc.perform(authedPost(BASE + "/exclusions").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"kind\":\"SERIAL\",\"value\":\"x\"}")).andExpect(status().isForbidden());
+        mockMvc.perform(withCreator(authedPost(BASE + "/exclusions")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"kind\":\"COLOUR\",\"value\":\"blue\"}")).andExpect(status().isBadRequest());
+        String value = "VMW-" + UUID.randomUUID().toString().substring(0, 8);
+        JsonNode added = json(mockMvc.perform(withCreator(authedPost(BASE + "/exclusions")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"kind\":\"SERIAL\",\"value\":\"" + value + "\",\"reason\":\"clones\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.value").value(value.toLowerCase(java.util.Locale.ROOT)))
+                .andReturn());
+        mockMvc.perform(withCreator(authedPost(BASE + "/exclusions")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"kind\":\"SERIAL\",\"value\":\"" + value + "\"}")).andExpect(status().isConflict());
+        mockMvc.perform(withCreator(authedGet(BASE + "/exclusions")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == '" + added.get("id").asText() + "')].kind").value("SERIAL"));
+        mockMvc.perform(withCreator(authedDelete(BASE + "/exclusions/" + added.get("id").asText()))).andExpect(status().isOk());
+        mockMvc.perform(withCreator(authedDelete(BASE + "/exclusions/" + added.get("id").asText()))).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void reviewItemsCarryEachAssetsSignals() throws Exception {
+        mockMvc.perform(withCreator(authedGet(BASE + "/review-items")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isArray());
+    }
 }

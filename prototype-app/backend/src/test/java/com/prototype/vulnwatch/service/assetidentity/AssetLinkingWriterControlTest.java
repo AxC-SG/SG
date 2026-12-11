@@ -19,15 +19,21 @@ class AssetLinkingWriterControlTest {
     private static final Path PKG = MAIN.resolve("com/prototype/vulnwatch/service/assetidentity");
     private static final Path OBSERVATIONS = PKG.resolve("AssetIdentityObservationService.java");
     private static final Path LINKING = PKG.resolve("AssetLinkingService.java");
-    private static final Map<String, Path> WRITERS = Map.of(
-            "asset_identity_observation", OBSERVATIONS,
-            "canonical_asset", LINKING,
-            "canonical_asset_member", LINKING,
-            "asset_link_edge", LINKING,
-            "asset_link_block", LINKING,
-            "asset_link_review_item", LINKING,
-            "asset_link_event", LINKING,
-            "asset_linking_setting", LINKING);
+    private static final Path AI_GROUPS = MAIN.resolve("com/prototype/vulnwatch/aisecurity/service/AiArtifactGroupService.java");
+    private static final Map<String, Path> WRITERS = Map.ofEntries(
+            Map.entry("asset_identity_observation", OBSERVATIONS),
+            Map.entry("canonical_asset", LINKING),
+            Map.entry("canonical_asset_member", LINKING),
+            Map.entry("asset_link_edge", LINKING),
+            Map.entry("asset_link_block", LINKING),
+            Map.entry("asset_link_review_item", LINKING),
+            Map.entry("asset_link_event", LINKING),
+            Map.entry("asset_linking_setting", LINKING),
+            Map.entry("asset_identity_exclusion", LINKING),
+            Map.entry("canonical_reader_setting", LINKING),
+            Map.entry("asset_linking_stats", LINKING),
+            Map.entry("ai_artifact_group", AI_GROUPS),
+            Map.entry("ai_artifact_group_member", AI_GROUPS));
 
     static Pattern writePattern(String table) {
         return Pattern.compile("(?is)\\b(insert\\s+into|update|delete\\s+from)\\s+(\\$\\{tenantSchema}\\.|\\w+\\.)?" + table + "\\b(?!_)");
@@ -51,10 +57,9 @@ class AssetLinkingWriterControlTest {
 
     @Test
     void theWritersAreDetected() throws IOException {
-        String linking = Files.readString(LINKING);
-        String observations = Files.readString(OBSERVATIONS);
-        WRITERS.forEach((table, writer) ->
-                assertThat(writePattern(table).matcher(writer.equals(LINKING) ? linking : observations).find())
-                        .as(table + " writer must be detected").isTrue());
+        for (Map.Entry<String, Path> entry : WRITERS.entrySet()) {
+            assertThat(writePattern(entry.getKey()).matcher(Files.readString(entry.getValue())).find())
+                    .as(entry.getKey() + " writer must be detected").isTrue();
+        }
     }
 }

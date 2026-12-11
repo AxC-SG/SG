@@ -1,6 +1,7 @@
 package com.prototype.vulnwatch.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.prototype.vulnwatch.service.assetidentity.AssetIdentityObservationService;
 import com.prototype.vulnwatch.client.GcpDiscoveryClient.GcpInstanceRecord;
 import com.prototype.vulnwatch.client.GcpDiscoveryClient.GcpResourceRecord;
 import com.prototype.vulnwatch.client.GcpDiscoveryClient.InventoryResult;
@@ -14,6 +15,8 @@ import com.prototype.vulnwatch.repo.AssetRepository;
 import com.prototype.vulnwatch.repo.CiRepository;
 import jakarta.persistence.EntityManager;
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.UUID;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -50,14 +53,17 @@ public class GcpResourceIngestionService {
     private final CmdbIngestionService cmdbIngestionService;
     private final ObjectMapper objectMapper;
     private final EntityManager entityManager;
+    private final AssetIdentityObservationService identityObservations;
 
     public GcpResourceIngestionService(
             AssetRepository assetRepository,
             CiRepository ciRepository,
             CmdbIngestionService cmdbIngestionService,
             ObjectMapper objectMapper,
-            EntityManager entityManager
+            EntityManager entityManager,
+            AssetIdentityObservationService identityObservations
     ) {
+        this.identityObservations = identityObservations;
         this.assetRepository = assetRepository;
         this.ciRepository = ciRepository;
         this.cmdbIngestionService = cmdbIngestionService;
@@ -97,12 +103,17 @@ public class GcpResourceIngestionService {
         Set<String> seen = new HashSet<>();
         Map<String, Integer> seenPerType = new HashMap<>();
         int upserted = 0;
+        Map<UUID, AssetIdentityObservationService.HostSignals> identitySignals = new LinkedHashMap<>();
         for (GcpInstanceRecord instance : instances) {
             Asset asset = upsertInstance(tenant, instance);
+            identitySignals.put(asset.getId(), new AssetIdentityObservationService.HostSignals(PROVIDER, instance.projectId(),
+                    instance.name(), null, null, null, PROVIDER, instance.instanceId(), List.of(), instance.ipAddresses()));
             seen.add(asset.getIdentifier());
             seenPerType.merge(GcpResourceTypes.COMPUTE_INSTANCE, 1, Integer::sum);
-            flushPeriodically(++upserted);
+            if (flushPeriodically(++upserted)) writeObservations(identitySignals);
         }
+        entityManager.flush();
+        writeObservations(identitySignals);
         for (GcpResourceRecord resource : resources) {
             Asset asset = upsertResource(tenant, resource);
             seen.add(asset.getIdentifier());
@@ -289,10 +300,18 @@ public class GcpResourceIngestionService {
         };
     }
 
-    private void flushPeriodically(int count) {
+    private boolean flushPeriodically(int count) {
         if (count % FLUSH_INTERVAL == 0) {
             entityManager.flush();
+            return true;
         }
+        return false;
+    }
+
+    /** Writes and clears the pending observations. The assets must already be flushed (foreign key). */
+    private void writeObservations(Map<UUID, AssetIdentityObservationService.HostSignals> pending) {
+        pending.forEach(identityObservations::observeHost);
+        pending.clear();
     }
 
     private String toJson(Object value) {

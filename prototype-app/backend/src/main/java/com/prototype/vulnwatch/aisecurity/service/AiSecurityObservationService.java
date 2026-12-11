@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -68,6 +69,12 @@ public class AiSecurityObservationService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setDeploymentService(AiAgentDeploymentService service) { this.deploymentService = service; }
+
+    private AiArtifactGroupService artifactGroups;
+
+    /** Asset dedup §17.4: groups are refreshed after each complete scope, as well as by the periodic reconcile. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setArtifactGroups(AiArtifactGroupService artifactGroups) { this.artifactGroups = artifactGroups; }
 
     public IngestionResult ingest(Tenant tenant, ObservationEnvelopeV1 envelope) {
         validate(tenant, envelope);
@@ -129,7 +136,7 @@ public class AiSecurityObservationService {
                 continue;
             }
             UUID artifactId = upsertArtifact(tenant, envelope, artifact, sanitized.attributes());
-            artifactIds.put(artifact.providerResourceId(), artifactId);
+            artifactIds.put(storedResourceId(envelope.provider(), artifact.providerResourceId()), artifactId);
             upsertSource(tenant, envelope, artifact, artifactId);
             compareApprovedDigests(tenant, envelope, artifactId, artifact.nativeKind(), sanitized.attributes(), sanitized.rejectedFieldNames().isEmpty());
         }
@@ -171,6 +178,7 @@ public class AiSecurityObservationService {
                 }
             }
             if (deploymentService != null) deploymentService.reconcileScope(tenant, envelope);
+            if (artifactGroups != null && finalStatus == ScopeStatus.COMPLETE) artifactGroups.reconcile();
         } else {
             updateAcceptedChunks(envelope, accepted);
         }
@@ -316,12 +324,12 @@ public class AiSecurityObservationService {
                           and other.attribute_key=o.attribute_key and other.scope_key<>o.scope_key
                    )
                 """, new MapSqlParameterSource().addValue("tenantId", tenant.getId())
-                .addValue("provider", envelope.provider()).addValue("providerResourceId", artifact.providerResourceId())
+                .addValue("provider", envelope.provider()).addValue("providerResourceId", storedResourceId(envelope.provider(), artifact.providerResourceId()))
                 .addValue("scopeKey", envelope.scopeKey()), (rs, rowNum) -> rs.getString(1)) : List.of();
         MapSqlParameterSource params = base(envelope)
                 .addValue("id", id)
                 .addValue("tenantId", tenant.getId())
-                .addValue("providerResourceId", artifact.providerResourceId())
+                .addValue("providerResourceId", storedResourceId(envelope.provider(), artifact.providerResourceId()))
                 .addValue("artifactType", artifact.artifactType())
                 .addValue("nativeKind", artifact.nativeKind())
                 .addValue("name", artifact.name())
@@ -448,13 +456,24 @@ public class AiSecurityObservationService {
     }
 
     /**
+     * The form a provider resource ID is stored in. Azure resource IDs are case-insensitive and ARM returns the same
+     * resource with different casing, so they are stored lowercase (asset dedup §17.2 A0, tenant V99); other providers'
+     * IDs are case-sensitive and kept as reported.
+     */
+    static String storedResourceId(String provider, String providerResourceId) {
+        if (providerResourceId == null) return null;
+        return "AZURE".equalsIgnoreCase(provider) ? providerResourceId.toLowerCase(Locale.ROOT) : providerResourceId;
+    }
+
+    /**
      * Relationships may span independently collected scopes; resolve already-persisted
      * endpoints safely. {@code provider_resource_id} is a provider-native identifier, not a
      * global one -- without scoping by provider too, an AWS and an Azure resource that happen
      * to share an id string would resolve to whichever row Postgres returns first.
      */
     private UUID resolveArtifactId(
-            Tenant tenant, String provider, Map<String, UUID> currentArtifacts, String providerResourceId) {
+            Tenant tenant, String provider, Map<String, UUID> currentArtifacts, String rawProviderResourceId) {
+        String providerResourceId = storedResourceId(provider, rawProviderResourceId);
         UUID current = currentArtifacts.get(providerResourceId);
         if (current != null) return current;
         List<UUID> persisted = jdbc.query("""

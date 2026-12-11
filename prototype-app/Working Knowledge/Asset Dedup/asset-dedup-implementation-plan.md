@@ -96,3 +96,16 @@ preview and commit returns 409. It needs no tenant key.
 Phase 3 signal collection (AWS ENI MACs/IPs, GCP IPs, SCCM MAC/IP views, Intune MACs), Phase 4 reader switches one at a
 time, review-queue and coverage-gap screens, tenant-editable lists, benchmarks at 10k/100k/300k, metrics and the
 duplicate-ratio alert, Phases 5 and 7.
+
+## 6. Second PR: the rest of the plan (December 12, 2026)
+
+Branch `feat/asset-linking-phases-3-7`, stacked on `feat/asset-linking-layer`; tenant V99.
+
+| Phase | Done | Notes |
+|---|---|---|
+| 3 | H4–H6 auto, H7–H8 suggestions; MAC/IP/FQDN collection from ServiceNow, SCCM, AWS ENIs, GCP NICs, Intune | `app.asset-linking.medium-key-rules=false` returns to H1–H3 if suggestion data argues against it |
+| 4 | All seven readers behind per-tenant switches, off by default | Grouped/canonical reads are new views beside the per-source ones; per-finding ownership linkage and stored SLA dates are unchanged |
+| 5 | I1 digest, R1 repository key | Same-source and unique-property constraints apply to hosts only |
+| 6 | Coverage-gap and review-queue screens | Gap classes: CMDB, patch tool |
+| 7 | A0 Azure casing, A1 MCP endpoints, A2 declared resources, A3 model roll-up | Endpoint-level AI Grid policies (D-8) not built: they need platform catalog rules, collectors and handlers |
+| Other | Tenant exclusion lists (D-6 additive), metrics, ratio alert, benchmark | Platform-editable generic-name list not built (still code constants). Benchmark: 10k hosts 2.8 s, 100k hosts 88 s first evaluation |
