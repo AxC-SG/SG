@@ -108,4 +108,4 @@ Branch `feat/asset-linking-phases-3-7`, stacked on `feat/asset-linking-layer`; t
 | 5 | I1 digest, R1 repository key | Same-source and unique-property constraints apply to hosts only |
 | 6 | Coverage-gap and review-queue screens | Gap classes: CMDB, patch tool |
 | 7 | A0 Azure casing, A1 MCP endpoints, A2 declared resources, A3 model roll-up | Endpoint-level AI Grid policies (D-8) not built: they need platform catalog rules, collectors and handlers |
-| Other | Tenant exclusion lists (D-6 additive), metrics, ratio alert, benchmark | Platform-editable generic-name list not built (still code constants). Benchmark: 10k hosts 2.8 s, 100k hosts 88 s first evaluation |
+| Other | Tenant exclusion lists (D-6 additive), metrics, ratio alert, benchmark | Platform-editable generic-name list not built (still code constants). Benchmark (first evaluation / steady): 10k 2.8 s / 0.15 s, 100k 88 s / 1.1 s, 300k 44 s / 3.9 s |
