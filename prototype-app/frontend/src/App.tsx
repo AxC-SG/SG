@@ -157,6 +157,12 @@ const InventoryPage = React.lazy(async () => ({
 const CloudResourcesPage = React.lazy(async () => ({
   default: (await import('./pages/CloudResourcesPage')).CloudResourcesPage
 }));
+const AiArtifactGroupsPage = React.lazy(async () => ({
+  default: (await import('./pages/AiArtifactGroupsPage')).AiArtifactGroupsPage
+}));
+const LinkedAssetsPage = React.lazy(async () => ({
+  default: (await import('./features/inventory/linking/LinkedAssetsPage')).LinkedAssetsPage
+}));
 const InventoryComponentViewsPage = React.lazy(async () => ({
   default: (await import('./pages/InventoryComponentViewsPage')).InventoryComponentViewsPage
 }));
@@ -300,7 +306,8 @@ const INVENTORY_PILL_ORDER: Array<{ key: InventoryViewKey; label: string; countK
   { key: 'container-images', label: 'Container Images', countKey: 'containerImages' },
   { key: 'sbom', label: 'Applications', countKey: 'applications' },
   { key: 'bom-components', label: 'BOM Components', countKey: 'bomInventory' },
-  { key: 'bom-inventory', label: 'BOM Inventory', countKey: 'bomInventory' }
+  { key: 'bom-inventory', label: 'BOM Inventory', countKey: 'bomInventory' },
+  { key: 'linked-assets', label: 'Linked Assets' }
 ];
 type AiInventoryNavItem = { key: string; label: string; nativeKind?: string };
 
@@ -308,6 +315,7 @@ const AI_INVENTORY_NAV_ITEMS: AiInventoryNavItem[] = [
   { key: 'overview', label: 'Overview' },
   ...AI_ARTIFACT_CATEGORIES.map((category) => ({ key: category.key, label: category.label, nativeKind: combinedNativeKindFilterValue(category.nativeKinds) })),
   { key: 'mcp-servers', label: 'MCP Servers' },
+  { key: 'groups', label: 'Groups' },
   { key: 'data-stores', label: 'Data stores' },
   { key: 'others', label: 'Others' },
 ];
@@ -630,6 +638,9 @@ function InventoryRoute() {
   }
   if (selectedView === 'cloud-resources') {
     return <CloudResourcesPage />;
+  }
+  if (selectedView === 'linked-assets') {
+    return <LinkedAssetsPage />;
   }
   if (selectedView === 'ai') {
     return <AiSecurityRoute><AiInventoryPage /></AiSecurityRoute>;
@@ -1085,6 +1096,7 @@ function AppShell() {
   const aiInventoryPath = (key: string): string => {
     if (key === 'overview') return pathForAiInventoryOverview();
     if (key === 'mcp-servers') return '/inventory/ai/mcp?artifactRole=MCP_SERVER';
+    if (key === 'groups') return '/inventory/ai/groups';
     if (key === 'data-stores') return '/inventory/ai/knowledge-data?artifactRole=DATA_STORE';
     if (key === 'AGENTS') return pathForInventoryAiAgents();
     if (key === 'others') return '/inventory/ai/assets?view=others';
@@ -1094,6 +1106,7 @@ function AppShell() {
   const aiInventoryChildActive = (key: string): boolean => {
     if (key === 'overview') return location.pathname === '/inventory/ai' || location.pathname === '/inventory/ai/overview';
     if (key === 'mcp-servers') return location.pathname === '/inventory/ai/mcp' && aiInventoryParams.get('artifactRole') === 'MCP_SERVER';
+    if (key === 'groups') return location.pathname === '/inventory/ai/groups';
     if (key === 'data-stores') return location.pathname === '/inventory/ai/knowledge-data' && aiInventoryParams.get('artifactRole') === 'DATA_STORE';
     if (key === 'AGENTS') return location.pathname === '/inventory/ai/agents';
     if (key === 'others') return location.pathname === '/inventory/ai/assets' && aiInventoryParams.get('view') === 'others';
@@ -1333,6 +1346,7 @@ function AppShell() {
               <Route path="/inventory/ai/assets" element={<AiSecurityRoute><AiInventoryAssetsPage /></AiSecurityRoute>} />
               <Route path="/inventory/ai/knowledge-data" element={<AiSecurityRoute><AiKnowledgeMcpInventoryPage kind="knowledge-data" /></AiSecurityRoute>} />
               <Route path="/inventory/ai/mcp" element={<AiSecurityRoute><AiKnowledgeMcpInventoryPage kind="mcp" /></AiSecurityRoute>} />
+              <Route path="/inventory/ai/groups" element={<AiSecurityRoute><AiArtifactGroupsPage /></AiSecurityRoute>} />
               <Route path="/inventory/ai/executions" element={<Navigate to="/inventory/ai" replace />} />
               <Route path="/inventory/ai/declared-resources" element={<AiSecurityRoute><AiBomDeclaredResourcesPage /></AiSecurityRoute>} />
               <Route path="/inventory/ai/declared-resources/:resourceId" element={<AiBomDeclaredResourceDetailRoute />} />

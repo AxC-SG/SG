@@ -26,6 +26,7 @@ export type InventoryViewKey =
   | 'sbom'
   | 'bom-components'
   | 'bom-inventory'
+  | 'linked-assets'
   | 'ai';
 
 export type InventoryScopedAssetType = 'ALL' | 'APPLICATION' | 'HOST' | 'CONTAINER_IMAGE';
