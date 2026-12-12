@@ -50,20 +50,31 @@ public class OsvPlatformService {
   }
 
   private com.prototype.vulnwatch.service.IntelligenceStagingService staging;
+  private OsvCorrelationProjector projector;
+  private FeedWatermarkService watermarks;
+  static final String CORRELATION_WATERMARK = "osv:correlation";
   public record SyncResult(int fetched, int staged) {}
   public SyncResult syncDataset() {
     int[] count={0};
-    syncOsvAdvisories(value -> count[0]++);
+    Instant started = Instant.now();
+    // Records modified since the last completed run (one day of overlap) are projected; the first run projects all.
+    Instant projectSince = watermarks == null ? null
+        : watermarks.completedUntil(CORRELATION_WATERMARK).map(until -> until.minus(java.time.Duration.ofDays(1))).orElse(null);
+    syncOsvAdvisories(value -> count[0]++, projectSince);
+    if (watermarks != null) watermarks.complete(CORRELATION_WATERMARK, started);
     return new SyncResult(count[0], count[0]);
   }
   @Autowired void configureStaging(com.prototype.vulnwatch.service.IntelligenceStagingService staging) { this.staging=staging; }
+  @Autowired void configureCorrelation(OsvCorrelationProjector projector, FeedWatermarkService watermarks) {
+    this.projector=projector;this.watermarks=watermarks;
+  }
 
   @Transactional
   public void syncOsvAdvisories() {
-    syncOsvAdvisories(value -> {});
+    syncOsvAdvisories(value -> {}, null);
   }
 
-  private void syncOsvAdvisories(java.util.function.Consumer<OsvVulnerability> progress) {
+  private void syncOsvAdvisories(java.util.function.Consumer<OsvVulnerability> progress, Instant projectSince) {
     log.info("Starting OSV advisory sync");
 
     try {
@@ -78,7 +89,7 @@ public class OsvPlatformService {
           }
         }
         // Keep every affected package and range in affectedRanges and osvData.
-        saveOsvAdvisory(ecosystem, packageName, vuln);
+        saveOsvAdvisory(ecosystem, packageName, vuln, projectSince);
         progress.accept(vuln);
       });
 
@@ -91,7 +102,7 @@ public class OsvPlatformService {
     }
   }
 
-  private void saveOsvAdvisory(String ecosystem, String packageName, OsvVulnerability vuln) {
+  private void saveOsvAdvisory(String ecosystem, String packageName, OsvVulnerability vuln, Instant projectSince) {
     try {
       String severity = extractSeverity(vuln.getSeverity());
       BigDecimal cvssScore = extractCvssScore(vuln.getSeverity());
@@ -121,6 +132,9 @@ public class OsvPlatformService {
           Object value=row.get(field);if(value instanceof String text) row.put(field,objectMapper.readTree(text));
       }
       staging.append("OSV",vuln.getId(),null,"osv",row,"VALID");
+      if(projector!=null && (projectSince==null || vuln.getModified()==null || !vuln.getModified().isBefore(projectSince))) {
+        projector.project(vuln,entity.getOsvData(),severity,cvssScore==null ? null : cvssScore.doubleValue(),cvssVector(vuln.getSeverity()));
+      }
       if(vuln.getAliases()!=null) {
         var cves=vuln.getAliases().stream().filter(alias -> alias.matches("CVE-[0-9]{4}-[0-9]{4,}")).toList();
         var ghsas=vuln.getAliases().stream().filter(alias -> alias.startsWith("GHSA-")).toList();
@@ -158,6 +172,15 @@ public class OsvPlatformService {
     } catch (Exception e) {
       throw new IllegalStateException("Structured alias normalization failed",e);
     }
+  }
+
+  private static String cvssVector(List<OsvApiClient.OsvSeverity> severities) {
+    if (severities == null) return null;
+    for (OsvApiClient.OsvSeverity value : severities) {
+      if (value.getType() != null && value.getType().startsWith("CVSS_V3") && value.getScore() != null
+          && value.getScore().startsWith("CVSS:")) return value.getScore();
+    }
+    return null;
   }
 
   private String determineSource(OsvVulnerability vuln) {

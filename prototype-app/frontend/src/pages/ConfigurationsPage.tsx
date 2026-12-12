@@ -1586,7 +1586,7 @@ export function ConfigurationsPage() {
 
 // ── SuppressionSection — standalone component (hoisted) ─────────────────────
 
-const ALL_VULN_SOURCES: VulnerabilitySourceSystem[] = ['nvd', 'kev', 'ghsa', 'redhat', 'microsoft', 'euvd', 'jvn', 'advisory', 'epss'];
+const ALL_VULN_SOURCES: VulnerabilitySourceSystem[] = ['nvd', 'kev', 'ghsa', 'osv', 'redhat', 'microsoft', 'euvd', 'jvn', 'advisory', 'epss'];
 
 const VULNERABILITY_SOURCE_COPY: Record<VulnerabilitySourceSystem, { label: string; description: string; badge: string }> = {
   advisory: { label: 'Manual advisories', description: 'Approved advisory imports and their affected product rules.', badge: 'SG' },
@@ -1600,6 +1600,11 @@ const VULNERABILITY_SOURCE_COPY: Record<VulnerabilitySourceSystem, { label: stri
     label: 'KEV',
     description: 'CISA Known Exploited Vulnerabilities — active exploitation context used to prioritize critical findings.',
     badge: 'CISA',
+  },
+  osv: {
+    label: 'OSV',
+    description: 'Open Source Vulnerabilities — package advisories (PyPI, npm, Go, crates.io and more) including known malicious packages (MAL- IDs).',
+    badge: 'OSV.dev',
   },
   ghsa: {
     label: 'GHSA',

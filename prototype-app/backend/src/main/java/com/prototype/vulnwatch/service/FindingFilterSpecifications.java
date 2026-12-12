@@ -36,6 +36,12 @@ public final class FindingFilterSpecifications {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
                     "Owner team and ownership status filters require cursor paging (pass limit or cursor)");
         }
+        if (Boolean.TRUE.equals(filter.aiSoftware())) {
+            // The AI-software scope reads the projection's ecosystem and package columns; offset paging refuses it so
+            // both paths never disagree on the result set.
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "The AI software filter requires cursor paging (pass limit or cursor)");
+        }
         if ("owner".equals(filter.groupField()) && filter.groupValue() != null) {
             // The owner group is the canonical effective owner, which only the projection (cursor) path reads.
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
@@ -71,7 +77,17 @@ public final class FindingFilterSpecifications {
                 .and(byFindingKind(filter.findingKind()))
                 .and(byAffectedAiResourceId(filter.affectedAiResourceId()))
                 .and(byHasAffectedAiResource(filter.hasAffectedAiResource()))
+                .and(byMalicious(filter.malicious()))
                 .and(byGroup(filter.groupField(), filter.groupValue()));
+    }
+
+    /** Mirrors the projection filter: a malicious finding's canonical ID is an OSV {@code MAL-} ID. */
+    private static Specification<Finding> byMalicious(Boolean malicious) {
+        if (malicious == null) return Specification.unrestricted();
+        return (root, query, cb) -> {
+            var id = cb.upper(cb.coalesce(root.join("vulnerability", JoinType.LEFT).<String>get("externalId"), ""));
+            return Boolean.TRUE.equals(malicious) ? cb.like(id, "MAL-%") : cb.notLike(id, "MAL-%");
+        };
     }
 
     private static Specification<Finding> byGroup(String field, String value) {

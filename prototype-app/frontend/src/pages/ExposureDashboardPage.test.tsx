@@ -356,4 +356,34 @@ describe('ExposureDashboardPage', () => {
     expect(screen.getByText('36')).toBeInTheDocument();
     expect(screen.getByText(/100 minus the average open-finding risk score/)).toBeVisible();
   });
+
+  it('leads with malicious packages when any are open and links to them', async () => {
+    vi.spyOn(api, 'getExposureSummary').mockResolvedValue(buildDashboard());
+    vi.spyOn(api, 'getVulnRepoDashboard').mockResolvedValue(buildVulnRepoDashboard());
+    vi.spyOn(api, 'getEolSummary').mockResolvedValue(buildEolSummary());
+    vi.spyOn(api, 'getGridExposure').mockResolvedValue(buildGridExposure());
+    const list = vi.spyOn(api, 'listFindings').mockResolvedValue({ items: [], page: 0, size: 1, totalItems: 3, totalPages: 3 } as never);
+
+    renderWithProviders(<ExposureDashboardPage />);
+
+    const card = (await screen.findByText('Malicious packages present')).closest('button') as HTMLElement;
+    expect(card).toHaveTextContent('3');
+    expect(card.parentElement?.firstElementChild).toBe(card);
+    expect(list).toHaveBeenCalledWith({ malicious: true, status: ['OPEN'], size: 1 });
+    fireEvent.click(card);
+    expect(navigateMock).toHaveBeenCalledWith('/findings?malicious=true&status=OPEN');
+  });
+
+  it('shows no malicious card when none are open', async () => {
+    vi.spyOn(api, 'getExposureSummary').mockResolvedValue(buildDashboard({ openFindings: 17 }));
+    vi.spyOn(api, 'getVulnRepoDashboard').mockResolvedValue(buildVulnRepoDashboard());
+    vi.spyOn(api, 'getEolSummary').mockResolvedValue(buildEolSummary());
+    vi.spyOn(api, 'getGridExposure').mockResolvedValue(buildGridExposure());
+    vi.spyOn(api, 'listFindings').mockResolvedValue({ items: [], page: 0, size: 1, totalItems: 0, totalPages: 0 } as never);
+
+    renderWithProviders(<ExposureDashboardPage />);
+
+    expect(await screen.findByText('17')).toBeInTheDocument();
+    expect(screen.queryByText('Malicious packages present')).not.toBeInTheDocument();
+  });
 });

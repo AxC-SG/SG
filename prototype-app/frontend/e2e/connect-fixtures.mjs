@@ -132,7 +132,7 @@ const awsTargets = [
 ];
 
 // ── Vulnerability source filter configs (tenant correlation toggles) ───────
-const VULN_SOURCES = ['nvd', 'kev', 'ghsa', 'redhat', 'microsoft', 'euvd', 'jvn', 'advisory', 'epss'];
+const VULN_SOURCES = ['nvd', 'kev', 'ghsa', 'osv', 'redhat', 'microsoft', 'euvd', 'jvn', 'advisory', 'epss'];
 const vulnSourceConfigs = VULN_SOURCES.map((sourceSystem, index) => ({
   sourceSystem, configured: true, enabledForCorrelation: !CORRELATION_DISABLED_SOURCES.includes(sourceSystem),
   isVulnerable: sourceSystem === 'nvd', hasKev: sourceSystem === 'kev', knownRansomwareCampaignUse: false,

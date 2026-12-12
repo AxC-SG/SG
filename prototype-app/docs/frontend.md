@@ -257,6 +257,8 @@ Queries:
 - `useFindingFiltersQuery()` — queryKey `['finding-filters']`
 - Also `useFindingSummaryQuery`, `useFindingDistributionsQuery`, `useFindingBacklogHealthQuery`, `useFindingProjectionStatusQuery`, `useFindingQueuesQuery`, `useFindingGroupsQueries`, `useRebuildFindingProjectionMutation`
 
+Malicious packages and AI software (December 12, 2026): `Finding.malicious` and `Finding.aiSoftwareClass` come from the API; `FindingsFilterModel.malicious` and `aiSoftware` (cursor paging, pass `limit`) select them. `MaliciousBadge.tsx` is the text badge (the `cve-source-badge kev` style, no new token); `malicious.ts` holds `isMaliciousAdvisoryId` (OSV `MAL-` IDs, for Unified Records rows) and `aiSoftwareClassLabel`. `MaliciousPackagePanel.tsx` replaces the remediation-options panel on finding detail with removal and rotation guidance and, for a finding in `REMOVED_PENDING_ROTATION`, the attestation form (`api.attestMaliciousRemoval`). Findings has a "Malicious packages only" filter (`?malicious=true` deep link), Overview leads with a "Malicious packages present" card when any are open, AI Findings → Software Vulnerabilities uses the `aiSoftware` scope, and `computeFindingPriorityScore` returns 10 for an open malicious finding.
+
 ### cve-workbench (`src/features/cve-workbench/`)
 
 Files: `types.ts`, `api.ts`, `queries.ts`, `assessment-helpers.ts`, `formatting.ts`, `asset-report.ts`, `workflow.ts`, `view-helpers.ts`, `view-models.ts`, `investigation-context.ts`, `eol-helpers.ts`

@@ -113,7 +113,9 @@ public class FindingQueueResolutionService {
                 coalesceList(adHocFilter.exceptionType(), queueFilter.exceptionType()),
                 coalesceList(adHocFilter.exceptionState(), queueFilter.exceptionState()),
                 adHocFilter.suppressionRuleId() != null ? adHocFilter.suppressionRuleId() : queueFilter.suppressionRuleId(),
-                adHocFilter.expiringWithinDays() != null ? adHocFilter.expiringWithinDays() : queueFilter.expiringWithinDays()
+                adHocFilter.expiringWithinDays() != null ? adHocFilter.expiringWithinDays() : queueFilter.expiringWithinDays(),
+                adHocFilter.malicious() != null ? adHocFilter.malicious() : queueFilter.malicious(),
+                adHocFilter.aiSoftware() != null ? adHocFilter.aiSoftware() : queueFilter.aiSoftware()
         );
     }
 

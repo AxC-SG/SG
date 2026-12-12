@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { BellRing, Bug, CalendarX, Flame, ListChecks, ShieldAlert, type LucideIcon } from 'lucide-react';
+import { BellRing, Bug, CalendarX, Flame, ListChecks, ShieldAlert, Skull, type LucideIcon } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../api/client';
 import { AsyncSection, type AsyncSectionState } from '../components/AsyncSection';
 import { MetricValue, type MetricAvailability } from '../components/MetricValue';
 import { PageFreshnessStatus, latestFreshnessValue } from '../components/PageFreshnessStatus';
@@ -293,6 +295,13 @@ export function ExposureDashboardPage() {
   const vulnQ = useVulnRepoDashboardQuery();
   const eolQ = useEolSummaryQuery();
   const gridExposureQ = useGridExposureQuery();
+  // Open malicious-package findings (OSV MAL- IDs): the one risk that ranks above every ordinary critical.
+  const maliciousQ = useQuery({
+    queryKey: ['exposure-malicious-packages'],
+    queryFn: () => api.listFindings({ malicious: true, status: ['OPEN'], size: 1 }),
+    staleTime: 60_000,
+  });
+  const maliciousOpen = maliciousQ.data?.totalItems ?? 0;
 
   const dash = dashQ.data;
   const vuln = vulnQ.data;
@@ -466,6 +475,17 @@ export function ExposureDashboardPage() {
 
       {/* ── Row 1: Risk Posture KPIs ── */}
       <div className="exec-kpi-grid">
+        {maliciousOpen > 0 && (
+          <button
+            type="button"
+            className="exec-kpi exec-kpi--critical"
+            onClick={() => navigate('/findings?malicious=true&status=OPEN')}
+          >
+            <div className="exec-kpi-value">{fmt(maliciousOpen)}</div>
+            <KpiLabel icon={Skull}>Malicious packages present</KpiLabel>
+            <div className="exec-kpi-sub">Remove and rotate credentials</div>
+          </button>
+        )}
         <button
           type="button"
           className={`exec-kpi exec-kpi--${criticalF > 0 ? 'critical' : 'neutral'}`}

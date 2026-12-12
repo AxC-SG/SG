@@ -233,6 +233,12 @@ public class FindingCorrelationAnalysisService {
         if (decision == null || !hasText(decision.matchedBy())) {
             return false;
         }
+        // A known-malicious package on the inventory is reported at package-coordinate confidence: the name and
+        // version are the threat itself, and missing one means a compromise rather than a missed patch.
+        if (decision.target() != null && MaliciousAdvisories.isMalicious(decision.target().getVulnerability())
+                && isSupportedNonCpeMatch(decision.matchedBy())) {
+            return true;
+        }
         return isFindingCreationEligible(decision.matchedBy(), decision.confidence());
     }
 

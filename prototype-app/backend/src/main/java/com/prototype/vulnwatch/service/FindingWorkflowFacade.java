@@ -289,7 +289,7 @@ public class FindingWorkflowFacade {
                 existingFinding.setDueAt(dueDateOverride != null
                         ? dueDateOverride
                         : findingSlaService.deriveDueAt(existingFinding.getFirstObservedAt(), riskScore, component.getAsset(), policy));
-                if (severityOverride != null && !severityOverride.isBlank()) {
+                if (severityOverride != null && !severityOverride.isBlank() && !MaliciousAdvisories.isMalicious(existingFinding)) {
                     existingFinding.setSeverityOverride(severityOverride.toUpperCase());
                 }
                 existingFinding.setConfidenceScore(state.getConfidenceScore() == null ? 0.0 : state.getConfidenceScore());
@@ -362,7 +362,7 @@ public class FindingWorkflowFacade {
                     created.setLastObservedAt(now);
                     created.setDueAt(dueDateOverride != null ? dueDateOverride : findingSlaService.deriveDueAt(now, riskScore, component.getAsset(), policy));
                     if (severityOverride != null && !severityOverride.isBlank()) {
-                        created.setSeverityOverride(severityOverride.toUpperCase());
+                        if (!MaliciousAdvisories.isMalicious(created)) created.setSeverityOverride(severityOverride.toUpperCase());
                     }
                     applyManualEvidence(created, evidence);
                     created.touch();
@@ -380,7 +380,7 @@ public class FindingWorkflowFacade {
                                 ? dueDateOverride
                                 : findingSlaService.deriveDueAt(existingFinding.getFirstObservedAt(), riskScore, component.getAsset(), policy));
                         if (severityOverride != null && !severityOverride.isBlank()) {
-                            existingFinding.setSeverityOverride(severityOverride.toUpperCase());
+                            if (!MaliciousAdvisories.isMalicious(existingFinding)) existingFinding.setSeverityOverride(severityOverride.toUpperCase());
                         }
                         existingFinding.setConfidenceScore(0.0);
                         applyManualEvidence(existingFinding, evidence);
@@ -638,7 +638,7 @@ public class FindingWorkflowFacade {
         finding.setFirstObservedAt(now);
         finding.setLastObservedAt(now);
         finding.setDueAt(dueDateOverride != null ? dueDateOverride : findingSlaService.deriveDueAt(now, riskScore, asset, policy));
-        if (severityOverride != null && !severityOverride.isBlank()) {
+        if (severityOverride != null && !severityOverride.isBlank() && !MaliciousAdvisories.isMalicious(vulnerability)) {
             finding.setSeverityOverride(severityOverride.toUpperCase());
         }
         applyManualEvidence(finding, evidence);

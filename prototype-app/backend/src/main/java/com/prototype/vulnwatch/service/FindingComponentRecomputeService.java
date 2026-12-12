@@ -364,6 +364,10 @@ public class FindingComponentRecomputeService {
                     }
                     findingWorkflowService.markObserved(existingFinding, now, null);
                 }
+                if (MaliciousAdvisories.awaitingRotation(existingFinding)) {
+                    findingWorkflowService.clearMaliciousRemoval(existingFinding);
+                    changed = true;
+                }
 
                 FindingDecisionState nextDecisionState = impactAssessment.findingDecisionState();
                 if (existingFinding.getDecisionState() != nextDecisionState) {
@@ -429,7 +433,9 @@ public class FindingComponentRecomputeService {
                 FindingCloseReason reason = sourceDisabledVulnerabilityIds.contains(vulnerabilityId)
                         ? FindingCloseReason.AUTO_SOURCE_DISABLED
                         : FindingCloseReason.AUTO_NOT_OBSERVED;
-                markMissingOrAutoClose(finding, policy, reason, now);
+                if (!findingWorkflowService.holdMaliciousOpen(finding, reason, Map.of())) {
+                    markMissingOrAutoClose(finding, policy, reason, now);
+                }
                 finding.touch();
                 toPersist.add(finding);
             }
@@ -509,6 +515,11 @@ public class FindingComponentRecomputeService {
             FindingCloseReason reason = component.getAsset() != null && component.getAsset().getState() != AssetState.ACTIVE
                     ? FindingCloseReason.AUTO_ASSET_RETIRED
                     : FindingCloseReason.AUTO_COMPONENT_REMOVED;
+            if (findingWorkflowService.holdMaliciousOpen(finding, reason,
+                    Map.of("componentStatus", component.getComponentStatus().name()))) {
+                toPersist.add(finding);
+                continue;
+            }
             boolean enabled = reason == FindingCloseReason.AUTO_ASSET_RETIRED
                     ? isAutoCloseEnabled(policy) && policy.isAutoCloseAssetRetiredEnabled()
                     : isAutoCloseEnabled(policy) && policy.isAutoCloseComponentRemovedEnabled();

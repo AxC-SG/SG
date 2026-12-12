@@ -7,6 +7,11 @@ export type ExceptionState = 'ACTIVE' | 'EXPIRED' | 'REQUESTED';
 /** The server's default "expiring soon" window. */
 export const DEFAULT_EXPIRING_SOON_DAYS = 14;
 
+export type AiSoftwareClass = 'AI_GATEWAY' | 'MODEL_SERVING' | 'AI_FRAMEWORK' | 'VECTOR_DATABASE' | 'MCP' | 'CODING_AGENT';
+
+/** Workflow sub-state of an open malicious finding whose package is gone but whose credentials are not yet confirmed rotated. */
+export const REMOVED_PENDING_ROTATION = 'REMOVED_PENDING_ROTATION';
+
 export type Finding = {
   id: string;
   displayId: string;
@@ -78,6 +83,10 @@ export type Finding = {
   assigneePrincipalId?: string | null;
   /** Declared AI-BOM resources this VULNERABILITY finding transitively affects, if any. */
   affectedAiResources?: Array<{ id: string; name: string; resourceKind: string }>;
+  /** A malicious package (OSV MAL- ID): remove it and rotate credentials, do not upgrade. */
+  malicious?: boolean;
+  /** Curated AI software class of the component (for example AI_GATEWAY), or null when it is not AI software. */
+  aiSoftwareClass?: AiSoftwareClass | null;
 };
 export type FindingPage = {
   items: Finding[];
@@ -126,6 +135,10 @@ export type FindingsFilterModel = {
   affectedAiResourceId?: string[];
   /** true = affects any declared AI resource; false = affects none. Independent of the id filter. */
   hasAffectedAiResource?: boolean;
+  /** true = malicious-package findings only; false = excludes them. */
+  malicious?: boolean;
+  /** true = VULNERABILITY findings on AI software (declared AI-BOM resource or curated catalogue); needs cursor paging (limit). */
+  aiSoftware?: boolean;
   /** Canonical owner team (stable ID) and resolved status; server-side, cursor paging only (ownership plan §9.7). */
   ownerTeamId?: string;
   ownershipStatus?: 'OWNED' | 'UNOWNED' | 'CONFLICT';

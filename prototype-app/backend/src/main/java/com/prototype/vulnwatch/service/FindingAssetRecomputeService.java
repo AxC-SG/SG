@@ -3,6 +3,7 @@ package com.prototype.vulnwatch.service;
 import com.prototype.vulnwatch.domain.Asset;
 import com.prototype.vulnwatch.domain.AssetState;
 import com.prototype.vulnwatch.domain.Finding;
+import com.prototype.vulnwatch.domain.FindingCloseReason;
 import com.prototype.vulnwatch.domain.FindingDecisionState;
 import com.prototype.vulnwatch.domain.FindingStatus;
 import com.prototype.vulnwatch.domain.InventoryComponent;
@@ -97,6 +98,9 @@ public class FindingAssetRecomputeService {
 
         if (asset.getState() != AssetState.ACTIVE) {
             for (Finding finding : existing) {
+                if (findingWorkflowService.holdMaliciousOpen(finding, FindingCloseReason.AUTO_ASSET_RETIRED, Map.of())) {
+                    continue;
+                }
                 if (finding.getStatus() != FindingStatus.RESOLVED && finding.getStatus() != FindingStatus.AUTO_CLOSED) {
                     FindingStatus previousStatus = finding.getStatus();
                     finding.setStatus(FindingStatus.RESOLVED);
@@ -278,6 +282,10 @@ public class FindingAssetRecomputeService {
                 FindingUpsertService.UpsertResult upsertResult = findingUpsertService.upsert(candidate, existingFinding -> {
                     boolean reopened = false;
                     boolean changed = false;
+                    if (MaliciousAdvisories.awaitingRotation(existingFinding)) {
+                        findingWorkflowService.clearMaliciousRemoval(existingFinding);
+                        changed = true;
+                    }
 
                     if (existingFinding.getStatus() == FindingStatus.AUTO_CLOSED) {
                         suppressionMutations.clearMetadata(existingFinding, "system", "SUPPRESSION_CLEARED_REOPEN",
@@ -354,6 +362,11 @@ public class FindingAssetRecomputeService {
 
         for (Finding finding : existing) {
             String key = exposureKey(finding.getComponent().getId(), finding.getVulnerability().getId());
+            if (!activeKeys.contains(key)
+                    && findingWorkflowService.holdMaliciousOpen(finding, FindingCloseReason.AUTO_NOT_OBSERVED, Map.of())) {
+                toPersist.add(finding);
+                continue;
+            }
             if (!activeKeys.contains(key)
                     && finding.getStatus() != FindingStatus.RESOLVED
                     && finding.getStatus() != FindingStatus.AUTO_CLOSED) {

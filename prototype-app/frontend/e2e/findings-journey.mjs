@@ -166,10 +166,10 @@ for (const theme of themes) {
   check(tag('ai detail back returns'), new URL(page.url()).pathname === '/findings/ai');
 
   const vulnRequest = await requestFrom(page, '/findings', () => page.getByRole('button', { name: 'Software Vulnerabilities' }).click());
-  check(tag('ai vulnerabilities scope'), vulnRequest?.searchParams.getAll('findingKind').join() === 'VULNERABILITY' && vulnRequest?.searchParams.get('hasAffectedAiResource') === 'true' && vulnRequest?.searchParams.get('status') === 'OPEN', vulnRequest?.search);
+  check(tag('ai vulnerabilities scope'), vulnRequest?.searchParams.getAll('findingKind').join() === 'VULNERABILITY' && vulnRequest?.searchParams.get('aiSoftware') === 'true' && vulnRequest?.searchParams.get('limit') === '100' && vulnRequest?.searchParams.get('status') === 'OPEN', vulnRequest?.search);
   await shot(page, tag('ai-vulnerabilities'));
   const vulnAll = await requestFrom(page, '/findings', () => page.getByLabel('Finding status').selectOption(''));
-  check(tag('ai vulnerabilities keeps scope on status change'), vulnAll?.searchParams.getAll('findingKind').join() === 'VULNERABILITY' && vulnAll?.searchParams.get('hasAffectedAiResource') === 'true' && !vulnAll?.searchParams.has('status'), vulnAll?.search);
+  check(tag('ai vulnerabilities keeps scope on status change'), vulnAll?.searchParams.getAll('findingKind').join() === 'VULNERABILITY' && vulnAll?.searchParams.get('aiSoftware') === 'true' && !vulnAll?.searchParams.has('status'), vulnAll?.search);
 
   await page.goto(`${base}/findings/ai/exposures`, { waitUntil: 'networkidle' });
   await shot(page, tag('ai-exposures'));
