@@ -15,7 +15,7 @@ members/owner buckets/reconciliation, including outcome/current-ownership fields
 journey assertions enabled; generic paginated fallbacks do not satisfy those API contracts. Remote verification is
 tracked in [PR #136](https://github.com/AxC-SG/SG/pull/136).
 
-> **Current prerequisite contract (October 21, 2026):** release is not qualified. Generic Azure, local archive operations, tenant OSV, runtime evidence and destructive tenant purge remain contained; Fix Intelligence and the patch connectors are re-enabled (tenant V9) but not yet release-qualified; deployed pilot generative assistance remains off. The unsupported Patch Management mock forms and credential-logging handlers have been retired. Documentation completion is not release qualification.
+> **Current prerequisite contract (October 21, 2026):** release is not qualified. Generic Azure, local archive operations, runtime evidence and destructive tenant purge remain contained (tenant OSV correlation was released December 12, 2026: OSV advisories publish and correlate like GHSA); Fix Intelligence and the patch connectors are re-enabled (tenant V9) but not yet release-qualified; deployed pilot generative assistance remains off. The unsupported Patch Management mock forms and credential-logging handlers have been retired. Documentation completion is not release qualification.
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 

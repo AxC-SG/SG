@@ -56,6 +56,15 @@ describe('Findings HTTP behavior contract', () => {
     expect(params.get('size')).toBe('100');
   });
 
+  it('sends the malicious and AI-software scopes', async () => {
+    const fetchSpy = mockResponse();
+    await api.listFindings({ malicious: true, aiSoftware: true, limit: 100 });
+    const params = requestUrl(fetchSpy.mock.calls[0][0]).searchParams;
+    expect(params.get('malicious')).toBe('true');
+    expect(params.get('aiSoftware')).toBe('true');
+    expect(params.get('limit')).toBe('100');
+  });
+
   // Page tests verify which scope each hook receives. This checks that the HTTP layer
   // carries that scope without retaining table drilldowns from an earlier request.
   it('keeps queue aggregate requests independent of table drilldowns and cursor paging', async () => {

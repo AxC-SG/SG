@@ -28,6 +28,8 @@ import { useActor } from '../features/auth/context';
 import { canRefreshTenantExposure } from '../features/auth/roles';
 import { api } from '../api/client';
 import { computeCveRiskScore, computeOrgImpact, riskScoreLabel } from '../lib/riskScoring';
+import { MaliciousBadge } from '../features/findings/MaliciousBadge';
+import { isMaliciousAdvisoryId } from '../features/findings/malicious';
 
 const PAGE_SIZE = 25;
 const WORKBENCH_LABEL = 'Unified Vulnerability Records';
@@ -367,6 +369,7 @@ export function VulnRepoOrgCvePage({
                   KEV
                 </span>
               )}
+              {isMaliciousAdvisoryId(item.externalId) && <MaliciousBadge />}
             </>
           )
         },

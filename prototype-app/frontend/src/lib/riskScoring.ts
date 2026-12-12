@@ -236,6 +236,10 @@ export function computeFindingPriorityScore(
   finding: Finding,
   policy: PolicyWeights = DEFAULT_POLICY,
 ): FindingPriorityScoreResult {
+  // A malicious package outranks every ordinary critical while it is open (research note, December 10, section 5).
+  if (finding.malicious && finding.status === 'OPEN') {
+    return { score: 10, label: riskScoreLabel(10), color: riskScoreColor(10), topReasons: ['Malicious package: remove and rotate credentials'] };
+  }
   const p = { ...DEFAULT_POLICY, ...policy };
   const reasons: string[] = [];
   let score = 0;

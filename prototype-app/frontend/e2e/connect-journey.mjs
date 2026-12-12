@@ -114,7 +114,7 @@ for (const theme of themes) {
   check(tag('four patch-management cards'), (await patchCards.count()) === 4, String(await patchCards.count()));
   check(tag('vulnerability intelligence accordion expanded'), (await page.locator('.config-accordion-toggle').getAttribute('aria-expanded')) === 'true');
   const sourceSwitches = page.getByRole('switch');
-  check(tag('9 tenant source switches'), (await sourceSwitches.count()) === 9, String(await sourceSwitches.count()));
+  check(tag('10 tenant source switches (OSV included)'), (await sourceSwitches.count()) === 10, String(await sourceSwitches.count()));
   const disabledSources = await page.locator('button[role="switch"][aria-checked="false"]').count();
   check(tag('correlation-disabled sources render Disabled'), disabledSources === CORRELATION_DISABLED_SOURCES.length, String(disabledSources));
   await shot(page, tag('catalog'));

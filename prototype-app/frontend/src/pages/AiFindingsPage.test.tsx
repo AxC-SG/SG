@@ -65,12 +65,12 @@ describe('AiFindingsPage', () => {
     await waitFor(() => expect(list).toHaveBeenLastCalledWith('policy-1', undefined, 0, 100, undefined, undefined, undefined, undefined));
   });
 
-  it('retains the vulnerability kind and AI-resource constraint when selecting All states', async () => {
+  it('retains the vulnerability kind and AI-software scope when selecting All states', async () => {
     const list = vi.spyOn(api, 'listFindings').mockResolvedValue(findingPageOf([]));
     renderWithProviders(<AiFindingsPage />, { route: '/findings/ai/vulnerabilities' });
     await screen.findByText('No matching software vulnerabilities');
     fireEvent.change(screen.getByLabelText('Finding status'), { target: { value: '' } });
-    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ findingKind: ['VULNERABILITY'], hasAffectedAiResource: true, status: undefined, size: 100 }));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith({ findingKind: ['VULNERABILITY'], aiSoftware: true, status: undefined, limit: 100 }));
     expect(screen.queryByLabelText('Cloud provider')).not.toBeInTheDocument();
   });
 
@@ -146,8 +146,23 @@ describe('AiFindingsPage', () => {
     expect(screen.getByText('llama-3')).toBeInTheDocument();
     expect(listFindings).toHaveBeenCalledWith(expect.objectContaining({
       findingKind: ['VULNERABILITY'],
-      hasAffectedAiResource: true,
+      aiSoftware: true,
     }));
+  });
+
+  it('marks malicious AI software and names its class', async () => {
+    vi.spyOn(api, 'listFindings').mockResolvedValue(findingPageOf([
+      buildVulnerabilityFinding({
+        id: 'finding-3', displayId: 'F-000003', vulnerabilityId: 'MAL-2026-1234', packageName: 'litellm',
+        severity: 'CRITICAL', malicious: true, aiSoftwareClass: 'AI_GATEWAY', affectedAiResources: [],
+      }),
+    ]));
+
+    renderWithProviders(<AiFindingsPage />, { route: '/findings/ai/vulnerabilities' });
+
+    expect(await screen.findByText('F-000003')).toBeInTheDocument();
+    expect(screen.getByText('Malicious')).toHaveAttribute('title', expect.stringContaining('do not upgrade'));
+    expect(screen.getByText('AI gateway or builder')).toBeInTheDocument();
   });
   it('rendersTheActionQueueOwnerFromTheEnvelope', async () => {
     vi.spyOn(api, 'listAiSecurityFindings').mockResolvedValue({ items: [buildFinding()], page: 0, size: 100, total: 1 });

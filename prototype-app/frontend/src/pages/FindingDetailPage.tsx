@@ -29,6 +29,7 @@ import { useActor } from '../features/auth/context';
 import { findingOwnershipStatus } from '../features/ownership/resolvedOwnership';
 import { ApplicationPrincipalPicker } from '../features/ownership/ApplicationPrincipalPicker';
 import { FixContextPanel } from '../features/fix-intelligence/FixContextPanel';
+import { MaliciousPackagePanel } from '../features/findings/MaliciousPackagePanel';
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -1110,7 +1111,11 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                 </div>
               </Panel>
             ) : (<>
-            <FixContextPanel cveId={currentFinding.vulnerabilityId} assetId={hostAssetId} />
+            {currentFinding.malicious ? (
+              <MaliciousPackagePanel finding={currentFinding} canAttest={canMutateFinding} onClosed={setCurrentFinding} />
+            ) : (
+              <FixContextPanel cveId={currentFinding.vulnerabilityId} assetId={hostAssetId} />
+            )}
 
             <Panel title="Vulnerability">
               <div className="fd3-kv-table">

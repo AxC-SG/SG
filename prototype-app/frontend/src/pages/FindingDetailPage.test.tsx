@@ -154,6 +154,13 @@ describe('FindingDetailPage', () => {
     expect(screen.getByRole('button', { name: '← Back to Findings' })).toBeInTheDocument();
   });
 
+  it('replaces upgrade guidance with removal and rotation for a malicious package', () => {
+    renderWithFinding({ ...FINDING, vulnerabilityId: 'MAL-2026-1234', malicious: true, workflowSubstate: 'REMOVED_PENDING_ROTATION' });
+    expect(screen.getByText('Remove, do not upgrade')).toBeInTheDocument();
+    expect(screen.queryByText('Remediation options')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Confirm rotation and close' })).toBeDisabled();
+  });
+
   function workflowBodies(fetchSpy: { mock: { calls: unknown[][] } }) {
     return fetchSpy.mock.calls
       .filter((call) => String(call[0]).includes('/workflow') && (call[1] as RequestInit | undefined)?.method === 'PUT')
