@@ -14,7 +14,7 @@ V26 discards old campaign recipient emails; custom email recipients require tena
 wrapper is not implemented. No deployment or tenant enablement
 is implied by this integration, and V23 → V81 requires the forward schema release/recovery procedure.
 
-> **Current prerequisite contract (October 21, 2026):** release is not qualified. Generic Azure, local archive operations, tenant OSV, runtime evidence and destructive tenant purge remain contained; Fix Intelligence and the patch connectors are re-enabled (tenant V9) but not yet release-qualified; deployed pilot generative assistance remains off. The unsupported Patch Management mock forms and credential-logging handlers have been retired. Documentation completion is not release qualification.
+> **Current prerequisite contract (October 21, 2026):** release is not qualified. Generic Azure, local archive operations, runtime evidence and destructive tenant purge remain contained (tenant OSV correlation was released December 12, 2026: OSV advisories publish and correlate like GHSA); Fix Intelligence and the patch connectors are re-enabled (tenant V9) but not yet release-qualified; deployed pilot generative assistance remains off. The unsupported Patch Management mock forms and credential-logging handlers have been retired. Documentation completion is not release qualification.
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
@@ -350,6 +350,16 @@ The same host reported by several tools (ServiceNow, SCCM, AWS/GCP, patch tools)
 - **Not yet switched:** inventory counts, findings grouping, SLA, ownership, tickets and campaigns still read per-source assets. Each reader moves to canonical assets in its own change. H4–H8 (BIOS UUID, MAC, IP), images/repositories and AI artifact grouping are later phases.
 - **Shared hostname normalization:** `HostIdentityNormalizer` (IPs and EC2 instance IDs are never hostnames, AWS suffixes stripped, FQDN kept, generic names not match keys) replaces the old cut-at-first-dot logic in `CiResolutionService` and `PatchIngestionService`; an ambiguous CMDB alias now matches nothing. `ApplicationIdentifierNormalizer` makes every GitHub URL form `github:<owner>/<repo>` for BOM/SBOM application assets.
 
+### AI software vulnerabilities and malicious packages (December 12, 2026)
+
+Known flaws in the software that makes up or runs AI systems, matched to inventory (research note sections 4–6; nothing here needs a migration).
+
+- **OSV:** `OsvCorrelationProjector` turns OSV records in package ecosystems (npm, PyPI, Go, Maven, crates.io, NuGet, RubyGems, Packagist, Pub, Hex, GitHub Actions) into an `osv` observation and one `ADVISORY_PACKAGE` target per version range; `GHSA-` records are skipped (the GHSA feed owns them). Canonical ID: the `MAL-` ID, else the single CVE alias, else the OSV ID. `osv` is a tenant source setting like `ghsa` (enabled when no row exists). `OsvTenantService` (HTTP 410 stub) is gone.
+- **Package matching:** `IdentityUtil.correlationCoordKeys` also emits the advisory spellings of a component's ecosystem (`pypi`→`pip`, `golang`→`go`, `gem`→`rubygems`, `cargo`→`rust`/`crates.io`, `composer`→`packagist`, `hex`→`erlang`, `github`→`actions`), the full name from the package URL (Maven `group:artifact`, `@scope/name`, Go module path) and PEP 503 PyPI names, so GHSA and OSV targets match. Package-coordinate matches (`advisory-pkg-indexed-exact`, confidence about 0.6) still stay below the 0.68 automatic-finding floor (`app.correlation.non-cpe-create-min-confidence`): they show as applicable in the CVE workbench, and only malicious matches create findings automatically.
+- **Malicious packages:** a vulnerability is malicious when its canonical ID is an OSV `MAL-` ID (`MaliciousAdvisories`). The finding is always CRITICAL (severity overrides are ignored), `FindingResponse.malicious` is true and S.AI Priority is pinned to 10. It is never closed automatically: a complete scan without the package (`AUTO_COMPONENT_REMOVED`, `AUTO_NOT_OBSERVED`) keeps it OPEN with `workflow_substate = REMOVED_PENDING_ROTATION` (event `MALICIOUS_PACKAGE_REMOVED`); a source that stops reporting (asset retired or inactive) keeps it open unchanged; a disabled source behaves as before. The package reappearing clears the stage. Manual RESOLVED on a held finding is 409; the owner closes it with `POST /api/findings/{id}/malicious-removal-attestation` (`TENANT_ADMIN`/`SECURITY_ANALYST`, both confirmations required, actor from the authenticated request). Suppression uses the normal finding flow.
+- **AI software:** `AiSoftwareCatalog` lists AI gateways, model serving, AI frameworks/SDKs, vector databases, MCP servers/clients and coding agents by package-URL type and name (`*` for host applications). `FindingResponse.aiSoftwareClass` names the class. Findings filters `malicious` (both paging paths) and `aiSoftware` (cursor paging only; offset paging returns 400) select them. AI Findings → Software Vulnerabilities shows the `aiSoftware` scope; Overview leads with "Malicious packages present" when any are open; Findings, Unified Records and AI findings show a Malicious badge (the KEV badge style).
+- **Not built:** repository/CI scanning for MCP and agent configuration, coding-agent versions from MDM, AI-context priority weighting, vendor bulletins, owner notification and one-click campaigns for a `MAL-` ID.
+
 ### Adding a Database Migration
 
 There are now **two independent Flyway migration lines** — pick the right one:
@@ -374,8 +384,7 @@ All source cron callbacks explicitly use UTC. Fixed-delay pollers have no wall-c
 | `02:00` daily | EUVD sync |
 | `02:05` daily | Mark stale assets inactive |
 | `02:30` daily | VEX staleness recompute; JVN sync |
-| `02:45` daily | OSV platform sync |
-| Disabled | Unfinished OSV tenant correlation (`OsvTenantService`) |
+| `02:45` daily | OSV platform sync: stages every record into `osv_advisories` and, for package ecosystems, an `osv` observation plus `ADVISORY_PACKAGE` targets (`OsvCorrelationProjector`; only records modified since the `osv:correlation` watermark after the first run). Published records correlate through the normal pipeline |
 | `03:15` daily | EPSS score refresh |
 | `07:00` daily | Bidirectional ticket sync for ServiceNow and Jira (`FindingIncidentSyncService`) |
 | `02:00` Sunday | EOL catalog refresh (stage 1) |

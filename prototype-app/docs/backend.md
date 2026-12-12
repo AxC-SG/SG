@@ -1105,7 +1105,7 @@ All cron times below are UTC. Deployed settings and replicas remain unverified.
 | `02:00` daily | EUVD sync |
 | `02:30` daily | JVN sync |
 | `02:45` daily | OSV advisory sync (`OsvPlatformService`) |
-| Disabled | Unfinished per-tenant OSV correlation (`OsvTenantService`) |
+| `02:45` daily | OSV records in package ecosystems are also staged as `osv` observations and `ADVISORY_PACKAGE` targets (`OsvCorrelationProjector`) and correlate through the normal pipeline after publication |
 | `07:00` daily | Bidirectional ticket sync (ServiceNow and Jira) |
 | `02:00` Sunday | EOL catalog refresh (stage 1) |
 | `03:00` Sunday | EOL release data (stage 2) |
