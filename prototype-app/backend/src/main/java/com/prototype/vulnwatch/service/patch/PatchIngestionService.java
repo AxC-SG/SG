@@ -1,5 +1,8 @@
 package com.prototype.vulnwatch.service.patch;
 
+import com.prototype.vulnwatch.service.assetidentity.HostIdentityNormalizer;
+import com.prototype.vulnwatch.service.assetidentity.IdentityExclusions;
+
 import com.prototype.vulnwatch.domain.Asset;
 import com.prototype.vulnwatch.domain.AssetState;
 import com.prototype.vulnwatch.domain.AssetType;
@@ -194,13 +197,15 @@ public class PatchIngestionService {
     }
 
     private Match matchExisting(PatchSnapshot.Device device, String shortName) {
-        if (!blank(device.serialNumber())) {
+        // D4: a serial that many machines report (e.g. "To be filled by O.E.M.") never matches.
+        if (IdentityExclusions.usableSerial(device.serialNumber()) != null) {
             Set<UUID> bySerial = new LinkedHashSet<>();
             devices.findBySerialNumber(device.serialNumber().trim()).forEach(d -> bySerial.add(d.getAssetId()));
             if (bySerial.size() == 1) return new Match(bySerial.iterator().next(), false);
             if (bySerial.size() > 1) return Match.AMBIGUOUS;
         }
-        if (shortName == null) return Match.NONE;
+        // D1, D5: an IP address, an instance ID or a generic name ("localhost", "ip-10-0-0-5") is not a match key.
+        if (!HostIdentityNormalizer.usableAsMatchKey(shortName)) return Match.NONE;
         Set<UUID> byName = new LinkedHashSet<>();
         devices.findByNormalizedHostname(shortName).forEach(d -> byName.add(d.getAssetId()));
         assets.findHostsByShortName(shortName).forEach(a -> byName.add(a.getId()));
@@ -384,14 +389,10 @@ public class PatchIngestionService {
 
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────
 
+    /** The short hostname, or null for a blank name, an IP address or an instance ID (never "10" for 10.0.0.5). */
     static String shortHostname(String hostname) {
-        if (blank(hostname)) return null;
-        String trimmed = hostname.trim().toLowerCase(Locale.ROOT);
-        int backslash = trimmed.lastIndexOf('\\');
-        if (backslash >= 0) trimmed = trimmed.substring(backslash + 1);
-        int dot = trimmed.indexOf('.');
-        String shortName = dot > 0 ? trimmed.substring(0, dot) : trimmed;
-        return shortName.isBlank() ? null : truncate(shortName, 255);
+        String shortName = HostIdentityNormalizer.shortHostname(hostname);
+        return shortName == null || shortName.isBlank() ? null : truncate(shortName, 255);
     }
 
     static String normalizeKb(String kb) {

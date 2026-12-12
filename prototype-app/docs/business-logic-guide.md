@@ -145,6 +145,20 @@ CSAF documents contain VEX statements asserting whether specific product version
 
 ---
 
+## Asset Linking (Deduplication)
+
+One machine reported by a CMDB, a cloud account and a patch tool is three `assets` rows, so every per-asset number counts it three times. The linking layer groups such rows into one canonical asset while leaving them, and their findings, untouched.
+
+1. **Observe.** Each host asset gets an identity observation: CMDB rows report hostname, serial, BIOS UUID, CMDB object ID, IP and MAC (ServiceNow's default install fields now include `installed_on.serial_number` and `installed_on.object_id`; SCCM adds `v_GS_PC_BIOS.SerialNumber0` and `SMBIOS_GUID0`); cloud hosts get provider + instance ID from their ARN or resource name; patch devices contribute their serial from `device_identities`. Generic serials (`To be filled by O.E.M.`, `0`, …), all-zero BIOS UUIDs, locally administered MACs and bogon IPs are dropped.
+2. **Link.** Every 10 minutes (and immediately after a manual change) the tenant's hosts are evaluated in full: two hosts that share a cloud instance ID (H1), whose CMDB object ID equals a cloud instance ID (H2), or that share a serial (H3) are linked. Names alone never link.
+3. **Refuse to guess.** A group is left unlinked, with a review item, when its members disagree on an instance ID, serial or BIOS UUID, when two members come from the same source, when it holds a pair an admin separated, or when it has more than 20 members. A key shared by more than 50 hosts is ignored as a bad key.
+4. **Stay stable.** A canonical asset keeps its ID: when two groups merge the older one survives and the other points to it; when a group splits the part with the oldest member keeps the ID.
+5. **Humans win.** An admin can unlink a source (it is then never linked back to those members by a rule) or link two hosts the rules did not; both need a preview token and are audited.
+
+Customer-facing numbers do not change yet: inventory counts, findings, SLA, ownership, tickets and campaigns still use per-source assets until each is switched over and compared on test tenants. The daily `asset_linking_summary` log line gives each tenant's duplicate ratio for that comparison.
+
+---
+
 ## Correlation Engine
 
 The correlation engine answers: *"Which of our software components match CVE applicability criteria?"*

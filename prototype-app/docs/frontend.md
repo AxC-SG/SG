@@ -310,6 +310,8 @@ Files: `types.ts`, `api-types.ts`, `queries.ts`, `helpers.ts`, `searchState.ts`,
 
 **Host quick filters:** `all | online | with-findings | with-cves | with-eol | external-with-cves | linux | windows`
 
+**Asset linking** (`linking/`): `LinkedSourcesPanel` on host detail shows the other tools that report the host (its canonical asset's members), why each is linked (`format.ts` `linkReasons`), and for `canManageInventorySources` roles an Unlink action that previews first and confirms in the shared `ConfirmDialog`. A 404 from `by-asset` is the "not evaluated yet" empty state. API calls in `linking/api.ts` (`canonicalAssetsApi`) go through `apiRequest`.
+
 ### connect (`src/features/connect/`)
 
 The NVD full-sync key entered on the Sources page stays in memory while the page is open. Opening the page also clears the legacy sessionStorage entry. Enter the key again after leaving or reloading the page.

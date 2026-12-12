@@ -1,5 +1,7 @@
 package com.prototype.vulnwatch.service.sbomingestion;
 
+import com.prototype.vulnwatch.service.assetidentity.ApplicationIdentifierNormalizer;
+
 import com.prototype.vulnwatch.client.GithubApiClient;
 import com.prototype.vulnwatch.domain.BomType;
 import com.prototype.vulnwatch.domain.AssetType;
@@ -578,7 +580,8 @@ public class GithubSbomIngestionCoordinator {
         if (override == null || override.isBlank()) {
             return defaultGithubAssetIdentifier(owner, repo);
         }
-        return override.trim();
+        // D7: an override is normalized like every other application identifier.
+        return ApplicationIdentifierNormalizer.normalize(override);
     }
 
     private String normalize(String value) {

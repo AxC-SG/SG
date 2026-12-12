@@ -1201,6 +1201,21 @@ Investigation lifecycle for a CVE within a tenant. The lead is `lead_principal_i
 
 ---
 
+## Asset Linking Tables (tenant V98)
+
+`tenant/V98__asset_linking_layer.sql`. Every table has `tenant_id` with `ENABLE` + `FORCE ROW LEVEL SECURITY` and a `tenant_isolation` policy. Source-asset references cascade when an asset is deleted; `asset_link_event` keeps plain IDs so history outlives the rows it names.
+
+| Table | Writer | Purpose |
+|---|---|---|
+| `asset_identity_observation` | `AssetIdentityObservationService` | One row per host asset (`asset_id` PK): source system, connector instance, cloud provider + instance ID, CMDB object ID, serial, BIOS UUID, FQDN, short hostname, `mac_addresses text[]`, `private_ips`/`public_ips inet[]` (each capped at 30), `observation_hash`. Serials and BIOS UUIDs are stored only after the exclusion list |
+| `canonical_asset` | `AssetLinkingService` | One row per real-world host: `display_name`, `status` (`ACTIVE`, `MERGED_INTO` with `merged_into_id`, `RETIRED`). IDs never change |
+| `canonical_asset_member` | `AssetLinkingService` | Source asset → canonical asset (`asset_id` PK), `linked_by` `RULE`/`MANUAL`. Every evaluated host has one row, singletons included |
+| `asset_link_edge` | `AssetLinkingService` | Why two members are linked: `rule` (`H1`, `H2`, `H3`, `MANUAL`), `matched_values jsonb`, `pinned` (true only for `MANUAL`). Pairs are stored smaller UUID first; rule edges are the spanning edges of the last evaluation |
+| `asset_link_block` | `AssetLinkingService` | Manual "never link" pairs |
+| `asset_link_review_item` | `AssetLinkingService` | `CONFLICT`, `OVERSIZE`, `SAME_SOURCE` (and later `SUGGESTION`) items; one `OPEN` row per `item_key`; `OPEN` → `RESOLVED` (`LINK`/`KEEP_SEPARATE`) or `OBSOLETE` when the data no longer produces it |
+| `asset_link_event` | `AssetLinkingService` | Append-only audit (`asset_link_event_append_only` trigger): `CREATED`, `LINKED`, `MERGED`, `SPLIT`, `RETIRED`, `MANUAL_LINK`, `MANUAL_UNLINK`, `REVIEW_RESOLVED` |
+| `asset_linking_setting` | `AssetLinkingService` | Per-tenant `auto_link_paused`; no row means not paused |
+
 ## Identity and Ownership Tables (platform V16, tenant V21–V23)
 
 Ownership MVP Release 1 (PR #71). Every tenant table has `tenant_id` with `ENABLE` + `FORCE ROW LEVEL SECURITY` and a `tenant_isolation` policy, and cross-row references are tenant-inclusive `(tenant_id, id)` keys. Each table has one writer service in `service/ownership/`.

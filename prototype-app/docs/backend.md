@@ -191,6 +191,24 @@ For saved-source and standalone repository runs, `assetsIngested` counts reposit
 
 `InventoryComponent` entity. CPE mappings via `InventoryComponentCpeMap`.
 
+**CanonicalAssetController — `/api/inventory/canonical-assets`** (asset linking, tenant V98; services in `service/assetidentity/`)
+
+| Method | Path | Role | Description |
+|--------|------|------|-------------|
+| GET | `/` | Tenant readers | Canonical assets (filters: `type`, `source`, `status` default ACTIVE, `hasGap`, `minMembers`; `page`/`size` ≤ 200) |
+| GET | `/{id}` | Tenant readers | Members, link edges ("why linked") and merged attributes; `mergedIntoId` for a merged-away ID |
+| GET | `/by-asset/{assetId}` | Tenant readers | The canonical asset of a source asset; 404 when not evaluated yet |
+| GET | `/{id}/link-history` | Tenant readers | Last 200 `asset_link_event` rows for the canonical asset and its members |
+| GET | `/coverage-gaps` | Tenant readers | Totals and hosts missing a CMDB record or a patch-tool device |
+| GET | `/review-items` | `TENANT_ADMIN`, `INVENTORY_ADMIN` | Open (or `status=`) conflict, oversize and same-source items |
+| GET | `/link-preview` | `TENANT_ADMIN`, `INVENTORY_ADMIN` | Impact of `action=LINK|UNLINK` (`canonicalAssetId`, `assetId`) or `RESOLVE` (`reviewItemId`, `resolution`) and its `previewToken` |
+| POST | `/{id}/members` | `TENANT_ADMIN`, `INVENTORY_ADMIN` | Manual link `{assetId, previewToken}` (`@SensitiveTenantAction`, audited) |
+| DELETE | `/{id}/members/{assetId}` | `TENANT_ADMIN`, `INVENTORY_ADMIN` | Manual unlink `?previewToken=&reason=` (`@SensitiveTenantAction`, audited) |
+| POST | `/review-items/{id}/resolve` | `TENANT_ADMIN`, `INVENTORY_ADMIN` | `{resolution: LINK|KEEP_SEPARATE, previewToken}` (audited) |
+| GET/PUT | `/settings` | `TENANT_ADMIN`, `INVENTORY_ADMIN` | `{autoLinkPaused}`: pause automatic linking for the tenant (audited) |
+
+A missing preview token is 400; a token whose groups changed since the preview is 409.
+
 ### Vulnerabilities / Intelligence
 
 **VulnerabilityController — `/api/vulnerabilities`**
@@ -1076,6 +1094,7 @@ All cron times below are UTC. Deployed settings and replicas remain unverified.
 
 | Time | Job |
 |------|-----|
+| Every 10 min (default) | Asset linking (`AssetLinkingJob`, `app.asset-linking.cron`, `app.asset-linking.enabled`): full host evaluation per tenant; daily `asset_linking_summary` log line. Worker nodes only |
 | `00:15` daily | Lifecycle date sweep (EOL/EOS transitions) |
 | `01:00` daily | NVD incremental + KEV sync |
 | `01:15` daily | GHSA sync |

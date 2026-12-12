@@ -883,6 +883,35 @@ export function inventoryFixtureFor(rawUrl, method = 'GET') {
     const detail = hostDetails().find((candidate) => candidate.host.assetId === segment(3));
     return detail ? ok(hostDetailBody(detail)) : notFound;
   }
+  // Asset linking: every fixture host is its own canonical asset (no other tool reports it).
+  if (path.startsWith('/inventory/canonical-assets/by-asset/') && method === 'GET') {
+    const detail = hostDetails().find((candidate) => candidate.host.assetId === segment(4));
+    if (!detail) return notFound;
+    const host = detail.host;
+    return ok({
+      summary: {
+        id: `canonical-${host.assetId}`, assetType: 'HOST', displayName: host.name, status: 'ACTIVE', memberCount: host.assetId === PRIMARY_HOST_ID ? 2 : 1,
+        sources: host.assetId === PRIMARY_HOST_ID ? ['sccm', 'servicenow'] : ['servicenow'], inCmdb: true, inCloud: false, inPatchTool: false,
+        gaps: ['MISSING_PATCH_TOOL'],
+        createdAt: null, updatedAt: null,
+      },
+      mergedIntoId: null,
+      attributes: { state: 'ACTIVE', environment: host.environment ?? null, businessCriticality: null, cloudProvider: null },
+      members: [{
+        assetId: host.assetId, name: host.name, identifier: host.identifier, state: 'ACTIVE', sourceSystem: 'servicenow',
+        cloudProvider: null, cloudInstanceId: null, serialNumber: null, fqdn: null, shortHostname: null, environment: host.environment ?? null,
+        businessCriticality: null, linkedBy: 'RULE', linkedAt: null,
+      }, ...(host.assetId === PRIMARY_HOST_ID ? [{
+        assetId: 'fixture-sccm-device', name: host.name.toUpperCase(), identifier: 'ci:16777220', state: 'ACTIVE', sourceSystem: 'sccm',
+        cloudProvider: null, cloudInstanceId: null, serialNumber: 'c02xk1abjg5h', fqdn: null, shortHostname: null, environment: null,
+        businessCriticality: null, linkedBy: 'RULE', linkedAt: null,
+      }] : [])],
+      edges: host.assetId === PRIMARY_HOST_ID ? [{
+        leftAssetId: host.assetId, rightAssetId: 'fixture-sccm-device', rule: 'H3', matchedValues: { serialNumber: 'c02xk1abjg5h' },
+        pinned: false, actor: null, createdAt: null,
+      }] : [],
+    });
+  }
   if (path === '/dashboard') return ok(dashboardBody());
   if (path === '/dashboard/applicable-software') return ok(itemPage(applicableSoftware(), params, 100));
   if (path === '/eol/status/summary') return ok(eolSummary());

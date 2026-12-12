@@ -636,3 +636,37 @@ html[data-ui='2'] .ui2-inventory-family .cbom-detail-row dd {
   margin: 0;
   font-size: 13px;
 }
+
+/* ── Host detail: Linked sources panel (asset linking) ─────────────────
+ * Same panel title, list and caption treatment as the Remediation options panel above it. */
+html[data-ui='2'] .ui2-inventory-family .inv-linked-sources {
+  padding: var(--dp-space-4);
+}
+
+html[data-ui='2'] .ui2-inventory-family .inv-linked-sources h2 {
+  margin: 0 0 var(--dp-space-3);
+  color: var(--dp-text);
+  font-size: var(--dp-text-lg);
+  font-weight: 600;
+}
+
+html[data-ui='2'] .ui2-inventory-family .inv-linked-sources ul {
+  list-style: none;
+  margin: var(--dp-space-3) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--dp-space-3);
+}
+
+html[data-ui='2'] .ui2-inventory-family .inv-linked-sources li {
+  display: flex;
+  gap: var(--dp-space-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+html[data-ui='2'] .ui2-inventory-family .inv-linked-sources .inv-linked-reason {
+  flex-basis: 100%;
+  color: var(--dp-text-3);
+  font-size: var(--dp-text-sm);
+}

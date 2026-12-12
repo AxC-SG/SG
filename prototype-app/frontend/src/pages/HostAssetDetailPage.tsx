@@ -17,6 +17,7 @@ import { ExceptionCounts } from '../features/findings/ExceptionCounts';
 import { SUPPRESSION_KIND_LABEL, suppressionKind } from '../features/findings/suppressionKind';
 import { readHostAssetIdFromSearch } from '../features/inventory/searchState';
 import { FixContextPanel } from '../features/fix-intelligence/FixContextPanel';
+import { LinkedSourcesPanel } from '../features/inventory/linking/LinkedSourcesPanel';
 import { hasResolvedOwnership, ownershipAssignmentKind, resolvedOwnerLabel } from '../features/ownership/resolvedOwnership';
 
 type HostAssetDetailPageProps = {
@@ -651,6 +652,7 @@ function HostDetailSections({ assetId, hostDetail, loadingDetail, loadFailed = f
       </div>
 
       <FixContextPanel assetId={hostDetail.host.assetId} />
+      <LinkedSourcesPanel assetId={hostDetail.host.assetId} />
 
       <div className="fd3-tab-bar" role="tablist" aria-label="Host detail sections">
         <button

@@ -55,9 +55,13 @@ public class SccmQueryService {
                 sw.Publisher0                             AS publisher,
                 sw.Version0                               AS version,
                 CONVERT(VARCHAR(10), sw.InstallDate0, 23) AS install_date,
-                sw.ProductID0                             AS version_evidence
+                sw.ProductID0                             AS version_evidence,
+                bios.SerialNumber0                        AS serial_number,
+                sys.SMBIOS_GUID0                          AS bios_uuid
             FROM v_R_System sys
             INNER JOIN v_GS_INSTALLED_SOFTWARE sw ON sys.ResourceID = sw.ResourceID
+            OUTER APPLY (SELECT TOP 1 b.SerialNumber0 FROM v_GS_PC_BIOS b
+                          WHERE b.ResourceID = sys.ResourceID ORDER BY b.SerialNumber0) bios
             WHERE sys.Active0 = 1
               AND sys.Obsolete0 = 0
               AND sw.DisplayName0 IS NOT NULL
