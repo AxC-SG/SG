@@ -65,8 +65,33 @@ public record FindingsFilter(
         List<String> exceptionType,
         List<String> exceptionState,
         UUID suppressionRuleId,
-        Integer expiringWithinDays
+        Integer expiringWithinDays,
+        /** {@code true} restricts to malicious-package findings (OSV {@code MAL-} IDs), {@code false} excludes them. */
+        Boolean malicious,
+        /**
+         * {@code true} restricts to VULNERABILITY findings on AI software: a declared AI-BOM resource is affected, or the
+         * component is in {@code AiSoftwareCatalog}. Cursor (projection) paging only, like the ownership filters.
+         */
+        Boolean aiSoftware
 ) {
+    /** Backward-compatible constructor for call sites predating the malicious and AI-software filters. */
+    public FindingsFilter(
+            List<String> severity, List<String> status, List<String> decisionState, List<String> creationSource,
+            List<String> matchMethod, List<String> vexStatus, List<String> vexFreshness, List<String> vexProvider,
+            Double minConfidence, String vulnerabilityId, String packageName, String ecosystem,
+            UUID assigneePrincipalId, Boolean unassignedOnly, Boolean incidentLinked, String dueDateBand, String assetName,
+            Boolean patchAvailable, String suppressedUntilBand, List<String> assetType,
+            String groupField, String groupValue, List<String> findingKind, List<String> affectedAiResourceId,
+            Boolean hasAffectedAiResource, UUID ownerTeamId, String ownershipStatus,
+            List<String> exceptionType, List<String> exceptionState, UUID suppressionRuleId, Integer expiringWithinDays
+    ) {
+        this(severity, status, decisionState, creationSource, matchMethod, vexStatus, vexFreshness, vexProvider, minConfidence,
+                vulnerabilityId, packageName, ecosystem, assigneePrincipalId, unassignedOnly, incidentLinked, dueDateBand,
+                assetName, patchAvailable, suppressedUntilBand, assetType, groupField, groupValue, findingKind,
+                affectedAiResourceId, hasAffectedAiResource, ownerTeamId, ownershipStatus, exceptionType, exceptionState,
+                suppressionRuleId, expiringWithinDays, null, null);
+    }
+
     /** Backward-compatible constructor for call sites predating the exception filters. */
     public FindingsFilter(
             List<String> severity, List<String> status, List<String> decisionState, List<String> creationSource,

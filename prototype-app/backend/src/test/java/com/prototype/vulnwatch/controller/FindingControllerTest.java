@@ -459,6 +459,8 @@ class FindingControllerTest {
                 null,
                 null,
                 null,
+                null,
+                false,
                 null);
     }
 }

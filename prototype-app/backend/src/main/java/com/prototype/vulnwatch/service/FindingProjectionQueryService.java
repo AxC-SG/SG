@@ -232,6 +232,13 @@ public class FindingProjectionQueryService {
         // FindingFilterSpecifications.byAffectedAiResourceId/byHasAffectedAiResource exactly --
         // same reason findingKind above does.
         appendAffectedAiResourceFilter(where, params, filter);
+        // Mirrors FindingFilterSpecifications.byMalicious: the canonical ID is an OSV MAL- ID.
+        if (filter.malicious() != null) {
+            where.append(Boolean.TRUE.equals(filter.malicious())
+                    ? " AND upper(coalesce(vulnerability_id, '')) LIKE 'MAL-%'"
+                    : " AND upper(coalesce(vulnerability_id, '')) NOT LIKE 'MAL-%'");
+        }
+        appendAiSoftwareFilter(where, params, filter);
         appendNullableUpperMatch(where, params, "vexStatus", "vex_status", filter.vexStatus());
         appendNullableUpperMatch(where, params, "vexFreshness", "vex_freshness", filter.vexFreshness());
         appendNullableLowerMatch(where, params, "vexProvider", "vex_provider", filter.vexProvider());
@@ -299,6 +306,23 @@ public class FindingProjectionQueryService {
                     ? " AND finding_id IN (SELECT link.finding_id FROM ai_bom_resource_vulnerability_links link WHERE link.status = 'ACTIVE')"
                     : " AND finding_id NOT IN (SELECT link.finding_id FROM ai_bom_resource_vulnerability_links link WHERE link.status = 'ACTIVE')");
         }
+    }
+
+    /**
+     * AI software: a declared AI-BOM resource is affected, or the component's ecosystem and name are in the curated
+     * catalogue ({@code ecosystem|name}, PyPI names per PEP 503), or its name is a catalogued host application
+     * ({@code *|name}). Only VULNERABILITY findings qualify. Projection path only; the JPA path refuses it.
+     */
+    private void appendAiSoftwareFilter(StringBuilder where, MapSqlParameterSource params, FindingsFilter filter) {
+        if (!Boolean.TRUE.equals(filter.aiSoftware())) {
+            return;
+        }
+        where.append(" AND coalesce(finding_kind, 'VULNERABILITY') = 'VULNERABILITY' AND ("
+                + "finding_id IN (SELECT link.finding_id FROM ai_bom_resource_vulnerability_links link WHERE link.status = 'ACTIVE')"
+                + " OR (lower(coalesce(ecosystem, '')) || '|' || CASE WHEN lower(ecosystem) = 'pypi'"
+                + " THEN regexp_replace(lower(package_name), '[-_.]+', '-', 'g') ELSE lower(package_name) END) IN (:aiSoftwareKeys)"
+                + " OR ('*|' || lower(coalesce(package_name, ''))) IN (:aiSoftwareKeys))");
+        params.addValue("aiSoftwareKeys", com.prototype.vulnwatch.service.AiSoftwareCatalog.keys());
     }
 
     private void appendDueDateBand(StringBuilder where, MapSqlParameterSource params, String dueDateBand) {

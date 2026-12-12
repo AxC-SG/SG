@@ -43,6 +43,8 @@ public class FindingsFilterRequest {
     private List<String> affectedAiResourceId;
     /** {@code true}/{@code false} restricts to findings affecting any/no declared AI resource. */
     private Boolean hasAffectedAiResource;
+    private Boolean malicious;
+    private Boolean aiSoftware;
     /** Canonical owner team ID and resolved status (OWNED, UNOWNED, CONFLICT); ownership plan §9.7. */
     private java.util.UUID ownerTeamId;
     private String ownershipStatus;
@@ -81,7 +83,8 @@ public class FindingsFilterRequest {
                 assetType, groupField, groupValue, findingKind,
                 affectedAiResourceId, hasAffectedAiResource,
                 ownerTeamId, ownershipStatus,
-                exceptionType, exceptionState, suppressionRuleId, expiringWithinDays()
+                exceptionType, exceptionState, suppressionRuleId, expiringWithinDays(),
+                malicious, aiSoftware
         );
     }
 
@@ -327,5 +330,21 @@ public class FindingsFilterRequest {
 
     public void setHasAffectedAiResource(Boolean hasAffectedAiResource) {
         this.hasAffectedAiResource = hasAffectedAiResource;
+    }
+
+    public Boolean getMalicious() {
+        return malicious;
+    }
+
+    public void setMalicious(Boolean malicious) {
+        this.malicious = malicious;
+    }
+
+    public Boolean getAiSoftware() {
+        return aiSoftware;
+    }
+
+    public void setAiSoftware(Boolean aiSoftware) {
+        this.aiSoftware = aiSoftware;
     }
 }

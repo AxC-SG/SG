@@ -287,6 +287,29 @@ public class FindingController {
         return findingVerificationService.update(findingId, request);
     }
 
+    /** Body of the malicious-package close: both confirmations are required; the note is optional. */
+    public record MaliciousRemovalAttestation(boolean credentialsRotated, boolean persistenceChecked, String note) { }
+
+    /**
+     * Closes an open malicious-package finding whose package is gone (sub-state {@code REMOVED_PENDING_ROTATION}) once
+     * the owner confirms credential rotation and a persistence check. 409 when the finding is not in that state.
+     */
+    @PostMapping("/{findingId}/malicious-removal-attestation")
+    @PreAuthorize("hasAnyRole('TENANT_ADMIN','SECURITY_ANALYST')")
+    @SensitiveTenantAction("finding.malicious_removal.attested")
+    public FindingResponse attestMaliciousRemoval(
+            @PathVariable UUID findingId,
+            @RequestBody MaliciousRemovalAttestation request
+    ) {
+        Tenant tenant = workspaceService.getWorkspace();
+        findingWorkflowService.attestMaliciousRemoval(findingId, request.credentialsRotated(), request.persistenceChecked(),
+                request.note());
+        return findingQueryService.listEntitiesByTenantAndIds(tenant, List.of(findingId)).stream()
+                .findFirst()
+                .map(findingQueryService::toResponse)
+                .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Finding not found: " + findingId));
+    }
+
     @PostMapping("/bulk-workflow")
     @PreAuthorize("hasAnyRole('TENANT_ADMIN','SECURITY_ANALYST')")
     @SensitiveTenantAction("finding.workflow.bulk_updated")
