@@ -227,6 +227,9 @@ const MythosReadinessBlogPage = React.lazy(async () => ({
 const SbomExploitabilityBlogPage = React.lazy(async () => ({
   default: (await import('./pages/DemoPublicPages')).SbomExploitabilityBlogPage
 }));
+const CbomPqcReadinessBlogPage = React.lazy(async () => ({
+  default: (await import('./pages/DemoPublicPages')).CbomPqcReadinessBlogPage
+}));
 const PrivacyPolicyPage = React.lazy(async () => ({
   default: (await import('./pages/DemoPublicPages')).PrivacyPolicyPage
 }));
@@ -1461,6 +1464,7 @@ export default function App() {
         <Route path="/demo/blog/php2shell-critical-cve-response-starts-with-inventory" element={<Php2ShellBlogPage />} />
         <Route path="/demo/blog/mythos-readiness" element={<MythosReadinessBlogPage />} />
         <Route path="/demo/blog/why-your-sbom-tool-doesnt-know-whats-exploitable" element={<SbomExploitabilityBlogPage />} />
+        <Route path="/demo/blog/post-quantum-readiness-starts-with-a-list" element={<CbomPqcReadinessBlogPage />} />
         <Route path="/demo/partners" element={<PartnersPage />} />
         <Route path="/demo/contact" element={<ContactPage />} />
         <Route path="/demo/announcements" element={<AnnouncementsIndexPage />} />
