@@ -1,6 +1,6 @@
 # Asset Deduplication Layer — Implementation Plan (first PR)
 
-**Date:** December 11, 2026 · **Input:** `asset-dedup-layer-requirements.md` · **Branch:** `feat/asset-linking-layer`
+**Status:** Closed December 12, 2026 (see §7) · **Date:** December 11, 2026 · **Input:** `asset-dedup-layer-requirements.md` · **Branch:** `feat/asset-linking-layer`
 
 ## 1. Scope decision
 
@@ -109,3 +109,16 @@ Branch `feat/asset-linking-phases-3-7`, stacked on `feat/asset-linking-layer`; t
 | 6 | Coverage-gap and review-queue screens | Gap classes: CMDB, patch tool |
 | 7 | A0 Azure casing, A1 MCP endpoints, A2 declared resources, A3 model roll-up | Endpoint-level AI Grid policies (D-8) not built: they need platform catalog rules, collectors and handlers |
 | Other | Tenant exclusion lists (D-6 additive), metrics, ratio alert, benchmark | Platform-editable generic-name list not built (still code constants). Benchmark (first evaluation / steady): 10k 2.8 s / 0.15 s, 100k 88 s / 1.1 s, 300k 44 s / 3.9 s |
+
+## 7. Plan closed (December 12, 2026)
+
+The product owner closed this plan on December 12, 2026. Phases 0–7 are delivered in two PRs, both with every CI check
+passing: #181 (phases 0–2, tenant V98) and #182 (phases 3–7, tenant V99, stacked on #181). The owner merges them.
+
+The owner chose not to build the remaining gaps under this plan:
+
+- Endpoint-level AI Grid policies (D-8).
+- A platform-editable generic-hostname list (the built-in list stays in `IdentityExclusions`; tenants can only add).
+- Rewriting each finding's owner link or stored due date from the OWNERSHIP and SLA readers (they change grouped views only).
+
+Any of these needs a new plan.
