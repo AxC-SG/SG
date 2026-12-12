@@ -13,7 +13,7 @@ public final class IntelligenceSourceCapabilities {
             new Capability("JVN", "VULNERABILITY", "BOUNDED_PAGINATED_API", true),
             new Capability("GHSA", "ADVISORY", "FILTERED_PAGINATED_API", true),
             new Capability("KEV", "EXPLOITATION_SIGNAL", "CURRENT_FEED", true),
-            new Capability("OSV", "ADVISORY", "INVENTORY_SCOPED_QUERY", false),
+            new Capability("OSV", "ADVISORY", "FULL_DATASET", true),
             new Capability("EPSS", "PROBABILITY_SIGNAL", "KNOWN_CVE_BATCH", true),
             new Capability("CSAF_MICROSOFT", "VENDOR_ADVISORY", "DOCUMENT_DISCOVERY", true),
             new Capability("CSAF_REDHAT", "VENDOR_ADVISORY", "DOCUMENT_DISCOVERY", true),

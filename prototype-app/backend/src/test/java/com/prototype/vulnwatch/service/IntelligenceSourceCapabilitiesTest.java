@@ -26,10 +26,11 @@ class IntelligenceSourceCapabilitiesTest {
     }
 
     @Test
-    void inventoryScopedOsvIsNotMisrepresentedAsGeneralCatalogPolicySource() {
+    void osvIsAFullDatasetThatTenantsCanTurnOff() {
+        // December 12, 2026: OSV advisories are published like GHSA and correlate through the normal pipeline.
         var osv = IntelligenceSourceCapabilities.require("OSV");
-        assertEquals("INVENTORY_SCOPED_QUERY", osv.acquisitionScope());
-        assertFalse(osv.tenantPolicySelectable());
+        assertEquals("FULL_DATASET", osv.acquisitionScope());
+        assertTrue(osv.tenantPolicySelectable());
         assertEquals("KNOWN_CVE_BATCH", IntelligenceSourceCapabilities.require("EPSS").acquisitionScope());
         assertTrue(IntelligenceSourceCapabilities.require("NVD").tenantPolicySelectable());
     }
