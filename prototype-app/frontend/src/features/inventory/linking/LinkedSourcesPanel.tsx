@@ -6,6 +6,7 @@ import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { useActor } from '../../auth/context';
 import { canManageInventorySources } from '../../auth/roles';
 import { canonicalAssetsApi } from './api';
+import { CanonicalOwnerLine } from './CanonicalOwnerLine';
 import { linkReasons } from './format';
 import type { CanonicalAssetDetail, CanonicalAssetMember, LinkPreview } from './types';
 
@@ -60,7 +61,7 @@ export function LinkedSourcesPanel({ assetId }: { assetId: string }): React.Reac
         loadingLabel="Loading linked sources…"
         emptyMessage={notLinkedYet
           ? 'This host has not been evaluated for linking yet.'
-          : 'No other tool reports this host on a strong identifier (cloud instance ID or serial number).'}
+          : 'No other tool reports this host on a linking identifier (cloud instance ID, serial, BIOS UUID, or hostname with a MAC or IP).'}
         errorMessage="Linked sources are unavailable right now."
         onRetry={() => void detailQuery.refetch()}
         retryLabel="Retry linked sources"
@@ -71,6 +72,7 @@ export function LinkedSourcesPanel({ assetId }: { assetId: string }): React.Reac
             <p className="panel-caption">
               {detail.summary.displayName} is reported by {detail.members.length} sources: {detail.summary.sources.join(', ')}.
             </p>
+            <CanonicalOwnerLine canonicalAssetId={detail.summary.id} />
             <ul aria-label="Linked source assets">
               {detail.members.map((member) => (
                 <li key={member.assetId}>

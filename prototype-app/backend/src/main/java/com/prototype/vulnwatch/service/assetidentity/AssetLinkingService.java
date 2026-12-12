@@ -43,12 +43,20 @@ public class AssetLinkingService {
 
     public static final String SYSTEM_ACTOR = "system";
     private static final int DERIVE_BATCH = 5_000;
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(AssetLinkingService.class);
+    /** Asset types the layer links (§6); CLOUD_RESOURCE is normalized only. */
+    static final List<String> LINKED_TYPES = List.of("HOST", "CONTAINER_IMAGE", "APPLICATION");
 
     /** What one evaluation changed. */
     public record Summary(int sourceAssets, int canonicalAssets, int linkedGroups, int created, int merged, int moved,
                           int retired, int reviewsOpen, boolean paused) {
         public double duplicateRatio() {
             return sourceAssets == 0 ? 0.0 : 1.0 - ((double) canonicalAssets / sourceAssets);
+        }
+
+        /** Whether the evaluation changed any membership. */
+        public boolean changed() {
+            return created > 0 || merged > 0 || moved > 0 || retired > 0;
         }
     }
 
@@ -60,14 +68,23 @@ public class AssetLinkingService {
     private final AssetIdentityObservationService observations;
     private final ObjectMapper objectMapper;
     private final Limits limits;
+    private final AssetLinkPlanner.Rules rules;
+    private final AssetLinkingMetrics metrics;
+    private final double ratioAlertThreshold;
 
     public AssetLinkingService(JdbcTemplate jdbc, AssetIdentityObservationService observations, ObjectMapper objectMapper,
+                               AssetLinkingMetrics metrics,
                                @Value("${app.asset-linking.max-key-assets:50}") int maxKeyAssets,
-                               @Value("${app.asset-linking.max-group-size:20}") int maxGroupSize) {
+                               @Value("${app.asset-linking.max-group-size:20}") int maxGroupSize,
+                               @Value("${app.asset-linking.medium-key-rules:true}") boolean mediumKeyRules,
+                               @Value("${app.asset-linking.ratio-alert-threshold:0.2}") double ratioAlertThreshold) {
         this.jdbc = jdbc;
         this.observations = observations;
         this.objectMapper = objectMapper;
+        this.metrics = metrics;
         this.limits = new Limits(maxKeyAssets, maxGroupSize);
+        this.rules = new AssetLinkPlanner.Rules(mediumKeyRules);
+        this.ratioAlertThreshold = ratioAlertThreshold;
     }
 
     // ── Evaluation ────────────────────────────────────────────────────────────────────────────────
@@ -84,14 +101,32 @@ public class AssetLinkingService {
         }
         observations.mergePatchDeviceSignals(DERIVE_BATCH);
         boolean paused = isPaused();
-        List<Node> nodes = loadNodes();
+        Exclusions exclusions = loadExclusions();
+        List<Node> hostNodes = loadNodes(exclusions);
+        Map<UUID, String> assetTypes = new HashMap<>();
+        hostNodes.forEach(n -> assetTypes.put(n.assetId(), "HOST"));
+        Map<UUID, String> imageKeys = new HashMap<>();
+        Map<UUID, String> repoKeys = new HashMap<>();
+        List<Node> artifactNodes = loadArtifactNodes(assetTypes, imageKeys, repoKeys);
+        List<Node> nodes = new ArrayList<>(hostNodes);
+        nodes.addAll(artifactNodes);
         Map<UUID, Instant> assetCreatedAt = new HashMap<>();
         nodes.forEach(n -> assetCreatedAt.put(n.assetId(), n.createdAt()));
         Set<Pair> blocked = loadPairs("SELECT left_asset_id, right_asset_id FROM asset_link_block");
         Set<Pair> pinned = loadPairs("SELECT left_asset_id, right_asset_id FROM asset_link_edge WHERE pinned");
         List<Review> reviews = new ArrayList<>();
-        List<Edge> ruleEdges = paused ? loadStoredRuleEdges() : AssetLinkPlanner.ruleEdges(nodes, limits, reviews);
+        List<Edge> ruleEdges;
+        if (paused) {
+            ruleEdges = loadStoredRuleEdges();
+        } else {
+            ruleEdges = new ArrayList<>(AssetLinkPlanner.ruleEdges(hostNodes, limits, reviews, rules));
+            ruleEdges.addAll(AssetLinkPlanner.artifactEdges(artifactNodes, imageKeys, AssetLinkPlanner.I1, "imageDigest", limits, reviews));
+            ruleEdges.addAll(AssetLinkPlanner.artifactEdges(artifactNodes, repoKeys, AssetLinkPlanner.R1, "repositoryKey", limits, reviews));
+        }
         Plan plan = AssetLinkPlanner.plan(nodes, ruleEdges, pinned, blocked, limits, reviews);
+        if (!paused && rules.mediumKeys()) {
+            reviews.addAll(AssetLinkPlanner.suggestions(hostNodes, plan.groups(), blocked, limits));
+        }
 
         Map<UUID, UUID> current = new HashMap<>();
         Map<UUID, String> currentLinkedBy = new HashMap<>();
@@ -108,12 +143,59 @@ public class AssetLinkingService {
         current.values().removeIf(c -> !canonicals.containsKey(c));
 
         List<Assignment> assignments = AssetLinkPlanner.assign(plan.groups(), current, canonicals, assetCreatedAt, plan.pinnedPairs());
-        Counts counts = apply(assignments, current, currentLinkedBy, canonicals, currentNames, actor);
+        Counts counts = apply(assignments, current, currentLinkedBy, canonicals, currentNames, assetTypes, actor);
         writeEdges(plan.edges());
-        int open = writeReviews(paused ? List.of() : plan.reviews(), paused);
+        int open = writeReviews(paused ? List.of() : reviews, paused);
         int linkedGroups = (int) plan.groups().stream().filter(g -> g.size() > 1).count();
-        return new Summary(nodes.size(), assignments.size(), linkedGroups, counts.created, counts.merged, counts.moved,
+        Summary summary = new Summary(nodes.size(), assignments.size(), linkedGroups, counts.created, counts.merged, counts.moved,
                 counts.retired, open, paused);
+        recordStats(summary, plan.edges());
+        return summary;
+    }
+
+    /**
+     * Stores the totals and alerts when the duplicate ratio moved by more than the threshold since the last evaluation
+     * (§12.3): a sudden change usually means a bad key or a connector change.
+     */
+    private void recordStats(Summary summary, List<Edge> edges) {
+        UUID tenantId = currentTenantId();
+        List<Double> previous = jdbc.queryForList("SELECT duplicate_ratio::float8 FROM asset_linking_stats", Double.class);
+        double ratio = summary.duplicateRatio();
+        if (!previous.isEmpty() && ratioChanged(previous.get(0), ratio, ratioAlertThreshold)) {
+            LOG.warn("asset_linking_duplicate_ratio_alert tenant={} previous_ratio={} duplicate_ratio={} source_assets={} canonical_assets={}",
+                    tenantId, String.format(java.util.Locale.ROOT, "%.4f", previous.get(0)),
+                    String.format(java.util.Locale.ROOT, "%.4f", ratio), summary.sourceAssets(), summary.canonicalAssets());
+            metrics.recordRatioAlert(tenantId);
+        }
+        jdbc.update("""
+                INSERT INTO asset_linking_stats (source_assets, canonical_assets, duplicate_ratio, evaluated_at)
+                VALUES (?, ?, ?, now())
+                ON CONFLICT (tenant_id) DO UPDATE SET source_assets = excluded.source_assets,
+                       canonical_assets = excluded.canonical_assets, duplicate_ratio = excluded.duplicate_ratio,
+                       evaluated_at = excluded.evaluated_at
+                """, summary.sourceAssets(), summary.canonicalAssets(), java.math.BigDecimal.valueOf(ratio).setScale(4,
+                java.math.RoundingMode.HALF_UP));
+        Map<String, Integer> edgesByRule = new TreeMap<>();
+        edges.forEach(e -> edgesByRule.merge(e.rule(), 1, Integer::sum));
+        Map<String, Integer> reviewsByKind = new TreeMap<>();
+        jdbc.query("SELECT kind, count(*) FROM asset_link_review_item WHERE status = 'OPEN' GROUP BY kind",
+                rs -> { reviewsByKind.put(rs.getString(1), rs.getInt(2)); });
+        metrics.recordEvaluation(tenantId, summary, edgesByRule, reviewsByKind);
+    }
+
+    /** True when the ratio moved by more than {@code threshold} of its previous value (or by that much from zero). */
+    static boolean ratioChanged(double previous, double current, double threshold) {
+        if (previous <= 0.0) return current >= threshold;
+        return Math.abs(current - previous) / previous > threshold;
+    }
+
+    private UUID currentTenantId() {
+        String value = jdbc.queryForObject("SELECT current_setting('app.current_tenant_id', true)", String.class);
+        try {
+            return value == null || value.isBlank() ? null : UUID.fromString(value);
+        } catch (IllegalArgumentException notATenant) {
+            return null;
+        }
     }
 
     private record Counts(int created, int merged, int moved, int retired) {
@@ -121,7 +203,8 @@ public class AssetLinkingService {
 
     /** Writes only what changed, so a steady-state evaluation issues no member or canonical-asset statements. */
     private Counts apply(List<Assignment> assignments, Map<UUID, UUID> current, Map<UUID, String> currentLinkedBy,
-                         Map<UUID, Canonical> canonicals, Map<UUID, String> currentNames, String actor) {
+                         Map<UUID, Canonical> canonicals, Map<UUID, String> currentNames, Map<UUID, String> assetTypes,
+                         String actor) {
         int created = 0;
         int merged = 0;
         int moved = 0;
@@ -133,7 +216,8 @@ public class AssetLinkingService {
             String displayName = displayName(assignment.members(), displayNames);
             if (canonical == null) {
                 canonical = UUID.randomUUID();
-                jdbc.update("INSERT INTO canonical_asset (id, asset_type, display_name) VALUES (?, 'HOST', ?)", canonical, displayName);
+                String type = assetTypes.getOrDefault(assignment.members().iterator().next(), "HOST");
+                jdbc.update("INSERT INTO canonical_asset (id, asset_type, display_name) VALUES (?, ?, ?)", canonical, type, displayName);
                 created++;
                 if (assignment.members().size() > 1) {
                     event("CREATED", canonical, null, Map.of("members", List.copyOf(assignment.members())), actor);
@@ -257,6 +341,9 @@ public class AssetLinkingService {
                 if (action == Action.LINK && canonicalId.equals(assetCanonical)) {
                     throw new ResponseStatusException(HttpStatus.CONFLICT, "The asset is already a member of this canonical asset.");
                 }
+                if (action == Action.LINK && !canonicalType(canonicalId).equals(canonicalType(assetCanonical))) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only assets of the same type can be linked.");
+                }
                 List<UUID> affected = action == Action.LINK ? List.of(canonicalId, assetCanonical) : List.of(canonicalId);
                 int after = action == Action.LINK ? target.size() + 1 : target.size() - 1;
                 yield new Preview(action, canonicalId, assetId, null, null, affected, target.size(), after,
@@ -286,6 +373,7 @@ public class AssetLinkingService {
             unblock(assetId, member);
         }
         event("MANUAL_LINK", canonicalId, assetId, Map.of(), actor);
+        metrics.recordDecision(currentTenantId(), "manual_link");
         return reconcile(actor);
     }
 
@@ -300,6 +388,7 @@ public class AssetLinkingService {
             block(assetId, member, reason, actor);
         }
         event("MANUAL_UNLINK", canonicalId, assetId, reason == null ? Map.of() : Map.of("reason", reason), actor);
+        metrics.recordDecision(currentTenantId(), "manual_unlink");
         return reconcile(actor);
     }
 
@@ -327,6 +416,7 @@ public class AssetLinkingService {
                 """, resolution.name(), actor, reviewItemId);
         event("REVIEW_RESOLVED", null, null, Map.of("reviewItemId", reviewItemId, "resolution", resolution.name(),
                 "assetIds", ids), actor);
+        metrics.recordDecision(currentTenantId(), resolution == Resolution.LINK ? "review_link" : "review_keep_separate");
         return reconcile(actor);
     }
 
@@ -346,25 +436,164 @@ public class AssetLinkingService {
                 """, paused, actor);
     }
 
+    // ── Reader switches (Phase 4, §10.3) ───────────────────────────────────────────────────────
+
+    /** Switches one consumer between the per-source view and canonical assets for this tenant; audited. */
+    @Transactional
+    public void setReader(CanonicalReadService.Reader reader, boolean enabled, String actor) {
+        jdbc.update("""
+                INSERT INTO canonical_reader_setting (reader, enabled, updated_by) VALUES (?, ?, ?)
+                ON CONFLICT (tenant_id, reader) DO UPDATE SET enabled = excluded.enabled, updated_by = excluded.updated_by,
+                       updated_at = now()
+                """, reader.name(), enabled, actor);
+        event("READER_CHANGED", null, null, Map.of("reader", reader.name(), "enabled", enabled), actor);
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────
 
     private void lock() {
         jdbc.queryForList("SELECT pg_advisory_xact_lock(hashtext('asset_linking:' || current_setting('app.current_tenant_id', true)))");
     }
 
-    private List<Node> loadNodes() {
+    private List<Node> loadNodes(Exclusions exclusions) {
         return jdbc.query("""
                 SELECT a.id, a.created_at, o.source_system, o.connector_instance_id, o.cloud_provider, o.cloud_instance_id,
-                       o.cmdb_object_id, o.serial_number, o.bios_uuid
+                       o.cmdb_object_id, o.serial_number, o.bios_uuid, o.short_hostname, o.fqdn, o.mac_addresses,
+                       ARRAY(SELECT host(ip) FROM unnest(o.private_ips) ip)
                   FROM asset_identity_observation o
                   JOIN assets a ON a.id = o.asset_id
                  WHERE a.type = 'HOST'
                  ORDER BY a.id
-                """, (rs, i) -> new Node(
-                rs.getObject(1, UUID.class),
-                rs.getTimestamp(2).toInstant(),
-                rs.getString(3) + (rs.getString(4) == null ? "" : "#" + rs.getString(4)),
-                rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8), rs.getString(9)));
+                """, (rs, i) -> {
+            String shortName = rs.getString(10);
+            String fqdn = rs.getString(11);
+            boolean nameUsable = shortName != null && HostIdentityNormalizer.usableAsMatchKey(shortName)
+                    && !exclusions.contains("HOSTNAME", shortName);
+            boolean fqdnUsable = fqdn != null && fqdn.contains(".") && nameUsable && !exclusions.contains("HOSTNAME", fqdn);
+            List<String> macs = new ArrayList<>();
+            for (String mac : stringArray(rs.getArray(12))) if (!exclusions.contains("MAC", mac)) macs.add(mac);
+            List<String> ips = new ArrayList<>();
+            for (String ip : stringArray(rs.getArray(13))) if (!exclusions.contains("IP", ip)) ips.add(ip);
+            String serial = rs.getString(8);
+            String bios = rs.getString(9);
+            return new Node(
+                    rs.getObject(1, UUID.class),
+                    rs.getTimestamp(2).toInstant(),
+                    rs.getString(3) + (rs.getString(4) == null ? "" : "#" + rs.getString(4)),
+                    rs.getString(5), rs.getString(6), rs.getString(7),
+                    serial != null && exclusions.contains("SERIAL", serial) ? null : serial,
+                    bios != null && exclusions.contains("BIOS_UUID", bios) ? null : bios,
+                    nameUsable ? shortName : null, fqdnUsable ? fqdn : null, macs, ips);
+        });
+    }
+
+    /** Image (I1) and repository (R1) assets, with their keys. Assets without a key stay singletons. */
+    private List<Node> loadArtifactNodes(Map<UUID, String> assetTypes, Map<UUID, String> imageKeys, Map<UUID, String> repoKeys) {
+        return jdbc.query("""
+                SELECT id, created_at, type, identifier, name FROM assets
+                 WHERE type IN ('CONTAINER_IMAGE', 'APPLICATION')
+                 ORDER BY id
+                """, (rs, i) -> {
+            UUID id = rs.getObject(1, UUID.class);
+            String type = rs.getString(3);
+            assetTypes.put(id, type);
+            if ("CONTAINER_IMAGE".equals(type)) {
+                String digest = ArtifactIdentityKeys.imageDigest(rs.getString(4));
+                if (digest == null) digest = ArtifactIdentityKeys.imageDigest(rs.getString(5));
+                if (digest != null) imageKeys.put(id, digest);
+            } else {
+                String key = ArtifactIdentityKeys.repositoryKey(rs.getString(4));
+                if (key != null) repoKeys.put(id, key);
+            }
+            return AssetLinkPlanner.artifactNode(id, rs.getTimestamp(2).toInstant());
+        });
+    }
+
+    private static List<String> stringArray(java.sql.Array array) throws java.sql.SQLException {
+        if (array == null) return List.of();
+        Object[] values = (Object[]) array.getArray();
+        List<String> out = new ArrayList<>(values.length);
+        for (Object value : values) if (value != null) out.add(value.toString());
+        return out;
+    }
+
+    // ── Tenant exclusion lists (§9.2, D-6) ───────────────────────────────────────────────────────
+
+    /** Tenant additions to the platform lists, normalized the way observations store each kind. */
+    record Exclusions(Map<String, Set<String>> byKind) {
+        boolean contains(String kind, String value) {
+            Set<String> values = byKind.get(kind);
+            return values != null && value != null && values.contains(value.toLowerCase(java.util.Locale.ROOT));
+        }
+    }
+
+    public record Exclusion(UUID id, String kind, String value, String reason, String createdBy, Instant createdAt) {
+    }
+
+    public static final Set<String> EXCLUSION_KINDS = Set.of("SERIAL", "BIOS_UUID", "MAC", "HOSTNAME", "IP");
+
+    private Exclusions loadExclusions() {
+        Map<String, Set<String>> byKind = new HashMap<>();
+        jdbc.query("SELECT kind, value FROM asset_identity_exclusion",
+                rs -> { byKind.computeIfAbsent(rs.getString(1), k -> new HashSet<>()).add(rs.getString(2)); });
+        return new Exclusions(byKind);
+    }
+
+    public List<Exclusion> listExclusions() {
+        return jdbc.query("SELECT id, kind, value, reason, created_by, created_at FROM asset_identity_exclusion ORDER BY kind, value",
+                (rs, i) -> new Exclusion(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),
+                        rs.getString(5), rs.getTimestamp(6).toInstant()));
+    }
+
+    /**
+     * Adds a tenant exclusion. The value is normalized as observations store it (MACs as 12 hex digits, everything
+     * else lowercase); it takes effect at the next evaluation, which runs now.
+     */
+    @Transactional
+    public Exclusion addExclusion(String kind, String value, String reason, String actor) {
+        lock();
+        String normalizedKind = kind == null ? "" : kind.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!EXCLUSION_KINDS.contains(normalizedKind)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "kind must be one of " + new TreeSet<>(EXCLUSION_KINDS) + ".");
+        }
+        String normalized = normalizeExclusion(normalizedKind, value);
+        if (normalized == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "value is not a valid " + normalizedKind + ".");
+        UUID id = UUID.randomUUID();
+        int inserted = jdbc.update("""
+                INSERT INTO asset_identity_exclusion (id, kind, value, reason, created_by) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT (tenant_id, kind, value) DO NOTHING
+                """, id, normalizedKind, normalized, truncate(reason, 500), actor);
+        if (inserted == 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "That value is already excluded.");
+        event("EXCLUSION_ADDED", null, null, Map.of("kind", normalizedKind, "value", normalized), actor);
+        reconcile(actor);
+        return listExclusions().stream().filter(e -> e.id().equals(id)).findFirst().orElseThrow();
+    }
+
+    @Transactional
+    public void removeExclusion(UUID id, String actor) {
+        lock();
+        List<Exclusion> rows = listExclusions().stream().filter(e -> e.id().equals(id)).toList();
+        if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Exclusion not found.");
+        jdbc.update("DELETE FROM asset_identity_exclusion WHERE id = ?", id);
+        event("EXCLUSION_REMOVED", null, null, Map.of("kind", rows.get(0).kind(), "value", rows.get(0).value()), actor);
+        reconcile(actor);
+    }
+
+    static String normalizeExclusion(String kind, String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String value = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        return switch (kind) {
+            case "MAC" -> {
+                String hex = value.replaceAll("[-:.]", "");
+                yield hex.matches("[0-9a-f]{12}") ? hex : null;
+            }
+            case "IP" -> HostIdentityNormalizer.isIpAddress(value) ? value : null;
+            case "HOSTNAME" -> {
+                HostIdentityNormalizer.HostName name = HostIdentityNormalizer.parse(value);
+                yield name.fqdn() != null && value.contains(".") ? name.fqdn() : name.shortHostname();
+            }
+            default -> value.length() > 255 ? null : value;
+        };
     }
 
     private Set<Pair> loadPairs(String sql) {
@@ -384,7 +613,7 @@ public class AssetLinkingService {
         jdbc.query("""
                 SELECT a.id, o.short_hostname, o.fqdn, a.name
                   FROM assets a LEFT JOIN asset_identity_observation o ON o.asset_id = a.id
-                 WHERE a.type = 'HOST'
+                 WHERE a.type IN ('HOST', 'CONTAINER_IMAGE', 'APPLICATION')
                 """, rs -> {
             String shortName = rs.getString(2);
             String name = shortName != null && HostIdentityNormalizer.usableAsMatchKey(shortName) ? "1" + shortName
@@ -455,10 +684,14 @@ public class AssetLinkingService {
         }
     }
 
+    private String canonicalType(UUID canonicalId) {
+        return jdbc.queryForObject("SELECT asset_type FROM canonical_asset WHERE id = ?", String.class, canonicalId);
+    }
+
     private UUID requireMemberCanonical(UUID assetId) {
         UUID canonical = canonicalOf(assetId);
         if (canonical == null) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "The asset is not a linked host.");
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "The asset has not been evaluated for linking yet.");
         }
         return canonical;
     }

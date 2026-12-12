@@ -1,3 +1,6 @@
+import { SegmentedControl } from '../components/SegmentedControl';
+import { CanonicalFindingGroups } from '../features/inventory/linking/CanonicalFindingGroups';
+import { readerEnabled, useCanonicalReaders } from '../features/inventory/linking/queries';
 import { SUPPRESSION_KIND_LABEL, suppressionKind } from '../features/findings/suppressionKind';
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -202,7 +205,7 @@ function sourceState(query: { data?: unknown; isError: boolean }): SourceState {
 
 // ─── main component ───────────────────────────────────────────────────────────
 
-export function FindingsPage() {
+function PerSourceFindingsPage() {
   const actor = useActor();
   const canMutateFindings = canRunSecurityWorkflow(actor);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -1431,5 +1434,27 @@ export function FindingsPage() {
       )}
       {renderQueueDialog()}
     </div>
+  );
+}
+
+/**
+ * Findings. With the tenant's FINDINGS_GROUPING reader on (asset dedup Phase 4), the default view groups findings by
+ * real host and vulnerability; the per-source list stays one click away for comparison.
+ */
+export function FindingsPage() {
+  const readersQuery = useCanonicalReaders();
+  const grouping = readerEnabled(readersQuery.data, 'FINDINGS_GROUPING');
+  const [view, setView] = React.useState<'grouped' | 'source'>('grouped');
+  if (!grouping) return <PerSourceFindingsPage />;
+  return (
+    <>
+      <SegmentedControl
+        options={[{ value: 'grouped', label: 'By host' }, { value: 'source', label: 'Each source finding' }]}
+        value={view}
+        onChange={setView}
+        ariaLabel="Findings view"
+      />
+      {view === 'grouped' ? <CanonicalFindingGroups /> : <PerSourceFindingsPage />}
+    </>
   );
 }

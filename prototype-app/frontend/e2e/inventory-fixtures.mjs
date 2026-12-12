@@ -883,6 +883,27 @@ export function inventoryFixtureFor(rawUrl, method = 'GET') {
     const detail = hostDetails().find((candidate) => candidate.host.assetId === segment(3));
     return detail ? ok(hostDetailBody(detail)) : notFound;
   }
+  // Asset linking readers stay off in fixtures, so every journey keeps its per-source view.
+  if (path === '/inventory/canonical-assets/readers' && method === 'GET') {
+    return ok({ INVENTORY_HOSTS: false, ASSET_COUNTS: false, FINDINGS_GROUPING: false, SLA: false, OWNERSHIP: false, TICKETS: false, CAMPAIGNS: false });
+  }
+  if (path === '/inventory/canonical-assets' && method === 'GET') {
+    const host = hostDetails().find((candidate) => candidate.host.assetId === PRIMARY_HOST_ID)?.host;
+    const items = host ? [{
+      id: `canonical-${host.assetId}`, assetType: 'HOST', displayName: host.name, status: 'ACTIVE', memberCount: 2,
+      sources: ['sccm', 'servicenow'], inCmdb: true, inCloud: false, inPatchTool: false, gaps: ['MISSING_PATCH_TOOL'],
+      createdAt: null, updatedAt: null, primaryAssetId: host.assetId,
+    }] : [];
+    return ok({ items, page: 0, size: 50, total: items.length });
+  }
+  if (path === '/inventory/canonical-assets/coverage-gaps' && method === 'GET') {
+    return ok({ canonicalAssets: hostDetails().length, missingCmdb: 0, missingPatchTool: hostDetails().length, assets: { items: [], page: 0, size: 1, total: 0 } });
+  }
+  if (path === '/inventory/canonical-assets/review-items' && method === 'GET') return ok({ items: [], page: 0, size: 25, total: 0 });
+  if (path === '/inventory/canonical-assets/settings' && method === 'GET') return ok({ autoLinkPaused: false });
+  if (path === '/inventory/canonical-assets/exclusions' && method === 'GET') return ok([]);
+  if (path === '/ai-security/artifact-groups' && method === 'GET') return ok([]);
+
   // Asset linking: every fixture host is its own canonical asset (no other tool reports it).
   if (path.startsWith('/inventory/canonical-assets/by-asset/') && method === 'GET') {
     const detail = hostDetails().find((candidate) => candidate.host.assetId === segment(4));
@@ -893,7 +914,7 @@ export function inventoryFixtureFor(rawUrl, method = 'GET') {
         id: `canonical-${host.assetId}`, assetType: 'HOST', displayName: host.name, status: 'ACTIVE', memberCount: host.assetId === PRIMARY_HOST_ID ? 2 : 1,
         sources: host.assetId === PRIMARY_HOST_ID ? ['sccm', 'servicenow'] : ['servicenow'], inCmdb: true, inCloud: false, inPatchTool: false,
         gaps: ['MISSING_PATCH_TOOL'],
-        createdAt: null, updatedAt: null,
+        createdAt: null, updatedAt: null, primaryAssetId: host.assetId,
       },
       mergedIntoId: null,
       attributes: { state: 'ACTIVE', environment: host.environment ?? null, businessCriticality: null, cloudProvider: null },

@@ -5,6 +5,7 @@ import { AddFindingsDialog } from './AddFindingsDialog';
 import { CampaignExceptionForm } from './CampaignExceptionForm';
 import { CampaignLinkedFindings } from './CampaignLinkedFindings';
 import { CampaignOwnerMembers } from './CampaignOwnerMembers';
+import { CampaignRealHostsTile } from '../inventory/linking/CampaignRealHostsTile';
 import { CampaignMembershipStatus } from './CampaignMembershipStatus';
 import { pathForFindingDetail, pathForInventoryHostAsset, pathForInventoryViewWithSearch, pathForSoftwareIdentityDetail, pathForVulnRepoView } from '../../app/routes';
 import { ApiError, api } from '../../api/client';
@@ -860,6 +861,7 @@ export function CampaignDetailPage() {
                   <strong className="cd-kpi-value">{s.assetCount}</strong>
                   <span className="cd-kpi-label">Assets Affected</span>
                 </div>
+                {id && <CampaignRealHostsTile campaignId={id} />}
                 <div className="cd-kpi-tile">
                   <strong className="cd-kpi-value">{s.activeRemainingCount}</strong>
                   <span className="cd-kpi-label">Open Findings</span>

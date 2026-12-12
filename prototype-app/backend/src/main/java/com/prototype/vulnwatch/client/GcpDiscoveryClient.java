@@ -77,8 +77,21 @@ public class GcpDiscoveryClient {
             String subnetwork,
             Map<String, String> labels,
             Instant createdAt,
-            boolean hasServiceAccount
+            boolean hasServiceAccount,
+            List<String> ipAddresses
     ) {
+        public GcpInstanceRecord {
+            ipAddresses = ipAddresses == null ? List.of() : List.copyOf(ipAddresses);
+        }
+
+        /** A record without network addresses. */
+        public GcpInstanceRecord(String projectId, String instanceId, String name, String zone, String machineType, String status,
+                                 String network, String subnetwork, Map<String, String> labels, Instant createdAt,
+                                 boolean hasServiceAccount) {
+            this(projectId, instanceId, name, zone, machineType, status, network, subnetwork, labels, createdAt,
+                    hasServiceAccount, List.of());
+        }
+
         /** Stable identifier keyed on the numeric id, which, unlike the name, is never reused. */
         public String identifier() {
             return "//compute.googleapis.com/projects/" + projectId + "/zones/" + zone + "/instances/" + instanceId;
@@ -204,8 +217,23 @@ public class GcpDiscoveryClient {
                 lastSegment(textOrNull(nic.path("subnetwork"))),
                 labels(node.path("labels")),
                 parseTime(textOrNull(node.path("creationTimestamp"))),
-                node.path("serviceAccounts").size() > 0
+                node.path("serviceAccounts").size() > 0,
+                ipAddresses(node.path("networkInterfaces"))
         );
+    }
+
+    /** {@code networkIP} and every access config's {@code natIP}, for asset dedup rules H6-H8 (§7.2). */
+    static List<String> ipAddresses(JsonNode nics) {
+        List<String> out = new ArrayList<>();
+        for (JsonNode nic : nics) {
+            String internal = textOrNull(nic.path("networkIP"));
+            if (internal != null && !out.contains(internal)) out.add(internal);
+            for (JsonNode access : nic.path("accessConfigs")) {
+                String external = textOrNull(access.path("natIP"));
+                if (external != null && !out.contains(external)) out.add(external);
+            }
+        }
+        return out;
     }
 
     // ── OS Config (VM Manager) inventory ─────────────────────────────────────────────────────

@@ -46,7 +46,7 @@ public class IntunePatchProvider implements PatchProvider {
     static final int CATALOG_WINDOW_DAYS = 400;
 
     static final String DEVICES = "v1.0/deviceManagement/managedDevices"
-            + "?$select=id,deviceName,serialNumber,operatingSystem,osVersion,azureADDeviceId&$top=999";
+            + "?$select=id,deviceName,serialNumber,operatingSystem,osVersion,azureADDeviceId,wiFiMacAddress,ethernetMacAddress&$top=999";
     static final String CATALOG = "beta/admin/windows/updates/catalog/entries"
             + "?$filter=isof('microsoft.graph.windowsUpdates.qualityUpdateCatalogEntry')"
             + "&$expand=microsoft.graph.windowsUpdates.qualityUpdateCatalogEntry/productRevisions";
@@ -161,8 +161,13 @@ public class IntunePatchProvider implements PatchProvider {
             for (JsonNode device : deviceItems) {
                 String id = text(device, "id");
                 if (id == null) continue;
+                List<String> macs = new ArrayList<>();
+                for (String field : new String[] {"ethernetMacAddress", "wiFiMacAddress"}) {
+                    String mac = text(device, field);
+                    if (mac != null) macs.add(mac);
+                }
                 devices.add(new PatchSnapshot.Device(id, text(device, "deviceName"), text(device, "serialNumber"),
-                        join(text(device, "operatingSystem"), text(device, "osVersion"))));
+                        join(text(device, "operatingSystem"), text(device, "osVersion")), macs));
                 String entraId = text(device, "azureADDeviceId");
                 if (entraId != null && !"00000000-0000-0000-0000-000000000000".equals(entraId)) {
                     managedIdByEntraId.put(entraId.toLowerCase(Locale.ROOT), id);

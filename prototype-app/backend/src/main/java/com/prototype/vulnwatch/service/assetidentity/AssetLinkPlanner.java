@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -34,11 +35,41 @@ public final class AssetLinkPlanner {
     public static final String H1 = "H1";
     public static final String H2 = "H2";
     public static final String H3 = "H3";
+    public static final String H4 = "H4";
+    public static final String H5 = "H5";
+    public static final String H6 = "H6";
+    public static final String H7 = "H7";
+    public static final String H8 = "H8";
+    public static final String I1 = "I1";
+    public static final String R1 = "R1";
     public static final String MANUAL = "MANUAL";
+    /** At most this many suggestions are produced by one evaluation, so a noisy network cannot flood the queue. */
+    public static final int MAX_SUGGESTIONS = 500;
 
-    /** One source asset and its identity signals. {@code sourceKey} is source system + connector instance (§9.3). */
+    /**
+     * One source asset and its identity signals. {@code sourceKey} is source system + connector instance (§9.3).
+     * {@code shortHostname} is null unless it passed the §9.1 filters; {@code fqdn} likewise.
+     */
     public record Node(UUID assetId, Instant createdAt, String sourceKey, String cloudProvider, String cloudInstanceId,
-                       String cmdbObjectId, String serialNumber, String biosUuid) {
+                       String cmdbObjectId, String serialNumber, String biosUuid, String shortHostname, String fqdn,
+                       List<String> macAddresses, List<String> privateIps) {
+        public Node {
+            macAddresses = macAddresses == null ? List.of() : List.copyOf(macAddresses);
+            privateIps = privateIps == null ? List.of() : List.copyOf(privateIps);
+        }
+
+        /** A node with strong keys only (H1-H3). */
+        public Node(UUID assetId, Instant createdAt, String sourceKey, String cloudProvider, String cloudInstanceId,
+                    String cmdbObjectId, String serialNumber, String biosUuid) {
+            this(assetId, createdAt, sourceKey, cloudProvider, cloudInstanceId, cmdbObjectId, serialNumber, biosUuid,
+                    null, null, List.of(), List.of());
+        }
+    }
+
+    /** Which rules run. Medium-key rules (H4-H6 auto, H7-H8 suggestions) are Phase 3 (§8.2). */
+    public record Rules(boolean mediumKeys) {
+        public static final Rules STRONG_ONLY = new Rules(false);
+        public static final Rules ALL = new Rules(true);
     }
 
     /**
@@ -77,6 +108,11 @@ public final class AssetLinkPlanner {
 
     /** Rule edges among the nodes (H1–H3), plus reviews for oversize keys. */
     public static List<Edge> ruleEdges(Collection<Node> nodes, Limits limits, List<Review> reviews) {
+        return ruleEdges(nodes, limits, reviews, Rules.STRONG_ONLY);
+    }
+
+    /** Rule edges among the nodes: H1–H3, and H4–H6 when medium keys are on. Oversize keys become reviews. */
+    public static List<Edge> ruleEdges(Collection<Node> nodes, Limits limits, List<Review> reviews, Rules rules) {
         List<Node> sorted = nodes.stream().sorted(Comparator.comparing(Node::assetId)).toList();
         List<Edge> edges = new ArrayList<>();
         // H1: provider + cloud instance ID.
@@ -102,7 +138,100 @@ public final class AssetLinkPlanner {
         keyEdges(edges, reviews, limits, H2, "cmdbObjectId", h2);
         // H3: a serial number that passed the exclusion list when it was observed.
         keyEdges(edges, reviews, limits, H3, "serialNumber", bucket(sorted, Node::serialNumber));
+        if (rules.mediumKeys()) {
+            // H4: BIOS/SMBIOS UUID that passed the exclusion list.
+            keyEdges(edges, reviews, limits, H4, "biosUuid", bucket(sorted, Node::biosUuid));
+            // H5: a usable short hostname together with a shared MAC address.
+            keyEdges(edges, reviews, limits, H5, "shortHostname+mac", multiBucket(sorted, n -> n.shortHostname() == null
+                    ? List.of() : n.macAddresses().stream().map(mac -> n.shortHostname() + "|" + mac).toList()));
+            // H6: a usable FQDN together with a shared private IP.
+            keyEdges(edges, reviews, limits, H6, "fqdn+privateIp", multiBucket(sorted, n -> n.fqdn() == null
+                    ? List.of() : n.privateIps().stream().map(ip -> n.fqdn() + "|" + ip).toList()));
+        }
         return edges;
+    }
+
+    /**
+     * Edges for images (I1, digest) and repositories (R1, normalized key). These keys are exact content or location
+     * identity, so the host constraints on sources and unique properties do not apply; oversize keys are still skipped.
+     */
+    public static List<Edge> artifactEdges(Collection<Node> nodes, Map<UUID, String> keyByAsset, String rule, String property,
+                                           Limits limits, List<Review> reviews) {
+        List<Node> sorted = nodes.stream().sorted(Comparator.comparing(Node::assetId)).toList();
+        List<Edge> edges = new ArrayList<>();
+        keyEdges(edges, reviews, limits, rule, property, bucket(sorted, n -> keyByAsset.get(n.assetId())));
+        return edges;
+    }
+
+    /** A node for an image or repository asset: its own source, so the same-source constraint never applies. */
+    public static Node artifactNode(UUID assetId, Instant createdAt) {
+        return new Node(assetId, createdAt, "artifact#" + assetId, null, null, null, null, null);
+    }
+
+    /**
+     * Review-only suggestions (§8.2 H7, H8) between assets that the plan left in different groups. H7 pairs a usable
+     * short hostname with a private IP; H8 pairs a MAC with a private IP, using only values that one source reports
+     * for a single asset (a value two assets of one source share is not identity). Blocked pairs are never suggested.
+     */
+    public static List<Review> suggestions(Collection<Node> nodes, List<Set<UUID>> groups, Set<Pair> blocked, Limits limits) {
+        List<Node> sorted = nodes.stream().sorted(Comparator.comparing(Node::assetId)).toList();
+        Map<UUID, Integer> groupOf = new HashMap<>();
+        for (int i = 0; i < groups.size(); i++) {
+            for (UUID member : groups.get(i)) groupOf.put(member, i);
+        }
+        Map<String, Integer> perSourceMac = new HashMap<>();
+        Map<String, Integer> perSourceIp = new HashMap<>();
+        for (Node n : sorted) {
+            n.macAddresses().forEach(mac -> perSourceMac.merge(n.sourceKey() + "|" + mac, 1, Integer::sum));
+            n.privateIps().forEach(ip -> perSourceIp.merge(n.sourceKey() + "|" + ip, 1, Integer::sum));
+        }
+        Map<String, Map<String, String>> matched = new TreeMap<>();
+        Map<String, String> ruleOf = new TreeMap<>();
+        Map<String, List<UUID>> pairs = new TreeMap<>();
+        java.util.function.BiConsumer<String, Map<String, List<Node>>> collect = (rule, buckets) -> buckets.forEach((value, members) -> {
+            if (members.size() < 2 || members.size() > limits.maxGroupSize()) return;
+            for (int i = 0; i < members.size(); i++) {
+                for (int j = i + 1; j < members.size(); j++) {
+                    Node a = members.get(i);
+                    Node b = members.get(j);
+                    if (a.sourceKey().equals(b.sourceKey())) continue;
+                    if (Objects.equals(groupOf.get(a.assetId()), groupOf.get(b.assetId()))) continue;
+                    Pair pair = Pair.of(a.assetId(), b.assetId());
+                    if (blocked.contains(pair)) continue;
+                    String key = pair.left() + "," + pair.right();
+                    if (pairs.containsKey(key)) continue; // H7 outranks H8 for the same pair
+                    pairs.put(key, List.of(pair.left(), pair.right()));
+                    ruleOf.put(key, rule);
+                    String[] parts = value.split("\\|", 2);
+                    Map<String, String> values = new LinkedHashMap<>();
+                    values.put(rule.equals(H7) ? "shortHostname" : "mac", parts[0]);
+                    values.put("privateIp", parts[1]);
+                    matched.put(key, values);
+                }
+            }
+        });
+        collect.accept(H7, multiBucket(sorted, n -> n.shortHostname() == null ? List.of()
+                : n.privateIps().stream().map(ip -> n.shortHostname() + "|" + ip).toList()));
+        collect.accept(H8, multiBucket(sorted, n -> {
+            List<String> keys = new ArrayList<>();
+            for (String mac : n.macAddresses()) {
+                if (perSourceMac.get(n.sourceKey() + "|" + mac) != 1) continue;
+                for (String ip : n.privateIps()) {
+                    if (perSourceIp.get(n.sourceKey() + "|" + ip) == 1) keys.add(mac + "|" + ip);
+                }
+            }
+            return keys;
+        }));
+        List<Review> out = new ArrayList<>();
+        for (Map.Entry<String, List<UUID>> entry : pairs.entrySet()) {
+            if (out.size() >= MAX_SUGGESTIONS) break;
+            Map<String, Object> evidence = new LinkedHashMap<>();
+            evidence.put("reason", "WEAK_KEY_MATCH");
+            evidence.put("rule", ruleOf.get(entry.getKey()));
+            evidence.put("matchedValues", matched.get(entry.getKey()));
+            out.add(review("SUGGESTION", entry.getValue(), evidence));
+        }
+        return out;
     }
 
     public static Plan plan(Collection<Node> nodes, List<Edge> ruleEdges, Set<Pair> pinned, Set<Pair> blocked, Limits limits,
@@ -245,6 +374,14 @@ public final class AssetLinkPlanner {
         for (Node n : sorted) {
             String k = key.apply(n);
             if (k != null) out.computeIfAbsent(k, ignored -> new ArrayList<>()).add(n);
+        }
+        return out;
+    }
+
+    private static Map<String, List<Node>> multiBucket(List<Node> sorted, Function<Node, List<String>> keys) {
+        Map<String, List<Node>> out = new TreeMap<>();
+        for (Node n : sorted) {
+            for (String k : new TreeSet<>(keys.apply(n))) out.computeIfAbsent(k, ignored -> new ArrayList<>()).add(n);
         }
         return out;
     }

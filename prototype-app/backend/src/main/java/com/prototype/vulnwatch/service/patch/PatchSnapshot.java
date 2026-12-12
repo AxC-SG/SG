@@ -20,7 +20,16 @@ public record PatchSnapshot(
         List<String> warnings
 ) {
 
-    public record Device(String externalId, String hostname, String serialNumber, String osName) {}
+    /** @param macAddresses MAC addresses the tool reports for the device (asset dedup §7.2); may be empty */
+    public record Device(String externalId, String hostname, String serialNumber, String osName, List<String> macAddresses) {
+        public Device(String externalId, String hostname, String serialNumber, String osName) {
+            this(externalId, hostname, serialNumber, osName, List.of());
+        }
+
+        public Device {
+            macAddresses = macAddresses == null ? List.of() : List.copyOf(macAddresses.stream().filter(m -> m != null && !m.isBlank()).toList());
+        }
+    }
 
     /**
      * @param kbArticle   Microsoft KB number without the "KB" prefix, when the patch has one

@@ -670,3 +670,100 @@ html[data-ui='2'] .ui2-inventory-family .inv-linked-sources .inv-linked-reason {
   color: var(--dp-text-3);
   font-size: var(--dp-text-sm);
 }
+
+/* Linked assets (asset dedup): tabs, review queue, coverage totals and settings. */
+html[data-ui='2'] .ui2-inventory-family.inv-linked-assets .segmented-control {
+  margin: 0 0 var(--dp-space-3);
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+html[data-ui='2'] .ui2-inventory-family.inv-linked-assets .table-container {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+html[data-ui='2'] .ui2-inventory-family .inv-link-review-list {
+  list-style: none;
+  margin: var(--dp-space-3) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--dp-space-4);
+}
+
+html[data-ui='2'] .ui2-inventory-family .inv-link-review-item {
+  border: 1px solid var(--dp-border);
+  border-radius: var(--dp-radius);
+  padding: var(--dp-space-3);
+  display: grid;
+  gap: var(--dp-space-3);
+}
+
+html[data-ui='2'] .ui2-inventory-family .inv-link-review-head,
+html[data-ui='2'] .ui2-inventory-family .inv-link-review-actions {
+  display: flex;
+  gap: var(--dp-space-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+html[data-ui='2'] .ui2-inventory-family .inv-coverage-totals {
+  display: flex;
+  gap: var(--dp-space-5);
+  flex-wrap: wrap;
+  margin: 0 0 var(--dp-space-4);
+}
+
+html[data-ui='2'] .ui2-inventory-family .inv-coverage-totals dt {
+  color: var(--dp-text-3);
+  font-size: var(--dp-text-sm);
+}
+
+html[data-ui='2'] .ui2-inventory-family .inv-coverage-totals dd {
+  margin: 0;
+  color: var(--dp-text);
+  font-size: var(--dp-text-lg);
+  font-weight: 600;
+}
+
+html[data-ui='2'] .ui2-inventory-family .inv-link-settings {
+  display: grid;
+  gap: var(--dp-space-4);
+}
+
+html[data-ui='2'] .ui2-inventory-family .inv-link-settings-group {
+  border: 1px solid var(--dp-border);
+  border-radius: var(--dp-radius);
+  padding: var(--dp-space-3) var(--dp-space-4);
+  display: grid;
+  gap: var(--dp-space-2);
+}
+
+html[data-ui='2'] .ui2-inventory-family .inv-link-settings-group legend {
+  color: var(--dp-text);
+  font-weight: 600;
+  padding: 0 var(--dp-space-1);
+}
+
+html[data-ui='2'] .ui2-inventory-family .inv-link-settings-group ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--dp-space-2);
+}
+
+html[data-ui='2'] .ui2-inventory-family .inv-link-toggle {
+  display: flex;
+  flex-direction: row;
+  gap: var(--dp-space-2);
+  align-items: flex-start;
+  color: var(--dp-text-2);
+  font-size: var(--dp-text-sm);
+}
+
+html[data-ui='2'] .ui2-inventory-family .inv-link-toggle input {
+  width: auto;
+  flex: none;
+  margin: 2px 0 0;
+}

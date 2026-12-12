@@ -191,7 +191,7 @@ For saved-source and standalone repository runs, `assetsIngested` counts reposit
 
 `InventoryComponent` entity. CPE mappings via `InventoryComponentCpeMap`.
 
-**CanonicalAssetController — `/api/inventory/canonical-assets`** (asset linking, tenant V98; services in `service/assetidentity/`)
+**CanonicalAssetController — `/api/inventory/canonical-assets`** (asset linking, tenant V98–V99; services in `service/assetidentity/`)
 
 | Method | Path | Role | Description |
 |--------|------|------|-------------|
@@ -206,6 +206,17 @@ For saved-source and standalone repository runs, `assetsIngested` counts reposit
 | DELETE | `/{id}/members/{assetId}` | `TENANT_ADMIN`, `INVENTORY_ADMIN` | Manual unlink `?previewToken=&reason=` (`@SensitiveTenantAction`, audited) |
 | POST | `/review-items/{id}/resolve` | `TENANT_ADMIN`, `INVENTORY_ADMIN` | `{resolution: LINK|KEEP_SEPARATE, previewToken}` (audited) |
 | GET/PUT | `/settings` | `TENANT_ADMIN`, `INVENTORY_ADMIN` | `{autoLinkPaused}`: pause automatic linking for the tenant (audited) |
+| GET | `/readers` | Tenant readers | Each Phase 4 reader and whether it reads canonical assets for the tenant |
+| PUT | `/readers/{reader}` | `TENANT_ADMIN`, `INVENTORY_ADMIN` | `{enabled}`; unknown reader 400 (`@SensitiveTenantAction`, audited; `ASSET_COUNTS` re-projects CVE affected-asset counts) |
+| GET | `/finding-groups` | Tenant readers | Vulnerability findings grouped by canonical asset + vulnerability (`status` default OPEN, `severity`, `canonicalAssetId`, paging); SLA and owner per the `SLA`/`OWNERSHIP` readers |
+| GET | `/{id}/owner` | Tenant readers | Canonical owner (member owner won by the highest-priority source; `CONFLICT` names the teams) |
+| GET | `/campaign-counts/{campaignId}` | Tenant readers | A campaign's findings and assets counted per source and per canonical asset |
+| GET/POST | `/exclusions` | `TENANT_ADMIN`, `INVENTORY_ADMIN` | Tenant exclusion values; POST `{kind, value, reason}` normalizes the value (400 invalid, 409 duplicate) and re-evaluates (audited) |
+| DELETE | `/exclusions/{id}` | `TENANT_ADMIN`, `INVENTORY_ADMIN` | Remove a tenant exclusion and re-evaluate (audited; 404 unknown) |
+
+Review items carry `assets`: each asset's name, source and identity signals for side-by-side review.
+
+**AiArtifactGroupController — `/api/ai-security/artifact-groups`** (entitlement `ai.security`, every tenant role): GET `/` (`kind=MCP_ENDPOINT|DECLARED_RESOURCE|MODEL`) and GET `/{id}` (members with names, providers and kinds). Read-only; groups are written by `AiArtifactGroupService`.
 
 A missing preview token is 400; a token whose groups changed since the preview is 409.
 
@@ -1094,7 +1105,8 @@ All cron times below are UTC. Deployed settings and replicas remain unverified.
 
 | Time | Job |
 |------|-----|
-| Every 10 min (default) | Asset linking (`AssetLinkingJob`, `app.asset-linking.cron`, `app.asset-linking.enabled`): full host evaluation per tenant; daily `asset_linking_summary` log line. Worker nodes only |
+| Every 10 min at `:05` (default) | AI artifact grouping (`AiArtifactGroupJob`, `app.ai-artifact-groups.cron`, `app.ai-artifact-groups.enabled`) for `ai.security` tenants |
+| Every 10 min (default) | Asset linking (`AssetLinkingJob`, `app.asset-linking.cron`, `app.asset-linking.enabled`, `app.asset-linking.medium-key-rules`, `app.asset-linking.ratio-alert-threshold`): full evaluation per tenant of hosts, images and repositories, linking stats and the ratio alert, CVE count re-projection when `ASSET_COUNTS` is on; daily `asset_linking_summary` log line. Worker nodes only |
 | `00:15` daily | Lifecycle date sweep (EOL/EOS transitions) |
 | `01:00` daily | NVD incremental + KEV sync |
 | `01:15` daily | GHSA sync |

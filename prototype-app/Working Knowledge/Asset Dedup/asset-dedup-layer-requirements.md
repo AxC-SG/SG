@@ -1,8 +1,8 @@
 # Asset Deduplication Layer — Requirements
 
-**Status:** Draft for review · **Date:** December 10, 2026 · **Scope:** Tenant inventory (hosts first, then images and repositories)
+**Status:** Built and closed December 12, 2026 (see `asset-dedup-implementation-plan.md` §7) · **Date:** December 10, 2026 · **Scope:** Tenant inventory (hosts first, then images and repositories)
 
-Nothing in this document is built. It records the requirements, the design constraints that come from the current code, and the phased rollout. Section 13 lists the decisions the product owner must make before build starts.
+When written, nothing in this document was built. It records the requirements, the design constraints that come from the current code, and the phased rollout. Section 13 lists the decisions the product owner must make before build starts.
 
 ---
 
