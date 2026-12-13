@@ -210,6 +210,40 @@ class IntelligencePublicationPostgresIntegrationTest {
         });
     }
 
+    @Test void referencedNonScoreEpssEvidenceCannotBeRoutedAsRankingOnly() {
+        TenantContext.runAsPlatform(()->{
+            UUID run=UUID.randomUUID(),candidate=UUID.randomUUID(),canonical=UUID.randomUUID(),release=UUID.randomUUID();
+            jdbc.update("""
+                insert into platform.sync_runs(id,sync_type,status,run_scope,started_at,records_fetched,records_inserted,records_updated,records_failed)
+                values(?,'EPSS','running','PLATFORM_VULNERABILITY',now(),1,1,0,0)
+                """,run);
+            Long staged=jdbc.queryForObject("""
+                insert into platform.intelligence_staged_records(sync_run_id,kind,external_id,canonical_id,source_system,payload)
+                values(?,'OBSERVATION','CVE-2099-78999',?,'epss','{"severity":"HIGH"}'::jsonb) returning id
+                """,Long.class,run,canonical);
+            jdbc.update("update platform.sync_runs set status='completed' where id=?",run);
+            jdbc.update("""
+                insert into platform.intelligence_candidates(id,selected_run_ids,normalization_policy,created_by)
+                values(?,array[?]::uuid[],'sg-normalization-1','reference-routing-test')
+                """,candidate,run);
+            jdbc.update("""
+                insert into platform.intelligence_candidate_records(candidate_id,staged_record_id,sync_run_id,kind,external_id,canonical_id,source_system,payload,validation,payload_is_reference)
+                values(?,?,?,'OBSERVATION','CVE-2099-78999',?,'epss','{}','VALID',true)
+                """,candidate,staged,run,canonical);
+            jdbc.update("""
+                insert into platform.intelligence_releases(id,candidate_id,generation,digest,actor,status)
+                values(?,?,(select coalesce(max(generation),0)+100 from platform.intelligence_releases),?,'reference-routing-test','PUBLISHED')
+                """,release,candidate,"0".repeat(64));
+            jdbc.update("""
+                insert into platform.intelligence_release_changes(release_id,table_schema,table_name,row_id,new_value)
+                values(?,'platform','vulnerability_intel_observations',?,jsonb_build_object('vulnerability_id',?::text,'source_system','epss','severity','HIGH'))
+                """,release,UUID.randomUUID(),canonical);
+            var routing=new IntelligenceReleaseRoutingService(jdbc,true);
+            new org.springframework.transaction.support.TransactionTemplate(manager).executeWithoutResult(s->routing.capture(release,UUID.randomUUID()));
+            assertEquals("APPLICABILITY",routing.mode(release));return null;
+        });
+    }
+
     private IntelligenceReleaseRoutingService enableTargetedDelivery() {
         var routing = new IntelligenceReleaseRoutingService(jdbc, true);
         org.springframework.test.util.ReflectionTestUtils.setField(worker, "releaseRouting", routing);
@@ -308,5 +342,45 @@ class IntelligencePublicationPostgresIntegrationTest {
             });
         } finally {jdbc.execute("drop owned by "+role);jdbc.execute("drop role "+role);}
     }
+    @Test void candidateBuildPreservesSourceOrderAcrossBoundedPages() {
+        TenantContext.runAsPlatform(() -> {
+            UUID run=UUID.randomUUID();
+            jdbc.update("""
+                insert into platform.sync_runs(id,sync_type,status,run_scope,started_at,
+                  records_fetched,records_inserted,records_updated,records_failed,metadata_json)
+                values(?,'OSV','running','PLATFORM_VULNERABILITY',now(),2501,2501,0,0,?)
+                """,run,"{\"importScopeKey\":\"bounded-build-"+run+"\"}");
+            jdbc.update("""
+                insert into platform.intelligence_staged_records(sync_run_id,kind,external_id,
+                  canonical_id,source_system,payload,validation)
+                select ?,'TARGET','CVE-2099-78990',?,'osv',jsonb_build_object('ordinal',n),'VALID'
+                from generate_series(1,2501) n order by n
+                """,run,UUID.randomUUID());
+            jdbc.update("update platform.sync_runs set status='completed',completed_at=now() where id=?",run);
+            UUID candidate=(UUID)publications.createCandidate(List.of(run),"bounded-build-test").get("id");
+            worker.poll();
+            assertEquals("READY",publications.candidate(candidate).get("status"));
+            assertEquals(2501,jdbc.queryForObject("select count(*) from platform.intelligence_candidate_records where candidate_id=? and payload_is_reference and payload='{}'::jsonb",Integer.class,candidate));
+            var ordinals=jdbc.queryForList("select (payload->>'ordinal')::integer from platform.intelligence_candidate_evidence where candidate_id=? order by id",Integer.class,candidate);
+            assertEquals(java.util.stream.IntStream.rangeClosed(1,2501).boxed().toList(),ordinals);
+            UUID inline=UUID.randomUUID();
+            jdbc.update("""
+                insert into platform.intelligence_candidates(id,base_release_id,selected_run_ids,expanded_run_ids,normalization_policy,created_by)
+                select ?,base_release_id,selected_run_ids,expanded_run_ids,normalization_policy,'inline-compatibility-test'
+                from platform.intelligence_candidates where id=?
+                """,inline,candidate);
+            jdbc.update("""
+                insert into platform.intelligence_candidate_records(candidate_id,staged_record_id,sync_run_id,kind,external_id,canonical_id,source_system,payload,validation)
+                select ?,staged_record_id,sync_run_id,kind,external_id,canonical_id,source_system,payload,validation
+                from platform.intelligence_candidate_evidence where candidate_id=? order by id
+                """,inline,candidate);
+            assertEquals(publications.candidate(candidate).get("digest"),
+                    org.springframework.test.util.ReflectionTestUtils.invokeMethod(worker,"digest",inline));
+            assertThrows(org.springframework.dao.DataAccessException.class,()->jdbc.update(
+                "update platform.intelligence_staged_records set payload='{}' where sync_run_id=?",run));
+            return null;
+        });
+    }
+
     private int count(String table) { return jdbc.queryForObject("select count(*) from "+table,Integer.class); }
 }

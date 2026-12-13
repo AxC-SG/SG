@@ -445,7 +445,7 @@ export type SccmConnectionTestResponse = {
   testedAt: string;
 };
 
-export type VulnerabilitySourceSystem = 'nvd' | 'kev' | 'ghsa' | 'redhat' | 'microsoft' | 'euvd' | 'jvn' | 'advisory' | 'epss';
+export type VulnerabilitySourceSystem = 'nvd' | 'kev' | 'ghsa' | 'redhat' | 'microsoft' | 'euvd' | 'jvn' | 'advisory' | 'epss' | 'deps-dev';
 
 export type VulnerabilitySourceFilterConfig = {
   sourceSystem: VulnerabilitySourceSystem;

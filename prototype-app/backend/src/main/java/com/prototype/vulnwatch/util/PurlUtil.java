@@ -41,11 +41,14 @@ public final class PurlUtil {
             withoutPrefix = withoutPrefix.substring(0, stripIndex);
         }
 
-        String[] parts = withoutPrefix.split("@", 2);
-        String left = parts[0].trim();
-        // BLG-001: missing version is null, not "0". A default of "0" causes false version
-        // matches when components without a version are compared against vulnerability ranges.
-        String version = (parts.length > 1 && !parts[1].isBlank()) ? parts[1] : null;
+        // A literal @ may introduce an npm scope. Only an @ after the final path
+        // separator is a version delimiter (encoded %40 scopes work as before).
+        int versionDelimiter = withoutPrefix.lastIndexOf('@');
+        if (versionDelimiter <= withoutPrefix.lastIndexOf('/')) versionDelimiter = -1;
+        String left = (versionDelimiter < 0 ? withoutPrefix : withoutPrefix.substring(0, versionDelimiter)).trim();
+        // Missing version is unknown, never an invented version zero.
+        String version = versionDelimiter >= 0 && versionDelimiter < withoutPrefix.length() - 1
+                ? withoutPrefix.substring(versionDelimiter + 1) : null;
 
         String[] pathParts = left.split("/");
         String ecosystem = pathParts.length > 0 ? pathParts[0].toLowerCase() : "unknown";

@@ -1,3 +1,5 @@
+import { PackageIntelligencePanel } from '../features/package-intelligence/PackageIntelligencePanel';
+import { Pager } from '../components/QueueControls';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -199,6 +201,8 @@ function buildSoftwareRecommendationPrompt(
 
 export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
   const navigate = useNavigate();
+  const [findingPagination, setFindingPagination] = React.useState({ identity: softwareIdentityId, page: 0 });
+  const findingsPage = findingPagination.identity === softwareIdentityId ? findingPagination.page : 0;
   const [activeTab, setActiveTab] = React.useState<DetailTab>('versions');
   const [findingMessage, setFindingMessage] = React.useState('');
   const [metadata, setMetadata] = React.useState<SoftwareIdentityMetadata>(() => defaultMetadata(softwareIdentityId));
@@ -237,9 +241,9 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
   );
 
   const findingsQuery = useQuery({
-    queryKey: ['software-identity-findings', softwareIdentityId, detail?.product],
-    queryFn: () => api.listFindings({ packageName: detail?.product ?? '', size: 200 }),
-    enabled: Boolean(detail?.product),
+    queryKey: ['software-identity-findings', softwareIdentityId, findingsPage],
+    queryFn: () => api.getSoftwareIdentityFindings(softwareIdentityId, findingsPage, 50),
+    enabled: Boolean(detail),
   });
   const findings = React.useMemo<Finding[]>(
     () => findingsQuery.data?.items ?? [],
@@ -718,7 +722,7 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
               {tab === 'versions' ? versionRows.length
                 : tab === 'assets' ? assetRows.length
                 : tab === 'vulnerabilities' ? vulnerabilityRows.length
-                : tab === 'findings' ? findingRows.length
+                : tab === 'findings' ? (findingsQuery.data?.totalItems ?? detail.openFindingCount ?? 0)
                 : fixRecordsQuery.data?.length ?? 0}
             </span>
           </button>
@@ -736,6 +740,8 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
           Create findings
         </button>
       </div>
+
+      {activeTab === 'versions' ? <PackageIntelligencePanel subjectId={softwareIdentityId} kind="software" /> : null}
 
       <div className="fd3-body">
         <div className="fd3-col fd3-col-right">
@@ -764,7 +770,13 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
                 <button type="button" className="btn btn-sm" disabled={findingsQuery.isFetching} onClick={() => void findingsQuery.refetch()}>Retry findings</button>
               </div>
               ) : (
-                <TableOrEmpty rows={findingRows} columns={FINDING_COLUMNS} storageKey={`software-identity-findings:v3:${softwareIdentityId}`} empty="No findings are currently tied to this software identity." />
+                <>
+                  <p className="panel-caption">Open findings on active installations · {findingsQuery.data?.totalItems ?? 0} total</p>
+                  <TableOrEmpty rows={findingRows} columns={FINDING_COLUMNS} storageKey={`software-identity-findings:v3:${softwareIdentityId}`} empty="No open findings are currently tied to this software identity." />
+                  <Pager page={findingsPage} totalPages={findingsQuery.data?.totalPages ?? 0} disabled={findingsQuery.isFetching}
+                    onPrevious={() => setFindingPagination({ identity: softwareIdentityId, page: Math.max(0, findingsPage - 1) })}
+                    onNext={() => setFindingPagination({ identity: softwareIdentityId, page: findingsPage + 1 })} />
+                </>
               )
             ) : fixRecordsQuery.isLoading ? (
               <div className="notice">Loading fixes...</div>

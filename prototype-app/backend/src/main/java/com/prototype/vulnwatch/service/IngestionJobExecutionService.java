@@ -95,7 +95,8 @@ public class IngestionJobExecutionService {
                         payload.sourceUrl(),
                         payload.sourceLabel(),
                         payload.supplier(),
-                        ingestionJobService.decrypt(payload.encryptedAuthorizationHeader())
+                        ingestionJobService.decrypt(payload.encryptedAuthorizationHeader()),
+                        payload.sourceId()
                 )
         );
         Map<String, Object> result = new LinkedHashMap<>();

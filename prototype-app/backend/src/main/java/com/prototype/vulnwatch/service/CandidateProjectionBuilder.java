@@ -59,7 +59,7 @@ public class CandidateProjectionBuilder {
        where p.version_id=? and p.canonical_id=?
        union all
        select source_system,jsonb_build_object('source_system',source_system,'payload',payload),1,id
-       from platform.intelligence_candidate_records where candidate_id=? and canonical_id=? and kind='OBSERVATION' and validation='VALID'
+       from platform.intelligence_candidate_evidence where candidate_id=? and canonical_id=? and kind='OBSERVATION' and validation='VALID'
       ) combined order by source_system,priority desc,ordering desc
      ) latest
     """,String.class,canonical.toString(),v.get("base_version"),canonical,v.get("candidate_id"),canonical);

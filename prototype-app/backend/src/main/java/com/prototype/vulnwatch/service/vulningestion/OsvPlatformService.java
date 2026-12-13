@@ -50,6 +50,8 @@ public class OsvPlatformService {
   }
 
   private com.prototype.vulnwatch.service.IntelligenceStagingService staging;
+  private OsvObservationNormalizer normalizer;
+  @Autowired void configureNormalizer(OsvObservationNormalizer normalizer) { this.normalizer = normalizer; }
   public record SyncResult(int fetched, int staged) {}
   public SyncResult syncDataset() {
     int[] count={0};
@@ -91,10 +93,13 @@ public class OsvPlatformService {
     }
   }
 
-  private void saveOsvAdvisory(String ecosystem, String packageName, OsvVulnerability vuln) {
+  public void saveOsvAdvisory(String ecosystem, String packageName, OsvVulnerability vuln) {
     try {
-      String severity = extractSeverity(vuln.getSeverity());
-      BigDecimal cvssScore = extractCvssScore(vuln.getSeverity());
+      String severity = vuln.getDatabase_specific() == null ? "UNKNOWN" : vuln.getDatabase_specific().getSeverity();
+      if ("MODERATE".equalsIgnoreCase(severity)) severity = "MEDIUM";
+      var parsedCvss = OsvCvss.score(vuln.getSeverity());
+      BigDecimal cvssScore = parsedCvss == null ? null : BigDecimal.valueOf(parsedCvss.value());
+      if (parsedCvss != null) severity = parsedCvss.value() >= 9 ? "CRITICAL" : parsedCvss.value() >= 7 ? "HIGH" : parsedCvss.value() >= 4 ? "MEDIUM" : parsedCvss.value() > 0 ? "LOW" : "NONE";
 
       OsvAdvisoryEntity entity = OsvAdvisoryEntity.builder()
           .osvId(vuln.getId())
@@ -129,6 +134,7 @@ public class OsvPlatformService {
           else for(String ghsa:ghsas) createEquivalence(cve,ghsa,vuln.getId(),"structured_alias");
         }
       }
+      if (normalizer != null) normalizer.stage(vuln);
       log.debug("Saved OSV advisory: {}", vuln.getId());
 
     } catch (Exception e) {
@@ -170,57 +176,4 @@ public class OsvPlatformService {
     return "nvd";
   }
 
-  private String extractSeverity(List<OsvApiClient.OsvSeverity> severities) {
-    if (severities == null || severities.isEmpty()) return "UNKNOWN";
-
-    for (OsvApiClient.OsvSeverity sev : severities) {
-      if ("CVSS_V3".equals(sev.getType())) {
-        return scoreToCvssRating(sev.getScore());
-      }
-    }
-    return "UNKNOWN";
-  }
-
-  private BigDecimal extractCvssScore(List<OsvApiClient.OsvSeverity> severities) {
-    if (severities == null) return null;
-
-    for (OsvApiClient.OsvSeverity sev : severities) {
-      if ("CVSS_V3".equals(sev.getType())) {
-        return extractScoreFromCvss(sev.getScore());
-      }
-    }
-    return null;
-  }
-
-  private String scoreToCvssRating(String cvssVector) {
-    if (cvssVector == null) return "UNKNOWN";
-
-    try {
-      String[] parts = cvssVector.split("/");
-      if (parts.length > 0) {
-        String firstPart = parts[0].replace("CVSS:3.1/", "").replace("CVSS:3.0/", "");
-        double score = Double.parseDouble(firstPart);
-        if (score >= 9.0) return "CRITICAL";
-        if (score >= 7.0) return "HIGH";
-        if (score >= 4.0) return "MODERATE";
-        return "LOW";
-      }
-    } catch (Exception e) {
-      log.debug("Failed to parse CVSS rating", e);
-    }
-    return "UNKNOWN";
-  }
-
-  private BigDecimal extractScoreFromCvss(String cvssVector) {
-    try {
-      String[] parts = cvssVector.split("/");
-      if (parts.length > 0) {
-        String firstPart = parts[0].replace("CVSS:3.1/", "").replace("CVSS:3.0/", "");
-        return new BigDecimal(firstPart);
-      }
-    } catch (Exception e) {
-      log.debug("Failed to extract CVSS score", e);
-    }
-    return null;
-  }
 }

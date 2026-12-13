@@ -1,5 +1,5 @@
 import { fireEvent, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
 import { ActorContextState } from '../features/auth/context';
 import { submitBomFile } from '../features/connect/manualBomUpload';
@@ -14,6 +14,12 @@ vi.mock('../features/connect/manualBomUpload', async (importOriginal) => ({
 
 describe('BomManagementPage', () => {
   afterEach(() => vi.restoreAllMocks());
+  beforeEach(() => {
+    vi.spyOn(api, 'listBomApplications').mockResolvedValue([]);
+    vi.spyOn(api, 'listBomEvaluations').mockResolvedValue([]);
+    vi.spyOn(api, 'getBomEvaluationSchedule').mockResolvedValue({ enabled: false, interval_hours: 24, mode: 'ALL' });
+    vi.spyOn(api, 'bindBomApplication').mockResolvedValue({ applicationId: 'app-1', assetName: 'Scoutgrid', assetIdentifier: 'urn:scoutgrid:application:app-1', sourceId: 'source-1', scope: 'frontend' });
+  });
 
   it('queues a file from the existing form and shows its completed result in place', async () => {
     vi.spyOn(api, 'listBomSources').mockResolvedValue([]);
@@ -35,14 +41,17 @@ describe('BomManagementPage', () => {
     );
     const file = new File(['{}'], 'checkout.json');
     fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
-    fireEvent.change(screen.getByLabelText(/Asset Name/), { target: { value: 'Checkout' } });
-    fireEvent.change(screen.getByLabelText(/Asset Identifier/), { target: { value: 'checkout' } });
+    fireEvent.change(screen.getByLabelText(/Declared document name/), { target: { value: 'Checkout' } });
+    fireEvent.change(screen.getByLabelText(/Declared document identifier/), { target: { value: 'checkout' } });
+    fireEvent.change(screen.getByLabelText('New application name'), { target: { value: 'Scoutgrid' } });
+    fireEvent.change(screen.getByLabelText('Application scope'), { target: { value: 'frontend' } });
     fireEvent.click(screen.getByRole('button', { name: 'Ingest SBOM' }));
 
     expect(await screen.findByText('BOM import completed. Results are available below.')).toBeInTheDocument();
     expect(screen.getByText('15')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'BOM evaluation' })).toBeInTheDocument();
     expect(submitBomFile).toHaveBeenCalledWith(file, expect.objectContaining({
-      bomType: 'SBOM', assetIdentifier: 'checkout'
+      bomType: 'SBOM', assetIdentifier: 'urn:scoutgrid:application:app-1', sourceId: 'source-1'
     }), { tenantId: 'tenant-1', userId: 'admin' }, expect.any(Function));
   });
 

@@ -471,6 +471,27 @@ public class SoftwareIdentityReadService {
         }
 
         String normalizedCoverage = normalizeCoverage(coverage);
+        if(normalizedCoverage != null && normalizedCoverage.startsWith("package-")) {
+            boolean installed=Boolean.TRUE.equals(jdbcTemplate.getJdbcTemplate().queryForObject("select to_regclass('component_package_mappings') is not null",Boolean.class));
+            if(!installed) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Package intelligence schema is not installed");
+            String packageCondition=switch(normalizedCoverage) {
+                case "package-license-difference" -> " and coalesce(ic_package.license,'')<>'' and jsonb_array_length(coalesce(package_snapshot.payload->'version'->'licenses','[]'::jsonb))>0 and not jsonb_exists(package_snapshot.payload->'version'->'licenses',ic_package.license) ";
+                case "package-provenance" -> " and jsonb_array_length(coalesce(package_snapshot.payload->'version'->'attestations','[]'::jsonb))>0 ";
+                case "package-deprecated" -> " and package_snapshot.payload->'version'->>'isDeprecated'='true' ";
+                default -> "";
+            };
+            where.append(normalizedCoverage.equals("package-unknown")?" AND NOT EXISTS (":" AND EXISTS (");
+            where.append("""
+                select 1 from inventory_components ic_package
+                join component_package_mappings mapping on mapping.component_id=ic_package.id and mapping.tenant_id=ic_package.tenant_id
+                join package_lookup_policies package_policy on package_policy.tenant_id=mapping.tenant_id and package_policy.revision=mapping.policy_revision and package_policy.enabled
+                join platform.package_publications package_publication on package_publication.package_id=mapping.package_id and not package_publication.withdrawn and package_publication.checked_at>now()-interval '24 hours'
+                join platform.package_evidence_snapshots package_snapshot on package_snapshot.id=package_publication.snapshot_id
+                where ic_package.tenant_id=:tenantId and ic_package.software_identity_id=sis.software_identity_id
+                and ic_package.component_status='ACTIVE' and ic_package.purl=mapping.original_purl
+                and exists(select 1 from jsonb_array_elements_text(package_policy.public_purl_prefixes) prefix where starts_with(ic_package.purl,prefix))
+                """).append(packageCondition).append(")");
+        }
         if (normalizedCoverage != null) {
             where.append(switch (normalizedCoverage) {
                 case "with-vulnerabilities" -> """
@@ -916,7 +937,7 @@ public class SoftwareIdentityReadService {
         }
         String normalized = coverage.trim().toLowerCase(Locale.ROOT);
         return switch (normalized) {
-            case "records-found", "unique-software", "with-vulnerabilities", "with-findings" -> normalized;
+            case "records-found", "unique-software", "with-vulnerabilities", "with-findings", "package-enriched", "package-unknown", "package-license-difference", "package-provenance", "package-deprecated" -> normalized;
             default -> null;
         };
     }

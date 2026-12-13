@@ -1,0 +1,161 @@
+[
+  {
+    "ghsa_id": "GHSA-ghv9-86vm-4v8m",
+    "cve_id": "CVE-2026-137199",
+    "identifiers": [
+      {
+        "value": "GHSA-ghv9-86vm-4v8m",
+        "type": "GHSA"
+      },
+      {
+        "value": "CVE-2026-137199",
+        "type": "CVE"
+      }
+    ],
+    "severity": "critical",
+    "published_at": "2026-12-01T02:58:48Z",
+    "updated_at": "2026-12-01T02:58:49Z",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "cross-spawn"
+        },
+        "vulnerable_version_range": ">= 7.0.0, < 7.1.0",
+        "first_patched_version": "7.1.0",
+        "vulnerable_functions": []
+      },
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "cross-spawn"
+        },
+        "vulnerable_version_range": "< 6.0.7",
+        "first_patched_version": "6.0.7",
+        "vulnerable_functions": []
+      }
+    ],
+    "html_url": "https://github.com/advisories/GHSA-ghv9-86vm-4v8m",
+    "cvss": {
+      "vector_string": null,
+      "score": null
+    },
+    "cvss_severities": {
+      "cvss_v3": {
+        "vector_string": null,
+        "score": 0.0
+      },
+      "cvss_v4": {
+        "vector_string": "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        "score": 9.2
+      }
+    }
+  },
+  {
+    "ghsa_id": "GHSA-m6qr-m48x-3xhh",
+    "cve_id": "CVE-2026-137198",
+    "identifiers": [
+      {
+        "value": "GHSA-m6qr-m48x-3xhh",
+        "type": "GHSA"
+      },
+      {
+        "value": "CVE-2026-137198",
+        "type": "CVE"
+      }
+    ],
+    "severity": "high",
+    "published_at": "2026-12-04T00:14:09Z",
+    "updated_at": "2026-12-04T00:14:11Z",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "cross-spawn"
+        },
+        "vulnerable_version_range": ">= 7.0.4, < 7.1.0",
+        "first_patched_version": "7.1.0",
+        "vulnerable_functions": []
+      },
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "cross-spawn"
+        },
+        "vulnerable_version_range": "= 6.0.6",
+        "first_patched_version": "6.0.7",
+        "vulnerable_functions": []
+      }
+    ],
+    "html_url": "https://github.com/advisories/GHSA-m6qr-m48x-3xhh",
+    "cvss": {
+      "vector_string": null,
+      "score": null
+    },
+    "cvss_severities": {
+      "cvss_v3": {
+        "vector_string": null,
+        "score": 0.0
+      },
+      "cvss_v4": {
+        "vector_string": "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:N/VI:H/VA:L/SC:N/SI:N/SA:N",
+        "score": 8.3
+      }
+    }
+  },
+  {
+    "ghsa_id": "GHSA-w3gc-668g-rf8f",
+    "cve_id": "CVE-2026-137197",
+    "identifiers": [
+      {
+        "value": "GHSA-w3gc-668g-rf8f",
+        "type": "GHSA"
+      },
+      {
+        "value": "CVE-2026-137197",
+        "type": "CVE"
+      }
+    ],
+    "severity": "high",
+    "published_at": "2026-12-04T19:52:52Z",
+    "updated_at": "2026-12-04T19:52:52Z",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "cross-spawn"
+        },
+        "vulnerable_version_range": ">= 7.0.0, < 7.1.1",
+        "first_patched_version": "7.1.1",
+        "vulnerable_functions": []
+      },
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "cross-spawn"
+        },
+        "vulnerable_version_range": "< 6.0.8",
+        "first_patched_version": "6.0.8",
+        "vulnerable_functions": []
+      }
+    ],
+    "html_url": "https://github.com/advisories/GHSA-w3gc-668g-rf8f",
+    "cvss": {
+      "vector_string": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+      "score": 8.1
+    },
+    "cvss_severities": {
+      "cvss_v3": {
+        "vector_string": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "score": 8.1
+      },
+      "cvss_v4": {
+        "vector_string": null,
+        "score": 0.0
+      }
+    }
+  }
+]

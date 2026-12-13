@@ -19,5 +19,14 @@ public record ApplicationRiskResponse(
         double riskScore,
         String riskLevel,
         String lastIngestedAt,
-        int findingCount
-) {}
+        int findingCount,
+        int cryptoComponents,
+        int declaredAiComponents,
+        int cryptoFindingCount,
+        double cryptoRiskScore,
+        String evaluationStatus
+) {
+    public ApplicationRiskResponse(String assetId,String assetName,String assetIdentifier,String businessCriticality,List<String> bomTypes,int totalComponents,int vulnerableComponents,int eolComponents,int criticalCveCount,int highCveCount,int mediumCveCount,int lowCveCount,int totalCveCount,double riskScore,String riskLevel,String lastIngestedAt,int findingCount) {
+        this(assetId,assetName,assetIdentifier,businessCriticality,bomTypes,totalComponents,vulnerableComponents,eolComponents,criticalCveCount,highCveCount,mediumCveCount,lowCveCount,totalCveCount,riskScore,riskLevel,lastIngestedAt,findingCount,0,0,0,0,"NOT_EVALUATED");
+    }
+}

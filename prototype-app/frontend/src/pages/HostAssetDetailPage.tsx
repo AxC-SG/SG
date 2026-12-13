@@ -1,3 +1,4 @@
+import { PackageScopeRefreshPanel } from '../features/package-intelligence/PackageScopeRefreshPanel';
 import React from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { pathForVulnRepoView, pathForFindingsWithFilters, pathForFindingDetail } from '../app/routes';
@@ -651,6 +652,7 @@ function HostDetailSections({ assetId, hostDetail, loadingDetail, loadFailed = f
       </div>
 
       <FixContextPanel assetId={hostDetail.host.assetId} />
+      <PackageScopeRefreshPanel kind="host" targetId={hostDetail.host.assetId} />
 
       <div className="fd3-tab-bar" role="tablist" aria-label="Host detail sections">
         <button

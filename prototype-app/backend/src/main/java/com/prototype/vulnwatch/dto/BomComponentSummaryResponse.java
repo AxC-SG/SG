@@ -29,4 +29,10 @@ public record BomComponentSummaryResponse(
         // presence itself. CONFLICTING in particular needs a human to adjudicate, so it has
         // to be visible.
         String bomEvidenceState
-) {}
+ ) {
+    /** A document advisory reference alone does not establish applicability. */
+    @com.fasterxml.jackson.annotation.JsonProperty("vulnerable")
+    public boolean vulnerable() {
+        return (totalCveCount > 0 && !"DOCUMENT_LINK".equals(correlationState)) || findingCount > 0;
+    }
+}

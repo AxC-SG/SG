@@ -14,6 +14,40 @@ class SbomParserServiceTest {
     private final SbomParserService parser = new SbomParserService(new ObjectMapper());
 
     @Test
+    void parsesUserSuppliedKanraWhenExplicitlyProvided() throws Exception {
+        String path = System.getProperty("kanra.sbom.path");
+        org.junit.jupiter.api.Assumptions.assumeTrue(path != null);
+        var bytes = java.nio.file.Files.readAllBytes(java.nio.file.Path.of(path));
+        var tree = new ObjectMapper().readTree(bytes);
+        Assertions.assertEquals(776, com.prototype.vulnwatch.util.BomInputLimits.cycloneDxComponents(tree).size());
+        var parsed = parser.parse(bytes);
+        Assertions.assertEquals(776, parsed.size());
+        Assertions.assertEquals(687, parsed.stream().map(ParsedComponent::purl).distinct().count());
+        Assertions.assertTrue(parsed.stream().anyMatch(c -> "minimatch".equals(c.packageName()) && "10.2.4".equals(c.version())));
+    }
+
+    @Test
+    void includesNestedAssembliesWithoutTreatingProjectMetadataAsDependency() throws Exception {
+        String json = """
+            {"bomFormat":"CycloneDX","metadata":{"component":{"name":"project","version":"1"}},
+             "components":[{"name":"parent","version":"1.0.0","purl":"pkg:npm/parent@1.0.0",
+               "components":[{"name":"child","version":"2.0.0","purl":"pkg:npm/child@2.0.0"}]}]}
+            """;
+        var parsed = parser.parse(json.getBytes(StandardCharsets.UTF_8));
+        Assertions.assertEquals(List.of("parent", "child"), parsed.stream().map(ParsedComponent::packageName).toList());
+        String xml = """
+            <bom xmlns="http://cyclonedx.org/schema/bom/1.6">
+              <metadata><component><name>project</name><version>1</version></component></metadata>
+              <components><component><name>parent</name><version>1.0.0</version><purl>pkg:npm/parent@1.0.0</purl>
+                <components><component><name>child</name><version>2.0.0</version><purl>pkg:npm/child@2.0.0</purl></component></components>
+              </component></components>
+            </bom>
+            """;
+        Assertions.assertEquals(List.of("parent", "child"), parser.parse(xml.getBytes(StandardCharsets.UTF_8))
+                .stream().map(ParsedComponent::packageName).toList());
+    }
+
+    @Test
     void preservesExistingBestEffortJsonDetectionButRejectsUnknownXmlNamespace() throws Exception {
         Assertions.assertEquals(SbomFormat.CYCLONEDX,
                 parser.detectFormat("{\"components\":[{\"name\":\"a\"}]}".getBytes(StandardCharsets.UTF_8)));

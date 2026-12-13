@@ -13,5 +13,10 @@ public record BomFetchRequest(
         @NotBlank String sourceUrl,
         String sourceLabel,
         String supplier,
-        String authorizationHeader
-) {}
+        String authorizationHeader,
+        java.util.UUID sourceId
+) {
+    public BomFetchRequest(BomType bomType,AssetType assetType,String assetName,String assetIdentifier,String sourceUrl,String sourceLabel,String supplier,String authorizationHeader) {
+        this(bomType,assetType,assetName,assetIdentifier,sourceUrl,sourceLabel,supplier,authorizationHeader,null);
+    }
+}

@@ -192,6 +192,9 @@ public class OrgCveRecordService {
                     }
                 });
 
+        // Source settings are tenant-scoped and stable for this batch. Avoid querying
+        // every configured provider again for each vulnerability in the catalog.
+        var enabledSources = sourceSettings.enabledSourcesForCorrelation(tenant);
         Instant now = Instant.now();
         List<OrgCveRecord> toSave = new ArrayList<>();
         for (UUID vulnerabilityId : existingVulnerabilityIds) {
@@ -200,7 +203,7 @@ public class OrgCveRecordService {
                 continue;
             }
 
-            Vulnerability vulnerability=approvedIntelligence.resolve(canonical,sourceSettings.enabledSourcesForCorrelation(tenant));
+            Vulnerability vulnerability=approvedIntelligence.resolve(canonical,enabledSources);
             ComponentVulnerabilityStateRepository.ApplicableExposureAggregateRow applicabilityAggregate =
                     applicabilityByVulnerability.get(vulnerabilityId);
             boolean applicable = applicabilityAggregate != null && applicabilityAggregate.getApplicableComponentCount() > 0;

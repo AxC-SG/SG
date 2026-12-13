@@ -173,7 +173,16 @@ public class CbomIngestionService {
      * are published as CBOM_DELTA; the assessment is queued again. Callers own the transaction.
      */
     public int reevaluate(Tenant tenant, BomIngestionRecord sourceBom) {
-        List<CbomComponent> active = componentRepository.findByTenant_IdAndSourceBom_IdAndActiveTrue(tenant.getId(), sourceBom.getId());
+        return reevaluateComponents(tenant, sourceBom, null);
+    }
+
+    /** Bounded evaluation entry point; a null scope preserves the legacy full-document call. */
+    public int reevaluateComponents(Tenant tenant, BomIngestionRecord sourceBom, java.util.Collection<java.util.UUID> ids) {
+        List<CbomComponent> active = ids == null
+                ? componentRepository.findByTenant_IdAndSourceBom_IdAndActiveTrue(tenant.getId(), sourceBom.getId())
+                : componentRepository.findAllById(ids).stream()
+                    .filter(c -> c.isActive() && c.getTenant().getId().equals(tenant.getId())
+                            && c.getSourceBom().getId().equals(sourceBom.getId())).toList();
         List<java.util.UUID> touched = new java.util.ArrayList<>();
         CbomRiskEngine.RuleParameters ruleParameters = parameters(tenant);
         int findings = 0;

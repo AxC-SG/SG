@@ -100,6 +100,39 @@ public class FeedRunCheckpointService {
         return settled;
     }
 
+    void markDocumentFailed(SyncRun run,String url) { recordKeys(run.getId(),"FAILED_DOCUMENT",java.util.List.of(url)); }
+
+    java.util.List<String> pendingDocumentFailures(UUID runId) {
+        return jdbc.queryForList("""
+            select f.key_value from platform.feed_run_checkpoint_keys f
+            where f.run_id=? and f.key_kind='FAILED_DOCUMENT'
+              and not exists(select 1 from platform.feed_run_checkpoint_keys r
+                where r.run_id=f.run_id and r.key_kind='RECOVERED_DOCUMENT' and r.key_value=f.key_value)
+            order by f.key_value
+            """,String.class,runId);
+    }
+
+    @Transactional
+    public Progress recoverDocument(SyncRun run,Progress prior,String url,Supplier<Counts> stage) {
+        lockRun(run);
+        if(prior.failed()<=0 || !Boolean.TRUE.equals(jdbc.queryForObject("""
+            select exists(select 1 from platform.feed_run_checkpoints c
+              where c.run_id=? and c.next_batch=? and c.failed=? and c.fetched=?
+                and exists(select 1 from platform.feed_run_checkpoint_keys k where k.run_id=c.run_id
+                  and k.key_kind='FAILED_DOCUMENT' and k.key_value=?))
+            """,Boolean.class,run.getId(),prior.nextBatch(),prior.failed(),prior.fetched(),url)))
+            throw new IllegalStateException("Failed document checkpoint changed");
+        recordKeys(run.getId(),"RECOVERED_DOCUMENT",java.util.List.of(url));
+        Counts counts=stage.get();
+        Progress settled=new Progress(prior.nextBatch(),prior.cursor(),prior.reportedTotal(),prior.fetched()+counts.fetched(),
+                prior.inserted()+counts.inserted(),prior.updated()+counts.updated(),prior.failed()-1,prior.finished());
+        jdbc.update("update platform.feed_run_checkpoints set fetched=?,inserted=?,updated=?,failed=? where run_id=?",
+                settled.fetched(),settled.inserted(),settled.updated(),settled.failed(),run.getId());
+        jdbc.update("update platform.sync_runs set records_fetched=?,records_inserted=?,records_updated=?,records_failed=? where id=?",
+                settled.fetched(),settled.inserted(),settled.updated(),settled.failed(),run.getId());
+        return settled;
+    }
+
     @Transactional
     public void finish(Runnable completion) { completion.run(); }
 

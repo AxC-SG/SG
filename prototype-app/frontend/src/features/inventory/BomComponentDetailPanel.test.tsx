@@ -63,6 +63,17 @@ describe('BomComponentDetailPanel', () => {
     vi.restoreAllMocks();
   });
 
+  it('loads findings for the selected component ID rather than similarly named packages', async () => {
+    vi.spyOn(api, 'getBomComponentDetail').mockResolvedValue(DETAIL);
+    const load = vi.spyOn(api, 'getBomComponentFindings').mockResolvedValue([]);
+    const broadSearch = vi.spyOn(api, 'listFindings');
+    renderWithProviders(<BomComponentDetailPanel componentId="comp-1" seed={SEED} onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Findings/ }));
+    expect(await screen.findByText(/No open findings for/)).toBeInTheDocument();
+    expect(load).toHaveBeenCalledWith('comp-1');
+    expect(broadSearch).not.toHaveBeenCalled();
+  });
+
   it('offers retry when component details fail and links CVEs to their detail', async () => {
     const load = vi.spyOn(api, 'getBomComponentDetail').mockRejectedValueOnce(new Error('boom')).mockResolvedValue(DETAIL);
 

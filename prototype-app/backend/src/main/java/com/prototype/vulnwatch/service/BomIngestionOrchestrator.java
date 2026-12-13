@@ -75,6 +75,12 @@ import org.w3c.dom.NodeList;
 
 @Service
 public class BomIngestionOrchestrator {
+    private org.springframework.context.ApplicationEventPublisher evaluationEvents;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setEvaluationEvents(org.springframework.context.ApplicationEventPublisher publisher) {
+        this.evaluationEvents=publisher;
+    }
+
 
     public static final long MAX_BOM_BYTES = BomInputLimits.MAX_BOM_BYTES;
     public static final String DUPLICATE_BOM_MESSAGE = "This BOM serial number has already been ingested";
@@ -174,8 +180,9 @@ public class BomIngestionOrchestrator {
                         legacyRequest,
                         fetchResult.metadata(),
                         null,
-                        BomSourceSelector.keyed(
-                                automatedSourceKey("endpoint", request.bomType(), request.sourceUrl()))
+                        request.sourceId()!=null
+                                ? new BomSourceSelector(request.sourceId(),null,BomSourceCompleteness.PARTIAL,java.util.Set.of(),null)
+                                : BomSourceSelector.keyed(automatedSourceKey("endpoint",request.bomType(),request.assetIdentifier()+":"+request.sourceUrl()))
                 )
         );
     }
@@ -478,9 +485,15 @@ public class BomIngestionOrchestrator {
         // different source is a legitimate independent observation, not a duplicate.
         if (existingOpt.isPresent()) {
             BomIngestionRecord existing = existingOpt.get();
-            if ((serialNumber != null && serialNumber.equals(existing.getSerialNumber()))
-                    || (contentChecksum.equals(existing.getChecksumSha256()) && contentChecksum != null && !contentChecksum.isBlank())) {
-                throw new IOException(DUPLICATE_BOM_MESSAGE);
+            if (contentChecksum != null && !contentChecksum.isBlank() && contentChecksum.equals(existing.getChecksumSha256())) {
+                var inspection=sbomParserService.inspectResolved(format.name(),formatVersion,
+                        existing.getSpecFamily()!=null?existing.getSpecFamily().name():null,
+                        existing.getDocumentFormat()!=null?existing.getDocumentFormat().name():null);
+                return new BomIngestionResultResponse(existing.getId(),resolvedAsset.getId(),bomType.name(),format.name(),formatVersion,
+                        existing.getSpecFamily()!=null?existing.getSpecFamily().name():null,
+                        existing.getDocumentFormat()!=null?existing.getDocumentFormat().name():null,
+                        inspection.supportLevel(),inspection.supported(),java.util.List.of("This source already contains this exact document; no new components or evaluation were created."),
+                        existing.getComponentCount(),0,existing.getStatus().name(),"UNCHANGED");
             }
         }
 
@@ -616,6 +629,7 @@ public class BomIngestionOrchestrator {
             aiBomProjectionSchedulingService.scheduleOrDefer(tenant, source);
         }
 
+        if(evaluationEvents!=null) evaluationEvents.publishEvent(new BomEvaluationRequested(tenant,record.getId()));
         String action = existingOpt.isPresent() ? "REPLACED" : "CREATED";
         BomInspectionResponse inspection = sbomParserService.inspectResolved(
                 format.name(),
@@ -725,7 +739,8 @@ public class BomIngestionOrchestrator {
             return result;
         }
         BomInputLimits.checkComponentCount(componentsNode.size());
-        for (JsonNode node : componentsNode) {
+        Iterable<JsonNode> allComponents=root.path("components").isArray()?BomInputLimits.cycloneDxComponents(root):componentsNode;
+        for (JsonNode node : allComponents) {
 
             String name = node.path("name").asText(null);
             if (name == null || name.isBlank()) continue;
@@ -774,22 +789,7 @@ public class BomIngestionOrchestrator {
             if (componentsEl == null) {
                 return result;
             }
-            NodeList children = componentsEl.getChildNodes();
-            int componentCount = 0;
-            for (int i = 0; i < children.getLength(); i++) {
-                Node node = children.item(i);
-                if (node.getNodeType() != Node.ELEMENT_NODE) continue;
-                Element comp = (Element) node;
-                // Accept any element whose local name is "component"
-                String compLocal = comp.getLocalName();
-                if (compLocal == null) {
-                    String n2 = comp.getNodeName();
-                    int c = n2.lastIndexOf(':');
-                    compLocal = c >= 0 ? n2.substring(c + 1) : n2;
-                }
-                if (!"component".equals(compLocal)) continue;
-                BomInputLimits.checkComponentCount(++componentCount);
-
+            for (Element comp : BomInputLimits.cycloneDxXmlComponents(componentsEl)) {
                 String name = sbomParserService.xmlChildText(comp, "name");
                 if (name == null || name.isBlank()) continue;
 

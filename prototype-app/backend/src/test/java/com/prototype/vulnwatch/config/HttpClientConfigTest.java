@@ -9,6 +9,43 @@ import org.junit.jupiter.api.Test;
 import org.springframework.core.task.TaskDecorator;
 
 class HttpClientConfigTest {
+    @Test void largeCsafBudgetAppliesOnlyToTheExactTrustedRedhatPath() {
+        var config=new HttpClientConfig();
+        assertThat(config.responseByteBudget(java.net.URI.create("https://security.access.redhat.com/data/csaf/v2/vex/2026/test.json"),1024)).isEqualTo(256L*1024*1024);
+        for(String url:java.util.List.of("https://security.access.redhat.com/other/test.json",
+                "https://security.access.redhat.com.attacker.example/data/csaf/test.json",
+                "http://security.access.redhat.com/data/csaf/test.json",
+                "https://msrc.microsoft.com/csaf/test.json"))
+            assertThat(config.responseByteBudget(java.net.URI.create(url),1024)).isEqualTo(1024);
+        org.springframework.test.util.ReflectionTestUtils.setField(config,"redhatCsafMaxResponseBytes",257L*1024*1024);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,()->config.responseByteBudget(java.net.URI.create("https://security.access.redhat.com/data/csaf/test.json"),1024));
+    }
+
+    @Test
+    void configuredFeedWorkersCanStartIndependentJobsWithoutWaitingForALongFeed() throws Exception {
+        var config = new HttpClientConfig();
+        org.springframework.test.util.ReflectionTestUtils.setField(config, "feedWorkerThreads", 4);
+        var executor = config.integrationQueueExecutor();
+        var started = new java.util.concurrent.CountDownLatch(4);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        try {
+            for (int i=0;i<4;i++) executor.execute(() -> {
+                started.countDown();
+                try { release.await(5, java.util.concurrent.TimeUnit.SECONDS); }
+                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            });
+            org.junit.jupiter.api.Assertions.assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        } finally { release.countDown(); executor.shutdown(); }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {0,5})
+    void refusesUnboundedFeedConcurrency(int workers) {
+        var config = new HttpClientConfig();
+        org.springframework.test.util.ReflectionTestUtils.setField(config, "feedWorkerThreads", workers);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,config::integrationQueueExecutor);
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"ingestion", "integration", "connector", "ai"})
     void everyExecutorDrainsAcceptedQueuedWork(String name) throws Exception {

@@ -66,6 +66,7 @@ function buildDetail(overrides = {}) {
 }
 
 function mockSupportingQueries() {
+  vi.spyOn(api, 'getSoftwareIdentityFindings').mockResolvedValue({ items: [], page: 0, size: 50, totalItems: 0, totalPages: 0 });
   vi.spyOn(api, 'getSoftwareIdentityMetadata').mockResolvedValue(EMPTY_METADATA);
   vi.spyOn(cveWorkbenchApi, 'listVulnRepoVulnerabilities').mockResolvedValue(EMPTY_CVE_PAGE);
 }
@@ -74,6 +75,36 @@ describe('SoftwareIdentityDetailPage', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
+  });
+
+  it('loads real findings by identity ID when product is missing', async () => {
+    vi.spyOn(api, 'getSoftwareIdentityDetail').mockResolvedValue(buildDetail({ displayName: 'node-forge (npm)', product: null, openFindingCount: 9 }));
+    mockSupportingQueries();
+    const finding = { id: 'finding-1', displayId: 'F-NODE-FORGE', componentId: 'component-1', vulnerabilityId: 'CVE-2026-1234', packageName: 'node-forge', packageVersion: '1.4.0', severity: 'HIGH', status: 'OPEN' };
+    vi.mocked(api.getSoftwareIdentityFindings).mockResolvedValue({ items: [finding], page: 0, size: 50, totalItems: 9, totalPages: 1 } as unknown as Awaited<ReturnType<typeof api.getSoftwareIdentityFindings>>);
+    const broad = vi.spyOn(api, 'listFindings');
+    renderWithProviders(<SoftwareIdentityDetailPage softwareIdentityId="si-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Findings/ }));
+    expect(await screen.findByRole('button', { name: 'F-NODE-FORGE' })).toBeInTheDocument();
+    expect(api.getSoftwareIdentityFindings).toHaveBeenCalledWith('si-1', 0, 50);
+    expect(screen.getByRole('button', { name: /Findings\s*9/ })).toBeInTheDocument();
+    expect(broad).not.toHaveBeenCalled();
+  });
+
+  it('uses the total count and paginates identity findings', async () => {
+    vi.spyOn(api, 'getSoftwareIdentityDetail').mockResolvedValue(buildDetail({ product: null, openFindingCount: 51 }));
+    mockSupportingQueries();
+    const item = { id: 'first', displayId: 'F-FIRST', componentId: 'component-1', vulnerabilityId: 'CVE-2026-1234', packageName: 'node-forge', packageVersion: '1.4.0', severity: 'HIGH', status: 'OPEN' };
+    const load = vi.mocked(api.getSoftwareIdentityFindings)
+      .mockResolvedValueOnce({ items: [item], page: 0, size: 50, totalItems: 51, totalPages: 2 } as unknown as Awaited<ReturnType<typeof api.getSoftwareIdentityFindings>>)
+      .mockResolvedValueOnce({ items: [{ ...item, id: 'last', displayId: 'F-LAST' }], page: 1, size: 50, totalItems: 51, totalPages: 2 } as unknown as Awaited<ReturnType<typeof api.getSoftwareIdentityFindings>>);
+    renderWithProviders(<SoftwareIdentityDetailPage softwareIdentityId="si-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Findings/ }));
+    expect(await screen.findByRole('button', { name: 'F-FIRST' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByRole('button', { name: 'F-LAST' })).toBeInTheDocument();
+    expect(load).toHaveBeenCalledWith('si-1', 1, 50);
+    expect(screen.getByRole('button', { name: /Findings\s*51/ })).toBeInTheDocument();
   });
 
   it('shows loading state while detail is fetching', () => {
@@ -184,7 +215,7 @@ describe('SoftwareIdentityDetailPage', () => {
     );
     vi.spyOn(api, 'getSoftwareIdentityMetadata').mockResolvedValue(EMPTY_METADATA);
     vi.spyOn(cveWorkbenchApi, 'listVulnRepoVulnerabilities').mockResolvedValue(EMPTY_CVE_PAGE);
-    vi.spyOn(api, 'listFindings').mockResolvedValue({ items: [], page: 0, size: 200, totalItems: 0, totalPages: 0 });
+    vi.spyOn(api, 'getSoftwareIdentityFindings').mockResolvedValue({ items: [], page: 0, size: 200, totalItems: 0, totalPages: 0 });
     vi.spyOn(cveWorkbenchApi, 'getFixRecordsBySoftware').mockResolvedValue([]);
     renderWithProviders(<SoftwareIdentityDetailPage softwareIdentityId="si-1" />);
     await waitFor(() =>

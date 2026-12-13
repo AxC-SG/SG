@@ -25,6 +25,11 @@ public class CsafDocumentFetcher {
     @Value("${app.csaf.document-retry-backoff-ms:300}")
     private long csafDocumentRetryBackoffMs;
 
+    @Value("${app.csaf.document-min-request-interval-ms:200}")
+    private long minimumRequestIntervalMs;
+    @Value("${app.csaf.microsoft.min-request-interval-ms:1100}")
+    private long microsoftRequestIntervalMs;
+
     public CsafDocumentFetcher(
             OutboundHttpClient outboundHttpClient,
             OutboundPolicyFactory outboundPolicyFactory
@@ -36,7 +41,7 @@ public class CsafDocumentFetcher {
     public CsafDocumentFetchResult fetch(String url, String providerKey) {
         OutboundPolicy policy = outboundPolicyFactory.forProvider(
                 "csaf-" + (providerKey == null ? "" : providerKey.trim().toLowerCase(Locale.ROOT)),
-                0L,
+                "microsoft".equalsIgnoreCase(providerKey) ? microsoftRequestIntervalMs : minimumRequestIntervalMs,
                 Math.max(1, csafDocumentFetchMaxAttempts),
                 Math.max(0L, csafDocumentRetryBackoffMs)
         );
@@ -114,6 +119,8 @@ public class CsafDocumentFetcher {
         String category = failureCategory(terminalException);
         boolean retryable = context.attempt() < policy.maxRetries() && isRetryableCategory(category);
         Long retryDelay = context.retryAfterDelayMs();
+        if (Integer.valueOf(429).equals(context.statusCodeValue()))
+            retryDelay = Math.max(60_000L, retryDelay == null ? 0L : retryDelay);
         return new OutboundFailureDecision<>(retryable, retryDelay, terminalException);
     }
 }

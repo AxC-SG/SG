@@ -1586,9 +1586,10 @@ export function ConfigurationsPage() {
 
 // ── SuppressionSection — standalone component (hoisted) ─────────────────────
 
-const ALL_VULN_SOURCES: VulnerabilitySourceSystem[] = ['nvd', 'kev', 'ghsa', 'redhat', 'microsoft', 'euvd', 'jvn', 'advisory', 'epss'];
+const ALL_VULN_SOURCES: VulnerabilitySourceSystem[] = ['nvd', 'kev', 'ghsa', 'redhat', 'microsoft', 'euvd', 'jvn', 'advisory', 'epss', 'deps-dev'];
 
 const VULNERABILITY_SOURCE_COPY: Record<VulnerabilitySourceSystem, { label: string; description: string; badge: string }> = {
+  'deps-dev': { label: 'deps.dev package advisories', description: 'Reviewed and published advisory evidence for exact public package versions. Package enrichment and tenant external lookup permissions are configured separately.', badge: 'Package advisory evidence' },
   advisory: { label: 'Manual advisories', description: 'Approved advisory imports and their affected product rules.', badge: 'SG' },
   epss: { label: 'EPSS', description: 'Approved exploitation probability enrichment; does not establish applicability.', badge: 'FIRST' },
   nvd: {
@@ -1662,7 +1663,7 @@ export function VulnerabilitySourcesSection({ canEdit }: { canEdit: boolean }) {
     {processing.data && <p role="status">Processing: {processing.data.status} · revision {processing.data.completed_revision}/{processing.data.required_revision} · release {processing.data.current_release_id ?? 'Awaiting first publication'}{processing.data.last_error ? ` · ${processing.data.last_error}` : ''}</p>}
     {[configs.error, processing.error, toggle.error].filter(Boolean).map((error, index) => <p role="alert" className="notice error" key={index}>{error instanceof Error ? error.message : 'Request failed'}</p>)}
     {configs.isLoading ? <p>Loading vulnerability sources…</p> : ALL_VULN_SOURCES.map((source) => {
-      const enabled = configs.data?.find((config) => config.sourceSystem === source)?.enabledForCorrelation ?? true;
+      const enabled = configs.data?.find((config) => config.sourceSystem === source)?.enabledForCorrelation ?? (source !== 'deps-dev');
       const copy = VULNERABILITY_SOURCE_COPY[source];
       return <article className="panel" key={source}><h4>{copy.label}</h4><p>{copy.description}</p><button type="button" className="btn btn-secondary" role="switch" aria-checked={enabled} aria-label={`${copy.label} source`} disabled={!canEdit || toggle.isPending} onClick={() => toggle.mutate({ source, enabled: !enabled })}>{enabled ? 'Enabled' : 'Disabled'}</button></article>;
     })}

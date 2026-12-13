@@ -100,6 +100,9 @@ public class BomSourceService {
             BomSource existing = sourceRepository.findForUpdate(request.explicitSourceId())
                     .orElseThrow(() -> new IOException(
                             "Unknown BOM source " + request.explicitSourceId()));
+            if (!existing.getTenantId().equals(tenant.getId()) || !java.util.Objects.equals(existing.getAssetId(),request.assetId())) {
+                throw new IOException("BOM source does not belong to the selected application");
+            }
             if (existing.getBomType() != request.bomType()) {
                 throw new IOException("BOM source " + existing.getId() + " holds "
                         + existing.getBomType() + " documents, not " + request.bomType());

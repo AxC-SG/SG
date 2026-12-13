@@ -350,6 +350,7 @@ public class NvdSyncService {
         } catch (VulnerabilityAttemptService.StaleAttemptException stale) {
             throw stale;
         } catch (RuntimeException failure) {
+            org.slf4j.LoggerFactory.getLogger(NvdSyncService.class).warn("NVD checkpoint initialization failed for run {}",run.getId(),failure);
             syncRunService.completeRun(run, "failed", 0, 0, 0, 0, unavailableCheckpoint().message());
             return null;
         }

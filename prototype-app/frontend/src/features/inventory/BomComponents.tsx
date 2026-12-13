@@ -1,3 +1,6 @@
+import { packageStateClass } from '../package-intelligence/presentation';
+import { usePackageStatuses } from '../package-intelligence/usePackageStatuses';
+import { isVulnerableComponent } from './componentSecurity';
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type ApplicationRiskSummary, type BomComponentSummaryItem } from '../../api/client';
@@ -105,13 +108,12 @@ function WidgetRow({
   activeFilter: WidgetFilter;
   onFilter: (f: WidgetFilter) => void;
 }) {
-  const vulnerable = items.filter((c) => c.totalCveCount > 0).length;
+  const vulnerable = items.filter(isVulnerableComponent).length;
   const eol = items.filter((c) => c.isEol).length;
   const bomMapped = items.filter((c) => c.bomTypes.length > 0).length;
   const unmapped = items.length - bomMapped;
   const aiBom = items.filter((c) => c.bomTypes.includes('AI_BOM')).length;
   const cbom = items.filter((c) => c.bomTypes.includes('CBOM')).length;
-  const licenses = new Set(items.map((c) => c.license).filter(Boolean)).size;
   const apps = new Set(items.map((c) => c.assetName)).size;
 
   const stats: { key: WidgetFilter; label: string; value: React.ReactNode; sub: string; color: string; clickable: boolean }[] = [
@@ -122,11 +124,10 @@ function WidgetRow({
     { key: 'eol',        label: 'EOL Components',        value: eol,                           sub: 'past end-of-life',                                                  color: '#d88f3d', clickable: true },
     { key: 'ai_bom',     label: 'AI/ML Libraries',       value: aiBom,                         sub: 'from AI BOMs',                                                      color: '#7c3aed', clickable: true },
     { key: 'cbom',       label: 'Crypto Libraries',      value: cbom,                          sub: 'from CBOMs',                                                        color: '#0891b2', clickable: true },
-    { key: 'all',        label: 'Licenses',              value: licenses,                       sub: 'unique licenses',                                                   color: 'var(--dp-text-2)', clickable: true },
   ];
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, marginBottom: 20 }}>
+    <div className="inventory-component-stats">
       {stats.map(({ key, label, value, sub, color, clickable }, idx) => {
         const isActive = activeFilter === key && key !== 'all';
         return (
@@ -135,19 +136,49 @@ function WidgetRow({
             className="panel"
             onClick={clickable ? () => onFilter(activeFilter === key && key !== 'all' ? 'all' : key) : undefined}
             style={{
-              padding: '14px 16px', cursor: clickable ? 'pointer' : 'default',
+              padding: '10px 12px', cursor: clickable ? 'pointer' : 'default',
               outline: isActive ? `2px solid ${color}` : 'none',
               outlineOffset: -2,
             }}
           >
             <div className="panel-caption" style={{ marginBottom: 4, fontSize: 11 }}>{label}</div>
-            <div style={{ fontSize: 24, fontWeight: 700, color }}>{value}</div>
+            <div style={{ fontSize: 22, fontWeight: 700, color }}>{value}</div>
             <div className="panel-caption" style={{ marginTop: 3, fontSize: 11 }}>{sub}</div>
           </div>
         );
       })}
     </div>
   );
+}
+
+function LicenseBreakdown({ items, activeLicense, onLicenseFilter }: {
+  items: BomComponentSummaryItem[];
+  activeLicense: string | null;
+  onLicenseFilter: (license: string | null) => void;
+}) {
+  const counts = new Map<string, number>();
+  for (const component of items) {
+    const license = component.license?.trim() ?? '';
+    counts.set(license, (counts.get(license) ?? 0) + 1);
+  }
+  const rows = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const max = Math.max(1, ...counts.values());
+  return <section className="panel inventory-license-chart" aria-label="License distribution">
+    <div className="panel-header"><div>
+      <h4 style={{ margin: 0 }}>Licenses</h4>
+      <span className="panel-caption">Components by declared license · select a bar to filter</span>
+    </div></div>
+    {rows.length === 0 ? <p className="panel-caption">No component license data available.</p> :
+      <div className="inventory-license-bars">
+        {rows.map(([license, count]) => <button type="button" key={license}
+          className="inventory-license-bar" aria-pressed={activeLicense === license}
+          aria-label={`${license || 'Not declared'}: ${count} components`}
+          onClick={() => onLicenseFilter(activeLicense === license ? null : license)}>
+          <span className="inventory-license-label"><span>{license || 'Not declared'}</span><strong>{count.toLocaleString()}</strong></span>
+          <span className="inventory-license-track" aria-hidden="true"><span style={{ width: `${count / max * 100}%` }} /></span>
+        </button>)}
+      </div>}
+  </section>;
 }
 
 function EcosystemBreakdown({
@@ -168,7 +199,7 @@ function EcosystemBreakdown({
   const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5);
 
   return (
-    <div className="panel" style={{ padding: 16 }}>
+    <div className="panel">
       <div className="panel-header" style={{ marginBottom: 12 }}>
         <h4 style={{ margin: 0 }}>Ecosystem Breakdown</h4>
       </div>
@@ -224,7 +255,7 @@ function BomTypeBreakdown({
   const unmappedCount = items.filter((c) => c.bomTypes.length === 0).length;
 
   return (
-    <div className="panel" style={{ padding: 16 }}>
+    <div className="panel">
       <div className="panel-header" style={{ marginBottom: 12 }}>
         <div>
           <h4 style={{ margin: 0 }}>BOM Type Distribution</h4>
@@ -272,6 +303,10 @@ export function BomComponents() {
   const [ecosystemFilter, setEcosystemFilter] = React.useState('');
   const [riskFilter, setRiskFilter] = React.useState('');
   const [bomTypeFilter, setBomTypeFilter] = React.useState('');
+  const [licenseFilter, setLicenseFilter] = React.useState<string | null>(null);
+  const [showPackageIntelligence, setShowPackageIntelligence] = React.useState(false);
+  const [enrichmentFilter, setEnrichmentFilter] = React.useState('');
+  const [packageSignalFilter, setPackageSignalFilter] = React.useState('');
   const [widgetFilter, setWidgetFilter] = React.useState<WidgetFilter>('all');
   const [page, setPage] = React.useState(0);
 
@@ -291,6 +326,8 @@ export function BomComponents() {
 
   const items = React.useMemo(() => data ?? [], [data]);
 
+  const packageStatuses = usePackageStatuses(items.map(item => item.componentId), showPackageIntelligence);
+
   // Build application count per package name+version
   const appCountMap = React.useMemo(() => {
     const m = new Map<string, Set<string>>();
@@ -305,13 +342,19 @@ export function BomComponents() {
   const ecosystems = [...new Set(items.map((c) => (c.ecosystem ?? '').toLowerCase()).filter(Boolean))].sort();
 
   const filtered = items.filter((c) => {
+    const packageStatus = packageStatuses.data?.[c.componentId];
+    if (showPackageIntelligence && enrichmentFilter && (packageStatus?.state ?? 'UNSUPPORTED') !== enrichmentFilter) return false;
+    if (showPackageIntelligence && packageSignalFilter === 'deprecated' && !packageStatus?.deprecated) return false;
+    if (showPackageIntelligence && packageSignalFilter === 'provenance' && !packageStatus?.provenanceAvailable) return false;
+    if (showPackageIntelligence && packageSignalFilter === 'license' && !packageStatus?.licenseDifference) return false;
     if (query && !(c.packageName ?? '').toLowerCase().includes(query.toLowerCase())) return false;
     if (ecosystemFilter && (c.ecosystem ?? '').toLowerCase() !== ecosystemFilter) return false;
     if (riskFilter && c.riskLevel !== riskFilter) return false;
+    if (licenseFilter !== null && (c.license?.trim() ?? '') !== licenseFilter) return false;
     if (bomTypeFilter && !c.bomTypes.includes(bomTypeFilter)) return false;
     if (widgetFilter === 'bom_mapped' && c.bomTypes.length === 0) return false;
     if (widgetFilter === 'unmapped' && c.bomTypes.length > 0) return false;
-    if (widgetFilter === 'vulnerable' && c.totalCveCount === 0) return false;
+    if (widgetFilter === 'vulnerable' && !isVulnerableComponent(c)) return false;
     if (widgetFilter === 'eol' && !c.isEol) return false;
     if (widgetFilter === 'ai_bom' && !c.bomTypes.includes('AI_BOM')) return false;
     if (widgetFilter === 'cbom' && !c.bomTypes.includes('CBOM')) return false;
@@ -321,7 +364,7 @@ export function BomComponents() {
   const totalPages = Math.ceil(filtered.length / PAGE_SIZE);
   const paginated = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
-  const hasFilters = query || ecosystemFilter || riskFilter || bomTypeFilter || widgetFilter !== 'all';
+  const hasFilters = enrichmentFilter || packageSignalFilter || query || ecosystemFilter || riskFilter || bomTypeFilter || licenseFilter !== null || widgetFilter !== 'all';
 
   const resetPage = () => setPage(0);
 
@@ -398,6 +441,8 @@ export function BomComponents() {
           // facet filters (ecosystem/risk/BOM-type/search) so a stale facet selection can't
           // silently intersect with the widget's filter and make the click look like a no-op.
           setWidgetFilter(f);
+          setEnrichmentFilter(''); setPackageSignalFilter('');
+          setLicenseFilter(null);
           setEcosystemFilter('');
           setRiskFilter('');
           setBomTypeFilter('');
@@ -406,7 +451,11 @@ export function BomComponents() {
         }}
       />
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 20 }}>
+      <div className="inventory-component-breakdowns">
+        <LicenseBreakdown items={items} activeLicense={licenseFilter} onLicenseFilter={license => {
+          setLicenseFilter(license); setEnrichmentFilter(''); setPackageSignalFilter(''); setWidgetFilter('all'); setEcosystemFilter(''); setRiskFilter('');
+          setBomTypeFilter(''); setQuery(''); resetPage();
+        }} />
         <EcosystemBreakdown
           items={items}
           activeEcosystem={ecosystemFilter}
@@ -462,12 +511,29 @@ export function BomComponents() {
             <option value="CBOM">CBOM</option>
             <option value="VENDOR">Vendor</option>
           </select>
+          {licenseFilter !== null && <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setLicenseFilter(null); resetPage(); }}>
+            License: {licenseFilter || 'Not declared'} ×
+          </button>}
           {hasFilters && (
             <button type="button" className="btn btn-secondary btn-sm"
-              onClick={() => { setQuery(''); setEcosystemFilter(''); setRiskFilter(''); setBomTypeFilter(''); setWidgetFilter('all'); resetPage(); }}>
+              onClick={() => { setQuery(''); setEcosystemFilter(''); setRiskFilter(''); setBomTypeFilter(''); setLicenseFilter(null); setWidgetFilter('all'); setEnrichmentFilter(''); setPackageSignalFilter(''); resetPage(); }}>
               Clear filters
             </button>
           )}
+        </div>
+
+        <div className="filter-row">
+          <label><input type="checkbox" checked={showPackageIntelligence} onChange={event => { setShowPackageIntelligence(event.target.checked); setEnrichmentFilter(''); setPackageSignalFilter(''); resetPage(); }} /> Show package intelligence</label>
+          {showPackageIntelligence ? <>
+            <select className="filter-input" aria-label="Package enrichment status" value={enrichmentFilter} disabled={!packageStatuses.isSuccess} onChange={event => { setEnrichmentFilter(event.target.value); resetPage(); }}>
+              <option value="">All enrichment states</option>{['PENDING', 'ENRICHED', 'PARTIAL', 'STALE', 'UNSUPPORTED', 'FAILED'].map(state => <option key={state} value={state}>{state.toLowerCase()}</option>)}
+            </select>
+            <select className="filter-input" aria-label="Package evidence signal" value={packageSignalFilter} disabled={!packageStatuses.isSuccess} onChange={event => { setPackageSignalFilter(event.target.value); resetPage(); }}>
+              <option value="">All package signals</option><option value="deprecated">Deprecated</option><option value="provenance">Provenance available</option><option value="license">License declaration difference</option>
+            </select>
+            {packageStatuses.isFetching ? <span role="status">Loading stored package coverage…</span> : null}
+            {packageStatuses.isError ? <span role="alert">Package coverage unavailable; existing component results are retained.</span> : null}
+          </> : null}
         </div>
 
         <div className="panel-caption" style={{ padding: '0 0 8px', fontSize: 11 }}>
@@ -495,6 +561,7 @@ export function BomComponents() {
                   <th>BOM Evidence</th>
                   <th>EOL</th>
                   <th>License</th>
+                  {showPackageIntelligence ? <th>Package evidence</th> : null}
                 </tr>
               </thead>
               <tbody>
@@ -555,6 +622,7 @@ export function BomComponents() {
                         ) : <span className="panel-caption">—</span>}
                       </td>
                       <td>{c.license ?? '—'}</td>
+                      {showPackageIntelligence ? <td><button type="button" className="btn-link" onClick={event => { event.stopPropagation(); setSelectedComponent(c); setView(isCrypto(c) ? 'cbom-detail' : 'component-detail'); }}><span className={packageStateClass(packageStatuses.data?.[c.componentId]?.state ?? 'PENDING')}>{packageStatuses.isError ? 'unavailable' : packageStatuses.data?.[c.componentId]?.state.toLowerCase() ?? (packageStatuses.isFetching ? 'loading' : 'unsupported')}</span></button></td> : null}
                     </tr>
                   );
                 })}

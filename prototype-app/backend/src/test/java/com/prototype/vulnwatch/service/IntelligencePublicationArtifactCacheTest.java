@@ -12,7 +12,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 
 class IntelligencePublicationArtifactCacheTest {
-    private static final String PAGE="select * from platform.intelligence_candidate_records where candidate_id=? and id>? and validation='VALID' order by id limit 100";
+    private static final String PAGE="select * from platform.intelligence_candidate_evidence where candidate_id=? and id>? and validation='VALID' order by id limit 100";
     private static final String REDIRECT="select canonical_id from platform.intelligence_canonical_redirects where id=?";
     private final UUID candidate=UUID.randomUUID(), original=UUID.randomUUID(), canonical=UUID.randomUUID();
     private final JdbcTemplate jdbc=mock(JdbcTemplate.class);
@@ -64,6 +64,36 @@ class IntelligencePublicationArtifactCacheTest {
         var row=row(1,"TARGET",original);row.put("payload","{\"bad-column\":1}");page(0,List.of(row));
         assertThrows(IllegalStateException.class,this::apply);
         verify(jdbc,never()).update(anyString(),any(Object.class));
+    }
+    @Test void consecutiveTargetsUseOneOrderedStatementWithResolvedCanonicalIds() {
+        when(jdbc.queryForList(REDIRECT,UUID.class,original)).thenReturn(List.of(canonical));
+        page(0,List.of(row(1,"TARGET",original),row(2,"TARGET",original),row(3,"TARGET",original)));
+        apply();
+        var payload=org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).update(contains("with ordinality"),payload.capture());
+        try {
+            var records=new ObjectMapper().readTree(payload.getValue());assertEquals(3,records.size());
+            records.forEach(record->assertEquals(canonical.toString(),record.path("vulnerability_id").asText()));
+        } catch(java.io.IOException e) {throw new AssertionError(e);}
+        verify(entities).flush();verify(entities).clear();
+    }
+    @Test void repeatedTargetIdsRetainSequentialUpsertSemantics() {
+        var first=row(1,"TARGET",original);var second=row(2,"TARGET",original);
+        second.put("payload",first.get("payload"));page(0,List.of(first,second));apply();
+        verify(jdbc,never()).update(contains("with ordinality"),anyString());
+        verify(jdbc,times(2)).update(startsWith("insert into platform.vulnerability_targets "),anyString());
+    }
+    @Test void oversizedTargetPayloadsDoNotAccumulateInABulkStatement() {
+        var first=row(1,"TARGET",original);var second=row(2,"TARGET",original);
+        for(var row:List.of(first,second)) {
+            try {
+                var payload=(com.fasterxml.jackson.databind.node.ObjectNode)new ObjectMapper().readTree((String)row.get("payload"));
+                payload.put("metadata_json","x".repeat(600_000));row.put("payload",payload.toString());
+            } catch(java.io.IOException e) {throw new AssertionError(e);}
+        }
+        page(0,List.of(first,second));apply();
+        verify(jdbc,never()).update(contains("with ordinality"),anyString());
+        verify(jdbc,times(2)).update(startsWith("insert into platform.vulnerability_targets "),anyString());
     }
     private Map<String,Object> row(long id,String kind,UUID canonicalId) {
         Map<String,Object> row=new HashMap<>();row.put("id",id);row.put("kind",kind);row.put("canonical_id",canonicalId);

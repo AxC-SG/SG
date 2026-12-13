@@ -88,7 +88,7 @@ export function CbomComponentDetailPanel({ componentId, applicationName, onClose
                 <div className="panel"><strong>{open.length}</strong><span className="panel-caption">Open findings</span></div>
                 <div className="panel"><strong>{count('CRITICAL')}</strong><span className="panel-caption">Critical</span></div>
                 <div className="panel"><strong>{count('HIGH')}</strong><span className="panel-caption">High</span></div>
-                <div className="panel"><strong>{d.component.riskScore == null ? '—' : d.component.riskScore.toFixed(2)}</strong><span className="panel-caption">Risk score</span></div>
+                <div className="panel"><strong>{d.component.riskScore == null ? '—' : d.component.riskScore.toFixed(2)}</strong><span className="panel-caption">Risk score / 10</span></div>
               </div>
             </div>
 
@@ -106,6 +106,11 @@ export function CbomComponentDetailPanel({ componentId, applicationName, onClose
                 <div className="cbom-component-grid">
                   <section className="panel" aria-labelledby="cbom-details-heading">
                     <h4 id="cbom-details-heading">Details</h4>
+                    <details>
+                      <summary>How this risk score is calculated</summary>
+                      <p>Highest current rule severity: Critical 9.5, High 7.5, Medium 5, Low 2.5, Info 0.5. Multiply by sensitivity, transmission and lifecycle factors, then cap at 10. Application criticality is not a multiplier.</p>
+                      <p>Missing sensitivity, transmission or lifecycle values use a neutral multiplier of 1. Missing evidence remains unknown; this score does not establish complete coverage.</p>
+                    </details>
                     <dl>
                       <Row label="Name">{d.component.name}</Row>
                       <Row label="bom-ref"><span className="mono cbom-wrap">{d.properties.bomRef as string}</span></Row>

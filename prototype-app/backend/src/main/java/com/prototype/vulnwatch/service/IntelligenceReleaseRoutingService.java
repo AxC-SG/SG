@@ -57,7 +57,7 @@ public class IntelligenceReleaseRoutingService {
                       and exists(select 1 from platform.intelligence_candidate_records c
                                  where c.candidate_id=l.candidate_id and c.validation='VALID')
                       and not exists (
-                          select 1 from platform.intelligence_candidate_records c
+                          select 1 from platform.intelligence_candidate_evidence c
                           where c.candidate_id=l.candidate_id and c.validation='VALID' and not (
                             c.source_system='epss' and (
                               (c.kind='METADATA' and c.payload - array['epss_score','epss_updated_at']='{}'::jsonb)

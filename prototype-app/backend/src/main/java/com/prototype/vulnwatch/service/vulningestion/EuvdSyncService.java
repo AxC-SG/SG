@@ -31,6 +31,10 @@ public class EuvdSyncService {
     @org.springframework.beans.factory.annotation.Value("${app.euvd.max-pages-per-sync:200}")
     private int maxPagesPerSync;
 
+    @org.springframework.beans.factory.annotation.Value("${app.euvd.baseline-max-pages:10000}")
+    private int baselineMaxPages;
+
+
     private FeedRunCheckpointService checkpoints;
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -38,7 +42,10 @@ public class EuvdSyncService {
         this.checkpoints = checkpoints;
     }
 
-    private record Scope(EuvdApiClient.Scan request, int maxPages) {}
+    private record Scope(EuvdApiClient.Scan request, int maxPages,
+                         List<EuvdApiClient.Scan> windows,Integer expectedTotal) {
+        Scope(EuvdApiClient.Scan request,int maxPages) { this(request,maxPages,null,null); }
+    }
 
     public EuvdSyncService(
             EuvdApiClient euvdApiClient,
@@ -80,8 +87,9 @@ public class EuvdSyncService {
             var scope = checkpoints == null
                     ? new FeedRunCheckpointService.RunScope<>(new Scope(null, Math.max(1, maxPagesPerSync)), progress)
                     : checkpoints.open(run, "euvd", Scope.class,
-                            () -> new Scope(euvdApiClient.scan(), Math.max(1, maxPagesPerSync)));
+                            () -> initialScope(run));
             progress = scope.progress();
+            if (scope.input().windows() != null) return executeWindowedBaseline(run,scope,changedVulnerabilityIds);
             Map<String, Object> metadata = new java.util.LinkedHashMap<>();
             metadata.put("pageSize", scope.input().request() == null ? euvdApiClient.perPage() : scope.input().request().pageSize());
             metadata.put("maxPagesPerSync", scope.input().maxPages());
@@ -134,6 +142,62 @@ public class EuvdSyncService {
         } catch (Exception failure) {
             return complete(run, progress, "failed", failure.getMessage());
         }
+    }
+
+    private Scope initialScope(SyncRun run) {
+        boolean baseline = false;
+        if (run.getMetadataJson() != null) {
+            try {
+                baseline = new com.fasterxml.jackson.databind.ObjectMapper()
+                        .readTree(run.getMetadataJson()).path("fullBaseline").asBoolean(false);
+            } catch (java.io.IOException invalid) {
+                throw new IllegalArgumentException("Invalid EUVD run metadata", invalid);
+            }
+        }
+        if (baseline) {
+            var request = euvdApiClient.baseline();
+            Integer total = euvdApiClient.fetchPage(0,request).totalResults();
+            if (total == null) throw new IllegalStateException("EUVD baseline requires a reported catalog total");
+            return new Scope(request,Math.max(1,baselineMaxPages),euvdApiClient.baselineWindows(),total);
+        }
+        return new Scope(euvdApiClient.scan(),Math.max(1,maxPagesPerSync));
+    }
+
+    private IngestionResult executeWindowedBaseline(SyncRun run,FeedRunCheckpointService.RunScope<Scope> saved,Set<UUID> changed) {
+        var progress=saved.progress();
+        try {
+            var windows=saved.input().windows();
+            if(windows.isEmpty())throw new IllegalStateException("EUVD baseline windows are empty");
+            syncRunService.applyRunMetadata(run,"euvd",Map.of("acquisition",
+                    windows.get(0).fromUpdatedDate()!=null ? "updated-date-windows" : "publication-date-windows",
+                    "windows",windows.size(),"expectedTotal",saved.input().expectedTotal()));
+            while(!progress.finished() && progress.nextBatch()<saved.input().maxPages()) {
+                String[] cursor=(progress.cursor()==null?"0:0:-1:0":progress.cursor()).split(":");
+                if(cursor.length!=4)throw new IllegalStateException("Legacy partition checkpoint requires a fresh full-date baseline");
+                int window=Integer.parseInt(cursor[0]),position=Integer.parseInt(cursor[1]),
+                        expected=Integer.parseInt(cursor[2]),consumed=Integer.parseInt(cursor[3]);
+                if(window<0 || window>=windows.size() || position<0 || position>=saved.input().maxPages())throw new IllegalStateException("EUVD window exceeded the bounded page budget");
+                var page=euvdApiClient.fetchPage(position,windows.get(window));
+                Integer total=page.totalResults();
+                if(page.pageNumber()!=position || total==null || total<0 || total>saved.input().expectedTotal() || (expected>=0 && total!=expected))
+                    throw new IllegalStateException("EUVD window total or page changed; coverage cannot be confirmed");
+                int fetched=Math.addExact(consumed,page.records().size());
+                if(fetched>total || (page.records().size()<page.pageSize() && fetched<total))
+                    throw new IllegalStateException("EUVD window returned incomplete coverage");
+                boolean end=fetched==total;
+                String next=end?(window+1)+":0:-1:0":window+":"+(position+1)+":"+total+":"+fetched;
+                boolean finished=end && window+1==windows.size();
+                if(finished && Math.addExact(progress.fetched(),page.records().size())!=saved.input().expectedTotal())
+                    throw new IllegalStateException("EUVD dated coverage differs from the frozen catalog total");
+                progress=checkpoints.commit(run,progress,progress.cursor(),page.records().stream()
+                        .map(EuvdApiClient.EuvdRecord::sourceRecordId).toList(),next,saved.input().expectedTotal(),finished,
+                        ()->stagePage(page.records(),changed));
+            }
+            if(!progress.finished())throw new IllegalStateException("EUVD baseline page budget exhausted");
+            effectsService.recomputeCveDeltas(changed);
+            return complete(run,progress,"completed","EUVD full dated baseline complete");
+        } catch(VulnerabilityAttemptService.StaleAttemptException stale) { throw stale; }
+        catch(Exception failure) { return complete(run,progress,"failed",failure.getMessage()); }
     }
 
     private FeedRunCheckpointService.Counts stagePage(List<EuvdApiClient.EuvdRecord> records, Set<UUID> changed) {

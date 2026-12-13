@@ -22,7 +22,11 @@ public interface BomComponentContributionRepository
     /** Claims carried by one document version, for when that document is deleted. */
     List<BomComponentContribution> findByBomId(UUID bomId);
 
+    List<BomComponentContribution> findByBomIdIn(java.util.Collection<UUID> bomIds);
+
     List<BomComponentContribution> findByInventoryComponentId(UUID inventoryComponentId);
+
+    List<BomComponentContribution> findByInventoryComponentIdIn(java.util.Collection<UUID> componentIds);
 
     /**
      * Every claim standing against a component. Reconciliation reads this to decide whether

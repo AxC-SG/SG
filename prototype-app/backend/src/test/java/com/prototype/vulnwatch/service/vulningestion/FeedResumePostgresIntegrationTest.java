@@ -54,6 +54,65 @@ class FeedResumePostgresIntegrationTest {
     @MockitoBean CsafDocumentFetcher fetcher;
     @MockitoBean VulnerabilitySourceFilterConfigService filters;
 
+    @Test void fullEuvdBaselineResumesItsFrozenDateWindowAndChecksCatalogCoverage() {
+        var baseline=new EuvdApiClient.Scan("https://example.test/search",100,null,null);
+        var first=new EuvdApiClient.Scan(baseline.endpoint(),100,null,null,"2026-10-01","2026-10-07");
+        var second=new EuvdApiClient.Scan(baseline.endpoint(),100,null,null,"2026-10-08","2026-10-14");
+        when(euvdApi.baseline()).thenReturn(baseline);when(euvdApi.baselineWindows()).thenReturn(List.of(first,second));
+        when(euvdApi.fetchPage(0,baseline)).thenReturn(new EuvdApiClient.EuvdPage(List.of(),2,0,100));
+        when(euvdApi.fetchPage(0,first)).thenReturn(new EuvdApiClient.EuvdPage(List.of(new EuvdApiClient.EuvdRecord(
+                "EUVD-2026-93001","CVE-2026-93001","Fixture",null,null,null,null,null,null,null,null,"{}")),1,0,100));
+        doThrow(new WorkerStopped()).when(euvdApi).fetchPage(0,second);
+        UUID id=TenantContext.runAsPlatform(()->runs.prepareQueuedRun("EUVD",List.of("EUVD"),java.util.Map.of("fullBaseline",true)).run().getId());
+        interrupt(id,euvd::executeEuvdSyncAsync);
+        doReturn(new EuvdApiClient.EuvdPage(List.of(new EuvdApiClient.EuvdRecord(
+                "EUVD-2026-93002","CVE-2026-93002","Fixture",null,null,null,null,null,null,null,null,"{}")),1,0,100)).when(euvdApi).fetchPage(0,second);
+        execute(id,euvd::executeEuvdSyncAsync);assertCompleted(id);
+        verify(euvdApi,times(1)).fetchPage(0,first);verify(euvdApi,times(1)).baselineWindows();
+    }
+
+    @Test void fullEuvdBaselineCannotPublishIfDatedCoverageOmitsCatalogRecords() {
+        var baseline=new EuvdApiClient.Scan("https://example.test/search",100,null,null);
+        var window=new EuvdApiClient.Scan(baseline.endpoint(),100,null,null,"2026-10-01","2026-10-07");
+        when(euvdApi.baseline()).thenReturn(baseline);when(euvdApi.baselineWindows()).thenReturn(List.of(window));
+        when(euvdApi.fetchPage(0,baseline)).thenReturn(new EuvdApiClient.EuvdPage(List.of(),2,0,100));
+        when(euvdApi.fetchPage(0,window)).thenReturn(new EuvdApiClient.EuvdPage(List.of(new EuvdApiClient.EuvdRecord(
+                "EUVD-2026-93003","CVE-2026-93003","Fixture",null,null,null,null,null,null,null,null,"{}")),1,0,100));
+        UUID id=TenantContext.runAsPlatform(()->runs.prepareQueuedRun("EUVD",List.of("EUVD"),java.util.Map.of("fullBaseline",true)).run().getId());
+        execute(id,euvd::executeEuvdSyncAsync);assertEquals("failed",status(id));assertEquals(0,observations(id));
+    }
+
+    @Test void datedWindowCanReadBeyondPageTwoHundredWithoutDroppingUnscoredRecords() {
+        var baseline=new EuvdApiClient.Scan("https://example.test/search",1,null,null);
+        var window=new EuvdApiClient.Scan(baseline.endpoint(),1,"2024-08-04","2024-08-04");
+        when(euvdApi.baseline()).thenReturn(baseline);when(euvdApi.baselineWindows()).thenReturn(List.of(window));
+        when(euvdApi.fetchPage(0,baseline)).thenReturn(new EuvdApiClient.EuvdPage(List.of(),201,0,1));
+        for(int page=0;page<=200;page++) {
+            var record=new EuvdApiClient.EuvdRecord("EUVD-2026-95"+page,"CVE-2026-95"+String.format("%03d",page),
+                    "Unscored",null,null,null,null,null,null,null,null,"{}");
+            when(euvdApi.fetchPage(page,window)).thenReturn(new EuvdApiClient.EuvdPage(List.of(record),201,page,1));
+        }
+        UUID id=TenantContext.runAsPlatform(()->runs.prepareQueuedRun("EUVD",List.of("EUVD"),java.util.Map.of("fullBaseline",true)).run().getId());
+        execute(id,euvd::executeEuvdSyncAsync);
+        assertEquals("completed",status(id));assertEquals(201,observations(id));
+        verify(euvdApi).fetchPage(200,window);
+    }
+
+    @Test void aFailedAttemptCanResumeItsFrozenPageWithoutRefetchingCommittedEvidence() {
+        var scope=new EuvdApiClient.Scan("https://euvd.enisa.europa.eu/api/search",1,"2026-10-01","2026-10-31");
+        when(euvdApi.scan()).thenReturn(scope);
+        when(euvdApi.fetchPage(0,scope)).thenReturn(new EuvdApiClient.EuvdPage(List.of(new EuvdApiClient.EuvdRecord(
+                "EUVD-2026-92001","CVE-2026-92001","Fixture",null,null,null,null,null,null,null,null,"{}")),2,0,1));
+        when(euvdApi.fetchPage(1,scope)).thenThrow(new IllegalStateException("Provider temporarily unavailable"));
+        UUID id=TenantContext.runAsPlatform(()->euvd.triggerEuvdSync().runId());
+        execute(id,euvd::executeEuvdSyncAsync);assertEquals("failed",status(id));
+        doReturn(new EuvdApiClient.EuvdPage(List.of(new EuvdApiClient.EuvdRecord(
+                "EUVD-2026-92002","CVE-2026-92002","Fixture",null,null,null,null,null,null,null,null,"{}")),2,1,1)).when(euvdApi).fetchPage(1,scope);
+        TenantContext.runAsPlatform(()->{runs.resumeCheckpointedRun(id);return null;});
+        execute(id,euvd::executeEuvdSyncAsync);assertCompleted(id);assertEquals(2,observations(id));
+        verify(euvdApi).scan();verify(euvdApi).fetchPage(0,scope);
+    }
+
     @Test
     void euvdResumesTheFrozenUpdatedDateWindow() {
         var scope = new EuvdApiClient.Scan("https://euvd.enisa.europa.eu/api/search", 1, "2026-10-01", "2026-10-31");
@@ -126,6 +185,19 @@ class FeedResumePostgresIntegrationTest {
         verify(filters).resolvePlatformGhsaFilters();
         verify(outbound).exchange(eq(first.get()), eq(HttpMethod.GET), any(), eq(String.class), anyString(), any(), any());
         assertTrue(watermarks.completedUntil(scope).isPresent());
+    }
+
+    @Test void transientDocumentFailuresRecoverAtomicallyWithoutChangingTheManifestCursor() {
+        var roots=new CsafDistributionSet("https://example.test/advisories","https://example.test/vex");
+        var document=new CsafDocumentRef("https://example.test/advisories/recovered.json",false);
+        when(discovery.discoverDistributions(CsafProvider.REDHAT)).thenReturn(roots);
+        when(discovery.collectDocumentRefs(roots,CsafProvider.REDHAT)).thenReturn(List.of(document));
+        when(fetcher.fetch(document.url(),"redhat")).thenReturn(CsafDocumentFetchResult.failure(3,"HTTP_429","cooldown"),
+                CsafDocumentFetchResult.success("{\"document\":{\"tracking\":{\"id\":\"recovered\"}},\"vulnerabilities\":[{\"cve\":\"CVE-2026-92003\"}]}",1));
+        UUID id=TenantContext.runAsPlatform(()->csaf.triggerRedhatCsafSync().runId());execute(id,csaf::executeRedhatCsafSyncAsync);
+        assertEquals("completed",status(id));assertEquals(1,observations(id));assertEquals(1,committedBatches(id));
+        assertEquals(0,jdbc.queryForObject("select failed from platform.feed_run_checkpoints where run_id=?",Integer.class,id));
+        assertEquals(1,jdbc.queryForObject("select count(*) from platform.feed_run_checkpoint_keys where run_id=? and key_kind='RECOVERED_DOCUMENT'",Integer.class,id));
     }
 
     @Test

@@ -1,4 +1,6 @@
+import { PackageIntelligencePanel } from '../package-intelligence/PackageIntelligencePanel';
 import React from 'react';
+import { BomEvaluationPanel } from './BomEvaluationPanel';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ApplicationRiskSummary, type BomComponentDetail, type BomComponentSummaryItem } from '../../api/client';
@@ -533,21 +535,45 @@ function LifecycleTab({ d }: { d: BomComponentDetail }) {
   );
 }
 
+function EvaluateComponent({ componentId }: { componentId: string }) {
+  const [selected, setSelected] = React.useState(0);
+  const start = useMutation({ mutationFn: () => api.startBomEvaluationScope({ scope: 'COMPONENT', targetId: componentId, mode: 'ALL' }) });
+  const jobs = start.data ?? [];
+  const chosen = jobs[selected] ?? jobs[0];
+  return <details className="panel" style={{padding:16}}><summary>Evaluate this component</summary>
+    <p>Evaluate only this component in its associated active BOMs. Existing analyst decisions and source documents are retained.</p>
+    <button disabled={start.isPending} onClick={() => start.mutate()}>Evaluate selected component</button>
+    {start.isError && <p role="alert">{start.error instanceof Error ? start.error.message : 'Component evaluation could not be queued.'}</p>}
+    {start.isSuccess && jobs.length === 0 && <p>No active BOM scope was found for this component. Its source mapping needs review.</p>}
+    {jobs.length > 1 && <label>Associated BOM evaluation <select value={selected} onChange={event => setSelected(Number(event.target.value))}>{jobs.map((j,index) => <option key={j.id} value={index}>{j.bomId}</option>)}</select></label>}
+    {chosen && <BomEvaluationPanel key={chosen.bomId} bomId={chosen.bomId} componentId={componentId} />}
+  </details>;
+}
+
+function CorrelationEvidence({ componentId }: { componentId: string }) {
+  const [expanded, setExpanded] = React.useState(false);
+  const evidence = useQuery({ queryKey: ['bom-correlation', componentId], queryFn: () => api.getBomCorrelationExplanations(componentId), enabled: expanded });
+  return <details onToggle={event => setExpanded(event.currentTarget.open)} className="panel" style={{padding:16}}>
+    <summary>Why did this component match?</summary>
+    <p>Document links, confirmed applicability, and unknown outcomes have different meanings. No result does not establish that this component is safe.</p>
+    {expanded && evidence.isPending && <p role="status">Loading correlation evidence…</p>}
+    {evidence.isError && <p role="alert">Correlation evidence could not be loaded.</p>}
+    {evidence.data?.length === 0 && <p>No correlation decisions are recorded. Evaluation or additional identity/version evidence may be needed.</p>}
+    {evidence.data?.map((e, index) => <div key={`${e.advisory}-${index}`}><h4>{e.advisory} · {e.state}</h4><p>{e.detail ?? e.reason ?? 'No explanation supplied'}</p><p>Match: {e.matchedBy ?? 'Unknown'} · Source: {e.source ?? 'Unknown'}{e.confidence != null ? ` · Confidence: ${e.confidence}` : ''}{e.evaluatedAt ? ` · Evaluated: ${new Date(e.evaluatedAt).toLocaleString()}` : ''}</p></div>)}
+  </details>;
+}
+
 // ── Findings tab ─────────────────────────────────────────────────────────────
 
 function FindingsTab({ d, onCountLoaded }: { d: BomComponentDetail; onCountLoaded?: (count: number) => void }) {
   const findingsQuery = useQuery({
-    queryKey: ['findings', 'component', d.packageName, d.ecosystem],
-    queryFn: () => api.listFindings({
-      packageName: d.packageName,
-      ecosystem: d.ecosystem ?? undefined,
-      size: 100,
-    }),
+    queryKey: ['findings', 'component', d.componentId],
+    queryFn: () => api.getBomComponentFindings(d.componentId),
   });
 
   const { data, isPending, isError } = findingsQuery;
   React.useEffect(() => {
-    if (data) onCountLoaded?.(data.items?.length ?? 0);
+    if (data) onCountLoaded?.(data.length);
   }, [data, onCountLoaded]);
 
   if (isPending) {
@@ -572,12 +598,12 @@ function FindingsTab({ d, onCountLoaded }: { d: BomComponentDetail; onCountLoade
     );
   }
 
-  const findings: Finding[] = data?.items ?? [];
+  const findings: Finding[] = data ?? [];
 
   if (findings.length === 0) {
     return (
       <div className="empty-state">
-        <p>No findings created for <strong>{d.packageName}</strong>.</p>
+        <p>No open findings for <strong>{d.packageName}</strong>.</p>
       </div>
     );
   }
@@ -590,7 +616,7 @@ function FindingsTab({ d, onCountLoaded }: { d: BomComponentDetail; onCountLoade
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div className="panel-caption" style={{ fontSize: 11 }}>
-        {findings.length} finding{findings.length !== 1 ? 's' : ''} for {d.packageName}
+        {findings.length} open finding{findings.length !== 1 ? 's' : ''} for {d.packageName}
         {d.ecosystem ? ` (${d.ecosystem})` : ''}
       </div>
       <div className="table-scroll">
@@ -728,7 +754,7 @@ function FindingConfigModal({
     onSuccess: (results) => {
       const created = results.reduce((s, r) => s + r.createdCount + r.reopenedCount, 0);
       const already = results.reduce((s, r) => s + r.alreadyOpenCount, 0);
-      void queryClient.invalidateQueries({ queryKey: ['findings', 'component', d.packageName] });
+      void queryClient.invalidateQueries({ queryKey: ['findings', 'component'] });
       onCreated(created > 0
         ? `Created or reopened ${created} finding(s).${already > 0 ? ` ${already} already open.` : ''}`
         : `${already} finding(s) already open — nothing new to create.`
@@ -921,6 +947,7 @@ export function BomComponentDetailPanel({
   relatedAssetIds = [],
   assetIdToComponentId = {},
   onClose,
+  backLabel = '← Back to BOM Components',
   onSelectApp,
 }: {
   componentId: string;
@@ -928,6 +955,7 @@ export function BomComponentDetailPanel({
   relatedAssetIds?: string[];
   assetIdToComponentId?: Record<string, string>;
   onClose: () => void;
+  backLabel?: string;
   onSelectApp?: (app: ApplicationRiskSummary) => void;
 }) {
   const [activeTab, setActiveTab] = React.useState<Tab>('overview');
@@ -959,7 +987,7 @@ export function BomComponentDetailPanel({
           onClick={onClose}
           style={{ fontSize: 12 }}
         >
-          ← Back to BOM Components
+          {backLabel}
         </button>
       </div>
 
@@ -1007,7 +1035,14 @@ export function BomComponentDetailPanel({
       {d && (
         <>
           <TabBar active={activeTab} tabs={tabs} onSelect={setActiveTab} />
-          {activeTab === 'overview'        && <OverviewTab d={d} />}
+          {activeTab === 'overview' && (
+            <>
+              <OverviewTab d={d} />
+              <PackageIntelligencePanel subjectId={d.componentId} />
+              <EvaluateComponent componentId={d.componentId} />
+              <CorrelationEvidence componentId={d.componentId} />
+            </>
+          )}
           {activeTab === 'applications'    && <ApplicationsTab d={d} relatedAssetIds={relatedAssetIds} assetIdToComponentId={assetIdToComponentId} onSelectApp={onSelectApp} />}
           {activeTab === 'vulnerabilities' && <VulnerabilitiesTab d={d} />}
           {activeTab === 'lifecycle'       && <LifecycleTab d={d} />}

@@ -100,6 +100,12 @@ public class JvnApiClient {
 
     public Scan scan() { return new Scan(apiUrl, perPage()); }
 
+    public Scan historicalYear(int year) {
+        int current = java.time.Year.now(java.time.ZoneOffset.UTC).getValue();
+        if (year < 2002 || year > current) throw new IllegalArgumentException("JVN year outside published history");
+        return new Scan("https://jvndb.jvn.jp/en/rss/years/jvndb_" + year + ".rdf", perPage());
+    }
+
     /** Fetches one page from either the legacy MyJVN API or a JVNDBRSS feed. */
     public JvnPage fetchPage(int startItem) {
         return fetchPage(startItem, scan());

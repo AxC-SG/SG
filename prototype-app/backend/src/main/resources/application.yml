@@ -223,8 +223,8 @@ app:
     default-schema: ${APP_DEFAULT_TENANT_SCHEMA:tenant_default}
     enforce-schema-version: ${APP_ENFORCE_TENANT_SCHEMA_VERSION:false}
     # Defaults must equal TenantSchemaCompatibility; MigrationCatalogTest fails when they drift.
-    minimum-compatible-schema-version: ${APP_MINIMUM_TENANT_SCHEMA_VERSION:96}
-    maximum-compatible-schema-version: ${APP_MAXIMUM_TENANT_SCHEMA_VERSION:96}
+    minimum-compatible-schema-version: ${APP_MINIMUM_TENANT_SCHEMA_VERSION:98}
+    maximum-compatible-schema-version: ${APP_MAXIMUM_TENANT_SCHEMA_VERSION:98}
   test-personas:
     enabled: ${APP_TEST_PERSONAS_ENABLED:false}
     token-ttl-minutes: ${APP_TEST_PERSONA_TOKEN_TTL_MINUTES:60}
@@ -290,6 +290,7 @@ app:
       advisories-distribution-url: ${MICROSOFT_CSAF_ADVISORIES_DISTRIBUTION_URL:https://msrc.microsoft.com/csaf/advisories}
       vex-distribution-url: ${MICROSOFT_CSAF_VEX_DISTRIBUTION_URL:https://msrc.microsoft.com/csaf/vex}
     redhat:
+      max-response-bytes: ${APP_CSAF_REDHAT_MAX_RESPONSE_BYTES:268435456}
       provider-metadata-url: ${REDHAT_CSAF_PROVIDER_METADATA_URL:https://security.access.redhat.com/data/csaf/v2/provider-metadata.json}
       advisories-distribution-url: ${REDHAT_CSAF_ADVISORIES_DISTRIBUTION_URL:https://security.access.redhat.com/data/csaf/v2/advisories}
       vex-distribution-url: ${REDHAT_CSAF_VEX_DISTRIBUTION_URL:https://security.access.redhat.com/data/csaf/v2/vex}
@@ -305,7 +306,7 @@ app:
     # updated-date filters, so refresh a rolling window and retain strict pagination checks.
     updated-window-days: ${EUVD_UPDATED_WINDOW_DAYS:7}
     max-pages-per-sync: ${EUVD_MAX_PAGES_PER_SYNC:200}
-    min-request-interval-ms: ${EUVD_MIN_REQUEST_INTERVAL_MS:${HTTP_OUTBOUND_MIN_REQUEST_INTERVAL_MS:0}}
+    min-request-interval-ms: ${EUVD_MIN_REQUEST_INTERVAL_MS:1500}
     max-retries: ${EUVD_MAX_RETRIES:${HTTP_OUTBOUND_MAX_RETRIES:3}}
     retry-base-backoff-ms: ${EUVD_RETRY_BASE_BACKOFF_MS:${HTTP_OUTBOUND_RETRY_BASE_BACKOFF_MS:500}}
   correlation:
@@ -333,6 +334,7 @@ app:
       max-concurrent-per-tenant: ${APP_INGESTION_JOB_MAX_CONCURRENT_PER_TENANT:1}
       retry-delay-ms: ${APP_INGESTION_JOB_RETRY_DELAY_MS:5000}
   vulnerability-ingestion:
+    worker-threads: ${APP_VULNERABILITY_INGESTION_WORKER_THREADS:1}
     # CSAF discovery can download multi-megabyte provider indexes before the first
     # document is committed; the lease must cover that bounded discovery phase.
     lease-seconds: ${APP_VULNERABILITY_INGESTION_LEASE_SECONDS:900}

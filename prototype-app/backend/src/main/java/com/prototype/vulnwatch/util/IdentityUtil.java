@@ -46,17 +46,22 @@ public final class IdentityUtil {
         Set<String> keys = new HashSet<>();
         String normalizedEcosystem = normalize(ecosystem);
         String normalizedPackage = normalize(packageName);
-        if (!normalizedEcosystem.isBlank() && !normalizedPackage.isBlank()) {
-            keys.add(coordKey(normalizedEcosystem, normalizedPackage));
-        }
-
         var parsed = PurlUtil.parse(purl);
         String purlEcosystem = normalize(parsed.ecosystem());
         String purlPackage = normalize(parsed.packageName());
-        if (!purlEcosystem.isBlank() && !purlPackage.isBlank()
-                && !"unknown".equals(purlEcosystem) && !"unknown".equals(purlPackage)) {
-            keys.add(coordKey(purlEcosystem, parsed.namespace(), purlPackage));
-            keys.add(coordKey(purlEcosystem, purlPackage));
+        String namespace = normalize(parsed.namespace());
+        boolean usablePurl = !purlEcosystem.isBlank() && !purlPackage.isBlank()
+                && !"unknown".equals(purlEcosystem) && !"unknown".equals(purlPackage);
+        if (usablePurl && !namespace.isBlank()) {
+            keys.add(coordKey(purlEcosystem, namespace, purlPackage));
+            // Provider package coordinates may flatten a namespace into the package
+            // name. Retain the namespace in both forms; never add the unscoped name.
+            String separator = "maven".equals(purlEcosystem) ? ":" : "/";
+            keys.add(coordKey(purlEcosystem, namespace + separator + purlPackage));
+        } else {
+            if (!normalizedEcosystem.isBlank() && !normalizedPackage.isBlank())
+                keys.add(coordKey(normalizedEcosystem, normalizedPackage));
+            if (usablePurl) keys.add(coordKey(purlEcosystem, purlPackage));
         }
         return keys;
     }

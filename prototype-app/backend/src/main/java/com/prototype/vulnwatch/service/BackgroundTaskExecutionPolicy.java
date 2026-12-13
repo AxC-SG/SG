@@ -40,6 +40,9 @@ public class BackgroundTaskExecutionPolicy {
 
     public boolean allowsBackgroundTask(String taskName) {
         if (stopping) return false;
+        if (runtimeRole == RuntimeRole.PACKAGE_WORKER) {
+            return Set.of("package-intelligence", "tenant-package-intelligence").contains(taskName);
+        }
         if (runtimeRole != RuntimeRole.API && runtimeRole != RuntimeRole.SCHEMA_MIGRATOR) {
             return true;
         }
@@ -68,8 +71,9 @@ public class BackgroundTaskExecutionPolicy {
             case "all" -> RuntimeRole.ALL;
             case "api" -> RuntimeRole.API;
             case "worker" -> RuntimeRole.WORKER;
+            case "package-worker" -> RuntimeRole.PACKAGE_WORKER;
             case "schema-migrator" -> RuntimeRole.SCHEMA_MIGRATOR;
-            default -> throw new IllegalStateException("APP_RUNTIME_ROLE must explicitly be all, api, worker, or schema-migrator.");
+            default -> throw new IllegalStateException("APP_RUNTIME_ROLE must explicitly be all, api, worker, package-worker, or schema-migrator.");
         };
     }
 
@@ -77,6 +81,7 @@ public class BackgroundTaskExecutionPolicy {
         ALL("all"),
         API("api"),
         WORKER("worker"),
+        PACKAGE_WORKER("package-worker"),
         SCHEMA_MIGRATOR("schema-migrator");
 
         private final String configValue;

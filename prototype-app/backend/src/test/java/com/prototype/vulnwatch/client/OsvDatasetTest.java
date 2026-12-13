@@ -15,6 +15,15 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class OsvDatasetTest {
+    @Test void rejectsArchiveLargerThanItsCompressedBudget() {
+        var rest=new RestTemplate();var server=MockRestServiceServer.bindTo(rest).build();
+        server.expect(requestTo("https://osv-vulnerabilities.storage.googleapis.com/all.zip"))
+            .andRespond(withSuccess(new byte[128],MediaType.APPLICATION_OCTET_STREAM));
+        var client=new OsvApiClient(rest);
+        org.springframework.test.util.ReflectionTestUtils.setField(client,"datasetMaxBytes",32L);
+        assertThrows(org.springframework.web.client.RestClientException.class,()->client.streamDataset(record -> fail("Oversized data must not reach staging")));
+        server.verify();
+    }
     @Test void streamsArchiveIncludingWithdrawalsAndUnknownSchemaFields() throws Exception {
         var bytes=new ByteArrayOutputStream();
         try(var zip=new ZipOutputStream(bytes)) {
@@ -27,7 +36,7 @@ class OsvDatasetTest {
         }
         var rest=new RestTemplate();
         var server=MockRestServiceServer.bindTo(rest).build();
-        server.expect(requestTo("https://storage.googleapis.com/osv-vulnerabilities/all.zip"))
+        server.expect(requestTo("https://osv-vulnerabilities.storage.googleapis.com/all.zip"))
             .andRespond(withSuccess(bytes.toByteArray(),MediaType.APPLICATION_OCTET_STREAM));
         var records=new ArrayList<OsvApiClient.OsvVulnerability>();
         assertEquals(1,new OsvApiClient(rest).streamDataset(records::add));

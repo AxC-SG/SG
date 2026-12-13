@@ -1,4 +1,6 @@
 import React from 'react';
+import { BomScopeEvaluationPanel } from '../features/inventory/BomScopeEvaluationPanel';
+import { BomEvaluationPanel } from '../features/inventory/BomEvaluationPanel';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   api,
@@ -228,6 +230,7 @@ function BomDetailPanel({ bomId, onClose }: { bomId: string; onClose: () => void
 
       {detail && (
         <>
+          <BomEvaluationPanel bomId={bomId} />
           {/* ── Identity header ─────────────────────────────────────────── */}
           <div className="panel" style={{ marginBottom: 12 }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
@@ -594,6 +597,7 @@ export function BomInventoryPage() {
   return (
     <div className="bom-inventory-page ui2-inventory-family">
       {viewSwitch}
+      <BomScopeEvaluationPanel onViewBom={setSelectedBomId} />
       <PageFreshnessStatus
         updatedAt={latestDataUpdate}
         isRefreshing={refreshing}

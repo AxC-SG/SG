@@ -25,6 +25,15 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestTemplate;
 
 class EuvdApiClientTest {
+    @Test void exactScorePartitionRetainsFrozenDatesAndValidatesBounds() {
+        var scan=new EuvdApiClient.Scan("https://example.test/search",100,"2024-08-04","2024-08-04");
+        var partition=scan.withExactScore(75);
+        assertEquals("7.5",partition.fromScore());assertEquals("7.5",partition.toScore());
+        assertEquals(scan.fromUpdatedDate(),partition.fromUpdatedDate());
+        assertEquals(scan.toUpdatedDate(),partition.toUpdatedDate());
+        assertThrows(IllegalArgumentException.class,()->scan.withExactScore(-1));
+        assertThrows(IllegalArgumentException.class,()->scan.withExactScore(101));
+    }
 
     private final RestTemplate restTemplate = new RestTemplate();
     private final OutboundHttpClient outboundHttpClient = new OutboundHttpClient(restTemplate);
@@ -44,6 +53,35 @@ class EuvdApiClientTest {
         ReflectionTestUtils.setField(client, "minRequestIntervalMs", 0L);
         ReflectionTestUtils.setField(client, "maxRetries", 1);
         ReflectionTestUtils.setField(client, "retryBaseBackoffMs", 1L);
+    }
+
+    @Test
+    void fullBaselineUsesTheProviderPageLimitWithoutAnIncrementalDateWindow() {
+        ReflectionTestUtils.setField(client, "perPage", 500);
+        ReflectionTestUtils.setField(client, "updatedWindowDays", 7);
+        var scan = client.baseline();
+        org.junit.jupiter.api.Assertions.assertEquals(100, scan.pageSize());
+        org.junit.jupiter.api.Assertions.assertNull(scan.fromUpdatedDate());
+        org.junit.jupiter.api.Assertions.assertNull(scan.toUpdatedDate());
+        var windows = client.baselineWindows();
+        org.junit.jupiter.api.Assertions.assertEquals("1970-01-01",windows.get(0).fromUpdatedDate());
+        org.junit.jupiter.api.Assertions.assertEquals("2026-11-17",windows.get(windows.size()-1).toUpdatedDate());
+        for(int i=1;i<windows.size();i++) {
+            org.junit.jupiter.api.Assertions.assertNull(windows.get(i).fromDate());
+            org.junit.jupiter.api.Assertions.assertEquals(java.time.LocalDate.parse(windows.get(i-1).toUpdatedDate()).plusDays(1).toString(),windows.get(i).fromUpdatedDate());
+            if(windows.get(i).fromUpdatedDate().compareTo("2024-01-01")>=0)
+                org.junit.jupiter.api.Assertions.assertEquals(windows.get(i).fromUpdatedDate(),windows.get(i).toUpdatedDate());
+        }
+    }
+
+    @Test void updatedDateBaselineIncludesAdvisoriesWithoutPublicationDates() {
+        var scan=new EuvdApiClient.Scan("https://euvdservices.enisa.europa.eu/api/search",50,"2025-01-06","2025-01-06");
+        server.expect(requestTo("https://euvdservices.enisa.europa.eu/api/search?fromScore=0&toScore=10&fromUpdatedDate=2025-01-06&toUpdatedDate=2025-01-06&page=0&size=50"))
+            .andRespond(withSuccess("{\"total\":1,\"items\":[{\"id\":\"EUVD-2024-51254\",\"aliases\":\"CVE-2024-1000\",\"datePublished\":null,\"dateUpdated\":\"Jan 6, 2025, 2:38:44 PM\"}]}",MediaType.APPLICATION_JSON));
+        var page=client.fetchPage(0,scan);
+        assertEquals(1,page.records().size());
+        assertNull(page.records().get(0).publishedAt());
+        server.verify();
     }
 
     @Test

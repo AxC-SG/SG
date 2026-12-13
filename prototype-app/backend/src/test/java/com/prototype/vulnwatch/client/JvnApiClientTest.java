@@ -35,6 +35,13 @@ class JvnApiClientTest {
     }
 
     @Test
+    void historicalYearsUseOnlyTheOfficialArchiveEndpoint() {
+        assertEquals("https://jvndb.jvn.jp/en/rss/years/jvndb_2026.rdf", client.historicalYear(2026).endpoint());
+        assertThrows(IllegalArgumentException.class, () -> client.historicalYear(2001));
+        assertThrows(IllegalArgumentException.class, () -> client.historicalYear(java.time.Year.now(java.time.ZoneOffset.UTC).getValue()+1));
+    }
+
+    @Test
     void blankAndUnrecognizedDocumentsCannotCompleteAsEmptyPages() {
         server.expect(requestTo(URI)).andRespond(withSuccess(" ", MediaType.APPLICATION_XML));
         server.expect(requestTo(URI)).andRespond(withSuccess("<html><body>temporarily unavailable</body></html>", MediaType.APPLICATION_XML));

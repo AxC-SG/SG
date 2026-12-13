@@ -16,6 +16,7 @@ class CandidateProjectionBuilderPostgresIntegrationTest {
   new ResourceDatabasePopulator(new ClassPathResource("db/migration/postgres_reset/V25__isolated_catalog_versions.sql"),new ClassPathResource("db/migration/postgres_reset/V27__projection_candidate_builder.sql")).execute(ds);
   jdbc.execute("create table platform.intelligence_candidates(id uuid primary key,status text)");
   jdbc.execute("create table platform.intelligence_candidate_records(id bigserial primary key,candidate_id uuid,canonical_id uuid,validation text,kind text,source_system text,payload jsonb)");
+  jdbc.execute("create view platform.intelligence_candidate_evidence as select * from platform.intelligence_candidate_records");
   var manager=new DataSourceTransactionManager(ds);var versions=new IsolatedCatalogVersionService(jdbc,manager);
   var builder=new CandidateProjectionBuilder(jdbc,versions,manager);UUID canonical=UUID.randomUUID();
   UUID first=UUID.randomUUID();jdbc.update("insert into platform.intelligence_candidates values(?,'READY')",first);

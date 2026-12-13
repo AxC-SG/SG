@@ -73,6 +73,14 @@ public class JvnSyncService {
         return executeJvnSync(run);
     }
 
+    private JvnApiClient.Scan scanForRun(SyncRun run) {
+        if (run.getMetadataJson() == null) return jvnApiClient.scan();
+        try {
+            var metadata = new com.fasterxml.jackson.databind.ObjectMapper().readTree(run.getMetadataJson());
+            return metadata.has("historicalYear") ? jvnApiClient.historicalYear(metadata.get("historicalYear").asInt()) : jvnApiClient.scan();
+        } catch (java.io.IOException invalid) { throw new IllegalArgumentException("Invalid JVN run metadata", invalid); }
+    }
+
     private IngestionResult executeJvnSync(SyncRun run) {
         var progress = FeedRunCheckpointService.Progress.initial();
         Set<UUID> changedVulnerabilityIds = new LinkedHashSet<>();
@@ -81,7 +89,7 @@ public class JvnSyncService {
             var scope = checkpoints == null
                     ? new FeedRunCheckpointService.RunScope<>(new Scope(null, Math.max(1, maxPagesPerSync)), progress)
                     : checkpoints.open(run, "jvn", Scope.class,
-                            () -> new Scope(jvnApiClient.scan(), Math.max(1, maxPagesPerSync)));
+                            () -> new Scope(scanForRun(run), Math.max(1, maxPagesPerSync)));
             progress = scope.progress();
             Map<String, Object> metadata = new java.util.LinkedHashMap<>();
             metadata.put("pageSize", scope.input().request() == null ? jvnApiClient.perPage() : scope.input().request().pageSize());

@@ -72,9 +72,13 @@ public class BomInventoryReadService {
     private final EolReleaseRepository eolReleaseRepository;
     private final FindingRepository findingRepository;
     private final BomContributionService bomContributionService;
+    private final com.prototype.vulnwatch.repo.BomComponentContributionRepository contributions;
     /** Ecosystem marker on BOM Components rows that are CBOM cryptographic assets. */
     public static final String CRYPTO_ECOSYSTEM = "crypto";
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate evaluationJdbc;
+    private final com.prototype.vulnwatch.service.cbom.CbomRiskScorer cryptoScorer = new com.prototype.vulnwatch.service.cbom.CbomRiskScorer();
     private final com.prototype.vulnwatch.service.cbom.CbomIngestionService cbomIngestionService;
     private final com.prototype.vulnwatch.repo.CbomComponentRepository cbomComponentRepository;
     private final com.prototype.vulnwatch.service.cbom.CbomReadService cbomReadService;
@@ -94,6 +98,7 @@ public class BomInventoryReadService {
             EolReleaseRepository eolReleaseRepository,
             FindingRepository findingRepository,
             BomContributionService bomContributionService,
+            com.prototype.vulnwatch.repo.BomComponentContributionRepository contributions,
             com.prototype.vulnwatch.service.cbom.CbomIngestionService cbomIngestionService,
             com.prototype.vulnwatch.repo.CbomComponentRepository cbomComponentRepository,
             com.prototype.vulnwatch.service.cbom.CbomReadService cbomReadService,
@@ -112,6 +117,7 @@ public class BomInventoryReadService {
         this.eolReleaseRepository = eolReleaseRepository;
         this.findingRepository = findingRepository;
         this.bomContributionService = bomContributionService;
+        this.contributions = contributions;
         this.cbomIngestionService = cbomIngestionService;
         this.cbomComponentRepository = cbomComponentRepository;
         this.cbomReadService = cbomReadService;
@@ -369,11 +375,8 @@ public class BomInventoryReadService {
                         )
                 ));
 
-        List<InventoryComponent> inventoryComponents = inventoryComponentRepository
-                .findActiveApplicationComponentsWithAsset(
-                        tenant.getId(),
-                        InventoryComponentStatus.ACTIVE
-                );
+        List<InventoryComponent> inventoryComponents = currentClaims(inventoryComponentRepository
+                .findActiveApplicationComponentsWithAsset(tenant.getId(),InventoryComponentStatus.ACTIVE));
         List<UUID> inventoryComponentIds = inventoryComponents.stream().map(InventoryComponent::getId).toList();
         Map<UUID, List<ComponentVulnerabilityState>> statesByComponent = new HashMap<>();
         if (!inventoryComponentIds.isEmpty()) {
@@ -461,10 +464,8 @@ public class BomInventoryReadService {
                 bomComponentVulnerabilityLinkRepository.findByBomComponentIdIn(bomComponentIds),
                 com.prototype.vulnwatch.domain.BomComponentVulnerabilityLink::getBomComponentId
         );
-        Map<UUID, Integer> workflowCountByComponent = toCountMap(
-                bomComponentWorkflowRepository.findByBomComponentIdIn(bomComponentIds),
-                com.prototype.vulnwatch.domain.BomComponentWorkflow::getBomComponentId
-        );
+        Map<UUID, List<com.prototype.vulnwatch.domain.Finding>> linkedFindings =
+                linkedOpenFindings(tenant, bomComponentIds);
         Map<UUID, Asset> assetById = assetRepository.findAllById(activeBomRecords.stream()
                         .map(BomIngestionRecord::getAssetId)
                         .filter(java.util.Objects::nonNull)
@@ -473,7 +474,12 @@ public class BomInventoryReadService {
                 .stream()
                 .collect(Collectors.toMap(Asset::getId, Function.identity()));
 
+        // Hide document entries only when a persisted, standing contribution points to
+        // an inventory row already represented in this response. Preserve source evidence.
+        Set<UUID> representedBomEntries = representedBomEntries(tenant,activeBomIds,inventoryComponentIds);
+
         bomComponents.forEach(component -> {
+            if (representedBomEntries.contains(component.getId())) return;
             BomIngestionRecord record = bomRecordById.get(component.getBomId());
             if (record == null) {
                 return;
@@ -493,11 +499,13 @@ public class BomInventoryReadService {
                     false,
                     null,
                     0, 0, 0, 0, vulnerabilityCount,
-                    vulnerabilityCount > 0 ? "APPLICABLE" : "UNCHECKED",
-                    vulnerabilityCount > 0 ? "HIGH" : "NONE",
-                    workflowCountByComponent.getOrDefault(component.getId(), 0),
-                    0,
-                    0,
+                    vulnerabilityCount > 0 ? "DOCUMENT_LINK" : "UNCHECKED",
+                    vulnerabilityCount > 0 ? "UNKNOWN" : "NONE",
+                    linkedFindings.getOrDefault(component.getId(), List.of()).size(),
+                    (int) linkedFindings.getOrDefault(component.getId(), List.of()).stream()
+                            .filter(f -> "CRITICAL".equals(resolvedFindingSeverity(f))).count(),
+                    (int) linkedFindings.getOrDefault(component.getId(), List.of()).stream()
+                            .filter(f -> "HIGH".equals(resolvedFindingSeverity(f))).count(),
                     // A BOM component that resolved to no inventory component has no evidence
                     // state: the state describes a component's presence, and this row is a
                     // document entry that was never mapped to one.
@@ -539,13 +547,14 @@ public class BomInventoryReadService {
                 : cbomRiskFindingRepository
                         .findByTenant_IdAndComponent_IdIn(tenant.getId(), assets.stream().map(com.prototype.vulnwatch.domain.CbomComponent::getId).toList())
                         .stream()
-                        .filter(f -> f.getStatus() == com.prototype.vulnwatch.domain.CbomFindingStatus.OPEN)
+                        .filter(f -> f.getStatus() == com.prototype.vulnwatch.domain.CbomFindingStatus.OPEN
+                                && f.getEvidenceState()!=com.prototype.vulnwatch.domain.BomEvidenceState.WITHDRAWN)
                         .collect(Collectors.groupingBy(f -> f.getComponent().getId()));
         for (com.prototype.vulnwatch.domain.CbomComponent asset : assets) {
             BomIngestionRecord record = cbomRecords.get(asset.getSourceBom().getId());
             Asset application = record.getAssetId() != null ? assetById.get(record.getAssetId()) : null;
             List<com.prototype.vulnwatch.domain.CbomRiskFinding> findings = openFindings.getOrDefault(asset.getId(), List.of());
-            double score = asset.getRiskScore() == null ? 0.0 : asset.getRiskScore().doubleValue();
+            double score = findings.isEmpty()?0.0:cryptoScorer.scoreComponent(asset,findings).doubleValue();
             summaries.add(new BomComponentSummaryResponse(
                     asset.getId().toString(),
                     asset.getName(),
@@ -599,10 +608,45 @@ public class BomInventoryReadService {
                         (a, b) -> a.isAfter(b) ? a : b
                 ));
 
-        List<InventoryComponent> allComponents = inventoryComponentRepository.findByAsset_IdIn(assetIds);
+        List<InventoryComponent> allComponents = inventoryComponentRepository.findByAsset_IdIn(assetIds).stream()
+                .filter(c -> c.getBomEvidenceState()!=com.prototype.vulnwatch.domain.BomEvidenceState.WITHDRAWN).toList();
+        allComponents = currentClaims(allComponents);
         Map<UUID, Long> totalByAsset = allComponents.stream()
                 .filter(c -> c.getComponentStatus() == InventoryComponentStatus.ACTIVE)
                 .collect(Collectors.groupingBy(c -> c.getAsset().getId(), Collectors.counting()));
+        // Count the same document-only entries that the dependency list preserves:
+        // declarations and packages that did not resolve to an inventory component.
+        Map<UUID,UUID> bomToApplication=activeBoms.stream().collect(Collectors.toMap(BomIngestionRecord::getId,BomIngestionRecord::getAssetId));
+        List<com.prototype.vulnwatch.domain.BomComponent> documentOnlyComponents = List.of();
+        if(!bomToApplication.isEmpty()) {
+            var inventoryIds=allComponents.stream().filter(c -> c.getComponentStatus()==InventoryComponentStatus.ACTIVE).map(InventoryComponent::getId).toList();
+            Set<UUID> represented=representedBomEntries(tenant,bomToApplication.keySet(),inventoryIds);
+            documentOnlyComponents = bomComponentRepository.findByBomIdInAndActiveTrue(bomToApplication.keySet()).stream()
+                    .filter(c -> !represented.contains(c.getId())).toList();
+            documentOnlyComponents.forEach(c -> totalByAsset.merge(bomToApplication.get(c.getBomId()),1L,Long::sum));
+        }
+        // Cryptographic assets are stored separately from software inventory. Only
+        // count assets belonging to this tenant's active CBOM documents.
+        Map<UUID, UUID> cryptoBomToAsset = activeBoms.stream()
+                .filter(b -> b.getBomType() == BomType.CBOM)
+                .collect(Collectors.toMap(BomIngestionRecord::getId, BomIngestionRecord::getAssetId));
+        var cryptoAssets = cryptoBomToAsset.isEmpty() ? java.util.List.<com.prototype.vulnwatch.domain.CbomComponent>of()
+                : cbomComponentRepository.findByTenant_IdAndSourceBom_IdInAndActiveTrue(tenant.getId(),cryptoBomToAsset.keySet());
+        Map<UUID,Long> cryptoCountByAsset = new HashMap<>();
+        Map<UUID,Integer> cryptoFindingsByAsset = new HashMap<>();
+        Map<UUID,Double> cryptoRiskByAsset = new HashMap<>();
+        var cryptoFindings = cryptoAssets.isEmpty() ? java.util.List.<com.prototype.vulnwatch.domain.CbomRiskFinding>of()
+                : cbomRiskFindingRepository.findByTenant_IdAndComponent_IdIn(tenant.getId(),cryptoAssets.stream().map(com.prototype.vulnwatch.domain.CbomComponent::getId).toList());
+        var openCrypto = cryptoFindings.stream().filter(f -> f.getStatus()==com.prototype.vulnwatch.domain.CbomFindingStatus.OPEN
+                && f.getEvidenceState()!=com.prototype.vulnwatch.domain.BomEvidenceState.WITHDRAWN)
+                .collect(Collectors.groupingBy(f -> f.getComponent().getId()));
+        for(var c:cryptoAssets) {
+            UUID application=cryptoBomToAsset.get(c.getSourceBom().getId());
+            totalByAsset.merge(application,1L,Long::sum);cryptoCountByAsset.merge(application,1L,Long::sum);
+            var findings=openCrypto.getOrDefault(c.getId(),List.of());
+            cryptoFindingsByAsset.merge(application,findings.size(),Integer::sum);
+            if(!findings.isEmpty()) cryptoRiskByAsset.merge(application,cryptoScorer.scoreComponent(c,findings).doubleValue(),Math::max);
+        }
         Map<UUID, Long> eolByAsset = allComponents.stream()
                 .filter(c -> c.getComponentStatus() == InventoryComponentStatus.ACTIVE
                         && Boolean.TRUE.equals(c.getIsEol()))
@@ -623,9 +667,25 @@ public class BomInventoryReadService {
                     .filter(s -> s.getApplicabilityState() == ApplicabilityState.APPLICABLE)
                     .forEach(s -> vulnerableComponentIds.add(s.getComponentId()));
         }
+        if(!allActiveComponentIds.isEmpty()) {
+            findingRepository.findOpenByTenantAndComponentIds(tenant.getId(),allActiveComponentIds)
+                    .forEach(f -> { if(f.getComponent()!=null) vulnerableComponentIds.add(f.getComponent().getId()); });
+        }
         Map<UUID, Long> vulnerableByAsset = vulnerableComponentIds.stream()
                 .filter(componentToAsset::containsKey)
                 .collect(Collectors.groupingBy(componentToAsset::get, Collectors.counting()));
+
+        // Match the dependency drill-down: one component, irrespective of how many
+        // findings it has. Declared AI resources and evidence gaps alone do not qualify.
+        for(var component:cryptoAssets) {
+            if(!openCrypto.getOrDefault(component.getId(),List.of()).isEmpty())
+                vulnerableByAsset.merge(cryptoBomToAsset.get(component.getSourceBom().getId()),1L,Long::sum);
+        }
+        var documentFindings = linkedOpenFindings(tenant,documentOnlyComponents.stream().map(com.prototype.vulnwatch.domain.BomComponent::getId).toList());
+        for(var component:documentOnlyComponents) {
+            if(!documentFindings.getOrDefault(component.getId(),List.of()).isEmpty())
+                vulnerableByAsset.merge(bomToApplication.get(component.getBomId()),1L,Long::sum);
+        }
 
         Map<UUID, Long> findingCountByAsset = findingRepository
                 .countOpenFindingsByAssetIds(tenant.getId(), assetIds)
@@ -635,11 +695,19 @@ public class BomInventoryReadService {
                         row -> (Long) row[1]
                 ));
 
+        Map<UUID,Map<String,Object>> coverageByAsset=new HashMap<>();
+        Map<UUID,Integer> aiCountByAsset=new HashMap<>();
+        if(evaluationJdbc!=null) {
+            evaluationJdbc.queryForList("select b.asset_id,count(*) as total,count(*) filter(where j.status='SUCCEEDED') as completed,count(*) filter(where j.status in ('QUEUED','RUNNING')) as pending,count(*) filter(where j.status='SUCCEEDED' and j.warnings>0) as gaps from bom_ingestion_records b left join lateral(select status,warnings from bom_evaluation_jobs x where x.bom_id=b.id and x.tenant_id=b.tenant_id order by x.created_at desc,x.id desc limit 1) j on true where b.tenant_id=? and b.status='ACTIVE' group by b.asset_id",tenant.getId())
+                .forEach(row -> coverageByAsset.put((UUID)row.get("asset_id"),row));
+            evaluationJdbc.queryForList("select b.asset_id,count(*) as resources from ai_bom_declared_resources r join bom_ingestion_records b on b.id=r.bom_id and b.tenant_id=r.tenant_id where b.tenant_id=? and b.status='ACTIVE' group by b.asset_id",tenant.getId())
+                .forEach(row -> aiCountByAsset.put((UUID)row.get("asset_id"),((Number)row.get("resources")).intValue()));
+        }
         return assets.stream().map(asset -> {
             List<ComponentVulnerabilityStateRepository.HostApplicableCveRow> cves =
                     componentVulnerabilityStateRepository
                             .findHostApplicableCvesByTenantIdAndAssetId(tenant.getId(), asset.getId());
-            Map<UUID, String> severityByVulnId = cves.stream()
+            Map<UUID, String> severityByVulnId = cves.stream().filter(c -> componentToAsset.containsKey(c.getComponentId()))
                     .collect(Collectors.toMap(
                             ComponentVulnerabilityStateRepository.HostApplicableCveRow::getVulnerabilityId,
                             c -> c.getSeverity() != null ? c.getSeverity() : "UNKNOWN",
@@ -651,7 +719,14 @@ public class BomInventoryReadService {
             int low = (int) severityByVulnId.values().stream()
                     .filter(s -> "LOW".equals(s) || "NONE".equals(s)).count();
             int total = severityByVulnId.size();
-            double riskScore = computeApplicationRiskScore(critical, high, medium, low);
+            double riskScore = Math.max(computeApplicationRiskScore(critical, high, medium, low),cryptoRiskByAsset.getOrDefault(asset.getId(),0.0));
+            String evaluationStatus="NOT_EVALUATED";
+            var coverage=coverageByAsset.get(asset.getId());
+            if(coverage!=null) {
+                long expected=((Number)coverage.get("total")).longValue(), completed=((Number)coverage.get("completed")).longValue();
+                evaluationStatus=((Number)coverage.get("pending")).longValue()>0?"IN_PROGRESS":expected>0 && completed==expected?(((Number)coverage.get("gaps")).longValue()>0?"EVALUATED_WITH_GAPS":"EVALUATED"):completed>0?"PARTIAL":"NOT_EVALUATED";
+            }
+            int declaredAi=aiCountByAsset.getOrDefault(asset.getId(),0);
             List<String> bomTypes = bomTypesByAsset.getOrDefault(asset.getId(), List.of())
                     .stream().distinct().sorted().toList();
             Instant lastIngested = lastIngestedByAsset.get(asset.getId());
@@ -668,7 +743,10 @@ public class BomInventoryReadService {
                     riskScore,
                     toApplicationRiskLevel(riskScore),
                     lastIngested != null ? lastIngested.toString() : null,
-                    findingCountByAsset.getOrDefault(asset.getId(), 0L).intValue()
+                    findingCountByAsset.getOrDefault(asset.getId(), 0L).intValue(),
+                    cryptoCountByAsset.getOrDefault(asset.getId(),0L).intValue(),declaredAi,
+                    cryptoFindingsByAsset.getOrDefault(asset.getId(),0),
+                    cryptoRiskByAsset.getOrDefault(asset.getId(),0.0),evaluationStatus
             );
         })
         .sorted(Comparator.comparingDouble(ApplicationRiskResponse::riskScore).reversed())
@@ -677,9 +755,11 @@ public class BomInventoryReadService {
 
     @Transactional(readOnly = true)
     public List<ApplicationCveResponse> getApplicationCves(Tenant tenant, UUID assetId) {
+        Set<UUID> currentIds=currentClaims(inventoryComponentRepository.findByAsset_IdIn(List.of(assetId))).stream()
+                .filter(c -> c.getComponentStatus()==InventoryComponentStatus.ACTIVE).map(InventoryComponent::getId).collect(Collectors.toSet());
         return componentVulnerabilityStateRepository
                 .findHostApplicableCvesByTenantIdAndAssetId(tenant.getId(), assetId)
-                .stream()
+                .stream().filter(r -> currentIds.contains(r.getComponentId()))
                 .map(r -> new ApplicationCveResponse(
                         r.getVulnerabilityId().toString(),
                         r.getComponentId().toString(),
@@ -739,7 +819,7 @@ public class BomInventoryReadService {
             correlationState = "UNCHECKED";
         }
 
-        List<BomComponentCveSummary> cves = states.stream()
+        List<BomComponentCveSummary> cves = applicable.stream()
                 .sorted(Comparator.comparing(s -> s.getVulnerability().getSeverity() != null ? s.getVulnerability().getSeverity() : ""))
                 .map(s -> new BomComponentCveSummary(
                         s.getVulnerability().getId().toString(),
@@ -796,7 +876,7 @@ public class BomInventoryReadService {
                 bomTypes,
                 correlationState,
                 toApplicationRiskLevel(riskScore),
-                critical, high, medium, low, states.size(),
+                critical, high, medium, low, applicable.size(),
                 cves,
                 eolReleases
         );
@@ -813,6 +893,33 @@ public class BomInventoryReadService {
         Asset asset = record.getAssetId() == null
                 ? null
                 : assetRepository.findById(record.getAssetId()).orElse(null);
+        // The document ID and inventory ID are separate identities. Follow only a
+        // persisted standing claim, never an unscoped name/PURL guess across assets.
+        var inventoryIds=contributions.findByBomId(component.getBomId()).stream()
+                .filter(claim -> tenant.getId().equals(claim.getTenantId())
+                        && (component.getId().equals(claim.getBomComponentId())
+                            || (component.getPurl()!=null && !component.getPurl().isBlank()
+                                && component.getPurl().trim().toLowerCase(java.util.Locale.ROOT).equals(claim.getResolvedIdentityKey())))
+                        && claim.getContributionState()==com.prototype.vulnwatch.domain.BomContributionState.SUPPORTED)
+                .map(com.prototype.vulnwatch.domain.BomComponentContribution::getInventoryComponentId).distinct().toList();
+        if(inventoryIds.size()==1 && !component.getId().equals(inventoryIds.get(0))) {
+            var observed=inventoryComponentRepository.findById(inventoryIds.get(0))
+                    .filter(value -> value.getTenant().getId().equals(tenant.getId())
+                            && value.getComponentStatus()==InventoryComponentStatus.ACTIVE
+                            && value.getAsset().getId().equals(record.getAssetId())
+                            && java.util.Objects.equals(value.getVersion(),component.getVersion()));
+            if(observed.isPresent()) {
+                var evaluated=getComponentDetail(tenant,observed.get().getId());
+                return new BomComponentDetailResponse(component.getId().toString(),component.getName(),component.getGroupName(),
+                        component.getVersion(),component.getPurl(),ecosystemFor(component),component.getLicense(),component.getScope(),
+                        evaluated.normalizedName(),evaluated.eolSlug(),evaluated.eolCycle(),evaluated.isEol(),evaluated.eolDate(),
+                        evaluated.eolSupportEndDate(),evaluated.supportPhase(),evaluated.eolCheckedAt(),
+                        record.getIngestedAt().toString(),evaluated.lastObservedAt(),evaluated.assetId(),evaluated.assetName(),
+                        evaluated.assetIdentifier(),evaluated.assetType(),List.of(record.getBomType()!=null?record.getBomType().name():"UNKNOWN"),
+                        evaluated.correlationState(),evaluated.riskLevel(),evaluated.criticalCveCount(),evaluated.highCveCount(),
+                        evaluated.mediumCveCount(),evaluated.lowCveCount(),evaluated.totalCveCount(),evaluated.cves(),evaluated.eolReleases());
+            }
+        }
         List<com.prototype.vulnwatch.domain.BomComponentVulnerabilityLink> links =
                 bomComponentVulnerabilityLinkRepository.findByBomComponentId(component.getId());
         List<BomComponentCveSummary> cves = links.stream()
@@ -820,15 +927,12 @@ public class BomInventoryReadService {
                         link.getId().toString(),
                         link.getVulnerabilityKey(),
                         null,
-                        "BOM vulnerability correlation",
-                        "APPLICABLE",
+                        "BOM-declared vulnerability link",
+                        "DOCUMENT_LINK",
                         null,
                         null
                 ))
                 .toList();
-        int workflowCount = bomComponentWorkflowRepository
-                .findByBomComponentIdIn(List.of(component.getId()))
-                .size();
         String bomType = record.getBomType() != null ? record.getBomType().name() : "UNKNOWN";
         String timestamp = record.getIngestedAt().toString();
         int vulnerabilityCount = links.size();
@@ -857,8 +961,8 @@ public class BomInventoryReadService {
                 asset != null ? asset.getIdentifier() : null,
                 asset != null && asset.getType() != null ? asset.getType().name() : null,
                 List.of(bomType),
-                vulnerabilityCount > 0 ? "APPLICABLE" : "UNCHECKED",
-                vulnerabilityCount > 0 || workflowCount > 0 ? "HIGH" : "NONE",
+                vulnerabilityCount > 0 ? "DOCUMENT_LINK" : "UNCHECKED",
+                vulnerabilityCount > 0 ? "UNKNOWN" : "NONE",
                 0,
                 0,
                 0,
@@ -867,6 +971,57 @@ public class BomInventoryReadService {
                 cves,
                 List.of()
         );
+    }
+
+    /** A discovered ingestion workflow is processing evidence, never a security finding. */
+    Map<UUID, List<com.prototype.vulnwatch.domain.Finding>> linkedOpenFindings(
+            Tenant tenant, Collection<UUID> componentIds) {
+        if (componentIds.isEmpty()) return Map.of();
+        var workflows = bomComponentWorkflowRepository.findByBomComponentIdIn(componentIds);
+        var findingIds = workflows.stream().map(com.prototype.vulnwatch.domain.BomComponentWorkflow::getFindingId)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (findingIds.isEmpty()) return Map.of();
+        var findings = findingRepository.findAllById(findingIds).stream()
+                .filter(f -> f.getTenant().getId().equals(tenant.getId())
+                        && f.getStatus() == com.prototype.vulnwatch.domain.FindingStatus.OPEN)
+                .collect(Collectors.toMap(com.prototype.vulnwatch.domain.Finding::getId, Function.identity()));
+        Map<UUID, List<com.prototype.vulnwatch.domain.Finding>> result = new HashMap<>();
+        workflows.forEach(w -> {
+            var finding = findings.get(w.getFindingId());
+            if (finding != null) {
+                var values = result.computeIfAbsent(w.getBomComponentId(), ignored -> new ArrayList<>());
+                if (!values.contains(finding)) values.add(finding);
+            }
+        });
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public List<com.prototype.vulnwatch.domain.Finding> getComponentFindings(Tenant tenant, UUID componentId) {
+        // Validate visibility and active BOM status before accessing related records.
+        getComponentDetail(tenant, componentId);
+        if (bomComponentRepository.findById(componentId).isPresent()) {
+            return linkedOpenFindings(tenant, List.of(componentId)).getOrDefault(componentId, List.of());
+        }
+        return findingRepository.findOpenByTenantAndComponentIds(tenant.getId(), List.of(componentId));
+    }
+
+    public record CorrelationExplanation(String advisory,String state,String reason,String detail,
+            String matchedBy,String source,Double confidence,Instant evaluatedAt) { }
+
+    @Transactional(readOnly=true)
+    public List<CorrelationExplanation> correlationExplanations(Tenant tenant,UUID componentId) {
+        getComponentDetail(tenant,componentId);
+        if(bomComponentRepository.findById(componentId).isPresent()) {
+            return bomComponentVulnerabilityLinkRepository.findByBomComponentId(componentId).stream()
+                    .map(l -> new CorrelationExplanation(l.getVulnerabilityKey(),"DOCUMENT_LINK",
+                            "BOM_EVIDENCE","Document vulnerability link; inventory applicability must be evaluated separately.",
+                            null,null,null,null)).toList();
+        }
+        return componentVulnerabilityStateRepository.findWithVulnerabilityByTenantIdAndComponentIds(tenant.getId(),List.of(componentId)).stream()
+                .map(v -> new CorrelationExplanation(v.getVulnerability().getExternalId(),v.getApplicabilityState().name(),
+                        v.getApplicabilityReason(),v.getApplicabilityReasonDetail(),v.getMatchedBy(),
+                        v.getSelectedTargetSource(),v.getConfidenceScore(),v.getLastEvaluatedAt())).toList();
     }
 
     private String ecosystemFor(com.prototype.vulnwatch.domain.BomComponent component) {
@@ -887,6 +1042,37 @@ public class BomInventoryReadService {
                     ? component.getComponentType().toUpperCase()
                     : "GENERIC";
         };
+    }
+
+    private Set<UUID> representedBomEntries(Tenant tenant,java.util.Collection<UUID> bomIds,java.util.Collection<UUID> inventoryIds) {
+        if(bomIds.isEmpty()) return Set.of();
+        Set<UUID> representedInventory=new HashSet<>(inventoryIds);
+        var standing=contributions.findByBomIdIn(bomIds).stream()
+                .filter(c -> tenant.getId().equals(c.getTenantId())
+                        && c.getContributionState()==com.prototype.vulnwatch.domain.BomContributionState.SUPPORTED
+                        && representedInventory.contains(c.getInventoryComponentId()))
+                .toList();
+        Set<UUID> result=standing.stream().map(com.prototype.vulnwatch.domain.BomComponentContribution::getBomComponentId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        // Multiple declared occurrences can share one inventory identity in the same
+        // document. The persisted source claim covers each exact identity occurrence.
+        Set<String> sourceKeys=standing.stream().filter(c -> c.getResolvedIdentityKey()!=null)
+                .map(c -> c.getBomId()+"|"+c.getResolvedIdentityKey()).collect(Collectors.toSet());
+        bomComponentRepository.findByBomIdInAndActiveTrue(bomIds).stream()
+                .filter(c -> c.getPurl()!=null && !c.getPurl().isBlank()
+                    && sourceKeys.contains(c.getBomId()+"|"+c.getPurl().trim().toLowerCase(java.util.Locale.ROOT)))
+                .map(com.prototype.vulnwatch.domain.BomComponent::getId).forEach(result::add);
+        return result;
+    }
+
+    private List<InventoryComponent> currentClaims(List<InventoryComponent> components) {
+        if(components.isEmpty()) return components;
+        var claims=contributions.findByInventoryComponentIdIn(components.stream().map(InventoryComponent::getId).toList());
+        Set<UUID> tracked=claims.stream().map(com.prototype.vulnwatch.domain.BomComponentContribution::getInventoryComponentId).collect(Collectors.toSet());
+        Set<UUID> supported=claims.stream().filter(c -> c.getContributionState()==com.prototype.vulnwatch.domain.BomContributionState.SUPPORTED)
+                .map(com.prototype.vulnwatch.domain.BomComponentContribution::getInventoryComponentId).collect(Collectors.toSet());
+        // Withdrawn source evidence is retained as history and does not assert absence.
+        return components.stream().filter(c -> !tracked.contains(c.getId()) || supported.contains(c.getId())).toList();
     }
 
     private double computeApplicationRiskScore(int critical, int high, int medium, int low) {

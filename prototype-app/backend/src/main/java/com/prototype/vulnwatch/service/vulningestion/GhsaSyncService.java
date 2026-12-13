@@ -98,6 +98,9 @@ public class GhsaSyncService {
     @Value("${app.github.retry-base-backoff-ms:1000}")
     private long githubRetryBaseBackoffMs;
 
+    @Value("${app.ghsa.min-request-interval-ms:1100}")
+    private long githubMinRequestIntervalMs;
+
     public GhsaSyncService(
             VulnerabilityIntelObservationRepository vulnerabilityIntelObservationRepository,
             VulnerabilityRepository vulnerabilityRepository,
@@ -160,7 +163,7 @@ public class GhsaSyncService {
         var progress = FeedRunCheckpointService.Progress.initial();
         Set<UUID> changedVulnerabilityIds = new LinkedHashSet<>();
         try {
-            var saved = checkpoints.open(run, "ghsa", Scope.class, this::scan);
+            var saved = checkpoints.open(run, "ghsa", Scope.class, () -> scan(run));
             Scope scope = saved.input();
             progress = saved.progress();
             var metadata = new LinkedHashMap<>(syncRunService.ghsaFiltersMetadata(
@@ -208,6 +211,26 @@ public class GhsaSyncService {
             syncRunService.completeRun(run, "failed", progress.fetched(), progress.inserted(), progress.updated(), 0, failure.getMessage());
             return new IngestionResult("failed", progress.fetched(), progress.inserted(), progress.updated(), failure.getMessage());
         }
+    }
+
+    private Scope scan(SyncRun run) {
+        if (run.getMetadataJson() == null) return scan();
+        try {
+            var metadata = objectMapper.readTree(run.getMetadataJson());
+            if (!metadata.has("historicalFrom") && !metadata.has("historicalThrough")) return scan();
+            var from = LocalDate.parse(metadata.path("historicalFrom").asText());
+            var through = LocalDate.parse(metadata.path("historicalThrough").asText());
+            if (through.isBefore(from) || through.isAfter(LocalDate.now(ZoneOffset.UTC))
+                    || ChronoUnit.DAYS.between(from, through) > 366)
+                throw new IllegalArgumentException("GHSA historical window must be at most 366 days and not future dated");
+            int pageSize = Math.max(1, Math.min(100, ghsaPerPage));
+            var url = UriComponentsBuilder.fromUriString(ghsaApiUrl).queryParam("per_page",pageSize)
+                    .queryParam("sort","updated").queryParam("direction","asc")
+                    .queryParam("modified",from + ".." + through).build().toUriString();
+            String key = "ghsa:historical:" + from + ":" + through;
+            return new Scope(url,"",key,through.plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC).toString(),
+                    Math.max(1,ghsaMaxPagesPerSync),pageSize);
+        } catch (java.io.IOException invalid) { throw new IllegalArgumentException("Invalid GHSA run metadata",invalid); }
     }
 
     private Scope scan() {
@@ -340,7 +363,8 @@ public class GhsaSyncService {
                     continue;
                 }
                 String range = support.textValue(packageRule.path("vulnerable_version_range"));
-                String firstPatched = support.textValue(packageRule.path("first_patched_version").path("identifier"));
+                JsonNode patched=packageRule.path("first_patched_version");
+                String firstPatched = support.textValue(patched.isTextual()?patched:patched.path("identifier"));
                 ParsedGhsaRange parsedRange = parseGhsaRange(range, firstPatched);
                 SoftwareIdentity identity = identityGraphService.resolveFromTarget(
                         ecosystem,
@@ -496,7 +520,9 @@ public class GhsaSyncService {
                     outboundPolicy(),
                     context -> new OutboundFailureDecision<>(
                             context.isRetryableByDefault(),
-                            context.retryAfterDelayMs(),
+                            Integer.valueOf(429).equals(context.statusCodeValue())
+                                    ? Math.max(60_000L, context.retryAfterDelayMs() == null ? 0L : context.retryAfterDelayMs())
+                                    : context.retryAfterDelayMs(),
                             context.error() instanceof RuntimeException runtimeException
                                     ? runtimeException
                                     : new RuntimeException(context.error())
@@ -521,6 +547,6 @@ public class GhsaSyncService {
     }
 
     private OutboundPolicy outboundPolicy() {
-        return outboundPolicyFactory.forProvider("github", 0L, githubMaxRetries, githubRetryBaseBackoffMs);
+        return outboundPolicyFactory.forProvider("github", githubMinRequestIntervalMs, githubMaxRetries, githubRetryBaseBackoffMs);
     }
 }

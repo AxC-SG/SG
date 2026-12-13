@@ -212,13 +212,7 @@ public class SbomParserService {
             if (componentsEl == null) {
                 return result;
             }
-            NodeList children = componentsEl.getChildNodes();
-            int componentCount = 0;
-            for (int i = 0; i < children.getLength(); i++) {
-                Node node = children.item(i);
-                if (node.getNodeType() != Node.ELEMENT_NODE) continue;
-                if (!xmlLocalNameMatches((Element) node, "component")) continue;
-                BomInputLimits.checkComponentCount(++componentCount);
+            for (Element node : BomInputLimits.cycloneDxXmlComponents(componentsEl)) {
                 ParsedComponent parsed = parseXmlComponent((Element) node);
                 if (parsed != null) {
                     result.add(parsed);
@@ -371,9 +365,8 @@ public class SbomParserService {
     }
 
     private List<ParsedComponent> parseCycloneDx(JsonNode root) throws IOException {
-        BomInputLimits.checkComponentCount(root.path("components").size());
         List<ParsedComponent> components = new ArrayList<>();
-        for (JsonNode component : root.path("components")) {
+        for (JsonNode component : BomInputLimits.cycloneDxComponents(root)) {
             String purl = component.path("purl").asText("");
             String name = component.path("name").asText("unknown");
             String version = component.path("version").asText("0");

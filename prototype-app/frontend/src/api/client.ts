@@ -192,6 +192,7 @@ export type BomFetchPayload = {
   sourceLabel?: string;
   supplier?: string;
   authorizationHeader?: string;
+  sourceId?: string;
 };
 
 export type BomUploadMetadata = Pick<BomFetchPayload, 'bomType' | 'assetType' | 'assetName' | 'assetIdentifier' | 'supplier'> & {
@@ -399,6 +400,7 @@ export type IngestionJobPage = {
 };
 
 export type BomComponentSummaryItem = {
+  vulnerable?: boolean;
   componentId: string;
   packageName: string;
   version: string | null;
@@ -415,7 +417,7 @@ export type BomComponentSummaryItem = {
   mediumCveCount: number;
   lowCveCount: number;
   totalCveCount: number;
-  correlationState: 'APPLICABLE' | 'NOT_APPLICABLE' | 'UNKNOWN' | 'UNCHECKED';
+  correlationState: 'APPLICABLE' | 'NOT_APPLICABLE' | 'UNKNOWN' | 'UNCHECKED' | 'DOCUMENT_LINK';
   riskLevel: string;
   findingCount: number;
   criticalFindingCount: number;
@@ -497,6 +499,11 @@ export type BomComponentDetail = BomComponentSummaryItem & {
 };
 
 export type ApplicationRiskSummary = {
+  cryptoComponents?: number;
+  declaredAiComponents?: number;
+  cryptoFindingCount?: number;
+  cryptoRiskScore?: number;
+  evaluationStatus?: 'NOT_EVALUATED' | 'IN_PROGRESS' | 'PARTIAL' | 'EVALUATED' | 'EVALUATED_WITH_GAPS';
   assetId: string;
   assetName: string;
   assetIdentifier: string;
@@ -1541,6 +1548,8 @@ export const api = {
     return request<SoftwareIdentityPage>(`/inventory/software-identities${suffix}`);
   },
   getSoftwareIdentityFunnel: () => request<SoftwareIdentityFunnel>('/inventory/software-identities/funnel'),
+  getSoftwareIdentityFindings: (softwareIdentityId: string, page = 0, size = 50) =>
+    request<FindingPage>(`/inventory/software-identities/${encodeURIComponent(softwareIdentityId)}/findings?page=${page}&size=${size}`),
   getSoftwareIdentityDetail: (softwareIdentityId: string) => request<SoftwareIdentityDetail>(
     `/inventory/software-identities/${encodeURIComponent(softwareIdentityId)}`
   ),
@@ -2737,12 +2746,31 @@ export const api = {
     if (!response.ok) throw await parseApiError(response);
     return response.json() as Promise<BomIngestionResult>;
   },
+  getApplicationFindings: (id: string, page = 0, size = 50) => request<FindingPage>(`/bom/applications/${encodeURIComponent(id)}/findings?page=${page}&size=${size}`),
+  listBomApplications: () => request<Array<{id: string; name: string; identifier: string}>>('/bom/applications'),
+  bindBomApplication: (payload: { applicationId?: string; creationKey?: string; name?: string; bomType: BomType; scope: string; source: string }) =>
+    request<{ applicationId: string; assetName: string; assetIdentifier: string; sourceId: string; scope: string }>('/bom/applications/binding', { method: 'POST', body: JSON.stringify(payload) }),
   listBomSources: (assetId?: string) =>
     request<BomSource[]>(`/bom/sources${assetId ? `?assetId=${encodeURIComponent(assetId)}` : ''}`),
   getApplicationRisk: () =>
     request<ApplicationRiskSummary[]>('/bom/application-risk'),
   listBomComponents: (page = 0, size = 2000) =>
     request<BomComponentSummaryItem[]>(`/bom/components?page=${page}&size=${size}`),
+  listBomEvaluationApplications: () => request<Array<{id: string; name: string}>>('/bom/evaluations/applications'),
+  previewBomEvaluationScope: (payload: { scope: string; targetId?: string; mode: string }) => request<{ bomCount: number; componentCount: number }>('/bom/evaluations/scope/preview', { method: 'POST', body: JSON.stringify(payload) }),
+  startBomEvaluationScope: (payload: { scope: string; targetId?: string; mode: string }) => request<Array<{ id: string; bomId: string }>>('/bom/evaluations/scope', { method: 'POST', body: JSON.stringify(payload) }),
+  recentBomEvaluations: () => request<BomEvaluationJob[]>('/bom/evaluations'),
+  listBomEvaluations: (bomId: string) => request<BomEvaluationJob[]>(`/bom/evaluations/bom/${encodeURIComponent(bomId)}`),
+  startBomEvaluation: (bomId: string, mode: string) => request<{ id: string }>(`/bom/evaluations/bom/${encodeURIComponent(bomId)}`, { method: 'POST', body: JSON.stringify({ mode }) }),
+  getBomEvaluationEvents: (id: string) => request<BomEvaluationEvent[]>(`/bom/evaluations/${encodeURIComponent(id)}/events`),
+  getBomEvaluationOutcomes: (id: string) => request<Array<{ unit_kind: string; status: string; outcome: string | null; count: number }>>(`/bom/evaluations/${encodeURIComponent(id)}/outcomes`),
+  cancelBomEvaluation: (id: string) => request<void>(`/bom/evaluations/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+  retryBomEvaluation: (id: string) => request<void>(`/bom/evaluations/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
+  getBomEvaluationSchedule: (bomId: string) => request<{ enabled: boolean; interval_hours: number; mode: string }>(`/bom/evaluations/bom/${encodeURIComponent(bomId)}/schedule`),
+  saveBomEvaluationSchedule: (bomId: string, payload: { enabled: boolean; intervalHours: number; mode: string }) => request<void>(`/bom/evaluations/bom/${encodeURIComponent(bomId)}/schedule`, { method: 'PUT', body: JSON.stringify(payload) }),
+  getBomCorrelationExplanations: (componentId: string) => request<Array<{ advisory: string; state: string; reason: string | null; detail: string | null; matchedBy: string | null; source: string | null; confidence: number | null; evaluatedAt: string | null }>>(`/bom/components/${encodeURIComponent(componentId)}/correlation`),
+  getBomComponentFindings: (componentId: string) =>
+    request<Finding[]>(`/bom/components/${encodeURIComponent(componentId)}/findings`),
   getBomComponentDetail: (componentId: string) =>
     request<BomComponentDetail>(`/bom/components/${encodeURIComponent(componentId)}`),
   getApplicationCves: (assetId: string) =>
@@ -2967,3 +2995,10 @@ export type AiBaselineObservation = {
 export type AiBaselineHistory = {
   id: string; digestKind: string; action: string; actor: string | null; sourceRunId: string | null; recordedAt: string;
 };
+
+export interface BomEvaluationJob {
+  id: string; bom_id: string; scope_component_id?: string | null; mode: string; status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED';
+  findings_created?: number; findings_updated?: number; phase?: string; failure_code?: string | null; total: number; processed: number; warnings: number; attempts: number;
+  created_at: string; updated_at: string; started_at: string | null; completed_at: string | null;
+}
+export interface BomEvaluationEvent { id: number; level: 'INFO' | 'SUCCESS' | 'WARNING' | 'ERROR'; code: string; message: string; created_at: string; }

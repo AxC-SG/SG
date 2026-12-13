@@ -1,0 +1,258 @@
+package com.prototype.vulnwatch.packageintel;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.prototype.vulnwatch.domain.Tenant;
+import com.prototype.vulnwatch.service.TenantSchemaExecutionService;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+public class TenantPackageIntelligenceService {
+    private final JdbcTemplate jdbc;
+    private final TenantSchemaExecutionService schemas;
+    private final PackagePlatformStore platform;
+    private final ObjectMapper mapper;
+    private final org.springframework.transaction.support.TransactionTemplate transactions;
+    public TenantPackageIntelligenceService(JdbcTemplate jdbc,TenantSchemaExecutionService schemas,PackagePlatformStore platform,ObjectMapper mapper) {
+        this.jdbc=jdbc;this.schemas=schemas;this.platform=platform;this.mapper=mapper;
+        this.transactions=new org.springframework.transaction.support.TransactionTemplate(new org.springframework.jdbc.datasource.DataSourceTransactionManager(java.util.Objects.requireNonNull(jdbc.getDataSource())));
+        this.transactions.setTimeout(10);
+    }
+    public record Policy(boolean enabled,List<String> publicPurlPrefixes,long revision) { }
+    public record Evidence(UUID componentId,String purl,String state,String reason,UUID snapshotId,Instant checkedAt,JsonNode evidence,UUID assessedSnapshotId,Instant assessedAt) { }
+    public record Subject(UUID id,String purl,String license) { }
+    private boolean ready() {return Boolean.TRUE.equals(jdbc.queryForObject("select to_regclass('package_lookup_policies') is not null",Boolean.class));}
+    public Policy policy(Tenant tenant) {return schemas.run(tenant,() -> {
+        if(!ready()) return new Policy(false,List.of(),0);
+        var rows=jdbc.queryForList("select enabled,public_purl_prefixes::text,revision from package_lookup_policies where tenant_id=?",tenant.getId());
+        if(rows.isEmpty()) return new Policy(false,List.of(),0);
+        var row=rows.get(0);return new Policy(Boolean.TRUE.equals(row.get("enabled")),strings(parse((String)row.get("public_purl_prefixes"))),((Number)row.get("revision")).longValue());
+    });}
+    public Policy policy(Tenant tenant,Policy policy,String actor) {return schemas.run(tenant,() -> transactions.execute(status -> {
+        if(!ready()) throw unavailable();
+        if(policy.publicPurlPrefixes()==null || policy.publicPurlPrefixes().size()>2000) throw bad("Choose at most 2000 exact public package prefixes");
+        for(String prefix:policy.publicPurlPrefixes()) {
+            if(prefix==null || !prefix.endsWith("@")) throw bad("Each public package prefix must end with @");
+            try {PackageCoordinate.fromPurl(prefix+"0");}catch(IllegalArgumentException e){throw bad(e.getMessage());}
+        }
+        int changed=jdbc.update("""
+            insert into package_lookup_policies(tenant_id,enabled,public_purl_prefixes,actor) select ?,?,?::jsonb,? where ?=0
+            on conflict(tenant_id) do update set enabled=excluded.enabled,public_purl_prefixes=excluded.public_purl_prefixes,
+            revision=package_lookup_policies.revision+1,updated_at=now(),actor=excluded.actor where package_lookup_policies.revision=?
+            """,tenant.getId(),policy.enabled(),json(policy.publicPurlPrefixes()),actor,policy.revision(),policy.revision());
+        // Existing policies need an UPDATE (the INSERT's initial-version guard intentionally produces no row).
+        if(changed==0 && policy.revision()>0) changed=jdbc.update("update package_lookup_policies set enabled=?,public_purl_prefixes=?::jsonb,revision=revision+1,updated_at=now(),actor=? where tenant_id=? and revision=?",policy.enabled(),json(policy.publicPurlPrefixes()),actor,tenant.getId(),policy.revision());
+        if(changed==0) throw new ResponseStatusException(HttpStatus.CONFLICT,"Package lookup policy changed; reload before saving");
+        Policy saved=policy(tenant);
+        jdbc.update("insert into package_lookup_policy_history(tenant_id,revision,enabled,public_purl_prefixes,actor) values(?,?,?,?::jsonb,?)",tenant.getId(),saved.revision(),saved.enabled(),json(saved.publicPurlPrefixes()),actor);
+        return saved;
+    }));}
+    private Subject subject(Tenant tenant,UUID component) {
+        var rows=jdbc.query("select id,purl,license from inventory_components where tenant_id=? and id=? and component_status='ACTIVE'",(rs,n)->new Subject(rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3)),tenant.getId(),component);
+        if(rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Active software component not found");
+        return rows.get(0);
+    }
+    public Evidence component(Tenant tenant,UUID id,boolean request) {return schemas.run(tenant,() -> {
+        Subject subject=subject(tenant,id);
+        if(!ready() || !platform.ready()) return empty(subject,"UNSUPPORTED","Package intelligence is not installed");
+        Policy policy=policy(tenant);
+        PackageCoordinate coordinate;
+        try {coordinate=PackageCoordinate.fromPurl(subject.purl());}catch(IllegalArgumentException e){return empty(subject,"UNSUPPORTED",e.getMessage());}
+        if(!policy.enabled() || policy.publicPurlPrefixes().stream().noneMatch(prefix -> subject.purl().startsWith(prefix)))
+            return empty(subject,"UNSUPPORTED","External lookup is not permitted for this package");
+        var mappings=jdbc.queryForList("select package_id,original_purl,policy_revision from component_package_mappings where tenant_id=? and component_id=?",tenant.getId(),id);
+        UUID packageId=null;
+        if(!mappings.isEmpty() && subject.purl().equals(mappings.get(0).get("original_purl")) && ((Number)mappings.get(0).get("policy_revision")).longValue()==policy.revision()) packageId=(UUID)mappings.get(0).get("package_id");
+        if(request) {
+            if(!platform.enabled()) return empty(subject,"UNSUPPORTED","Platform package fetching is disabled");
+            packageId=platform.demand(coordinate);
+            jdbc.update("""
+                insert into component_package_mappings(tenant_id,component_id,package_id,original_purl,policy_revision) values(?,?,?,?,?)
+                on conflict(tenant_id,component_id) do update set package_id=excluded.package_id,original_purl=excluded.original_purl,policy_revision=excluded.policy_revision
+                """,tenant.getId(),id,packageId,subject.purl(),policy.revision());
+            platform.subscribe(packageId,tenant.getId());
+        }
+        if(packageId==null) return empty(subject,"PENDING","Package evidence has not been requested");
+        var published=platform.read(packageId);
+        if(published==null || published.snapshotId()==null) return empty(subject,published!=null && Set.of("FAILED","NOT_FOUND").contains(published.fetchState())?"FAILED":"PENDING","No published evidence; this is not a clean security result");
+        if(published.withdrawn()) return empty(subject,"UNSUPPORTED","Published evidence was withdrawn");
+        boolean stale=published.checkedAt()==null || Duration.between(published.checkedAt(),Instant.now()).toHours()>=24;
+        boolean failedRefresh=Set.of("FAILED","NOT_FOUND").contains(Objects.toString(published.fetchState(),""));
+        String state=stale?"STALE":failedRefresh?"PARTIAL":published.evidence().path("warnings").isEmpty()?"ENRICHED":"PARTIAL";
+        var tenantEvidence=published.evidence().deepCopy();
+        if(tenantEvidence instanceof com.fasterxml.jackson.databind.node.ObjectNode object && tenantEvidence.has("upstreamGraph")) {
+            try {object.set("dependencyComparison",compareDirectDependencies(tenant,id,tenantEvidence.path("upstreamGraph")));}
+            catch(org.springframework.dao.DataAccessException unavailable) {
+                object.withArray("warnings").add("IMPORTED_GRAPH_COMPARISON_UNAVAILABLE");
+                if(!state.equals("STALE")) state="PARTIAL";
+            }
+        }
+        var assessed=jdbc.queryForList("select snapshot_id,assessed_at from package_assessments where tenant_id=? and component_id=? and policy_revision=?",tenant.getId(),id,policy.revision());
+        UUID assessedId=assessed.isEmpty()?null:(UUID)assessed.get(0).get("snapshot_id");
+        Instant assessedAt=assessed.isEmpty()?null:((java.sql.Timestamp)assessed.get(0).get("assessed_at")).toInstant();
+        return new Evidence(id,subject.purl(),state,failedRefresh?"Latest provider refresh failed; prior evidence is retained":"Package metadata is separate from published vulnerability assessments",published.snapshotId(),published.checkedAt(),tenantEvidence,assessedId,assessedAt);
+    });}
+    public List<Evidence> software(Tenant tenant,UUID identity,boolean refresh) {return schemas.run(tenant,() -> {
+        if(!Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from inventory_components where software_identity_id=? and tenant_id=? and component_status='ACTIVE')",Boolean.class,identity,tenant.getId())))
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Software identity not found");
+        var ids=jdbc.queryForList("select distinct on (coalesce(purl,id::text)) id from inventory_components where tenant_id=? and software_identity_id=? and component_status='ACTIVE' order by coalesce(purl,id::text),id limit 50",UUID.class,tenant.getId(),identity);
+        return ids.stream().map(id->component(tenant,id,refresh)).toList();
+    });}
+    private JsonNode compareDirectDependencies(Tenant tenant,UUID component,JsonNode graph) {
+        String comparisonSql="""
+            select distinct target.purl from bom_component_contributions claim
+            join bom_ingestion_records document on document.id=claim.bom_id and document.status='ACTIVE'
+            join bom_component_relationships edge on edge.tenant_id=claim.tenant_id and edge.bom_id=claim.bom_id
+              and edge.source_component_id=claim.bom_component_id and edge.relationship_type='DEPENDS_ON'
+            left join bom_components target on target.id=edge.target_component_id and target.tenant_id=edge.tenant_id
+            where claim.tenant_id=? and claim.inventory_component_id=? and claim.contribution_state<>'WITHDRAWN'
+            order by target.purl nulls last limit 2001
+            """;
+        var imported=jdbc.query(connection->{
+            var statement=connection.prepareStatement(comparisonSql);statement.setQueryTimeout(3);
+            statement.setObject(1,tenant.getId());statement.setObject(2,component);return statement;
+        },(rs,n)->rs.getString(1));
+        var declared=new TreeSet<String>();boolean complete=imported.size()<=2000 && graph.path("error").asText().isBlank();
+        for(JsonNode node:graph.path("nodes")) if(!node.path("errors").isEmpty()) complete=false;
+        for(String purl:imported) try {declared.add(PackageCoordinate.fromPurl(purl).key());}catch(IllegalArgumentException e){complete=false;}
+        var upstream=new TreeSet<String>();var nodes=graph.path("nodes");
+        for(JsonNode edge:graph.path("edges")) {
+            if(edge.path("fromNode").asInt(-1)!=0) continue;
+            int target=edge.path("toNode").asInt(-1);
+            if(target<0 || target>=nodes.size()){complete=false;continue;}
+            if(nodes.get(target).path("bundled").asBoolean()){complete=false;continue;}
+            var key=nodes.get(target).path("versionKey");
+            upstream.add(key.path("system").asText()+":"+key.path("name").asText()+"@"+key.path("version").asText());
+        }
+        var suggested=new TreeSet<>(upstream);suggested.removeAll(declared);
+        var result=mapper.createObjectNode();result.set("importedDirect",mapper.valueToTree(declared));
+        result.set("upstreamDirect",mapper.valueToTree(upstream));result.set("upstreamOnly",mapper.valueToTree(suggested));
+        result.put("identityComparisonComplete",complete);result.put("scope","Direct dependency coordinate comparison only; BOM declarations may be incomplete and resolution contexts differ");
+        result.put("inventoryChanged",false);return result;
+    }
+    public record Status(UUID componentId,String state,Instant checkedAt,boolean deprecated,boolean provenanceAvailable,boolean licenseDifference) { }
+    public List<Status> statuses(Tenant tenant,List<UUID> ids) {return schemas.run(tenant,() -> {
+        if(ids==null || ids.size()>200 || ids.stream().anyMatch(Objects::isNull)) throw bad("Select at most 200 components");
+        if(ids.isEmpty() || !ready() || !platform.ready()) return List.of();
+        Policy lookupPolicy=policy(tenant);
+        String placeholders=String.join(",",Collections.nCopies(ids.size(),"?"));
+        var arguments=new ArrayList<Object>();arguments.add(tenant.getId());arguments.addAll(ids);
+        return jdbc.query("""
+            select ic.id,ic.purl,ic.license,m.original_purl,m.policy_revision,policy.enabled,policy.revision,
+            p.snapshot_id,p.checked_at,p.withdrawn,j.state as fetch_state,
+            jsonb_build_object('warnings',coalesce(s.payload->'warnings','[]'::jsonb),
+              'version',jsonb_build_object('licenses',coalesce(s.payload->'version'->'licenses','[]'::jsonb),
+                'isDeprecated',s.payload->'version'->'isDeprecated',
+                'attestations',case when jsonb_array_length(coalesce(s.payload->'version'->'attestations','[]'::jsonb))>0 then '[{}]'::jsonb else '[]'::jsonb end))::text as payload
+            from inventory_components ic
+            left join component_package_mappings m on m.tenant_id=ic.tenant_id and m.component_id=ic.id
+            left join package_lookup_policies policy on policy.tenant_id=ic.tenant_id
+            left join platform.package_publications p on p.package_id=m.package_id
+            left join platform.package_evidence_snapshots s on s.id=p.snapshot_id
+            left join platform.package_fetch_jobs j on j.package_id=m.package_id
+            where ic.tenant_id=? and ic.component_status='ACTIVE' and ic.id in (
+            """+placeholders+")",(rs,n) -> {
+                String purl=rs.getString("purl"),state="PENDING";
+                JsonNode evidence=rs.getString("payload")==null?mapper.createObjectNode():parse(rs.getString("payload"));
+                Instant checked=rs.getTimestamp("checked_at")==null?null:rs.getTimestamp("checked_at").toInstant();
+                boolean allowed=lookupPolicy.enabled() && rs.getBoolean("enabled") && lookupPolicy.revision()==rs.getLong("revision") && purl!=null && lookupPolicy.publicPurlPrefixes().stream().anyMatch(purl::startsWith);
+                try {PackageCoordinate.fromPurl(purl);}catch(IllegalArgumentException e){allowed=false;}
+                boolean current=purl!=null && purl.equals(rs.getString("original_purl")) && rs.getLong("policy_revision")==rs.getLong("revision");
+                if(!allowed || rs.getBoolean("withdrawn")) {state="UNSUPPORTED";evidence=mapper.createObjectNode();checked=null;}
+                else if(!current) {evidence=mapper.createObjectNode();checked=null;}
+                else if(rs.getObject("snapshot_id")!=null) state=checked==null || Duration.between(checked,Instant.now()).toHours()>=24?"STALE":evidence.path("warnings").isEmpty()?"ENRICHED":"PARTIAL";
+                else if(Set.of("FAILED","NOT_FOUND").contains(Objects.toString(rs.getString("fetch_state"),""))) state="FAILED";
+                String license=rs.getString("license");var licenses=strings(evidence.path("version").path("licenses"));
+                return new Status(rs.getObject("id",UUID.class),state,checked,evidence.path("version").path("isDeprecated").asBoolean(),
+                        !evidence.path("version").path("attestations").isEmpty(),license!=null && !license.isBlank() && !licenses.isEmpty() && !licenses.contains(license.trim()));
+            },arguments.toArray());
+    });}
+    public boolean hasDemand(Tenant tenant,UUID packageId) {return schemas.run(tenant,() -> {
+        if(!ready()) return false;
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            select exists(select 1 from component_package_mappings m
+            join package_lookup_policies p on p.tenant_id=m.tenant_id and p.revision=m.policy_revision
+            join inventory_components ic on ic.id=m.component_id and ic.tenant_id=m.tenant_id
+            where m.tenant_id=? and m.package_id=? and p.enabled and ic.component_status='ACTIVE'
+            and ic.purl=m.original_purl and exists(select 1 from jsonb_array_elements_text(p.public_purl_prefixes) prefix
+            where starts_with(m.original_purl,prefix)))
+            """,Boolean.class,tenant.getId(),packageId));
+    });}
+    public void scan(Tenant tenant) {schemas.run(tenant,() -> {
+        if(!ready() || !policy(tenant).enabled()) return;
+        var batch=jdbc.queryForList("""
+            select ic.id from inventory_components ic join package_lookup_policies p on p.tenant_id=ic.tenant_id
+            where ic.tenant_id=? and ic.component_status='ACTIVE' and p.enabled and p.next_scan_at<=now()
+            and (p.scan_after is null or ic.id>p.scan_after) order by ic.id limit 25
+            """,UUID.class,tenant.getId());
+        for(UUID id:batch) assess(tenant,id);
+        if(batch.size()<25) jdbc.update("update package_lookup_policies set scan_after=null,next_scan_at=now()+interval '10 minutes' where tenant_id=?",tenant.getId());
+        else jdbc.update("update package_lookup_policies set scan_after=? where tenant_id=?",batch.get(batch.size()-1),tenant.getId());
+    });}
+    /** Publication delivery is bounded and resumable independently of the full inventory scan. */
+    public void consumePublication(Tenant tenant) {schemas.run(tenant,() -> {
+        if(!ready()) return;
+        var event=platform.claimTenantPublication(tenant.getId());if(event==null) return;
+        var batch=jdbc.queryForList("""
+            select ic.id from component_package_mappings m join inventory_components ic
+            on ic.id=m.component_id and ic.tenant_id=m.tenant_id
+            where m.tenant_id=? and m.package_id=? and ic.component_status='ACTIVE'
+            and (?::uuid is null or ic.id>?::uuid) order by ic.id limit 25
+            """,UUID.class,tenant.getId(),event.packageId(),event.afterComponent(),event.afterComponent());
+        for(UUID id:batch) assess(tenant,id);
+        platform.checkpointTenantPublication(event,batch.isEmpty()?null:batch.get(batch.size()-1),batch.size()<25);
+    });}
+    private void assess(Tenant tenant,UUID id) {
+            Evidence evidence=component(tenant,id,true);
+            if(evidence.snapshotId()==null) {
+                jdbc.update("""
+                    delete from package_assessments a where a.tenant_id=? and a.component_id=?
+                    and not exists(select 1 from component_package_mappings m
+                    join package_lookup_policies p on p.tenant_id=m.tenant_id and p.enabled and p.revision=a.policy_revision
+                    join inventory_components ic on ic.id=m.component_id and ic.tenant_id=m.tenant_id and ic.component_status='ACTIVE' and ic.purl=m.original_purl
+                    join platform.package_publications pub on pub.package_id=m.package_id and pub.snapshot_id=a.snapshot_id and not pub.withdrawn
+                    where m.tenant_id=a.tenant_id and m.component_id=a.component_id
+                    and exists(select 1 from jsonb_array_elements_text(p.public_purl_prefixes) prefix where starts_with(m.original_purl,prefix)))
+                    """,tenant.getId(),id);
+                return;
+            }
+            Policy current=policy(tenant);Subject subject=subject(tenant,id);
+            // Evidence is informational until the versioned risk policy is qualified.
+            var assessment=mapper.createObjectNode();assessment.put("state",evidence.state());
+            assessment.put("scoringEnabled",false);assessment.put("importedLicense",subject.license());
+            assessment.set("externalLicenses",evidence.evidence().path("version").path("licenses"));
+            assessment.put("licenseComparison","Declarations retained separately; compatibility requires policy evaluation");
+            long generation=Objects.requireNonNullElse(jdbc.queryForObject("select generation from platform.intelligence_active_state where singleton",Long.class),0L);
+            String inputDigest=PackagePlatformStore.sha256(subject.id()+"|"+subject.purl()+"|"+subject.license()+"|"+evidence.snapshotId()+"|"+current.revision()+"|"+generation+"|package-evidence-v1");
+            assessment.put("vulnerabilityGeneration",generation);assessment.put("inputDigest",inputDigest);
+            jdbc.update("""
+                insert into package_assessment_history(id,tenant_id,component_id,snapshot_id,input_digest,policy_revision,vulnerability_generation,evaluator_version,evidence)
+                select ?,?,?,?,?,?,?,'package-evidence-v1',?::jsonb where exists(select 1 from package_lookup_policies where tenant_id=? and enabled and revision=?)
+                and exists(select 1 from inventory_components where tenant_id=? and id=? and component_status='ACTIVE' and purl=? and license is not distinct from ?)
+                and exists(select 1 from platform.package_publications where snapshot_id=? and not withdrawn)
+                and exists(select 1 from platform.intelligence_active_state where singleton and generation=?)
+                on conflict(tenant_id,component_id,input_digest) do nothing
+                """,UUID.randomUUID(),tenant.getId(),id,evidence.snapshotId(),inputDigest,current.revision(),generation,assessment.toString(),tenant.getId(),current.revision(),tenant.getId(),id,subject.purl(),subject.license(),evidence.snapshotId(),generation);
+            jdbc.update("""
+                insert into package_assessments(tenant_id,component_id,snapshot_id,policy_revision,evaluator_version,evidence)
+                select ?,?,?,?,'package-evidence-v1',?::jsonb where exists(select 1 from package_lookup_policies where tenant_id=? and enabled and revision=?)
+                and exists(select 1 from inventory_components where tenant_id=? and id=? and component_status='ACTIVE' and purl=? and license is not distinct from ?)
+                and exists(select 1 from platform.package_publications where snapshot_id=? and not withdrawn)
+                and exists(select 1 from platform.intelligence_active_state where singleton and generation=?)
+                on conflict(tenant_id,component_id) do update set snapshot_id=excluded.snapshot_id,policy_revision=excluded.policy_revision,
+                evaluator_version=excluded.evaluator_version,evidence=excluded.evidence,assessed_at=now()
+                """,tenant.getId(),id,evidence.snapshotId(),current.revision(),assessment.toString(),tenant.getId(),current.revision(),tenant.getId(),id,subject.purl(),subject.license(),evidence.snapshotId(),generation);
+    }
+    private Evidence empty(Subject subject,String state,String reason) {return new Evidence(subject.id(),subject.purl(),state,reason,null,null,mapper.createObjectNode(),null,null);}
+    private JsonNode parse(String value) {try{return mapper.readTree(value);}catch(Exception e){throw new IllegalStateException(e);}}
+    private String json(Object value) {try{return mapper.writeValueAsString(value);}catch(Exception e){throw new IllegalStateException(e);}}
+    private List<String> strings(JsonNode value) {var result=new ArrayList<String>();value.forEach(v->result.add(v.asText()));return List.copyOf(result);}
+    private static ResponseStatusException bad(String message){return new ResponseStatusException(HttpStatus.BAD_REQUEST,message);}
+    private static ResponseStatusException unavailable(){return new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Package intelligence schema is not installed");}
+}

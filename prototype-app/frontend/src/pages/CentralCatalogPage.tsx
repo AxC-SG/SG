@@ -1,3 +1,4 @@
+import { PlatformPackageIntelligencePanel } from '../features/package-intelligence/PlatformPackageIntelligencePanel';
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -67,6 +68,7 @@ export function CentralCatalogPage() {
 
   return <section className="panel">
     <h2>Central intelligence catalog</h2>
+    <PlatformPackageIntelligencePanel />
     <p>Published CVEs and other advisory records. Inclusion here does not mean a tenant has an affected asset.
       Withdrawn records remain available for historical review; acquisition and staging are separate.</p>
     <section aria-label="Intelligence pipeline progress">

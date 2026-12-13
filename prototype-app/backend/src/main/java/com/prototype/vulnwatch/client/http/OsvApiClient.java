@@ -24,25 +24,79 @@ public class OsvApiClient {
   private static final String OSV_API_URL = "https://api.osv.dev/v1/query";
   private static final int MAX_QUERY_PAGES = 100;
   private final RestTemplate restTemplate;
+  private RestTemplate datasetTemplate;
+  private OutboundHostPolicy datasetPolicy;
+  private long datasetMaxBytes=8L*1024*1024*1024;
+  private long datasetDurationMs=4L*60*60*1000;
+  private CheckedStreamingRequestFactory datasetFactory;
+  @org.springframework.beans.factory.annotation.Value("${app.osv.dataset-max-records:5000000}")
+  private int datasetMaxRecords = 5_000_000;
 
   @Autowired
   public OsvApiClient(RestTemplate restTemplate) {
     this.restTemplate = restTemplate;
+    this.datasetTemplate = restTemplate;
   }
+
+  /** Bulk streaming has its own budgets; ordinary provider responses retain their small limits. */
+  @Autowired
+  void configureDatasetTransport(OutboundHostPolicy policy,
+      @org.springframework.beans.factory.annotation.Value("${app.http.connect-timeout-ms:5000}") long connectMs,
+      @org.springframework.beans.factory.annotation.Value("${app.http.read-timeout-ms:30000}") long readMs,
+      @org.springframework.beans.factory.annotation.Value("${app.osv.dataset-max-bytes:8589934592}") long maxBytes,
+      @org.springframework.beans.factory.annotation.Value("${app.osv.dataset-max-duration-ms:14400000}") long durationMs) {
+    if(maxBytes<=0 || maxBytes>16L*1024*1024*1024 || durationMs<=0 || durationMs>24L*60*60*1000)
+      throw new IllegalArgumentException("OSV dataset budgets are outside supported bounds");
+    datasetFactory=new CheckedStreamingRequestFactory(policy,connectMs,readMs);
+    datasetTemplate=new RestTemplate(datasetFactory);datasetPolicy=policy;datasetMaxBytes=maxBytes;datasetDurationMs=durationMs;
+    datasetTemplate.setErrorHandler(new org.springframework.web.client.DefaultResponseErrorHandler() {
+      @Override public void handleError(java.net.URI url,org.springframework.http.HttpMethod method,
+          org.springframework.http.client.ClientHttpResponse response) throws java.io.IOException {
+        throw new IllegalStateException("OSV dataset returned HTTP "+response.getStatusCode().value());
+      }
+    });
+  }
+  @jakarta.annotation.PreDestroy void closeDatasetTransport() throws java.io.IOException {if(datasetFactory!=null)datasetFactory.close();}
 
   /** Stream the complete public dataset without buffering the archive in heap. */
   public int streamDataset(java.util.function.Consumer<OsvVulnerability> sink) {
-    Integer count = restTemplate.execute("https://storage.googleapis.com/osv-vulnerabilities/all.zip",
+    String endpoint="https://osv-vulnerabilities.storage.googleapis.com/all.zip";
+    if(datasetPolicy!=null) datasetPolicy.validate("osv",java.net.URI.create(endpoint));
+    long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(datasetDurationMs);
+    Integer count = datasetTemplate.execute(endpoint,
         org.springframework.http.HttpMethod.GET, null, response -> {
+          try (var bounded=CheckedOutboundRequestFactory.bounded(response,datasetMaxBytes,deadline)) {
+            return readArchive(bounded.getBody(), sink, deadline);
+          }
+        });
+    if (count == null) throw new IllegalStateException("OSV dataset unavailable");
+    return count;
+  }
+
+  /** Owner-side bulk import from an already downloaded and checksum-verified archive. No tenant path is accepted by HTTP APIs. */
+  public int streamLocalDataset(java.nio.file.Path archive, java.util.function.Consumer<OsvVulnerability> sink) throws java.io.IOException {
+    if (!java.nio.file.Files.isRegularFile(archive) || java.nio.file.Files.size(archive) > datasetMaxBytes)
+      throw new java.io.IOException("OSV archive is absent or exceeds its compressed budget");
+    long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(datasetDurationMs);
+    try (var input=java.nio.file.Files.newInputStream(archive)) { return readArchive(input,sink,deadline); }
+  }
+
+  private int readArchive(java.io.InputStream input, java.util.function.Consumer<OsvVulnerability> sink,
+      long deadline) throws java.io.IOException {
           var mapper = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()
               .disable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
           int records = 0;
-          try (var zip = new java.util.zip.ZipInputStream(response.getBody())) {
+          long expandedBytes=0;
+          try (var zip = new java.util.zip.ZipInputStream(input)) {
             java.util.zip.ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
+              if (System.nanoTime() > deadline) throw new java.io.IOException("OSV dataset duration exceeded");
               if (entry.isDirectory() || !entry.getName().endsWith(".json")) continue;
-              byte[] bytes = zip.readNBytes(16 * 1024 * 1024 + 1);
-              if (bytes.length > 16 * 1024 * 1024) throw new java.io.IOException("OSV record exceeds size limit");
+              byte[] bytes = zip.readNBytes(32 * 1024 * 1024 + 1);
+              if (bytes.length > 32 * 1024 * 1024) throw new java.io.IOException("OSV record exceeds size limit");
+              expandedBytes+=bytes.length;
+              if(expandedBytes>128L*1024*1024*1024 || records>=checkedMaxRecords())
+                throw new java.io.IOException("OSV dataset exceeds expanded record budget");
               OsvVulnerability value = mapper.readValue(bytes, OsvVulnerability.class);
               if (value.getId() == null || value.getId().isBlank() || value.getModified() == null)
                 throw new java.io.IOException("OSV record has no identifier or modification time");
@@ -52,9 +106,12 @@ public class OsvApiClient {
           }
           if (records == 0) throw new java.io.IOException("OSV dataset contained no records");
           return records;
-        });
-    if (count == null) throw new IllegalStateException("OSV dataset unavailable");
-    return count;
+  }
+
+  private int checkedMaxRecords() {
+    if (datasetMaxRecords < 1 || datasetMaxRecords > 10_000_000)
+      throw new IllegalArgumentException("OSV record budget must be between 1 and 10000000");
+    return datasetMaxRecords;
   }
 
   public OsvQueryResponse queryByPackageVersion(String ecosystem, String packageName, String version) {
@@ -195,6 +252,7 @@ public class OsvApiClient {
     private String introduced;
     private String fixed;
     private String last_affected;
+    private String limit;
   }
 
   @Data
@@ -217,11 +275,17 @@ public class OsvApiClient {
   @NoArgsConstructor
   @AllArgsConstructor
   public static class OsvDatabaseSpecific {
-    private String cwe;
+    private com.fasterxml.jackson.databind.JsonNode cwe;
     private String severity;
     private Boolean github_reviewed;
     private java.time.Instant github_reviewed_at;
     private java.time.Instant nvd_published_at;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private final java.util.Map<String,com.fasterxml.jackson.databind.JsonNode> additional = new java.util.LinkedHashMap<>();
+    @com.fasterxml.jackson.annotation.JsonAnySetter
+    public void additional(String key,com.fasterxml.jackson.databind.JsonNode value) { additional.put(key,value); }
+    @com.fasterxml.jackson.annotation.JsonAnyGetter
+    public java.util.Map<String,com.fasterxml.jackson.databind.JsonNode> additionalProperties() { return additional; }
   }
   @Data
   @Builder

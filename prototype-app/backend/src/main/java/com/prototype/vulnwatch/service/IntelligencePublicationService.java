@@ -85,7 +85,7 @@ public class IntelligencePublicationService {
     @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public List<Map<String,Object>> records(UUID id,int page,int size) {
         int bounded=Math.max(1,Math.min(200,size));
-        return jdbc.queryForList("select id,sync_run_id,kind,external_id,canonical_id,source_system,payload,validation from platform.intelligence_candidate_records where candidate_id=? order by id limit ? offset ?",id,bounded,(long)Math.max(0,page)*bounded).stream().map(this::apiRow).toList();
+        return jdbc.queryForList("select id,sync_run_id,kind,external_id,canonical_id,source_system,payload,validation from platform.intelligence_candidate_evidence where candidate_id=? order by id limit ? offset ?",id,bounded,(long)Math.max(0,page)*bounded).stream().map(this::apiRow).toList();
     }
     @PreAuthorize("hasRole('PLATFORM_OWNER')")
     @Transactional(readOnly=true)
@@ -109,10 +109,34 @@ public class IntelligencePublicationService {
         if(!"READY".equals(row.get("status"))) throw conflict("Candidate is not ready for publication");
         if(!Objects.equals(digest,row.get("digest")) || !Objects.equals(base,row.get("base_release_id")) || !Objects.equals(base,activeRelease()))
             throw conflict("Candidate digest or base release changed; rebuild and review the candidate");
+        validatePackageInputs(candidate);
         UUID job=enqueue("PUBLISH",candidate,null,key,digest,base,actor);
         jdbc.update("update platform.intelligence_candidates set status='PUBLICATION_QUEUED' where id=?",candidate);
         audit("PUBLICATION_QUEUED", actor, candidate, null, publicationApprovalDetail(candidate, actor));
         return apiRow(jdbc.queryForMap("select * from platform.intelligence_publication_outbox where id=?",job));
+    }
+
+    /** Package evidence is an explicit publication input, not an implicit live lookup. */
+    private void validatePackageInputs(UUID candidate) {
+        if(!Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from platform.intelligence_candidate_records where candidate_id=? and source_system='deps-dev')",Boolean.class,candidate))) return;
+        if(!Boolean.TRUE.equals(jdbc.queryForObject("select to_regclass('platform.package_advisory_staging') is not null",Boolean.class))) throw conflict("PACKAGE_EVIDENCE_UNAVAILABLE");
+        var dependencies=jdbc.queryForList("""
+            select distinct staging.snapshot_id,snapshot.package_id,snapshot.payload->'advisories' as advisory_evidence from platform.intelligence_candidate_records record
+            left join platform.package_advisory_staging staging on staging.run_id=record.sync_run_id
+            left join platform.package_evidence_snapshots snapshot on snapshot.id=staging.snapshot_id
+            where record.candidate_id=? and record.source_system='deps-dev'
+            """,candidate);
+        for(var dependency:dependencies) {
+            if(dependency.get("snapshot_id")==null || dependency.get("package_id")==null) throw conflict("PACKAGE_EVIDENCE_UNAVAILABLE");
+            var current=jdbc.queryForList("select publication.snapshot_id,publication.withdrawn,snapshot.payload->'advisories' as advisory_evidence from platform.package_publications publication join platform.package_evidence_snapshots snapshot on snapshot.id=publication.snapshot_id where publication.package_id=? for share of publication",dependency.get("package_id"));
+            if(current.isEmpty() || Boolean.TRUE.equals(current.get(0).get("withdrawn")) || !Objects.equals(advisoryEvidence(dependency.get("advisory_evidence")),advisoryEvidence(current.get(0).get("advisory_evidence")))) throw conflict("PACKAGE_EVIDENCE_CHANGED");
+        }
+    }
+
+    private Map<String,JsonNode> advisoryEvidence(Object value) {
+        var result=new java.util.TreeMap<String,JsonNode>();
+        if(value!=null) for(JsonNode advisory:parse(value.toString())) result.put(advisory.path("advisoryKey").path("id").asText(),advisory);
+        return result;
     }
 
     private String publicationApprovalDetail(UUID candidate, String actor) {
@@ -305,9 +329,8 @@ public class IntelligencePublicationService {
         }
         // Continuity is conservative: include all successful unpublished predecessors
         // for selected sources. Absence from any incremental run never deletes data.
-        jdbc.update("""
-                with eligible_runs as materialized (
-                    select r.id,r.started_at from platform.sync_runs r
+        var eligibleRuns=jdbc.queryForList("""
+                    select r.id from platform.sync_runs r
                     where lower(r.status) in ('completed','success')
                       and r.run_scope='PLATFORM_VULNERABILITY' and r.tenant_id is null
                       and not exists(select 1 from platform.intelligence_published_runs p where p.sync_run_id=r.id)
@@ -315,19 +338,35 @@ public class IntelligencePublicationService {
                         replace(chosen.sync_type,'_FULL','')=replace(r.sync_type,'_FULL','')
                         and coalesce(chosen.metadata_json::jsonb->>'importScopeKey','default')=coalesce(r.metadata_json::jsonb->>'importScopeKey','default')
                         and r.started_at<=chosen.started_at)
-                ), invalid_canonicals as materialized (
-                    select distinct s.sync_run_id,s.canonical_id
-                    from platform.intelligence_staged_records s join eligible_runs r on r.id=s.sync_run_id
-                    where s.kind='OBSERVATION' and s.validation<>'VALID' and s.canonical_id is not null
+                    order by r.started_at,r.id
+                """,UUID.class,candidate.get("selected_run_ids"));
+        // Sort only bounded pages, never the full payload-bearing baseline. Run order
+        // and source record order remain deterministic for review and application.
+        for(UUID run:eligibleRuns) {
+            long cursor=0;
+            while(true) {
+                Long end=jdbc.queryForObject("""
+                    select max(id) from (select id from platform.intelligence_staged_records
+                    where sync_run_id=? and id>? order by id limit 1000) page
+                    """,Long.class,run,cursor);
+                if(end==null)break;
+                jdbc.update("""
+                with invalid_canonicals as materialized (
+                    select distinct canonical_id from platform.intelligence_staged_records
+                    where sync_run_id=? and kind='OBSERVATION' and validation<>'VALID' and canonical_id is not null
                 )
-                insert into platform.intelligence_candidate_records(candidate_id,staged_record_id,sync_run_id,kind,external_id,canonical_id,source_system,payload,validation)
-                select ?,s.id,s.sync_run_id,s.kind,s.external_id,s.canonical_id,s.source_system,s.payload,
+                insert into platform.intelligence_candidate_records(candidate_id,staged_record_id,sync_run_id,kind,external_id,canonical_id,source_system,payload,validation,payload_is_reference)
+                select ?,s.id,s.sync_run_id,s.kind,s.external_id,s.canonical_id,s.source_system,'{}'::jsonb,
                     case when s.validation='VALID' and invalid.canonical_id is not null
-                         then 'INVALID_CANONICAL_RECORD' else s.validation end
-                from platform.intelligence_staged_records s join eligible_runs r on r.id=s.sync_run_id
-                left join invalid_canonicals invalid on invalid.sync_run_id=s.sync_run_id and invalid.canonical_id=s.canonical_id
-                order by r.started_at,r.id,s.id
-                """,candidate.get("selected_run_ids"),id);
+                         then 'INVALID_CANONICAL_RECORD' else s.validation end,true
+                from platform.intelligence_staged_records s
+                left join invalid_canonicals invalid on invalid.canonical_id=s.canonical_id
+                where s.sync_run_id=? and s.id>? and s.id<=?
+                order by s.id
+                """,run,id,run,cursor,end);
+                cursor=end;
+            }
+        }
         jdbc.update("""
                 update platform.intelligence_candidates set expanded_run_ids=coalesce(
                  (select array_agg(r.id order by r.id) from platform.sync_runs r
@@ -354,7 +393,7 @@ public class IntelligencePublicationService {
                  count(*) filter(where c.kind='TARGET' and c.payload->>'constraint_type'='NONE') rules_without_version_constraints,
                  count(*) filter(where c.kind='ALIAS' and c.validation='VALID') verified_aliases,
                  count(*) filter(where c.validation='AMBIGUOUS_ALIAS') quarantined_aliases
-                from platform.intelligence_candidate_records c left join platform.vulnerabilities v on v.id=c.canonical_id where c.candidate_id=?
+                from platform.intelligence_candidate_evidence c left join platform.vulnerabilities v on v.id=c.canonical_id where c.candidate_id=?
                 """,id));
         for(var source:jdbc.queryForList("select c.source_system,max(r.completed_at)::text fetched_at from platform.intelligence_candidate_records c join platform.sync_runs r on r.id=c.sync_run_id where c.candidate_id=? and c.kind='OBSERVATION' group by c.source_system",id))
             report.put("source_freshness."+source.get("source_system"),source.get("fetched_at"));
@@ -371,6 +410,7 @@ public class IntelligencePublicationService {
         String digest;
         if(!withdrawal) {
             var row=lockedCandidate(candidate);
+            validatePackageInputs(candidate);
             digest=digest(candidate);
             if(!"PUBLICATION_QUEUED".equals(row.get("status")) || !Objects.equals(job.get("expected_digest"),digest)
                     || !Objects.equals(row.get("digest"),digest) || !IntelligenceStagingService.POLICY_VERSION.equals(row.get("normalization_policy"))) throw conflict("REVIEWED_CONTENT_CHANGED");
@@ -406,12 +446,13 @@ public class IntelligencePublicationService {
         long total=progress==null ? 0L : jdbc.queryForObject("select count(*) from platform.intelligence_candidate_records where candidate_id=? and validation='VALID'",Long.class,candidate);
         if(progress!=null) progress.update(candidate,"APPLYING_RECORDS",0,total,0);
         while(true) {
-            var rows=jdbc.queryForList("select * from platform.intelligence_candidate_records where candidate_id=? and id>? and validation='VALID' order by id limit 100",candidate,after);
+            var rows=jdbc.queryForList("select * from platform.intelligence_candidate_evidence where candidate_id=? and id>? and validation='VALID' order by id limit 100",candidate,after);
             if(rows.isEmpty()) break;
             // Bound memory to this page. Only plain artefacts can share resolutions:
             // ALIAS (and any future non-artefact handler) may change redirects.
             Map<UUID,UUID> artifactCanonicals=new HashMap<>();
-            for(var row:rows) {
+            for(int position=0;position<rows.size();position++) {
+                var row=rows.get(position);
                 after=((Number)row.get("id")).longValue();
                 UUID original=(UUID)row.get("canonical_id");
                 UUID canonical;
@@ -421,10 +462,35 @@ public class IntelligencePublicationService {
                     artifactCanonicals.clear();
                     canonical=resolveCanonical(original);
                 }
-                applyRecord(row,canonical);
+                int applied=1;
+                if("TARGET".equals(row.get("kind"))) {
+                    var payloads=new ArrayList<JsonNode>();
+                    JsonNode first=preparedPayload(row,canonical);payloads.add(first);
+                    long payloadCharacters=first.toString().length();
+                    Set<String> columns=new TreeSet<>();first.fieldNames().forEachRemaining(columns::add);
+                    Set<String> keys=new HashSet<>();keys.add(first.path("id").asText());
+                    for(int next=position+1;next<rows.size();next++) {
+                        var following=rows.get(next);
+                        if(!"TARGET".equals(following.get("kind")))break;
+                        UUID followingId=(UUID)following.get("canonical_id");
+                        UUID resolved=followingId==null?null:artifactCanonicals.computeIfAbsent(followingId,this::resolveCanonical);
+                        var payload=preparedPayload(following,resolved);
+                        Set<String> nextColumns=new TreeSet<>();payload.fieldNames().forEachRemaining(nextColumns::add);
+                        String key=payload.path("id").asText();
+                        long characters=payload.toString().length();
+                        if(key.isBlank() || keys.contains(key) || !columns.equals(nextColumns) || payloadCharacters+characters>1_000_000)break;
+                        payloadCharacters+=characters;
+                        keys.add(key);payloads.add(payload);
+                    }
+                    if(payloads.size()>1) {
+                        upsertTargets(payloads,columns);applied=payloads.size();
+                        after=((Number)rows.get(position+applied-1).get("id")).longValue();
+                        position+=applied-1;
+                    } else applyRecord(row,canonical);
+                } else applyRecord(row,canonical);
                 entities.flush();
                 entities.clear();
-                processed++;
+                processed+=applied;
             }
             if(progress!=null) progress.update(candidate,"APPLYING_RECORDS",processed,total,after);
         }
@@ -452,8 +518,7 @@ public class IntelligencePublicationService {
 
     private void applyRecord(Map<String,Object> row,UUID canonical) {
         String kind=(String)row.get("kind");
-        JsonNode payload=parse(row.get("payload"));
-        if(canonical!=null && payload.isObject() && payload.has("vulnerability_id")) ((com.fasterxml.jackson.databind.node.ObjectNode)payload).put("vulnerability_id",canonical.toString());
+        JsonNode payload=preparedPayload(row,canonical);
         if(ARTIFACT_TABLES.containsKey(kind)) { upsert(ARTIFACT_TABLES.get(kind),payload); return; }
         switch(kind) {
             case "OBSERVATION" -> {
@@ -461,7 +526,8 @@ public class IntelligencePublicationService {
                 if(!Objects.equals(canonical,row.get("canonical_id"))) initial.setExternalId(jdbc.queryForObject("select external_id from platform.vulnerabilities where id=?",String.class,canonical));
                 initial.setSource(VulnerabilitySource.NVD);initial.setTitle(initial.getExternalId());initial.setSeverity("UNKNOWN");
                 insertCanonical(initial);
-                jdbc.update("update platform.vulnerabilities set intelligence_withdrawn=false where id=? and intelligence_withdrawn",canonical);
+                if (!Set.of("epss", "kev").contains(payload.path("sourceSystem").asText()))
+                    jdbc.update("update platform.vulnerabilities set intelligence_withdrawn=false where id=? and intelligence_withdrawn",canonical);
                 ((com.fasterxml.jackson.databind.node.ObjectNode)payload).put("externalId",initial.getExternalId());
                 try { observations.upsertObservation(mapper.treeToValue(payload,VulnerabilityIntelligenceService.ObservationUpsertRequest.class)); }
                 catch(java.io.IOException failure) { throw new IllegalStateException("Invalid prepared observation",failure); }
@@ -608,6 +674,27 @@ public class IntelligencePublicationService {
         });
         jdbc.update("insert into "+table+" select (jsonb_populate_record(null::"+table+",?::jsonb)).* on conflict("+key+") do update set "+String.join(",",fields),row.toString());
     }
+    private JsonNode preparedPayload(Map<String,Object> row,UUID canonical) {
+        JsonNode payload=parse(row.get("payload"));
+        if(canonical!=null && payload.isObject() && payload.has("vulnerability_id"))
+            ((com.fasterxml.jackson.databind.node.ObjectNode)payload).put("vulnerability_id",canonical.toString());
+        return payload;
+    }
+    private void upsertTargets(List<JsonNode> payloads,Set<String> columns) {
+        var assignments=new ArrayList<String>();
+        for(String column:columns) {
+            if(!column.matches("[a-z_]+"))throw new IllegalStateException("Invalid prepared column");
+            if(!"id".equals(column))assignments.add("\""+column+"\"=excluded.\""+column+"\"");
+        }
+        var values=mapper.createArrayNode();payloads.forEach(values::add);
+        jdbc.update("""
+            insert into platform.vulnerability_targets
+            select (jsonb_populate_record(null::platform.vulnerability_targets,item.value)).*
+            from jsonb_array_elements(?::jsonb) with ordinality item(value,position)
+            order by item.position
+            on conflict(id) do update set
+            """+String.join(",",assignments),values.toString());
+    }
 
     private String digest(UUID candidate) {
         MessageDigest hash;
@@ -617,7 +704,7 @@ public class IntelligencePublicationService {
         hash.update(String.valueOf(header.get("base_release_id")).getBytes(StandardCharsets.UTF_8));
         for(UUID run:uuidArray(header.get("expanded_run_ids"))) hash.update(run.toString().getBytes(StandardCharsets.UTF_8));
         jdbc.query(connection -> {
-            var statement=connection.prepareStatement("select sync_run_id,kind,external_id,canonical_id,source_system,payload::text,validation from platform.intelligence_candidate_records where candidate_id=? order by id");
+            var statement=connection.prepareStatement("select sync_run_id,kind,external_id,canonical_id,source_system,payload::text,validation from platform.intelligence_candidate_evidence where candidate_id=? order by id");
             statement.setObject(1,candidate);statement.setFetchSize(100);return statement;
         },(org.springframework.jdbc.core.RowCallbackHandler) row -> {
             for(int i=1;i<=7;i++) { byte[] value=String.valueOf(row.getObject(i)).getBytes(StandardCharsets.UTF_8);hash.update(java.nio.ByteBuffer.allocate(4).putInt(value.length).array());hash.update(value); }

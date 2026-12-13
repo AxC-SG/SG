@@ -13,10 +13,10 @@ class IntelligenceSourceCapabilitiesTest {
     @Test
     void everyDisplayedSourceHasAnExplicitAcquisitionShape() {
         assertEquals(Set.of("NVD", "EUVD", "JVN", "GHSA", "KEV", "OSV", "EPSS",
-                        "CSAF_MICROSOFT", "CSAF_REDHAT", "ADVISORY"),
+                        "CSAF_MICROSOFT", "CSAF_REDHAT", "ADVISORY", "DEPS_DEV"),
                 IntelligenceSourceCapabilities.ALL.stream().map(IntelligenceSourceCapabilities.Capability::source)
                         .collect(Collectors.toSet()));
-        assertEquals(10, IntelligenceSourceCapabilities.ALL.size());
+        assertEquals(11, IntelligenceSourceCapabilities.ALL.size());
         assertTrue(IntelligenceSourceCapabilities.ALL.stream().allMatch(capability ->
                 capability.evidenceRole() != null && capability.acquisitionScope() != null));
         assertTrue(IntelligenceSourceCapabilities.ALL.stream().allMatch(capability ->
@@ -26,11 +26,11 @@ class IntelligenceSourceCapabilitiesTest {
     }
 
     @Test
-    void inventoryScopedOsvIsNotMisrepresentedAsGeneralCatalogPolicySource() {
+    void publicDatasetOsvCanBeSelectedByTenantPolicy() {
         var osv = IntelligenceSourceCapabilities.require("OSV");
-        assertEquals("INVENTORY_SCOPED_QUERY", osv.acquisitionScope());
-        assertFalse(osv.tenantPolicySelectable());
-        assertEquals("KNOWN_CVE_BATCH", IntelligenceSourceCapabilities.require("EPSS").acquisitionScope());
+        assertEquals("PUBLIC_DATASET", osv.acquisitionScope());
+        assertTrue(osv.tenantPolicySelectable());
+        assertEquals("CURRENT_DAILY_CSV", IntelligenceSourceCapabilities.require("EPSS").acquisitionScope());
         assertTrue(IntelligenceSourceCapabilities.require("NVD").tenantPolicySelectable());
     }
 

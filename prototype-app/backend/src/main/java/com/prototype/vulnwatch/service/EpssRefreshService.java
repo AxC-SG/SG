@@ -101,18 +101,40 @@ public class EpssRefreshService {
     @org.springframework.beans.factory.annotation.Autowired
     void configureStaging(IntelligenceStagingService staging) { this.staging=staging; }
 
+    @Value("${app.epss.bulk-enabled:true}") private boolean bulkEnabled = true;
+    private com.prototype.vulnwatch.service.vulningestion.EpssSnapshotClient datasetClient;
+    private com.prototype.vulnwatch.service.vulningestion.EpssArchiveImportService datasetImporter;
+    @org.springframework.beans.factory.annotation.Autowired
+    void configureBulkDataset(com.prototype.vulnwatch.service.vulningestion.EpssSnapshotClient client,
+            com.prototype.vulnwatch.service.vulningestion.EpssArchiveImportService importer) {
+        datasetClient=client;datasetImporter=importer;
+    }
+
     public void executeQueuedRun(UUID id) {
         if (!backgroundTaskExecutionPolicy.allowsBackgroundTask("epss.execute")) return;
         var run = durableRuns.markRunning(id);
         try {
+            if (enabled && bulkEnabled && datasetClient != null) {
+                var snapshot=datasetClient.acquire();
+                var metadata=run.getMetadataJson()==null ? new java.util.LinkedHashMap<String,Object>()
+                        : objectMapper.readValue(run.getMetadataJson(),new com.fasterxml.jackson.core.type.TypeReference<java.util.LinkedHashMap<String,Object>>() {});
+                metadata.put("triggerMode","checksum-pinned-public-baseline");metadata.put("archiveSha256",snapshot.sha256());
+                metadata.put("scoreDate",snapshot.date());metadata.put("modelVersion",snapshot.model());metadata.put("sourceRecords",snapshot.records());
+                metadata.put("importScopeKey","epss-daily:"+snapshot.date());
+                durableRuns.setMetadata(run,metadata);
+                int attempted=datasetImporter.importArchive(run,snapshot.file(),snapshot.sha256());
+                lastRefresh=new RefreshStatus("COMPLETED",attempted,run.getRecordsUpdated(),0,Instant.now());return;
+            }
             RefreshStatus result = refreshAllInPlatformContext();
             durableRuns.completeRun(run, "COMPLETED".equals(result.status()) ? "completed" : "partial",
                     result.attempted(), 0, result.updated(), result.unavailable(),
                     "COMPLETED".equals(result.status()) ? null : result.status());
         } catch (com.prototype.vulnwatch.service.vulningestion.VulnerabilityAttemptService.StaleAttemptException stale) {
             throw stale;
-        } catch (RuntimeException failure) {
-            durableRuns.completeRun(run, "failed", 0, 0, 0, 1, failure.getMessage());
+        } catch (Exception failure) {
+            var latest=durableRuns.requireRun(id);
+            if (!"failed".equalsIgnoreCase(latest.getStatus()))
+                durableRuns.completeRun(latest,"failed",latest.getRecordsFetched(),0,latest.getRecordsUpdated(),1,failure.getMessage());
         }
     }
 

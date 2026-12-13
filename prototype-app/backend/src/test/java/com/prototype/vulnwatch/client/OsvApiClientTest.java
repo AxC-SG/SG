@@ -37,6 +37,33 @@ class OsvApiClientTest {
   }
 
   @Test
+  void publicArchiveAcceptsLegitimateLargeRecordsButKeepsAnExpandedRecordLimit(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+    for(int mib:List.of(17,33)) {
+      var archive=directory.resolve("record-"+mib+".zip");
+      try(var output=new java.util.zip.ZipOutputStream(java.nio.file.Files.newOutputStream(archive))) {
+        output.putNextEntry(new java.util.zip.ZipEntry("OSV-large.json"));
+        output.write("{\"id\":\"OSV-large\",\"modified\":\"2026-12-01T00:00:00Z\",\"details\":\"".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        byte[] block=new byte[1024*1024];java.util.Arrays.fill(block,(byte)'x');
+        for(int i=0;i<mib;i++)output.write(block);
+        output.write("\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8));output.closeEntry();
+      }
+      if(mib==17)assertEquals(1,client.streamLocalDataset(archive,record->assertEquals(17*1024*1024,record.getDetails().length())));
+      else assertTrue(assertThrows(java.io.IOException.class,()->client.streamLocalDataset(archive,record->fail("Oversized entry reached normalization"))).getMessage().contains("size limit"));
+    }
+  }
+
+  @Test
+  void databaseSpecificCweAcceptsScalarAndArrayAndRetainsProviderExtensions() throws Exception {
+    var mapper=new ObjectMapper();
+    for(String cwe:List.of("\"CWE-79\"","[\"CWE-79\",\"CWE-89\"]")) {
+      var record=mapper.readValue("{\"id\":\"OSV-fixture\",\"database_specific\":{\"cwe\":"+cwe+",\"provider_extension\":{\"value\":true}}}",OsvVulnerability.class);
+      var saved=mapper.valueToTree(record);
+      assertEquals(mapper.readTree(cwe),saved.path("database_specific").path("cwe"));
+      assertTrue(saved.path("database_specific").path("provider_extension").path("value").asBoolean());
+    }
+  }
+
+  @Test
   void testQueryByPackageVersion_Success() {
     OsvQueryResponse mockResponse = OsvQueryResponse.builder()
         .vulns(Arrays.asList(

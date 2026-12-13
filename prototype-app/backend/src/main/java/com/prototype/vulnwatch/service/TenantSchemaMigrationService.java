@@ -198,6 +198,21 @@ public class TenantSchemaMigrationService {
                 throw new IllegalStateException("Tenant migration finished at V" + version
                         + " but packaged target is V" + tenantTarget);
             }
+            // Optional package-intelligence module is installed by the schema owner,
+            // never by API requests. Fresh tenants receive the same module definitions.
+            try (Connection moduleConnection = dataSource.getConnection()) {
+                moduleConnection.setAutoCommit(false);
+                try (var statement = moduleConnection.createStatement();
+                     var resultSet = statement.executeQuery("select to_regclass('platform.package_intelligence_settings') is not null")) {
+                    resultSet.next();
+                    if (resultSet.getBoolean(1)) {
+                        com.prototype.vulnwatch.packageintel.PackageIntelligenceSchema.installTenant(moduleConnection, schema);
+                    }
+                }
+                moduleConnection.commit();
+            } catch (SQLException failure) {
+                throw new IllegalStateException("Package-intelligence schema provisioning failed", failure);
+            }
             String checksum = structuralFingerprint(schema);
             statusService.markCurrent(tenant.getId(), schema, version, checksum, runId);
             return new SchemaResult(tenant.getId(), schema, "CURRENT", version, checksum, null);

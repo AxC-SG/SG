@@ -15,6 +15,15 @@ class BackgroundTaskExecutionPolicyTest {
     }
 
     @Test
+    void packageWorkersDoNotRunUnrelatedFeedsOrTenantMaintenance() {
+        var policy=BackgroundTaskExecutionPolicy.forRole("package-worker");
+        assertThat(policy.allowsBackgroundTask("package-intelligence")).isTrue();
+        assertThat(policy.allowsBackgroundTask("tenant-package-intelligence")).isTrue();
+        assertThat(policy.allowsBackgroundTask("vulnerability-ingestion.poll-queued-runs")).isFalse();
+        assertThat(policy.allowsBackgroundTask("finding-projection-maintenance.scheduled-refresh")).isFalse();
+    }
+
+    @Test
     void blocksBackgroundTasksForApiAndSchemaMigratorRoles() {
         assertThat(BackgroundTaskExecutionPolicy.forRole("api").allowsBackgroundTask("queue.poll")).isFalse();
         assertThat(BackgroundTaskExecutionPolicy.forRole("schema-migrator").allowsBackgroundTask("queue.poll"))

@@ -636,3 +636,108 @@ html[data-ui='2'] .ui2-inventory-family .cbom-detail-row dd {
   margin: 0;
   font-size: 13px;
 }
+
+/* Compact component metrics and a dedicated second row of distributions. */
+.inventory-component-stats { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.inventory-component-stats > .panel { min-width: 0; }
+.inventory-component-breakdowns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 20px; align-items: stretch; }
+.inventory-component-breakdowns > .panel { min-width: 0; padding: 12px; }
+.inventory-component-breakdowns .panel-header { padding: 0 0 10px; margin-bottom: 8px; }
+.inventory-license-bars { max-height: 210px; overflow-y: auto; }
+.inventory-license-bar { display: block; width: 100%; text-align: left; padding: 6px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--dp-text); font: inherit; cursor: pointer; }
+.inventory-license-bar:hover, .inventory-license-bar[aria-pressed="true"] { background: color-mix(in srgb, var(--dp-accent) 10%, transparent); border-color: var(--dp-accent); }
+.inventory-license-bar:focus-visible { outline: 2px solid var(--dp-accent); outline-offset: -2px; }
+.inventory-license-label { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; margin-bottom: 4px; }
+.inventory-license-label > span { overflow-wrap: anywhere; }
+.inventory-license-track { display: block; height: 7px; overflow: hidden; border-radius: 99px; background: var(--dp-border); }
+.inventory-license-track > span { display: block; height: 100%; background: var(--dp-accent); border-radius: inherit; }
+@media (max-width: 1100px) {
+  .inventory-component-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .inventory-component-breakdowns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .inventory-component-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .inventory-component-breakdowns { grid-template-columns: minmax(0, 1fr); }
+}
+
+.application-drilldown { border: 0; padding: 0; background: transparent; color: var(--dp-accent); font: inherit; text-align: left; text-decoration: underline; cursor: pointer; }
+.application-stat-link { cursor: pointer; color: var(--dp-text); font: inherit; }
+.application-stat-link:hover { outline: 1px solid var(--dp-accent); }
+.application-drilldown:focus-visible, .application-stat-link:focus-visible { outline: 2px solid var(--dp-accent); outline-offset: 2px; }
+.application-column-heading { display: inline-flex; align-items: center; gap: 6px; }
+.application-column-filter { position: relative; display: inline-block; font-weight: normal; }
+.application-column-filter summary { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; padding: 4px; color: var(--dp-text-2); list-style: none; border-radius: 4px; }
+.application-column-filter summary::-webkit-details-marker { display: none; }
+.application-column-filter[open] summary, .application-column-filter summary.is-filtered { color: var(--dp-accent); outline: 1px solid var(--dp-accent); }
+.application-column-filter-options { position: absolute; top: 100%; right: 0; z-index: 1000; min-width: 190px; max-width: 320px; max-height: 300px; overflow: auto; padding: 12px; background: var(--dp-surface); color: var(--dp-text); border: 1px solid var(--dp-border); border-radius: 12px; box-shadow: 0 8px 24px #0002; }
+.application-column-filter-options label { display: flex; align-items: center; gap: 10px; padding: 7px 0; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
+
+/* Package graphs reuse the existing React Flow canvas and inventory theme tokens. */
+html[data-ui='2'] .ui2-inventory-family .package-dependency-graph .react-flow {
+  --xy-background-color: var(--dp-bg);
+  --xy-background-pattern-dots-color: var(--dp-border-strong);
+  --xy-edge-stroke: var(--dp-border-strong);
+  --xy-controls-button-background-color: var(--dp-surface);
+  --xy-controls-button-background-color-hover: var(--dp-hover);
+  --xy-controls-button-color: var(--dp-text);
+  --xy-controls-button-color-hover: var(--dp-text);
+  --xy-controls-button-border-color: var(--dp-border);
+  --xy-controls-box-shadow: var(--dp-shadow-sm);
+}
+
+html[data-ui='2'] .ui2-inventory-family .package-intelligence-panel > div {
+  margin-top: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+html[data-ui='2'] .ui2-inventory-family .package-intelligence-panel .package-evidence {
+  margin-top: 12px;
+}
+html[data-ui='2'] .ui2-inventory-family .package-intelligence-panel dl {
+  display: grid;
+  grid-template-columns: minmax(150px, 25%) minmax(0, 1fr);
+  margin: 12px 0;
+}
+html[data-ui='2'] .ui2-inventory-family .package-intelligence-panel dt,
+html[data-ui='2'] .ui2-inventory-family .package-intelligence-panel dd {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--dp-border);
+}
+html[data-ui='2'] .ui2-inventory-family .package-intelligence-panel dt {
+  color: var(--dp-text-2);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+html[data-ui='2'] .ui2-inventory-family .package-intelligence-panel dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+html[data-ui='2'] .ui2-inventory-family .package-intelligence-panel textarea {
+  display: block;
+  width: min(100%, 40rem);
+  min-height: 6rem;
+  resize: vertical;
+}
+html[data-ui='2'] .ui2-inventory-family .package-dependency-graph .react-flow__controls-button svg {
+  fill: currentColor;
+}
+@media (max-width: 600px) {
+  html[data-ui='2'] .ui2-inventory-family .package-intelligence-panel {
+    box-sizing: border-box;
+    max-width: calc(100vw - 40px);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  html[data-ui='2'] .ui2-inventory-family .package-intelligence-panel .mono,
+  html[data-ui='2'] .ui2-inventory-family .package-intelligence-panel p {
+    white-space: normal;
+  }
+  html[data-ui='2'] .ui2-inventory-family .package-intelligence-panel dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html[data-ui='2'] .ui2-inventory-family .package-intelligence-panel dt {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+}

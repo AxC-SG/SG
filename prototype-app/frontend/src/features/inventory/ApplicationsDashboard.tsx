@@ -169,7 +169,7 @@ function SummaryWidgets({ apps }: { apps: ApplicationRiskSummary[] }) {
   const stats = [
     { label: 'Applications tracked',  value: apps.length,                      sub: `${highRisk} high / critical risk` },
     { label: 'Total components',      value: totalComponents.toLocaleString(),  sub: 'across all BOMs' },
-    { label: 'Vulnerable components', value: totalVulnerable,                   sub: `${totalCritical} with critical CVEs` },
+    { label: 'Vulnerable components', value: totalVulnerable,                   sub: `${totalCritical} critical CVEs · includes open security findings` },
     { label: 'BOM types ingested',    value: bomTypeSet.size,                   sub: [...bomTypeSet].map(bomLabel).join(' · ') || '—' },
   ];
   return (
@@ -211,8 +211,10 @@ function AppCard({ app, onSelect }: { app: ApplicationRiskSummary; onSelect: (ap
 
       <div>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-          <RiskBadge level={app.riskLevel} score={app.riskScore} />
-          <span className="panel-caption" style={{ fontSize: 11 }}>Scout Risk Score</span>
+          {app.evaluationStatus && app.evaluationStatus !== 'EVALUATED' && app.riskScore === 0
+            ? <span className="panel-caption">{app.evaluationStatus === 'IN_PROGRESS' ? 'Evaluation in progress' : 'Not fully evaluated'}</span>
+            : <RiskBadge level={app.riskLevel} score={app.riskScore} />}
+          <span className="panel-caption" style={{ fontSize: 11 }}>Scout Risk Score / 10</span>
         </div>
         <RiskBar score={app.riskScore} level={app.riskLevel} />
       </div>
@@ -231,6 +233,13 @@ function AppCard({ app, onSelect }: { app: ApplicationRiskSummary; onSelect: (ap
       </div>
 
       <CveSeverityRow critical={app.criticalCveCount} high={app.highCveCount} medium={app.mediumCveCount} low={app.lowCveCount} />
+      {(app.declaredAiComponents ?? 0) > 0 && <p className="panel-caption">{app.declaredAiComponents} declared AI resources · runtime policy coverage requires observed evidence</p>}
+      {(app.cryptoComponents ?? 0) > 0 && <p className="panel-caption">{app.cryptoComponents} cryptographic assets · {app.cryptoFindingCount ?? 0} open crypto policy findings</p>}
+      <details onClick={event => event.stopPropagation()}>
+        <summary>Risk calculation and coverage</summary>
+        <p className="panel-caption">Software CVEs: severity-weighted mean (Critical 10, High 7, Medium 4, Low 1). Cryptography: highest finding severity adjusted for sensitivity, transmission and lifecycle, capped at 10. Application score takes the higher of these scores. AI declarations do not establish runtime violations.</p>
+        <p className="panel-caption">Crypto risk: {(app.cryptoRiskScore ?? 0).toFixed(2)} / 10. Evaluation: {app.evaluationStatus ?? 'Unknown'}. Missing evidence and incomplete evaluation are not a clean security result. Business criticality is shown separately and does not change this score.</p>
+      </details>
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 8, borderTop: '1px solid var(--dp-border)' }}>
         <span className="panel-caption" style={{ fontSize: 11 }}>
@@ -305,7 +314,8 @@ function AllApplicationsListView({
                   <th>Criticality</th>
                   <th>Components</th>
                   <th>Vulnerable</th>
-                  <th>Findings</th>
+                  <th>Software findings</th>
+                  <th>Crypto findings</th>
                   <th>EOL</th>
                   <th>CVEs</th>
                   <th>Risk score</th>
@@ -340,6 +350,7 @@ function AllApplicationsListView({
                         ? <span style={{ fontWeight: 700, color: 'var(--dp-accent)' }}>{app.findingCount}</span>
                         : <span className="panel-caption">—</span>}
                     </td>
+                    <td>{app.cryptoFindingCount ?? 0}</td>
                     <td>
                       {app.eolComponents > 0
                         ? <span style={{ fontWeight: 700, color: '#d88f3d' }}>{app.eolComponents}</span>
@@ -353,8 +364,10 @@ function AllApplicationsListView({
                     </td>
                     <td style={{ minWidth: 140 }}>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        <RiskPill level={app.riskLevel} />
-                        <RiskBarInline score={app.riskScore} level={app.riskLevel} />
+                        {app.evaluationStatus && app.evaluationStatus !== 'EVALUATED' && app.riskScore === 0 ? <span>Pending / incomplete</span> : <RiskPill level={app.riskLevel} />}
+                        {app.evaluationStatus && app.evaluationStatus !== 'EVALUATED' && app.riskScore === 0
+                          ? <span className="panel-caption">Not fully evaluated</span>
+                          : <RiskBarInline score={app.riskScore} level={app.riskLevel} />}
                       </div>
                     </td>
                     <td className="panel-caption" style={{ whiteSpace: 'nowrap', fontSize: 11 }}>
@@ -389,6 +402,7 @@ export function ApplicationsDashboard() {
   const appRiskQuery = useQuery({
     queryKey: ['application-risk'],
     queryFn: () => api.getApplicationRisk(),
+    refetchInterval: query => query.state.data?.some(app => app.evaluationStatus === 'IN_PROGRESS') ? 5000 : false,
   });
   const { data, isPending, isError } = appRiskQuery;
 
@@ -428,7 +442,7 @@ export function ApplicationsDashboard() {
   if (mode === 'detail' && selectedApp) {
     return (
       <ApplicationDetailPanel
-        app={selectedApp}
+        app={apps.find(app => app.assetId === selectedApp.assetId) ?? selectedApp}
         onBack={() => { setMode(prevMode); setSelectedApp(null); }}
       />
     );
@@ -456,7 +470,7 @@ export function ApplicationsDashboard() {
           <div>
             <h3>Applications Risk Overview</h3>
             <span className="panel-caption">
-              Top {top10.length} applications by risk score · dependency vulnerability correlation across all BOM types
+              Top {top10.length} applications by risk score · applicable vulnerabilities and open security findings across all BOM types
             </span>
           </div>
           <button

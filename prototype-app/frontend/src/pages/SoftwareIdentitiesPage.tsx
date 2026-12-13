@@ -133,6 +133,8 @@ function readCoverageFromSearch(searchParams: URLSearchParams): SoftwareIdentity
     || value === 'unique-software'
     || value === 'with-vulnerabilities'
     || value === 'with-findings'
+    || value === 'package-enriched' || value === 'package-unknown'
+    || value === 'package-license-difference' || value === 'package-provenance' || value === 'package-deprecated'
   ) {
     return value;
   }
@@ -553,6 +555,7 @@ export function SoftwareIdentitiesPage() {
       const label = MAPPING_STATE_OPTIONS.find((option) => option.value === mappingState)?.label ?? mappingState;
       chips.push({ key: 'mapping', label: `Mapping: ${label}`, onRemove: () => setMappingState('') });
     }
+    if (coverage.startsWith('package-')) chips.push({ key: 'package-coverage', label: `Package evidence: ${coverage.substring(8).replace(/-/g, ' ')}`, onRemove: () => setCoverage('') });
     if (coverage === 'with-vulnerabilities') {
       chips.push({ key: 'coverage', label: 'Coverage: Software with CVEs', onRemove: () => setCoverage('') });
     }
@@ -695,6 +698,10 @@ export function SoftwareIdentitiesPage() {
       />
 
       <div className="inventory-fpl-toolbar">
+        <label>Package evidence <select className="filter-input" aria-label="Package evidence coverage" value={coverage.startsWith('package-') ? coverage : ''} onChange={event => setCoverage(event.target.value as SoftwareIdentityCoverage | '')}>
+          <option value="">All package coverage</option><option value="package-enriched">Fresh published evidence available</option><option value="package-unknown">No fresh eligible evidence</option>
+          <option value="package-license-difference">License declaration difference</option><option value="package-provenance">Provenance available</option><option value="package-deprecated">Deprecation reported</option>
+        </select></label>
         <div className="findings-groupby-shell">
           <MultiGroupBy
             options={SOFTWARE_GROUP_BY_OPTIONS}

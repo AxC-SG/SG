@@ -35,12 +35,14 @@ class BomSourceServiceTest {
     private BomSourceCompletenessAssertionRepository assertionRepository;
     private BomSourceService service;
     private Tenant tenant;
+    private UUID assetId;
 
     @BeforeEach
     void setUp() {
         sourceRepository = mock(BomSourceRepository.class);
         assertionRepository = mock(BomSourceCompletenessAssertionRepository.class);
         service = new BomSourceService(sourceRepository, assertionRepository, new ObjectMapper());
+        assetId=UUID.randomUUID();
         tenant = new Tenant();
         tenant.setId(UUID.randomUUID());
         when(sourceRepository.save(any(BomSource.class))).thenAnswer(i -> i.getArgument(0));
@@ -49,7 +51,14 @@ class BomSourceServiceTest {
     private BomSourceService.SourceRequest request(
             BomType bomType, UUID sourceId, String sourceKey, BomSourceCompleteness completeness) {
         return new BomSourceService.SourceRequest(
-                bomType, sourceId, sourceKey, UUID.randomUUID(), "acme", "bom.json", completeness);
+                bomType, sourceId, sourceKey, assetId, "acme", "bom.json", completeness);
+    }
+
+    @Test void explicitSourceCannotBeMovedToAnotherApplication() {
+        BomSource existing=new BomSource(); existing.setId(UUID.randomUUID()); existing.setTenantId(tenant.getId()); existing.setBomType(BomType.SBOM);
+        existing.setAssetId(UUID.randomUUID());
+        when(sourceRepository.findForUpdate(existing.getId())).thenReturn(Optional.of(existing));
+        assertThrows(IOException.class,() -> service.resolve(tenant,request(BomType.SBOM,existing.getId(),null,null),ADMIN));
     }
 
     // The behaviour change at the heart of Milestone 1: two uploads that merely share an
@@ -67,6 +76,7 @@ class BomSourceServiceTest {
     @Test
     void deterministicKeyReusesTheSameSource() throws Exception {
         BomSource existing = new BomSource();
+        existing.setTenantId(tenant.getId());existing.setAssetId(assetId);
         existing.setId(UUID.randomUUID());
         existing.setBomType(BomType.SBOM);
         existing.setSourceKey("github-repo:SBOM:acme/widget");
@@ -83,6 +93,7 @@ class BomSourceServiceTest {
     @Test
     void explicitSourceIdResolvesThatSource() throws Exception {
         BomSource existing = new BomSource();
+        existing.setTenantId(tenant.getId());existing.setAssetId(assetId);
         existing.setId(UUID.randomUUID());
         existing.setBomType(BomType.SBOM);
         when(sourceRepository.findForUpdate(existing.getId())).thenReturn(Optional.of(existing));
@@ -94,6 +105,7 @@ class BomSourceServiceTest {
     @Test
     void explicitSourceIdRejectsABomTypeMismatch() {
         BomSource existing = new BomSource();
+        existing.setTenantId(tenant.getId());existing.setAssetId(assetId);
         existing.setId(UUID.randomUUID());
         existing.setBomType(BomType.SBOM);
         when(sourceRepository.findForUpdate(existing.getId())).thenReturn(Optional.of(existing));
@@ -144,6 +156,7 @@ class BomSourceServiceTest {
     @Test
     void replacementThatDoesNotRepeatTheAssertionRevertsToPartial() throws Exception {
         BomSource existing = new BomSource();
+        existing.setTenantId(tenant.getId());existing.setAssetId(assetId);
         existing.setId(UUID.randomUUID());
         existing.setBomType(BomType.SBOM);
         existing.setCompleteness(BomSourceCompleteness.COMPLETE_ASSET_SOFTWARE);
@@ -175,7 +188,7 @@ class BomSourceServiceTest {
         source.setId(UUID.randomUUID());
         source.setTenantId(tenant.getId());
         source.setBomType(BomType.SBOM);
-        source.setAssetId(UUID.randomUUID());
+        source.setAssetId(assetId);
         UUID bomId = UUID.randomUUID();
 
         service.recordAssertion(

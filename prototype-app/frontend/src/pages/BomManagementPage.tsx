@@ -1,9 +1,11 @@
+import { PackageScopeRefreshPanel } from '../features/package-intelligence/PackageScopeRefreshPanel';
 import React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type BomFetchPayload, type BomIngestionResult, type BomSource, type BomType, type CbomComponent, type CbomRiskFinding, type IngestionJob } from '../api/client';
 import { BomApiPanel } from '../features/bom-api/BomApiPanel';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { useActor } from '../features/auth/context';
+import { BomEvaluationPanel } from '../features/inventory/BomEvaluationPanel';
 import { durableBomUploadsEnabled, maxBomUploadBytes, submitBomFile } from '../features/connect/manualBomUpload';
 import { useGithubSbomSourcesQuery, useSyncRunsQuery } from '../features/connect/queries';
 import type { GithubSbomSource, SyncRun } from '../features/connect/types';
@@ -213,6 +215,20 @@ export function BomManagementPage({
   const [assetName, setAssetName] = React.useState('');
   const [assetIdentifier, setAssetIdentifier] = React.useState('');
   const [supplier, setSupplier] = React.useState('');
+  const [applications, setApplications] = React.useState<Array<{id: string; name: string; identifier: string}>>([]);
+  const [applicationId, setApplicationId] = React.useState('');
+  const [applicationName, setApplicationName] = React.useState('');
+  const [creationKey, setCreationKey] = React.useState(() => crypto.randomUUID());
+  const [applicationScope, setApplicationScope] = React.useState('application');
+  const [applicationSource, setApplicationSource] = React.useState('manual');
+  const [applicationLoadError, setApplicationLoadError] = React.useState('');
+  React.useEffect(() => {
+    let cancelled = false;
+    api.listBomApplications().then(rows => { if (!cancelled) setApplications(rows); })
+      .catch(() => { if (!cancelled) setApplicationLoadError('Applications could not be loaded. Reload before selecting an existing application.'); });
+    return () => { cancelled = true; };
+  }, []);
+
   const [file, setFile] = React.useState<File | null>(null);
   // Naming a source replaces that source's current version. Leaving it blank creates an
   // independent source, so nothing is implicitly replaced.
@@ -310,6 +326,11 @@ export function BomManagementPage({
   });
 
   React.useEffect(() => {
+    if (ingestResult?.assetId) {
+      for (const key of ['application-risk', 'bom-components', 'bom-inventory', 'bom-dashboard', 'bom-sources', 'app-cves']) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    }
     if (bomType === 'CBOM' && ingestResult?.assetId) {
       setSelectedCbomAssetId(ingestResult.assetId);
       void queryClient.invalidateQueries({ queryKey: ['cbom-posture'] });
@@ -444,16 +465,28 @@ export function BomManagementPage({
   }
 
   async function submitManual() {
-    if (!assetName.trim()) { setIngestError('Asset Name is required'); return; }
-    if (!assetIdentifier.trim()) { setIngestError('Asset Identifier is required'); return; }
+    if (assetType === 'APPLICATION' && !applicationId && !applicationName.trim()) { setIngestError('Choose an existing application or enter a new application name.'); return; }
+    if (assetType !== 'APPLICATION' && !assetName.trim()) { setIngestError('Asset Name is required'); return; }
+    if (assetType !== 'APPLICATION' && !assetIdentifier.trim()) { setIngestError('Asset Identifier is required'); return; }
     if (manualMode === 'url' && !sourceUrl.trim()) { setIngestError('Source URL is required'); return; }
     if (manualMode === 'file' && !file) { setIngestError('Please select a BOM file'); return; }
     setIngestError(''); setIngestResult(null); setQueuedJob(null); setQueueMessage(''); setQueueMessageTone('info'); setLoading(true);
     try {
+      let targetName = assetName.trim(), targetIdentifier = assetIdentifier.trim(), targetSourceId = replaceSourceId;
+      if (assetType === 'APPLICATION') {
+        if (applicationLoadError) throw new Error(applicationLoadError);
+        const binding = await api.bindBomApplication({ applicationId: applicationId || undefined,
+          creationKey: applicationId ? undefined : creationKey, name: applicationName.trim(),
+          bomType, scope: applicationScope.trim(), source: applicationSource.trim() });
+        targetName = binding.assetName; targetIdentifier = binding.assetIdentifier; targetSourceId = binding.sourceId;
+        setApplicationId(binding.applicationId);
+        setApplications(rows => rows.some(row => row.id === binding.applicationId) ? rows : [...rows,
+          { id: binding.applicationId, name: binding.assetName, identifier: binding.assetIdentifier }]);
+      }
       if (manualMode === 'url') {
         const payload: BomFetchPayload = {
-          bomType, assetType, assetName: assetName.trim(), assetIdentifier: assetIdentifier.trim(),
-          sourceUrl: sourceUrl.trim(), supplier: supplier.trim() || undefined,
+          bomType, assetType, assetName: targetName, assetIdentifier: targetIdentifier,
+          sourceId: targetSourceId || undefined, sourceUrl: sourceUrl.trim(), supplier: supplier.trim() || undefined,
           authorizationHeader: showAuthHeader && authorizationHeader.trim() ? authorizationHeader.trim() : undefined,
         };
         const accepted = await api.bomFetch(payload);
@@ -467,22 +500,22 @@ export function BomManagementPage({
       } else if (durableBomUploadsEnabled && file) {
         if (!actor?.tenantId) throw new Error('Open a workspace before uploading a BOM.');
         const jobId = await submitBomFile(file, {
-          bomType, assetType, assetName: assetName.trim(), assetIdentifier: assetIdentifier.trim(),
+          bomType, assetType, assetName: targetName, assetIdentifier: targetIdentifier,
           supplier: supplier.trim() || undefined,
-          sourceId: replaceSourceId || undefined,
-          completeness: assertsCompleteInventory && bomType !== 'CBOM' ? 'COMPLETE_ASSET_SOFTWARE' : undefined
+          sourceId: targetSourceId || undefined,
+          completeness: assetType !== 'APPLICATION' && assertsCompleteInventory && bomType !== 'CBOM' ? 'COMPLETE_ASSET_SOFTWARE' : undefined
         }, { tenantId: actor.tenantId, userId: actor.userId }, setQueueMessage);
         setQueueMessage(`Import accepted (job ${jobId}). You can leave and check Connectors → Run History.`);
         setQueuedJob({ id: jobId, label: 'BOM import' });
       } else {
         const fd = new FormData();
         fd.append('file', file!); fd.append('bomType', bomType); fd.append('assetType', assetType);
-        fd.append('assetName', assetName.trim()); fd.append('assetIdentifier', assetIdentifier.trim());
+        fd.append('assetName', targetName); fd.append('assetIdentifier', targetIdentifier);
         if (supplier.trim()) fd.append('supplier', supplier.trim());
-        if (replaceSourceId) fd.append('sourceId', replaceSourceId);
+        if (targetSourceId) fd.append('sourceId', targetSourceId);
         // A CBOM describes cryptographic assets and can never speak for an asset's whole
         // software inventory; the server rejects the combination too.
-        if (assertsCompleteInventory && bomType !== 'CBOM') {
+        if (assetType !== 'APPLICATION' && assertsCompleteInventory && bomType !== 'CBOM') {
           fd.append('completeness', 'COMPLETE_ASSET_SOFTWARE');
         }
         setIngestResult(await api.bomUpload(fd));
@@ -693,8 +726,32 @@ export function BomManagementPage({
             {metaSource && <div className="notice" style={{ marginBottom: 8 }}>Fields auto-filled from <strong>{metaSource}</strong>. Review before ingesting.</div>}
             {parseWarning && <div className="notice error" style={{ marginBottom: 8 }}>{parseWarning}</div>}
 
+            {assetType === 'APPLICATION' && <div className="panel" style={{ padding: 16, marginBottom: 12 }}>
+              <label className="form-label">Target application
+                <select className="form-select" value={applicationId} onChange={e => {
+                  setApplicationId(e.target.value); if (!e.target.value) setCreationKey(crypto.randomUUID());
+                }}>
+                  <option value="">Create a new application</option>
+                  {applications.map(app => <option key={app.id} value={app.id}>{app.name}</option>)}
+                </select>
+              </label>
+              {applicationLoadError && <p role="alert">{applicationLoadError}</p>}
+              {!applicationId && <label className="form-label">New application name
+                <input className="form-input" value={applicationName} placeholder="Scoutgrid" onChange={e => setApplicationName(e.target.value)} />
+              </label>}
+              <div className="form-row-2col">
+                <label className="form-label">Application scope
+                  <input className="form-input" value={applicationScope} placeholder="frontend, backend, cryptography or ai" onChange={e => setApplicationScope(e.target.value)} />
+                </label>
+                <label className="form-label">Source name
+                  <input className="form-input" value={applicationSource} placeholder="manual or repository name" onChange={e => setApplicationSource(e.target.value)} />
+                </label>
+              </div>
+              <p className="panel-caption">Attach this {bomType} to {applicationId ? applications.find(app => app.id === applicationId)?.name : applicationName || 'the new application'} · {applicationScope} · {applicationSource}. Re-importing this combination replaces its previous document. Other scopes and BOM types are retained.</p>
+              <p className="panel-caption">Declared document identity: {assetName || 'Not provided'} · {assetIdentifier || 'Not provided'}. This evidence is retained independently of the target application.</p>
+            </div>}
             <div className="form-row-2col">
-              <label className="form-label">Asset Name
+              <label className="form-label">{assetType === 'APPLICATION' ? 'Declared document name' : 'Asset Name'}
                 <input type="text" className="form-input" placeholder="e.g. payments-api" value={assetName} onChange={e => setAssetName(e.target.value)} />
               </label>
               <label className="form-label">Asset Type
@@ -706,7 +763,7 @@ export function BomManagementPage({
               </label>
             </div>
             <div className="form-row">
-              <label className="form-label">Asset Identifier
+              <label className="form-label">{assetType === 'APPLICATION' ? 'Declared document identifier' : 'Asset Identifier'}
                 <input type="text" className="form-input" placeholder="pkg:npm/my-app@1.0.0 or git repo URL" value={assetIdentifier} onChange={e => setAssetIdentifier(e.target.value)} />
               </label>
             </div>
@@ -715,7 +772,7 @@ export function BomManagementPage({
                 <input type="text" className="form-input" placeholder="Acme Corp" value={supplier} onChange={e => setSupplier(e.target.value)} />
               </label>
             </div>
-            <div className="form-row">
+            {assetType !== 'APPLICATION' && <div className="form-row">
               <label className="form-label">Replaces existing source <span style={{ fontWeight: 400, color: 'var(--dp-text-2)' }}>(optional)</span>
                 <select
                   className="form-input"
@@ -740,7 +797,8 @@ export function BomManagementPage({
                 share an asset and supplier — pick the source you mean to supersede.
               </div>
             </div>
-            {bomType !== 'CBOM' && (
+            }
+            {assetType !== 'APPLICATION' && bomType !== 'CBOM' && (
               <div className="form-row">
                 <label className="form-label" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontWeight: 500 }}>
                   <input
@@ -797,6 +855,8 @@ export function BomManagementPage({
                 <span>BOM ID: <code>{ingestResult.bomId}</code></span>
               </div>
               {ingestResult.warnings.map(w => <div key={w} className="notice error" style={{ marginTop: 8 }}>{w}</div>)}
+              <BomEvaluationPanel key={ingestResult.bomId} bomId={ingestResult.bomId} />
+              <PackageScopeRefreshPanel kind="bom" targetId={ingestResult.bomId} />
             </div>
           )}
         </div>

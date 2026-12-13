@@ -53,6 +53,40 @@ class EpssPublicationRecoveryPostgresIntegrationTest {
     }
     @AfterEach void clear() { TenantContext.clear(); ReflectionTestUtils.setField(epss, "batchSize", 100); }
 
+    @Test void dailyCsvImportsTheFullKnownCohortAndRetainsMissingScores() throws Exception {
+        row(1);row(2);
+        jdbc.update("update platform.vulnerabilities set epss_score=0.2 where id=?",rows.get(1).getId());
+        var bytes=new java.io.ByteArrayOutputStream();
+        String date=java.time.Instant.now().minusSeconds(60).toString();
+        try(var gzip=new java.util.zip.GZIPOutputStream(bytes)) {
+            gzip.write(("#model_version:v2026.06.15,score_date:"+date+"\ncve,epss,percentile\n"
+                    +rows.get(0).getExternalId()+",0.75,0.99\nCVE-2099-99999,0.4,0.8\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        var file=java.nio.file.Files.createTempFile("epss-daily-", ".csv.gz");java.nio.file.Files.write(file,bytes.toByteArray());
+        String sha=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()));
+        TenantContext.runAsPlatform(()->{
+            var queued=runs.prepareQueuedRun("EPSS",List.of("EPSS"));var run=runs.markRunningIfQueued(queued.run().getId()).orElseThrow();
+            try(var owned=runs.openAttempt(run)) {
+                try { assertEquals(2,reviewContext.getBean(EpssArchiveImportService.class).importArchive(run,file,sha)); }
+                catch(Exception failure){throw new RuntimeException(failure);}
+            }
+            return null;
+        });
+        ReviewedIntelligenceTestSupport.publishAll(reviewContext);
+        assertEquals(0.75,vulnerabilities.findById(rows.get(0).getId()).orElseThrow().getEpssScore());
+        assertEquals(0.2,vulnerabilities.findById(rows.get(1).getId()).orElseThrow().getEpssScore());
+        assertNotNull(vulnerabilities.findById(rows.get(1).getId()).orElseThrow().getEpssUpdatedAt());
+        assertTrue(vulnerabilities.findByExternalId("CVE-2099-99999").isEmpty());
+        java.nio.file.Files.deleteIfExists(file);
+    }
+
+    @Test void signalRefreshCannotReactivateAWithdrawnVulnerability() {
+        row(1);respond(payload());execute();
+        jdbc.update("update platform.vulnerabilities set intelligence_withdrawn=true where id=?",rows.get(0).getId());
+        ReviewedIntelligenceTestSupport.publishAll(reviewContext);
+        assertTrue(vulnerabilities.findById(rows.get(0).getId()).orElseThrow().isIntelligenceWithdrawn());
+    }
+
     @Test void keysetTraversalTerminatesAcrossMissingScoresAndFailedPagesThenRecovers() {
         for (int n = 1; n <= 5; n++) row(n);
         AtomicInteger calls = new AtomicInteger();

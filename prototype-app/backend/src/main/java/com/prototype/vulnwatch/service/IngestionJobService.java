@@ -122,7 +122,8 @@ public class IngestionJobService {
                 request.sourceUrl(),
                 request.sourceLabel(),
                 request.supplier(),
-                credentialEncryptionService.encrypt(request.authorizationHeader())
+                credentialEncryptionService.encrypt(request.authorizationHeader()),
+                request.sourceId()
         );
         return enqueueJob(
                 tenant,
@@ -590,7 +591,9 @@ public class IngestionJobService {
             Object payload
     ) {
         String normalizedAssetIdentifier = normalize(assetIdentifier);
-        String dedupeKey = jobType.toLowerCase(Locale.ROOT) + ":" + normalizedAssetIdentifier;
+        String sourceScope = payload instanceof IngestionJobPayloads.EndpointIngestionPayload endpoint && endpoint.sourceId()!=null
+                ? ":source:"+endpoint.sourceId() : "";
+        String dedupeKey = jobType.toLowerCase(Locale.ROOT) + ":" + normalizedAssetIdentifier + sourceScope;
         java.util.function.Supplier<IngestionJobAcceptedResponse> insert = () -> {
             attempts.lockIdentity(tenant.getId(), dedupeKey);
             return enqueueJobInCurrentTenantSchema(tenant, jobType, sourceType, assetIdentifier,

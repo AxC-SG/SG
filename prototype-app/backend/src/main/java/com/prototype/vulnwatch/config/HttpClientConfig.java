@@ -19,6 +19,21 @@ public class HttpClientConfig {
     @Value("${app.executors.shutdown-wait-seconds:20}")
     private int shutdownWaitSeconds = 20;
 
+    @Value("${app.vulnerability-ingestion.worker-threads:1}")
+    private int feedWorkerThreads = 1;
+
+    @Value("${app.csaf.redhat.max-response-bytes:268435456}")
+    private long redhatCsafMaxResponseBytes = 256L * 1024 * 1024;
+
+    long responseByteBudget(java.net.URI uri,long generalBudget) {
+        if (redhatCsafMaxResponseBytes < 1 || redhatCsafMaxResponseBytes > 256L * 1024 * 1024)
+            throw new IllegalArgumentException("Red Hat CSAF response budget must be between one byte and 256 MiB");
+        return "https".equalsIgnoreCase(uri.getScheme())
+                && "security.access.redhat.com".equalsIgnoreCase(uri.getHost())
+                && uri.getPath()!=null && uri.getPath().startsWith("/data/csaf/")
+                ? redhatCsafMaxResponseBytes : generalBudget;
+    }
+
     private void configureShutdown(ThreadPoolTaskExecutor executor) {
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(Math.max(1, shutdownWaitSeconds));
@@ -49,7 +64,8 @@ public class HttpClientConfig {
                 .additionalInterceptors((request, body, execution) -> {
                     outboundHostPolicy.validateAny(request.getURI());
                     long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(maxResponseDurationMs);
-                    return CheckedOutboundRequestFactory.bounded(execution.execute(request, body), maxResponseBytes, deadline);
+                    return CheckedOutboundRequestFactory.bounded(execution.execute(request, body),
+                            responseByteBudget(request.getURI(),maxResponseBytes), deadline);
                 })
                 .build();
     }
@@ -108,9 +124,12 @@ public class HttpClientConfig {
     @Bean(name = {"integrationQueueExecutor", "feedSyncExecutor"})
     @org.springframework.context.annotation.DependsOn({"dataSource", "vulnerabilityAttemptService"})
     public ThreadPoolTaskExecutor integrationQueueExecutor() {
+        if (feedWorkerThreads < 1 || feedWorkerThreads > 4) {
+            throw new IllegalArgumentException("Feed worker threads must be between 1 and 4");
+        }
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(1);
-        executor.setMaxPoolSize(1);
+        executor.setCorePoolSize(feedWorkerThreads);
+        executor.setMaxPoolSize(feedWorkerThreads);
         executor.setQueueCapacity(200);
         executor.setThreadNamePrefix("integration-queue-");
         executor.setTaskDecorator(tenantContextTaskDecorator());

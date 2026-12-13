@@ -122,14 +122,16 @@ public class CsafSyncService {
         CsafRunDiagnostics diagnostics = new CsafRunDiagnostics(provider.providerKey());
         try {
             var saved = checkpoints == null
-                    ? new FeedRunCheckpointService.RunScope<>(discover(provider), progress)
-                    : checkpoints.open(run, "csaf-" + provider.providerKey(), Scope.class, () -> discover(provider));
+                    ? new FeedRunCheckpointService.RunScope<>(discover(provider,run), progress)
+                    : checkpoints.open(run, "csaf-" + provider.providerKey(), Scope.class, () -> discover(provider,run));
             Scope scope = saved.input();
             progress = saved.progress();
             var metadata = new java.util.LinkedHashMap<>(syncRunService.redhatFiltersMetadata(scope.filters()));
             metadata.put("discoveredDocuments", scope.discovered());
             metadata.put("selectedDocuments", scope.documents().size());
             syncRunService.applyRunMetadata(run, provider.providerKey(), metadata);
+
+            progress=recoverFailedDocuments(run,progress,scope,provider,diagnostics,changed,vexChanged);
 
             while (progress.nextBatch() < scope.documents().size()) {
                 int position = progress.nextBatch();
@@ -142,7 +144,7 @@ public class CsafSyncService {
                     LOG.warn("Failed to fetch {} advisory {} category={} attempts={}", provider.providerKey(),
                             LogUtil.safe(document.url()), response.failureCategory(), response.attempts());
                     progress = settle(run, progress, document, finalDocument,
-                            () -> new FeedRunCheckpointService.Counts(0, 0, 0, 1));
+                            () -> failedDocument(run,document));
                     continue;
                 }
 
@@ -158,7 +160,7 @@ public class CsafSyncService {
                     diagnostics.markDocumentFailure("INVALID_DOCUMENT", response.attempts());
                     LOG.warn("Invalid {} advisory document {}", provider.providerKey(), LogUtil.safe(document.url()));
                     progress = settle(run, progress, document, finalDocument,
-                            () -> new FeedRunCheckpointService.Counts(0, 0, 0, 1));
+                            () -> failedDocument(run,document));
                     continue;
                 }
 
@@ -170,6 +172,8 @@ public class CsafSyncService {
                 });
                 diagnostics.markDocumentSuccess(response.attempts());
             }
+
+            progress=recoverFailedDocuments(run,progress,scope,provider,diagnostics,changed,vexChanged);
 
             LOG.info("CSAF run diagnostics {}", diagnostics.summaryLine());
             if (progress.fetched() == 0 && progress.failed() > 0) {
@@ -193,7 +197,12 @@ public class CsafSyncService {
         }
     }
 
-    private Scope discover(CsafProvider provider) {
+    private Scope discover(CsafProvider provider, SyncRun run) {
+        boolean fullBaseline = false;
+        if (run.getMetadataJson() != null) {
+            try { fullBaseline = objectMapper.readTree(run.getMetadataJson()).path("fullBaseline").asBoolean(false); }
+            catch (java.io.IOException invalid) { throw new IllegalArgumentException("Invalid CSAF run metadata", invalid); }
+        }
         var filters = provider == CsafProvider.REDHAT ? vulnerabilitySourceFilterConfigService.resolvePlatformRedhatFilters()
                 : new VulnerabilitySourceFilterConfigService.RedhatFilters(null, null, null);
         CsafDistributionSet distributions = discoveryService.discoverDistributions(provider);
@@ -213,8 +222,36 @@ public class CsafSyncService {
                 documents.sort(java.util.Comparator.comparing(doc -> !known.contains(doc.url().toLowerCase(Locale.ROOT))));
             }
         }
-        int limit = Math.min(documents.size(), Math.max(1, csafMaxDocumentsPerSync));
+        int limit = fullBaseline ? documents.size() : Math.min(documents.size(), Math.max(1, csafMaxDocumentsPerSync));
         return new Scope(List.copyOf(documents.subList(0, limit)), documents.size(), filters);
+    }
+
+    private FeedRunCheckpointService.Progress recoverFailedDocuments(SyncRun run,FeedRunCheckpointService.Progress progress,
+            Scope scope,CsafProvider provider,CsafRunDiagnostics diagnostics,Set<UUID> changed,Set<UUID> vexChanged) throws java.io.IOException {
+        if(checkpoints!=null && progress.failed()>0) {
+                var documents=new java.util.HashMap<String,CsafDocumentRef>();
+                scope.documents().forEach(document->documents.put(document.url(),document));
+                for(String failedUrl:checkpoints.pendingDocumentFailures(run.getId())) {
+                    var document=documents.get(failedUrl);
+                    if(document==null)throw new IllegalStateException("Failure is outside the frozen source plan");
+                    var response=documentFetcher.fetch(failedUrl,provider.providerKey());
+                    if(!response.success())continue;
+                    JsonNode advisory=objectMapper.readTree(response.body());
+                    if(advisory==null || !advisory.isObject() || advisory.path("document").path("tracking").path("id").asText("").isBlank()
+                            || advisory.has("vulnerabilities") && !advisory.path("vulnerabilities").isArray())continue;
+                    progress=checkpoints.recoverDocument(run,progress,failedUrl,()->{
+                        var counts=documentIngestor.ingestDocument(provider,advisory,document.url(),document.vexProfile(),diagnostics,scope.filters());
+                        (document.vexProfile()?vexChanged:changed).addAll(counts.vulnerabilityIds());
+                        return new FeedRunCheckpointService.Counts(1,counts.inserted(),counts.updated(),0);
+                    });
+                }
+            }
+        return progress;
+    }
+
+    private FeedRunCheckpointService.Counts failedDocument(SyncRun run,CsafDocumentRef document) {
+        if(checkpoints!=null)checkpoints.markDocumentFailed(run,document.url());
+        return new FeedRunCheckpointService.Counts(0,0,0,1);
     }
 
     private FeedRunCheckpointService.Progress settle(SyncRun run, FeedRunCheckpointService.Progress prior,

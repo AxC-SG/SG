@@ -9,6 +9,12 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class OutboundHostPolicyTest {
+    @Test void permitsOnlyTheDedicatedOsvDatasetBucket() {
+        var policy=new OutboundHostPolicy("","",host -> new InetAddress[]{address("93.184.216.34")});
+        assertDoesNotThrow(() -> policy.validate("osv",URI.create("https://osv-vulnerabilities.storage.googleapis.com/all.zip")));
+        assertThrows(IllegalArgumentException.class,() -> policy.validate("osv",URI.create("https://other-bucket.storage.googleapis.com/all.zip")));
+        assertThrows(IllegalArgumentException.class,() -> policy.validate("osv",URI.create("https://storage.googleapis.com/other-bucket/all.zip")));
+    }
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"fd00:ec2::254", "fc00::1", "64:ff9b::a9fe:a9fe", "::a9fe:a9fe", "::ffff:169.254.169.254", "2002:a9fe:a9fe::1", "2001:db8::1", "0.1.2.3", "240.0.0.1"})
     void rejectsSpecialAndEmbeddedAddresses(String value) {

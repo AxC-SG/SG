@@ -36,7 +36,12 @@ export type SoftwareIdentityCoverage =
   | 'records-found'
   | 'unique-software'
   | 'with-vulnerabilities'
-  | 'with-findings';
+  | 'with-findings'
+  | 'package-enriched'
+  | 'package-unknown'
+  | 'package-license-difference'
+  | 'package-provenance'
+  | 'package-deprecated';
 
 export type SoftwareIdentityFunnel = {
   recordsFound: number;

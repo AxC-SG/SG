@@ -17,8 +17,12 @@ public final class IngestionJobPayloads {
             String sourceUrl,
             String sourceLabel,
             String supplier,
-            String encryptedAuthorizationHeader
+            String encryptedAuthorizationHeader,
+            UUID sourceId
     ) {
+        EndpointIngestionPayload(BomType bomType,AssetType assetType,String assetName,String assetIdentifier,String sourceUrl,String sourceLabel,String supplier,String encryptedAuthorizationHeader) {
+            this(bomType,assetType,assetName,assetIdentifier,sourceUrl,sourceLabel,supplier,encryptedAuthorizationHeader,null);
+        }
     }
 
     record GithubRepositoryIngestionPayload(

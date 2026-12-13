@@ -69,7 +69,7 @@ describe('BomComponents', () => {
     });
   });
 
-  it('the Licenses card is clickable and resets to the full unfiltered list', async () => {
+  it('a license bar clears stale widget filters and selects matching components', async () => {
     vi.spyOn(api, 'listBomComponents').mockResolvedValue([
       buildComponent({ componentId: 'comp-1', packageName: 'left-pad', totalCveCount: 2, criticalCveCount: 1 }),
       buildComponent({ componentId: 'comp-2', packageName: 'right-pad' }),
@@ -84,14 +84,38 @@ describe('BomComponents', () => {
       expect(screen.queryByText('right-pad')).not.toBeInTheDocument();
     });
 
-    const licensesCard = (await screen.findByText('Licenses')).closest('.panel') as HTMLElement;
-    expect(licensesCard).toHaveStyle({ cursor: 'pointer' });
-    fireEvent.click(licensesCard);
+    const licenseBar = screen.getByRole('button', { name: 'MIT: 2 components' });
+    fireEvent.click(licenseBar);
+    expect(licenseBar).toHaveAttribute('aria-pressed', 'true');
 
     await waitFor(() => {
       expect(screen.getByText('left-pad')).toBeInTheDocument();
       expect(screen.getByText('right-pad')).toBeInTheDocument();
     });
+  });
+
+  it('filters by exact license, includes undeclared components, and clears the selection', async () => {
+    vi.spyOn(api, 'listBomComponents').mockResolvedValue([
+      buildComponent({ componentId: 'mit-1', packageName: 'mit-first', license: 'MIT' }),
+      buildComponent({ componentId: 'mit-2', packageName: 'mit-second', license: ' MIT ' }),
+      buildComponent({ componentId: 'apache', packageName: 'apache-only', license: 'Apache-2.0' }),
+      buildComponent({ componentId: 'unknown', packageName: 'unknown-license', license: null }),
+    ]);
+    renderWithProviders(<BomComponents />);
+    const mit = await screen.findByRole('button', { name: 'MIT: 2 components' });
+    expect(screen.getByRole('button', { name: 'Apache-2.0: 1 components' })).toBeInTheDocument();
+    fireEvent.click(mit);
+    expect(screen.getByText('mit-first')).toBeInTheDocument();
+    expect(screen.queryByText('apache-only')).not.toBeInTheDocument();
+    expect(screen.queryByText('unknown-license')).not.toBeInTheDocument();
+    fireEvent.click(mit);
+    expect(screen.getByText('apache-only')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Not declared: 1 components' }));
+    expect(screen.getByText('unknown-license')).toBeInTheDocument();
+    expect(screen.queryByText('mit-first')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByText('mit-first')).toBeInTheDocument();
+    expect(screen.getByText('apache-only')).toBeInTheDocument();
   });
 
   it('renders the Findings column as critical/high/other severity chips', async () => {

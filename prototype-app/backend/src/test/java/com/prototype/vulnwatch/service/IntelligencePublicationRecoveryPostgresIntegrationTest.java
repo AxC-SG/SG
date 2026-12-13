@@ -205,6 +205,39 @@ class IntelligencePublicationRecoveryPostgresIntegrationTest {
         return jdbc.queryForObject("select release_id from platform.intelligence_active_state", UUID.class);
     }
 
+    @Test @Order(5) void targetBatchesKeepRowAuditAndRollbackTheWholeReleaseOnALaterPage() {
+        TenantContext.runAsPlatform(()->{
+            var worker=new IntelligencePublicationService(jdbc,mapper,observations,vex,entities,BackgroundTaskExecutionPolicy.allowAll(),manager);
+            ReflectionTestUtils.setField(worker,"summaries",summaries);
+            var vulnerability=vulnerabilities.findByExternalId("CVE-2099-80000").orElseThrow();
+            var run=syncRuns.createRunningRun("OSV");
+            try {
+                for(int i=0;i<201;i++) {
+                    var target=new VulnerabilityTarget();target.setVulnerability(vulnerability);
+                    target.setTargetType(VulnerabilityTargetType.COORD);target.setSource("osv");
+                    target.setNormalizedTargetKey("npm:batch-target-"+i);target.setPackageName("batch-target-"+i);
+                    target.setEcosystem("npm");target.setVersionExact("1.0.0");
+                    staging.entity("TARGET",vulnerability,"osv",target);
+                }
+                syncRuns.completeRun(run,"completed",201,201,0,0,null);
+            } finally {IntelligenceWriteContext.endRun(run.getId());}
+            UUID candidate=(UUID)publications.createCandidate(List.of(run.getId()),"batch-test").get("id");
+            worker.poll();var reviewed=publications.candidate(candidate);
+            publications.publish(candidate,(String)reviewed.get("digest"),(UUID)reviewed.get("base_release_id"),"target-batch-proof","batch-test");
+            jdbc.execute("create function platform.fail_later_batch() returns trigger language plpgsql as $$ begin if NEW.package_name='batch-target-150' then raise exception 'later target batch failure'; end if; return NEW; end $$");
+            jdbc.execute("create trigger fail_later_batch before insert on platform.vulnerability_targets for each row execute function platform.fail_later_batch()");
+            worker.poll();
+            assertEquals(0,jdbc.queryForObject("select count(*) from platform.vulnerability_targets where package_name like 'batch-target-%'",Integer.class));
+            jdbc.execute("drop trigger fail_later_batch on platform.vulnerability_targets");
+            jdbc.update("update platform.intelligence_publication_outbox set visible_at=now() where candidate_id=? and kind='PUBLISH'",candidate);
+            worker.poll();assertEquals("PUBLISHED",publications.candidate(candidate).get("status"));
+            UUID release=(UUID)publications.candidate(candidate).get("published_release_id");
+            assertEquals(201,jdbc.queryForObject("select count(*) from platform.vulnerability_targets where package_name like 'batch-target-%'",Integer.class));
+            assertEquals(201,jdbc.queryForObject("select count(*) from platform.intelligence_release_changes where release_id=? and table_name='vulnerability_targets'",Integer.class,release));
+            return null;
+        });
+    }
+
     private List<String> matchingAssertions(UUID vulnerability, String source) {
         return jdbc.queryForList("""
                 select document_id from platform.vex_assertions where vulnerability_id=? and source_system=?

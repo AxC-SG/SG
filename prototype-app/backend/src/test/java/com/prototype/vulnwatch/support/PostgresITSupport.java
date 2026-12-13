@@ -36,6 +36,7 @@ public final class PostgresITSupport {
     public static void registerDatabaseProperties(
             DynamicPropertyRegistry registry,
             LocalPostgresTestDatabase.DatabaseConfig database) {
+        registry.add("app.epss.bulk-enabled", () -> "false");
         registry.add("DB_URL", database::url);
         registry.add("DB_USERNAME", database::username);
         registry.add("DB_PASSWORD", database::password);

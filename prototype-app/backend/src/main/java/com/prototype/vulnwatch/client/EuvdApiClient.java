@@ -73,7 +73,7 @@ public class EuvdApiClient {
 
     private Clock clock = Clock.systemUTC();
 
-    @Value("${app.euvd.min-request-interval-ms:${app.http.outbound.min-request-interval-ms:0}}")
+    @Value("${app.euvd.min-request-interval-ms:1500}")
     private long minRequestIntervalMs;
 
     @Value("${app.euvd.max-retries:${app.http.outbound.max-retries:3}}")
@@ -93,14 +93,49 @@ public class EuvdApiClient {
     }
 
     public int perPage() {
-        return Math.max(1, Math.min(500, perPage));
+        return Math.max(1, Math.min(100, perPage));
     }
 
     public int updatedWindowDays() {
         return Math.max(0, updatedWindowDays);
     }
 
-    public record Scan(String endpoint, int pageSize, String fromUpdatedDate, String toUpdatedDate) {}
+    public record Scan(String endpoint, int pageSize, String fromUpdatedDate, String toUpdatedDate,
+                       String fromDate, String toDate,String fromScore,String toScore) {
+        public Scan(String endpoint,int pageSize,String fromUpdatedDate,String toUpdatedDate,String fromDate,String toDate) {
+            this(endpoint,pageSize,fromUpdatedDate,toUpdatedDate,fromDate,toDate,null,null);
+        }
+        public Scan(String endpoint,int pageSize,String fromUpdatedDate,String toUpdatedDate) {
+            this(endpoint,pageSize,fromUpdatedDate,toUpdatedDate,null,null);
+        }
+        public Scan withExactScore(int tenths) {
+            if(tenths<0 || tenths>100)throw new IllegalArgumentException("EUVD score partition is outside 0..10");
+            String value=java.math.BigDecimal.valueOf(tenths,1).stripTrailingZeros().toPlainString();
+            return new Scan(endpoint,pageSize,fromUpdatedDate,toUpdatedDate,fromDate,toDate,value,value);
+        }
+    }
+
+    public Scan baseline() {
+        return new Scan(apiUrl, perPage(), null, null);
+    }
+
+    public List<Scan> baselineWindows() {
+        var windows = new ArrayList<Scan>();
+        LocalDate today = LocalDate.now(clock.withZone(ZoneOffset.UTC));
+        // Some valid catalog entries have no publication date. Updated-date
+        // windows include those entries and still support bounded pagination.
+        windows.add(new Scan(apiUrl,perPage(),"1970-01-01","1998-12-31"));
+        for(int year=1999;year<=2010;year++) {
+            windows.add(new Scan(apiUrl,perPage(),year+"-01-01",year+"-12-31"));
+        }
+        for (var start = LocalDate.of(2011, 1, 1); !start.isAfter(today);) {
+            int days=start.getYear()>=2024 ? 1 : 7;
+            LocalDate end = start.plusDays(days-1).isAfter(today) ? today : start.plusDays(days-1);
+            windows.add(new Scan(apiUrl, perPage(), start.toString(),end.toString()));
+            start=end.plusDays(1);
+        }
+        return List.copyOf(windows);
+    }
 
     public Scan scan() {
         LocalDate toDate = LocalDate.now(clock.withZone(ZoneOffset.UTC));
@@ -116,11 +151,14 @@ public class EuvdApiClient {
     public EuvdPage fetchPage(int pageNumber, Scan scan) {
         int safePage = Math.max(0, pageNumber);
         UriComponentsBuilder uriBuilder = UriComponentsBuilder.fromUriString(scan.endpoint())
-                .queryParam("fromScore", 0)
-                .queryParam("toScore", 10);
+                .queryParam("fromScore", scan.fromScore()==null ? "0" : scan.fromScore())
+                .queryParam("toScore", scan.toScore()==null ? "10" : scan.toScore());
         if (scan.fromUpdatedDate() != null) {
             uriBuilder.queryParam("fromUpdatedDate", scan.fromUpdatedDate())
                     .queryParam("toUpdatedDate", scan.toUpdatedDate());
+        }
+        if (scan.fromDate() != null) {
+            uriBuilder.queryParam("fromDate", scan.fromDate()).queryParam("toDate", scan.toDate());
         }
         String uri = uriBuilder
                 .queryParam("page", safePage)
