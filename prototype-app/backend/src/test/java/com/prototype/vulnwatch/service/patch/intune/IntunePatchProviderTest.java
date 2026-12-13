@@ -17,6 +17,7 @@ import com.prototype.vulnwatch.client.http.OutboundPolicyDefaults;
 import com.prototype.vulnwatch.client.http.OutboundPolicyFactory;
 import com.prototype.vulnwatch.domain.FixAssetStatus;
 import com.prototype.vulnwatch.domain.PatchConnectorConfig;
+import com.prototype.vulnwatch.service.HostSoftwareNormalizationService;
 import com.prototype.vulnwatch.service.patch.PatchConnectionResult;
 import com.prototype.vulnwatch.service.patch.PatchSnapshot;
 import com.prototype.vulnwatch.service.patch.intune.IntunePatchProvider.IntuneMapper;
@@ -48,7 +49,7 @@ class IntunePatchProviderTest {
         server = MockRestServiceServer.bindTo(restTemplate).build();
         graph = new IntuneGraphClient(new OutboundHttpClient(restTemplate, OutboundHostPolicy.forTests()),
                 new OutboundPolicyFactory(new OutboundPolicyDefaults(0, 0, 0, 0, false, false)), json);
-        provider = new IntunePatchProvider(graph);
+        provider = new IntunePatchProvider(graph, new HostSoftwareNormalizationService());
     }
 
     @Test
@@ -103,6 +104,8 @@ class IntunePatchProviderTest {
                 .andRespond(withStatus(HttpStatus.FORBIDDEN));
         server.expect(requestTo("https://graph.microsoft.com/beta/admin/windows/updates/deployments?$top=1"))
                 .andRespond(withStatus(HttpStatus.FORBIDDEN));
+        server.expect(requestTo("https://graph.microsoft.com/v1.0/deviceManagement/detectedApps"))
+                .andRespond(withSuccess("{\"value\":[]}", MediaType.APPLICATION_JSON));
 
         PatchConnectionResult result = provider.test(null, config(), "s3cret");
 
@@ -157,6 +160,76 @@ class IntunePatchProviderTest {
             assertThat(status.scheduledAt()).isEqualTo(Instant.parse("2026-11-01T02:00:00Z"));
         });
         assertThat(snapshot.devices()).singleElement().extracting(PatchSnapshot.Device::osName).isEqualTo("Windows 10.0.22631");
+    }
+
+    @Test
+    void importsDevicesOnlyForDetectedAppsOnTheAiSoftwareList() {
+        server.expect(requestTo("https://login.microsoftonline.com/" + DIRECTORY + "/oauth2/v2.0/token"))
+                .andRespond(withSuccess("{\"access_token\":\"t\"}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://graph.microsoft.com/" + IntunePatchProvider.DEVICES))
+                .andRespond(withSuccess("{\"value\":[{\"id\":\"m-1\",\"deviceName\":\"DEV-LAPTOP-7\"}]}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://graph.microsoft.com/" + IntunePatchProvider.CATALOG))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN));
+        server.expect(requestTo("https://graph.microsoft.com/beta/admin/windows/updates/deployments"))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN));
+        server.expect(requestTo("https://graph.microsoft.com/v1.0/deviceManagement/detectedApps"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("""
+                        {"value":[
+                          {"id":"app-cursor","displayName":"Cursor (User)","version":"0.42.3","publisher":"Anysphere","platform":"windows","deviceCount":1},
+                          {"id":"app-7zip","displayName":"7-Zip 23.01 (x64)","version":"23.01","publisher":"Igor Pavlov","platform":"windows","deviceCount":40}
+                        ]}""", MediaType.APPLICATION_JSON));
+        // Only the catalogue match is expanded; a request for 7-Zip's devices would fail the strict expectations.
+        server.expect(requestTo("https://graph.microsoft.com/v1.0/deviceManagement/detectedApps/app-cursor/managedDevices"))
+                .andRespond(withSuccess("{\"value\":[{\"id\":\"m-1\",\"deviceName\":\"DEV-LAPTOP-7\"}]}", MediaType.APPLICATION_JSON));
+
+        PatchSnapshot snapshot = provider.fetch(null, config(), "s3cret");
+
+        server.verify();
+        assertThat(snapshot.software()).singleElement().satisfies(app -> {
+            assertThat(app.deviceExternalId()).isEqualTo("m-1");
+            assertThat(app.displayName()).isEqualTo("Cursor (User)");
+            assertThat(app.publisher()).isEqualTo("Anysphere");
+            assertThat(app.version()).isEqualTo("0.42.3");
+        });
+        assertThat(snapshot.devices()).hasSize(1);
+    }
+
+    @Test
+    void detectedAppsFailingLeavesTheRestOfTheSyncInPlace() {
+        server.expect(requestTo("https://login.microsoftonline.com/" + DIRECTORY + "/oauth2/v2.0/token"))
+                .andRespond(withSuccess("{\"access_token\":\"t\"}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://graph.microsoft.com/" + IntunePatchProvider.DEVICES))
+                .andRespond(withSuccess("{\"value\":[{\"id\":\"m-1\"}]}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://graph.microsoft.com/" + IntunePatchProvider.CATALOG))
+                .andRespond(withSuccess("{\"value\":[]}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://graph.microsoft.com/beta/admin/windows/updates/deployments"))
+                .andRespond(withSuccess("{\"value\":[]}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://graph.microsoft.com/v1.0/deviceManagement/detectedApps"))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN));
+
+        PatchSnapshot snapshot = provider.fetch(null, config(), "s3cret");
+
+        assertThat(snapshot.devices()).hasSize(1);
+        assertThat(snapshot.software()).isEmpty();
+        assertThat(snapshot.complete()).isFalse();
+        assertThat(snapshot.warnings()).anyMatch(warning -> warning.startsWith("Detected apps could not be read"));
+    }
+
+    @Test
+    void aiAppFilterUsesTheHostSoftwareNamingRules() throws Exception {
+        HostSoftwareNormalizationService normalizer = new HostSoftwareNormalizationService();
+        List<JsonNode> apps = List.of(
+                json.readTree("{\"displayName\":\"Claude\",\"publisher\":\"Anthropic, PBC\"}"),
+                json.readTree("{\"displayName\":\"Claude Desktop\",\"publisher\":\"\"}"),
+                json.readTree("{\"displayName\":\"Windsurf\",\"publisher\":\"Codeium\"}"),
+                json.readTree("{\"displayName\":\"ChatGPT\",\"publisher\":\"OpenAI\"}"),
+                json.readTree("{\"displayName\":\"Microsoft Edge\",\"publisher\":\"Microsoft Corporation\"}"),
+                json.readTree("{\"displayName\":\"Cursor Pro Theme\",\"publisher\":\"Someone\"}"),
+                json.readTree("{\"publisher\":\"Anysphere\"}"));
+
+        assertThat(IntuneMapper.aiApps(apps, normalizer)).extracting(app -> app.path("displayName").asText())
+                .containsExactly("Claude", "Claude Desktop", "Windsurf", "ChatGPT");
     }
 
     @Test

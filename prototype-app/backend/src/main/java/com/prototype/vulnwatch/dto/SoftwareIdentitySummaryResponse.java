@@ -27,6 +27,10 @@ public record SoftwareIdentitySummaryResponse(
         long criticalFindingCount,
         long highFindingCount,
         long openVulnerabilityCount,
-        Instant lastObservedAt
+        Instant lastObservedAt,
+        /** {@code AiSoftwareCatalog} class when the identity is AI software (its home is AI Inventory); else null. */
+        String aiSoftwareClass,
+        /** Key of its "AI tools on endpoints" entry in AI Inventory, for catalogued host applications; else null. */
+        String aiEndpointToolKey
 ) {
 }

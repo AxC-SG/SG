@@ -6,6 +6,8 @@ import com.prototype.vulnwatch.domain.FixRecord;
 import com.prototype.vulnwatch.domain.PatchConnectorConfig;
 import com.prototype.vulnwatch.domain.PatchProviderType;
 import com.prototype.vulnwatch.domain.Tenant;
+import com.prototype.vulnwatch.service.AiSoftwareCatalog;
+import com.prototype.vulnwatch.service.HostSoftwareNormalizationService;
 import com.prototype.vulnwatch.service.patch.PatchConnectionResult;
 import com.prototype.vulnwatch.service.patch.PatchProvider;
 import com.prototype.vulnwatch.service.patch.PatchSnapshot;
@@ -33,6 +35,12 @@ import org.springframework.stereotype.Component;
  * </ul>
  * The catalog and deployment calls are beta APIs that need {@code WindowsUpdates.ReadWrite.All};
  * only GET requests are made. Without them, devices still import and the run is marked partial.
+ *
+ * <p>Installed AI software: {@code v1.0/deviceManagement/detectedApps} (same permission as managed
+ * devices). The list has no devices, so only entries on {@link AiSoftwareCatalog} are expanded through
+ * {@code detectedApps/{id}/managedDevices}; other software is not imported. Intune lists installed
+ * applications, so command-line installs (npm) and editor extensions are not seen. Verified against
+ * mocked responses only.
  */
 @Component
 public class IntunePatchProvider implements PatchProvider {
@@ -51,12 +59,19 @@ public class IntunePatchProvider implements PatchProvider {
             + "?$filter=isof('microsoft.graph.windowsUpdates.qualityUpdateCatalogEntry')"
             + "&$expand=microsoft.graph.windowsUpdates.qualityUpdateCatalogEntry/productRevisions";
     static final String DEPLOYMENTS = "beta/admin/windows/updates/deployments";
+    static final String DETECTED_APPS = "v1.0/deviceManagement/detectedApps";
+    static final int MAX_DETECTED_APPS = 100_000;
+    /** Catalogue matches expanded to their devices per run; one Graph listing each. */
+    static final int MAX_AI_APPS = 1_000;
+    static final int MAX_APP_DEVICES = 200_000;
     private static final Pattern SAFE_ID = Pattern.compile("^[A-Za-z0-9_.:-]{1,128}$");
 
     private final IntuneGraphClient graph;
+    private final HostSoftwareNormalizationService normalizer;
 
-    public IntunePatchProvider(IntuneGraphClient graph) {
+    public IntunePatchProvider(IntuneGraphClient graph, HostSoftwareNormalizationService normalizer) {
         this.graph = graph;
+        this.normalizer = normalizer;
     }
 
     @Override
@@ -89,6 +104,7 @@ public class IntunePatchProvider implements PatchProvider {
         checks.add(probe(token, "Windows update catalog (WindowsUpdates.ReadWrite.All)",
                 "beta/admin/windows/updates/catalog/entries?$top=1", false));
         checks.add(probe(token, "Update deployments (WindowsUpdates.ReadWrite.All)", DEPLOYMENTS + "?$top=1", false));
+        checks.add(probe(token, "Detected apps for AI tools (DeviceManagementManagedDevices.Read.All)", DETECTED_APPS, false));
         return PatchConnectionResult.of(checks, "Intune data is reachable through Microsoft Graph.");
     }
 
@@ -129,8 +145,41 @@ public class IntunePatchProvider implements PatchProvider {
             members += audience.items().size();
             membersByDeployment.put(id, audience.items());
         }
-        return IntuneMapper.snapshot(devices.items(), catalog.items(), deployments.items(), membersByDeployment,
+        AiSoftware ai = fetchAiSoftware(token, warnings);
+        complete &= ai.complete();
+        PatchSnapshot patches = IntuneMapper.snapshot(devices.items(), catalog.items(), deployments.items(), membersByDeployment,
                 Instant.now(), complete, warnings);
+        return new PatchSnapshot(patches.devices(), patches.patches(), patches.deployments(), patches.statuses(),
+                patches.complete(), patches.warnings(), ai.software());
+    }
+
+    private record AiSoftware(List<PatchSnapshot.InstalledSoftware> software, boolean complete) {}
+
+    /** Devices per detected app on the AI software list; nothing else from the app inventory is imported. */
+    private AiSoftware fetchAiSoftware(String token, List<String> warnings) {
+        Listing apps = optional(() -> graph.list(token, DETECTED_APPS, MAX_PAGES, MAX_DETECTED_APPS), "Detected apps", warnings);
+        boolean complete = apps.complete();
+        List<JsonNode> aiApps = IntuneMapper.aiApps(apps.items(), normalizer);
+        if (aiApps.size() > MAX_AI_APPS) {
+            warnings.add("Detected AI apps exceeded the import limit");
+            aiApps = aiApps.subList(0, MAX_AI_APPS);
+            complete = false;
+        }
+        List<PatchSnapshot.InstalledSoftware> software = new ArrayList<>();
+        for (JsonNode app : aiApps) {
+            String id = app.path("id").asText("");
+            if (!SAFE_ID.matcher(id).matches()) continue;
+            if (software.size() >= MAX_APP_DEVICES) {
+                warnings.add("Devices with detected AI apps exceeded the import limit");
+                complete = false;
+                break;
+            }
+            Listing devicesWithApp = optional(() -> graph.list(token, DETECTED_APPS + "/" + id + "/managedDevices",
+                    MAX_PAGES, MAX_APP_DEVICES), "Devices with detected app " + id, warnings);
+            complete &= devicesWithApp.complete();
+            software.addAll(IntuneMapper.installed(app, devicesWithApp.items()));
+        }
+        return new AiSoftware(software, complete);
     }
 
     private static Listing optional(java.util.function.Supplier<Listing> call, String name, List<String> warnings) {
@@ -228,6 +277,36 @@ public class IntunePatchProvider implements PatchProvider {
                 }
             }
             return new PatchSnapshot(devices, patches, deployments, statuses, complete, warnings);
+        }
+
+        /**
+         * Detected apps on the AI software list, named as the host-software path will store them (product and
+         * publisher normalised the same way), so the inventory component classifies the same as this filter.
+         */
+        static List<JsonNode> aiApps(List<JsonNode> apps, HostSoftwareNormalizationService normalizer) {
+            List<JsonNode> matched = new ArrayList<>();
+            for (JsonNode app : apps) {
+                String name = text(app, "displayName");
+                if (name == null) continue;
+                String vendor = normalizer.normalizeVendor(text(app, "publisher"));
+                String ecosystem = vendor == null || vendor.isBlank() ? "unknown" : vendor;
+                if (AiSoftwareCatalog.isHostEcosystem(ecosystem)
+                        && AiSoftwareCatalog.classifyHost(normalizer.normalizeProduct(name, vendor)) != null) {
+                    matched.add(app);
+                }
+            }
+            return matched;
+        }
+
+        static List<PatchSnapshot.InstalledSoftware> installed(JsonNode app, List<JsonNode> devices) {
+            List<PatchSnapshot.InstalledSoftware> software = new ArrayList<>();
+            for (JsonNode device : devices) {
+                String deviceId = text(device, "id");
+                if (deviceId == null) continue;
+                software.add(new PatchSnapshot.InstalledSoftware(deviceId, text(app, "displayName"), text(app, "publisher"),
+                        text(app, "version")));
+            }
+            return software;
         }
 
         static boolean isArchived(JsonNode deployment) {

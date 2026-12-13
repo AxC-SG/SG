@@ -22,6 +22,10 @@ export type SoftwareIdentitySummary = {
   highFindingCount: number;
   openVulnerabilityCount: number;
   lastObservedAt?: string;
+  /** AI software class when the identity is AI software; its home is AI Inventory. */
+  aiSoftwareClass?: string | null;
+  /** Its "AI tools on endpoints" entry in AI Inventory, for catalogued host applications. */
+  aiEndpointToolKey?: string | null;
 };
 
 export type SoftwareIdentityPage = {

@@ -170,6 +170,20 @@ public class GithubApiClient {
     }
 
     public List<GithubRepoFileRef> listRepoBomFiles(String owner, String repo, com.prototype.vulnwatch.domain.BomType bomType) throws IOException {
+        List<String> suffixes = bomFileSuffixes(bomType);
+        return listRepoFiles(owner, repo, filePath -> {
+            String filename = filePath.contains("/") ? filePath.substring(filePath.lastIndexOf('/') + 1) : filePath;
+            String lowerFilename = filename.toLowerCase(java.util.Locale.ROOT);
+            return suffixes.stream().anyMatch(lowerFilename::endsWith);
+        });
+    }
+
+    /** Blobs on the default branch whose path the filter accepts, from one recursive tree read. */
+    public List<GithubRepoFileRef> listRepoFiles(
+            String owner,
+            String repo,
+            java.util.function.Predicate<String> pathFilter
+    ) throws IOException {
         String normalizedOwner = normalize(owner);
         String normalizedRepo = normalize(repo);
         assertAllowed(normalizedOwner, normalizedRepo);
@@ -193,16 +207,12 @@ public class GithubApiClient {
             return List.of();
         }
 
-        List<String> suffixes = bomFileSuffixes(bomType);
         List<GithubRepoFileRef> matches = new ArrayList<>();
         for (JsonNode entry : tree) {
             if (!"blob".equals(entry.path("type").asText(""))) continue;
             String filePath = entry.path("path").asText("");
             if (filePath.isBlank()) continue;
-            String filename = filePath.contains("/") ? filePath.substring(filePath.lastIndexOf('/') + 1) : filePath;
-            String lowerFilename = filename.toLowerCase(java.util.Locale.ROOT);
-            boolean matched = suffixes.stream().anyMatch(lowerFilename::endsWith);
-            if (matched) {
+            if (pathFilter.test(filePath)) {
                 matches.add(new GithubRepoFileRef(filePath, entry.path("sha").asText(null), entry.path("size").asLong(0)));
             }
         }

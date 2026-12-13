@@ -63,16 +63,70 @@ public final class AiSoftwareCatalog {
         add(AiSoftwareClass.MCP, "npm", "@modelcontextprotocol/sdk", "mcp-remote", "@modelcontextprotocol/inspector",
                 "@modelcontextprotocol/server-filesystem", "@modelcontextprotocol/server-github", "postmark-mcp");
         add(AiSoftwareClass.CODING_AGENT, "npm", "@anthropic-ai/claude-code", "@openai/codex", "@google/gemini-cli");
+        add(AiSoftwareClass.CODING_AGENT, "github", "anthropics/claude-code-action", "anthropics/claude-code-base-action",
+                "openai/codex-action", "google-github-actions/run-gemini-cli");
         add(AiSoftwareClass.CODING_AGENT, "*", "claude", "claude code", "claude desktop", "codex", "cursor",
-                "github copilot", "windsurf");
+                "github copilot", "windsurf", "chatgpt", "copilot");
     }
+
+    /**
+     * Package ecosystems as inventory components record them. A component in one of these is a package and is
+     * matched only by its package entries; any other ecosystem (host software stores the publisher there) is a
+     * host application, matched by the {@code *} entries. Without this split, npm's {@code cursor} or
+     * {@code codex} packages would count as coding agents.
+     */
+    public static final Set<String> PACKAGE_ECOSYSTEMS = Set.of("npm", "pypi", "pip", "maven", "golang", "go", "cargo", "rust",
+            "crates.io", "nuget", "gem", "rubygems", "composer", "packagist", "hex", "erlang", "pub", "github", "actions",
+            "githubactions", "swift", "cocoapods", "conda", "cran", "hackage", "deb", "rpm", "apk", "alpm", "docker", "oci",
+            "huggingface", "mlflow", "bitnami", "conan", "generic");
 
     private AiSoftwareCatalog() { }
 
     private static void add(AiSoftwareClass type, String ecosystem, String... names) {
         for (String name : names) {
-            ENTRIES.put(key(ecosystem, IdentityUtil.advisoryPackageName(ecosystem, name)), type);
+            if ("*".equals(ecosystem)) {
+                ENTRIES.put(key(ecosystem, hostKey(name)), type);
+            } else {
+                ENTRIES.put(key(ecosystem, IdentityUtil.advisoryPackageName(ecosystem, name)), type);
+            }
         }
+    }
+
+    /**
+     * A host application name in the form the host-software normaliser stores it: lowercase words joined by
+     * {@code _} ("Claude Desktop" and "claude_desktop" are both {@code claude_desktop}).
+     */
+    public static String hostKey(String name) {
+        if (name == null) return "";
+        return name.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "_").replaceAll("^_+|_+$", "");
+    }
+
+    /** Whether a component in this ecosystem is host software rather than a package. */
+    public static boolean isHostEcosystem(String ecosystem) {
+        return !PACKAGE_ECOSYSTEMS.contains(ecosystem == null ? "" : ecosystem.trim().toLowerCase(Locale.ROOT));
+    }
+
+    /** The class of a host application by name; null when it is not on the list. */
+    public static AiSoftwareClass classifyHost(String name) {
+        String key = hostKey(name);
+        return key.isEmpty() ? null : ENTRIES.get(key("*", key));
+    }
+
+    /**
+     * The AI Inventory "AI tools on endpoints" key for host software on the list ({@link #hostKey} of the name), or
+     * null for packages and for software that is not on the list.
+     */
+    public static String endpointToolKey(String ecosystem, String name) {
+        return isHostEcosystem(ecosystem) && classifyHost(name) != null ? hostKey(name) : null;
+    }
+
+    /** Catalogue host keys ({@code *} entries) in {@link #hostKey} form, for SQL filters over host software. */
+    public static Set<String> hostKeys() {
+        Set<String> keys = new TreeSet<>();
+        for (String key : ENTRIES.keySet()) {
+            if (key.startsWith("*|")) keys.add(key.substring(2));
+        }
+        return keys;
     }
 
     private static String key(String ecosystem, String name) {
@@ -81,17 +135,24 @@ public final class AiSoftwareCatalog {
 
     /** The class of a component, from its package URL first and then its ecosystem and name; null when not AI software. */
     public static AiSoftwareClass classify(String ecosystem, String packageName, String purl) {
-        var parsed = PurlUtil.parse(purl);
-        if (!"unknown".equals(parsed.ecosystem())) {
-            AiSoftwareClass match = packageMatch(parsed.ecosystem(), fullName(parsed));
-            if (match != null) return match;
+        AiSoftwareClass byPurl = classifyPackageUrl(purl);
+        if (byPurl != null) {
+            return byPurl;
         }
         if (packageName == null || packageName.isBlank()) {
             return null;
         }
         String eco = ecosystem == null ? "" : ecosystem.trim().toLowerCase(Locale.ROOT);
-        AiSoftwareClass match = eco.isBlank() ? null : packageMatch(eco, packageName);
-        return match != null ? match : ENTRIES.get(key("*", packageName.trim()));
+        if (!isHostEcosystem(eco)) {
+            return packageMatch(eco, packageName);
+        }
+        return classifyHost(packageName);
+    }
+
+    /** The class from the package URL alone (ecosystem and full name); null for host applications and unparsable URLs. */
+    public static AiSoftwareClass classifyPackageUrl(String purl) {
+        var parsed = PurlUtil.parse(purl);
+        return "unknown".equals(parsed.ecosystem()) ? null : packageMatch(parsed.ecosystem(), fullName(parsed));
     }
 
     public static AiSoftwareClass classify(InventoryComponent component) {
@@ -110,7 +171,8 @@ public final class AiSoftwareCatalog {
 
     /**
      * Catalogue keys as {@code ecosystem|name} (lowercase); the findings filter matches the projection's
-     * ecosystem and package name against them, and {@code *|name} against host applications.
+     * ecosystem and package name against them, and {@code *|name} (in {@link #hostKey} form) against host
+     * applications, which are components outside {@link #PACKAGE_ECOSYSTEMS}.
      */
     public static Set<String> keys() {
         return new TreeSet<>(ENTRIES.keySet());

@@ -216,6 +216,10 @@ export type InventoryComponentRecord = {
   eolDaysRemaining?: number;
   /** Resolved owner of the component's occurrence (Phase 0B §3.7); absent until CLOUD_BOM inventory reads are canonical. */
   ownership?: ResolvedOwnership | null;
+  /** AI software class when the component is AI software; its home is AI Inventory. */
+  aiSoftwareClass?: string | null;
+  /** Its "AI tools on endpoints" entry in AI Inventory, for catalogued host applications. */
+  aiEndpointToolKey?: string | null;
 };
 
 export type InventoryComponentPage = {

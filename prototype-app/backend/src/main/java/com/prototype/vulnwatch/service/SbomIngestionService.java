@@ -71,6 +71,11 @@ public class SbomIngestionService {
         return githubSbomIngestionCoordinator.ingestBomFilesFromGithub(tenant, request);
     }
 
+    public GithubSbomIngestionBatchResponse ingestAiConfigFromGithub(Tenant tenant, com.prototype.vulnwatch.dto.GithubSbomIngestionRequest request)
+            throws IOException {
+        return githubSbomIngestionCoordinator.ingestAiConfigFromGithub(tenant, request);
+    }
+
     public GithubGhcrIngestionSummary ingestAllFromGithubContainerRegistry(Tenant tenant, String owner) throws IOException {
         return githubSbomIngestionCoordinator.ingestAllFromGithubContainerRegistry(tenant, owner);
     }

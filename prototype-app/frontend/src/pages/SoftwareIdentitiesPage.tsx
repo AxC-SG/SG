@@ -1,4 +1,5 @@
 import React from 'react';
+import { AiSoftwareBadge } from '../features/inventory/AiSoftwareBadge';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { AsyncSection } from '../components/AsyncSection';
 import { Dialog } from '../components/Dialog';
@@ -947,6 +948,7 @@ export function SoftwareIdentitiesPage() {
                             >
                               {identity.displayName}
                             </Link>
+                            <AiSoftwareBadge aiSoftwareClass={identity.aiSoftwareClass} toolKey={identity.aiEndpointToolKey} />
                           </div>
                         </td>
                         <td>

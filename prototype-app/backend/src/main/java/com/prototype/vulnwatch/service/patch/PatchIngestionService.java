@@ -26,9 +26,11 @@ import com.prototype.vulnwatch.repo.FixPatchDetailRepository;
 import com.prototype.vulnwatch.repo.FixRecordCveRepository;
 import com.prototype.vulnwatch.repo.FixRecordRepository;
 import com.prototype.vulnwatch.repo.PatchDeploymentRepository;
+import com.prototype.vulnwatch.service.CmdbIngestionService;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -69,6 +71,7 @@ public class PatchIngestionService {
     private final FixAssetRepository fixAssets;
     private final FixAssetEventRepository events;
     private final KbCveResolver kbCveResolver;
+    private final CmdbIngestionService hostSoftware;
 
     public PatchIngestionService(
             AssetRepository assets,
@@ -80,7 +83,8 @@ public class PatchIngestionService {
             PatchDeploymentRepository deployments,
             FixAssetRepository fixAssets,
             FixAssetEventRepository events,
-            KbCveResolver kbCveResolver
+            KbCveResolver kbCveResolver,
+            CmdbIngestionService hostSoftware
     ) {
         this.assets = assets;
         this.cis = cis;
@@ -92,6 +96,7 @@ public class PatchIngestionService {
         this.fixAssets = fixAssets;
         this.events = events;
         this.kbCveResolver = kbCveResolver;
+        this.hostSoftware = hostSoftware;
     }
 
     public record Result(
@@ -103,6 +108,7 @@ public class PatchIngestionService {
             int deploymentsUpserted,
             int statusesUpserted,
             int statusChanges,
+            int softwareRecords,
             List<String> warnings
     ) {}
 
@@ -146,8 +152,48 @@ public class PatchIngestionService {
                     status.deploymentExternalId() == null ? null : deploymentIds.get(status.deploymentExternalId()),
                     now, counters);
         }
+        // Last: host software ingestion clears the persistence context.
+        int software = attachSoftware(tenant, provider, snapshot.software(), assetByDevice, warnings);
         return new Result(counters.matched, counters.created, counters.skipped, counters.patches, counters.cveLinks,
-                counters.deployments, counters.statuses, counters.changes, List.copyOf(warnings));
+                counters.deployments, counters.statuses, counters.changes, software, List.copyOf(warnings));
+    }
+
+    // ── Installed software ───────────────────────────────────────────────────────────────────
+
+    /**
+     * Installed applications become software inventory on the host the device already matched, through the
+     * shared host-software path, so they are classified and correlated like any other source's. The host itself
+     * is not updated: its name, owner and criticality stay as the source that owns them set them.
+     */
+    private int attachSoftware(Tenant tenant, PatchProviderType provider, List<PatchSnapshot.InstalledSoftware> software,
+                               Map<String, UUID> assetByDevice, List<String> warnings) {
+        if (software == null || software.isEmpty()) return 0;
+        Map<UUID, List<Map<String, String>>> rowsByAsset = new LinkedHashMap<>();
+        for (PatchSnapshot.InstalledSoftware app : software) {
+            UUID assetId = assetByDevice.get(app.deviceExternalId());
+            if (assetId == null || blank(app.displayName())) continue;
+            Map<String, String> row = new HashMap<>();
+            row.put("display_name", truncate(app.displayName().trim(), 255));
+            if (!blank(app.publisher())) row.put("publisher", truncate(app.publisher().trim(), 255));
+            if (!blank(app.version())) row.put("version", truncate(app.version().trim(), 255));
+            rowsByAsset.computeIfAbsent(assetId, ignored -> new ArrayList<>()).add(row);
+        }
+        if (rowsByAsset.isEmpty()) return 0;
+        Map<Ci, List<Map<String, String>>> rowsByCi = new LinkedHashMap<>();
+        for (Ci ci : cis.findByAsset_IdIn(rowsByAsset.keySet())) {
+            List<Map<String, String>> rows = rowsByAsset.remove(ci.getAsset().getId());
+            if (rows != null) rowsByCi.put(ci, rows);
+        }
+        if (!rowsByAsset.isEmpty()) {
+            warnings.add(rowsByAsset.size() + " matched host(s) have no configuration item; their installed software was skipped");
+        }
+        if (rowsByCi.isEmpty()) return 0;
+        String source = provider.name().toLowerCase(Locale.ROOT);
+        hostSoftware.ingestRowsForKnownHosts(tenant, source, rowsByCi,
+                new CmdbIngestionService.HostInventorySourceDescriptor(
+                        source + "-installed-software", source + "-installed-software", source, null, null,
+                        "application/json", null));
+        return rowsByCi.values().stream().mapToInt(List::size).sum();
     }
 
     // ── Devices ──────────────────────────────────────────────────────────────────────────────

@@ -37,6 +37,7 @@ const GITHUB_SOURCE_OPTIONS: Record<BomType, GithubSourceOption[]> = {
   SBOM:   [
     { value: 'dependency-graph/sbom', label: 'GitHub Dep Graph SBOM', needsRepo: false },
     { value: 'ghcr/attestations',     label: 'GHCR Image SBOM (all images)', needsRepo: false },
+    { value: 'repository/ai-config',  label: 'Repository AI tool config scan', needsRepo: true, hint: 'Reads .mcp.json, .cursor/mcp.json, .codex/config.toml, .claude/settings.json and .github/workflows; only exact versions are assessed' },
   ],
   CBOM:   [{ value: 'repository/cbom',  label: 'Repository CBOM file scan', needsRepo: true, hint: 'Scans for *.cbom.json / *.cbom.xml' }],
   AI_BOM: [{ value: 'repository/aibom', label: 'Repository AIBOM file scan', needsRepo: true, hint: 'Scans for *.aibom.json / *.ai-bom.json / *.ml-bom.json' }],
@@ -153,6 +154,7 @@ function sourceTypeLabel(path?: string | null): string {
   if (path === 'ghcr/attestations') return 'GHCR Image SBOM';
   if (path === 'repository/cbom') return 'Repo CBOM';
   if (path === 'repository/aibom') return 'Repo AIBOM';
+  if (path === 'repository/ai-config') return 'Repo AI tool config';
   return 'Dep Graph SBOM';
 }
 

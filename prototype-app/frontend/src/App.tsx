@@ -28,6 +28,7 @@ import {
   pathForAdminView,
   pathForAiBomDeclaredResources,
   pathForAiFindings,
+  pathForAiEndpointTools,
   pathForAiInventoryOverview,
   pathForConfigurationsView,
   pathForConnectView,
@@ -96,6 +97,9 @@ const AiKnowledgeMcpInventoryPage = React.lazy(async () => ({
 }));
 const AiAssetDetailPage = React.lazy(async () => ({
   default: (await import('./pages/AiAssetDetailPage')).AiAssetDetailPage
+}));
+const AiEndpointToolsPage = React.lazy(async () => ({
+  default: (await import('./pages/AiEndpointToolsPage')).AiEndpointToolsPage
 }));
 const AiBomDeclaredResourcesPage = React.lazy(async () => ({
   default: (await import('./pages/AiBomDeclaredResourcesPage')).AiBomDeclaredResourcesPage
@@ -309,6 +313,7 @@ const AI_INVENTORY_NAV_ITEMS: AiInventoryNavItem[] = [
   ...AI_ARTIFACT_CATEGORIES.map((category) => ({ key: category.key, label: category.label, nativeKind: combinedNativeKindFilterValue(category.nativeKinds) })),
   { key: 'mcp-servers', label: 'MCP Servers' },
   { key: 'data-stores', label: 'Data stores' },
+  { key: 'endpoint-tools', label: 'AI tools on endpoints' },
   { key: 'others', label: 'Others' },
 ];
 const VULN_REPO_NAV_ITEMS: Array<{ key: VulnerabilityIntelRouteView; label: string }> = [
@@ -1088,6 +1093,7 @@ function AppShell() {
     if (key === 'data-stores') return '/inventory/ai/knowledge-data?artifactRole=DATA_STORE';
     if (key === 'AGENTS') return pathForInventoryAiAgents();
     if (key === 'others') return '/inventory/ai/assets?view=others';
+    if (key === 'endpoint-tools') return pathForAiEndpointTools();
     const item = AI_INVENTORY_NAV_ITEMS.find((candidate) => candidate.key === key);
     return `/inventory/ai/assets?nativeKind=${encodeURIComponent(item?.nativeKind ?? '')}`;
   };
@@ -1097,6 +1103,7 @@ function AppShell() {
     if (key === 'data-stores') return location.pathname === '/inventory/ai/knowledge-data' && aiInventoryParams.get('artifactRole') === 'DATA_STORE';
     if (key === 'AGENTS') return location.pathname === '/inventory/ai/agents';
     if (key === 'others') return location.pathname === '/inventory/ai/assets' && aiInventoryParams.get('view') === 'others';
+    if (key === 'endpoint-tools') return location.pathname === '/inventory/ai/endpoint-tools';
     const item = AI_INVENTORY_NAV_ITEMS.find((candidate) => candidate.key === key);
     return location.pathname === '/inventory/ai/assets' && aiInventoryParams.get('nativeKind') === item?.nativeKind;
   };
@@ -1334,6 +1341,7 @@ function AppShell() {
               <Route path="/inventory/ai/knowledge-data" element={<AiSecurityRoute><AiKnowledgeMcpInventoryPage kind="knowledge-data" /></AiSecurityRoute>} />
               <Route path="/inventory/ai/mcp" element={<AiSecurityRoute><AiKnowledgeMcpInventoryPage kind="mcp" /></AiSecurityRoute>} />
               <Route path="/inventory/ai/executions" element={<Navigate to="/inventory/ai" replace />} />
+              <Route path="/inventory/ai/endpoint-tools" element={<AiSecurityRoute><AiEndpointToolsPage /></AiSecurityRoute>} />
               <Route path="/inventory/ai/declared-resources" element={<AiSecurityRoute><AiBomDeclaredResourcesPage /></AiSecurityRoute>} />
               <Route path="/inventory/ai/declared-resources/:resourceId" element={<AiBomDeclaredResourceDetailRoute />} />
               <Route path="/connect/copilot-studio" element={<AiSecurityRoute><CopilotStudioConnectorPage /></AiSecurityRoute>} />

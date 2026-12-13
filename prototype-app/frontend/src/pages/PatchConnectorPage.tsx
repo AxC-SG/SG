@@ -21,9 +21,12 @@ const PROVIDER_COPY: Record<PatchProvider, ProviderCopy> = {
       + 'using the SQL connection already configured on the SCCM/MECM inventory connector.'
   },
   intune: {
-    intro: 'Reads managed devices, Windows update status and quality update profiles through Microsoft Graph. '
-      + 'Register an Entra application with DeviceManagementManagedDevices.Read.All and '
-      + 'DeviceManagementConfiguration.Read.All (application permissions, admin consent).',
+    intro: 'Reads managed devices, Windows quality updates and update deployments, and the AI applications '
+      + 'installed on devices, through Microsoft Graph. Register an Entra application with the application '
+      + 'permissions DeviceManagementManagedDevices.Read.All (devices and installed apps) and '
+      + 'WindowsUpdates.ReadWrite.All (update catalog and deployments; only read requests are made), '
+      + 'and grant admin consent. AI tools installed from the command line (for example from npm) or as '
+      + 'editor extensions are usually not reported as installed apps.',
     directory: true,
     secret: { label: 'Client secret', hint: 'Stored encrypted and never shown again. Leave blank to keep the saved secret.' }
   },

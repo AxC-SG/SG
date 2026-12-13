@@ -22,6 +22,31 @@ class AiSoftwareCatalogTest {
     }
 
     @Test
+    void matchesMultiWordHostApplicationsInTheNormalisedForm() {
+        // The host-software normaliser stores the product slug under the publisher's slug as the ecosystem.
+        // "github" is also the Actions package ecosystem, so a GitHub-published name is read as a package.
+        assertThat(AiSoftwareCatalog.classify("github", "github_copilot", null)).isNull();
+        assertThat(AiSoftwareCatalog.classify("anthropic_pbc", "claude_desktop", "pkg:generic/anthropic_pbc/claude_desktop@1.0"))
+                .isEqualTo(AiSoftwareClass.CODING_AGENT);
+        assertThat(AiSoftwareCatalog.classify("microsoft", "github_copilot", null)).isEqualTo(AiSoftwareClass.CODING_AGENT);
+        assertThat(AiSoftwareCatalog.classifyHost("Claude Desktop")).isEqualTo(AiSoftwareClass.CODING_AGENT);
+        assertThat(AiSoftwareCatalog.classifyHost("Triton Inference Server")).isEqualTo(AiSoftwareClass.MODEL_SERVING);
+        assertThat(AiSoftwareCatalog.hostKeys()).contains("github_copilot", "claude_desktop", "cursor");
+    }
+
+    @Test
+    void packagesSharingAHostApplicationNameAreNotHostApplications() {
+        assertThat(AiSoftwareCatalog.classify("npm", "cursor", "pkg:npm/cursor@0.1.5")).isNull();
+        assertThat(AiSoftwareCatalog.classify("npm", "codex", null)).isNull();
+        assertThat(AiSoftwareCatalog.classify("pypi", "cursor", null)).isNull();
+        assertThat(AiSoftwareCatalog.isHostEcosystem("anysphere")).isTrue();
+        assertThat(AiSoftwareCatalog.isHostEcosystem("npm")).isFalse();
+        assertThat(AiSoftwareCatalog.endpointToolKey("anthropic_pbc", "claude_desktop")).isEqualTo("claude_desktop");
+        assertThat(AiSoftwareCatalog.endpointToolKey("npm", "@anthropic-ai/claude-code")).isNull();
+        assertThat(AiSoftwareCatalog.endpointToolKey("igor_pavlov", "7_zip")).isNull();
+    }
+
+    @Test
     void ordinarySoftwareIsNotAiSoftware() {
         assertThat(AiSoftwareCatalog.classify("npm", "lodash", "pkg:npm/lodash@4.17.21")).isNull();
         assertThat(AiSoftwareCatalog.classify(null, null, null)).isNull();

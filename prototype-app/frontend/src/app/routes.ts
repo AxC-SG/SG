@@ -252,6 +252,10 @@ export function pathForAiInventoryOverview(): string {
   return '/inventory/ai/overview';
 }
 
+export function pathForAiEndpointTools(toolKey?: string | null): string {
+  return toolKey ? `/inventory/ai/endpoint-tools?tool=${encodeURIComponent(toolKey)}` : '/inventory/ai/endpoint-tools';
+}
+
 export function pathForAiMcpInventory(): string {
   return '/inventory/ai/mcp';
 }
