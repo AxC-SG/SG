@@ -469,6 +469,8 @@ public class ServiceNowIncidentService {
         description.append("Finding ID : ").append(finding.getDisplayId()).append('\n');
         description.append("Title      : ").append(text(finding.getTitle(), "AI security finding")).append('\n');
         description.append("Severity   : ").append(severity).append('\n');
+        description.append("Risk       : ").append(FindingRiskReasons.summary(finding.getRiskScore(),
+                FindingRiskReasons.parse(objectMapper, finding.getRiskReasons()))).append('\n');
         if (finding.getPolicyId() != null) description.append("Policy     : ").append(finding.getPolicyId()).append('\n');
         if (finding.getReasonCode() != null) description.append("Reason     : ").append(finding.getReasonCode()).append('\n');
         if (dueDate != null) description.append("Due date   : ").append(dueDate).append('\n');

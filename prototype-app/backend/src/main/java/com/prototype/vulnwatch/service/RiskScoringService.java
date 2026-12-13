@@ -21,7 +21,7 @@ public class RiskScoringService {
             PrecedenceResolverService.PrecedenceResolution resolution
     ) {
         // Risk scoring via RiskScoringService is no longer used for persisted finding risk_score.
-        // Finding risk_score is now derived exclusively from FindingsScoreService.computeFromParts().
+        // Finding risk_score is written only by FindingRiskService (the tenant's Findings Score configuration).
         // This method is retained only because RiskScoreOutcome is referenced by FindingEvidenceService.
         return new RiskScoreOutcome(0.0, Map.of(), Map.of());
     }

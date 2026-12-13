@@ -26,6 +26,10 @@ public record RiskPolicyResponse(
         boolean autoCloseSourceDisabledEnabled,
         boolean autoCloseDuplicateEnabled,
         int autoCloseRunIntervalDays,
-        java.time.Instant autoCloseLastRunAt
+        java.time.Instant autoCloseLastRunAt,
+        /** Version of the Findings Score configuration; each saved change increments it. */
+        int findingsScoreVersion,
+        /** The recommended Findings Score configuration ("Reset to recommended" in the editor). */
+        String recommendedFindingsScoreConfig
 ) {
 }

@@ -106,6 +106,19 @@ class MaliciousFindingControllerPostgresIntegrationTest {
     }
 
     @Test
+    void ownerNotificationStatusIsReadableAndUnknownFindingsAre404() throws Exception {
+        Tenant tenant = tenantService.getDefaultTenant();
+        Finding queued = seed(tenant, "notify-" + SEQUENCE.incrementAndGet(), "MAL-2099-" + (5000 + SEQUENCE.get()), "litellm", null);
+
+        mvc.perform(authedGet("/api/findings/{id}/owner-notifications", queued.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].kind").value("MALICIOUS_PACKAGE"))
+                .andExpect(jsonPath("$[0].status").value("PENDING"));
+        mvc.perform(authedGet("/api/findings/{id}/owner-notifications", UUID.randomUUID()))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void ownerClosesARemovedMaliciousPackageByAttestation() throws Exception {
         Tenant tenant = tenantService.getDefaultTenant();
         Finding held = seed(tenant, "held-" + SEQUENCE.incrementAndGet(), "MAL-2099-" + (3000 + SEQUENCE.get()), "litellm",

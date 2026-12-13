@@ -72,6 +72,9 @@ class ApiSecurityIntegrationTest {
     private TenantService tenantService;
 
     @MockitoBean
+    private com.prototype.vulnwatch.service.EcosystemMatchRateService ecosystemMatchRateService;
+
+    @MockitoBean
     private TenantRepository tenantRepository;
 
     @MockitoBean
@@ -165,6 +168,21 @@ class ApiSecurityIntegrationTest {
                         .header("X-API-Key", "test-api-key")
                         .header("X-Creator-Key", "test-creator-key"))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void ecosystemMatchRatesArePlatformOwnerOnly() throws Exception {
+        when(ecosystemMatchRateService.measure()).thenReturn(new com.prototype.vulnwatch.dto.EcosystemMatchRateResponse(
+                java.time.Instant.EPOCH, 1, 0, List.of(new com.prototype.vulnwatch.dto.EcosystemMatchRateResponse.Ecosystem(
+                        "pypi", 10, 4, 2, 1, 3, 1, 40.0, 33.3))));
+        mockMvc.perform(get("/api/operations/ecosystem-match-rates").header("X-API-Key", "test-api-key"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/operations/ecosystem-match-rates")
+                        .header("X-API-Key", "test-api-key")
+                        .header("X-Creator-Key", "test-creator-key"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.ecosystems[0].ecosystem").value("pypi"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.ecosystems[0].matchRatePercent").value(40.0));
     }
 
     @Test

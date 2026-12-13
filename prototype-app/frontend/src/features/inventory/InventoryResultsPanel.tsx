@@ -5,6 +5,7 @@ import {
   type DataTableRow
 } from '../../components/DataTable';
 import { EolBadge } from '../../components/EolBadge';
+import { AiSoftwareBadge } from './AiSoftwareBadge';
 import { AssignOwnerButton } from '../ownership/AssignOwnerButton';
 import { hasResolvedOwnership, resolvedOwnerLabel } from '../ownership/resolvedOwnership';
 import type {
@@ -126,7 +127,7 @@ function buildComponentRows(
           : '-'
       },
       assetType: { content: formatAssetType(row.assetType) },
-      component: { content: row.packageName },
+      component: { content: <>{row.packageName}{' '}<AiSoftwareBadge aiSoftwareClass={row.aiSoftwareClass} toolKey={row.aiEndpointToolKey} /></> },
       group: { content: row.packageGroup || '-', props: { className: 'mono' } },
       normalizedName: { content: row.normalizedName || '-', props: { className: 'mono' } },
       version: { content: row.version, props: { className: 'mono' } },

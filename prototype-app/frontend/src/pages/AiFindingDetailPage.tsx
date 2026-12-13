@@ -13,6 +13,8 @@ import { FalsePositiveDialog } from '../features/findings/FalsePositiveDialog';
 import { FindingTicketDialog } from '../features/findings/FindingTicketDialog';
 import { ExceptionRequestDialog } from '../features/findings/ExceptionRequestDialog';
 import { ExceptionSummaryPanel } from '../features/findings/ExceptionSummaryPanel';
+import { RiskReasonsList } from '../features/findings/RiskReasonsList';
+import { riskScoreLabel } from '../lib/riskScoring';
 import { EXCEPTION_REQUEST_REQUIRED_MESSAGE, isExceptionRequestRequired } from '../features/findings/exceptionPolicy';
 
 type AiFindingDetailPageProps = {
@@ -299,6 +301,18 @@ export function AiFindingDetailPage({ findingId }: AiFindingDetailPageProps) {
                 {(finding.closedReason === 'AUTO_POLICY_PLATFORM_DEPRECATED' || finding.closedReason === 'AUTO_POLICY_TENANT_DISABLED') && (
                   <p className="fd3-muted">This closure does not indicate verified remediation.</p>
                 )}
+                {finding.riskScore != null && (
+                  <KVRow label="Risk">
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+                      <span className={`risk-score-badge risk-score-badge--${riskScoreLabel(finding.riskScore).toLowerCase()}`}
+                        style={{ alignSelf: 'flex-start' }}>
+                        {finding.riskScore.toFixed(1)}
+                      </span>
+                      <RiskReasonsList reasons={finding.riskReasons} />
+                    </div>
+                  </KVRow>
+                )}
+                <KVRow label="Due date">{fmtDt(finding.dueAt)}</KVRow>
                 <KVRow label="Analyst review">{finding.reviewDisposition.replace(/_/g, ' ')}</KVRow>
                 <KVRow label="Artifact">
                   {finding.artifactId ? <button type="button" className="btn-link" onClick={() => navigate(pathForInventoryAiAsset(finding.artifactId!))}>

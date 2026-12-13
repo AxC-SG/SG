@@ -131,7 +131,7 @@ class FindingCorrelationAnalysisServiceTest {
 
     @Test
     void selectCandidate_returnsNullWhenResolutionIsNull() {
-        assertNull(service.selectAutomaticFindingCandidate(null, List.of()));
+        assertNull(service.selectAutomaticFindingCandidate(null, null, List.of()));
     }
 
     @Test
@@ -140,7 +140,7 @@ class FindingCorrelationAnalysisServiceTest {
         PrecedenceResolverService.PrecedenceResolution resolution = resolution(
                 PrecedenceResolverService.FinalState.NOT_AFFECTED, primary);
 
-        assertNull(service.selectAutomaticFindingCandidate(resolution, List.of(primary)));
+        assertNull(service.selectAutomaticFindingCandidate(null, resolution, List.of(primary)));
     }
 
     @Test
@@ -150,7 +150,7 @@ class FindingCorrelationAnalysisServiceTest {
                 PrecedenceResolverService.FinalState.AFFECTED, primary);
 
         PrecedenceResolverService.CandidateDecision result =
-                service.selectAutomaticFindingCandidate(resolution, List.of(primary));
+                service.selectAutomaticFindingCandidate(null, resolution, List.of(primary));
 
         assertNotNull(result);
         assertEquals("cpe-nvd", result.matchedBy());
@@ -164,7 +164,7 @@ class FindingCorrelationAnalysisServiceTest {
         when(precedenceResolverService.sourcePriority(any())).thenReturn(1);
 
         PrecedenceResolverService.CandidateDecision result =
-                service.selectAutomaticFindingCandidate(resolution, List.of(primary));
+                service.selectAutomaticFindingCandidate(null, resolution, List.of(primary));
 
         assertNull(result, "Non-CPE match below 0.68 threshold should not create a finding");
     }
@@ -176,10 +176,118 @@ class FindingCorrelationAnalysisServiceTest {
                 PrecedenceResolverService.FinalState.AFFECTED, primary);
 
         PrecedenceResolverService.CandidateDecision result =
-                service.selectAutomaticFindingCandidate(resolution, List.of(primary));
+                service.selectAutomaticFindingCandidate(null, resolution, List.of(primary));
 
         assertNotNull(result);
         assertEquals("identity-purl", result.matchedBy());
+    }
+
+    // ── AI-software automatic-finding rule ──────────────────────────────────
+
+    @Test
+    void aiSoftware_highSeverityBoundedAdvisoryCreatesFindingBelowConfidenceFloor() {
+        PrecedenceResolverService.CandidateDecision primary = aiDecision("HIGH", false, "1.83.0", null);
+
+        assertNotNull(selectAi(aiComponent("pkg:pypi/litellm@1.82.0", "1.82.0"), primary));
+    }
+
+    @Test
+    void aiSoftware_kevAdvisoryAtMediumSeverityCreatesFinding() {
+        PrecedenceResolverService.CandidateDecision primary = aiDecision("MEDIUM", true, null, "1.82.0");
+
+        assertNotNull(selectAi(aiComponent("pkg:pypi/litellm@1.82.0", "1.82.0"), primary));
+    }
+
+    @Test
+    void aiSoftware_exactVersionAdvisoryCreatesFinding() {
+        VulnerabilityTarget target = aiTarget("CRITICAL", false, null, null);
+        target.setVersionExact("1.82.0");
+
+        assertNotNull(selectAi(aiComponent("pkg:pypi/litellm@1.82.0", "1.82.0"), aiDecision(target)));
+    }
+
+    @Test
+    void aiSoftware_mediumSeverityWithoutKevStaysWithoutFinding() {
+        when(precedenceResolverService.sourcePriority(any())).thenReturn(1);
+
+        assertNull(selectAi(aiComponent("pkg:pypi/litellm@1.82.0", "1.82.0"), aiDecision("MEDIUM", false, "1.83.0", null)));
+    }
+
+    @Test
+    void aiSoftware_openEndedRangeStaysWithoutFinding() {
+        when(precedenceResolverService.sourcePriority(any())).thenReturn(1);
+
+        assertNull(selectAi(aiComponent("pkg:pypi/litellm@1.82.0", "1.82.0"), aiDecision("CRITICAL", false, null, null)));
+    }
+
+    @Test
+    void aiSoftware_unknownVersionStaysWithoutFinding() {
+        when(precedenceResolverService.sourcePriority(any())).thenReturn(1);
+
+        assertNull(selectAi(aiComponent("pkg:pypi/litellm", "latest"), aiDecision("CRITICAL", false, "1.83.0", null)));
+        assertNull(selectAi(aiComponent("pkg:pypi/litellm", null), aiDecision("CRITICAL", false, "1.83.0", null)));
+    }
+
+    @Test
+    void aiSoftware_hostApplicationMatchedByNameStaysWithoutFinding() {
+        when(precedenceResolverService.sourcePriority(any())).thenReturn(1);
+        InventoryComponent host = component("Ollama", "0.1.30");
+
+        assertNull(selectAi(host, aiDecision("CRITICAL", false, "0.1.34", null)));
+    }
+
+    @Test
+    void aiSoftware_nonAiPackageKeepsConfidenceFloor() {
+        when(precedenceResolverService.sourcePriority(any())).thenReturn(1);
+
+        assertNull(selectAi(aiComponent("pkg:pypi/requests@2.31.0", "2.31.0"), aiDecision("CRITICAL", false, "2.32.0", null)));
+    }
+
+    @Test
+    void aiSoftware_nonAdvisoryTargetKeepsConfidenceFloor() {
+        when(precedenceResolverService.sourcePriority(any())).thenReturn(1);
+        VulnerabilityTarget target = aiTarget("CRITICAL", false, "1.83.0", null);
+        target.setTargetType(com.prototype.vulnwatch.domain.VulnerabilityTargetType.PURL);
+
+        assertNull(selectAi(aiComponent("pkg:pypi/litellm@1.82.0", "1.82.0"), aiDecision(target)));
+    }
+
+    private PrecedenceResolverService.CandidateDecision selectAi(
+            InventoryComponent component, PrecedenceResolverService.CandidateDecision primary
+    ) {
+        return service.selectAutomaticFindingCandidate(
+                component, resolution(PrecedenceResolverService.FinalState.AFFECTED, primary), List.of(primary));
+    }
+
+    private InventoryComponent aiComponent(String purl, String version) {
+        InventoryComponent c = component("litellm", version);
+        c.setEcosystem("pypi");
+        c.setPurl(purl);
+        return c;
+    }
+
+    private VulnerabilityTarget aiTarget(String severity, boolean kev, String fixed, String lastAffected) {
+        Vulnerability vulnerability = vuln("CVE-2026-0101");
+        vulnerability.setSeverity(severity);
+        vulnerability.setInKev(kev);
+        VulnerabilityTarget target = new VulnerabilityTarget();
+        ReflectionTestUtils.setField(target, "id", UUID.randomUUID());
+        target.setVulnerability(vulnerability);
+        target.setSource("osv");
+        target.setTargetType(com.prototype.vulnwatch.domain.VulnerabilityTargetType.ADVISORY_PACKAGE);
+        target.setFixed(fixed);
+        target.setVersionEnd(lastAffected);
+        return target;
+    }
+
+    private PrecedenceResolverService.CandidateDecision aiDecision(String severity, boolean kev, String fixed, String lastAffected) {
+        return aiDecision(aiTarget(severity, kev, fixed, lastAffected));
+    }
+
+    private PrecedenceResolverService.CandidateDecision aiDecision(VulnerabilityTarget target) {
+        return new PrecedenceResolverService.CandidateDecision(
+                target, "advisory-pkg-indexed-exact", 1, 0.63, new HashMap<>(Map.of("base", 0.63)),
+                trueDecision("within_constraints"));
     }
 
     // ── categorizeNotApplicableReason ───────────────────────────────────────

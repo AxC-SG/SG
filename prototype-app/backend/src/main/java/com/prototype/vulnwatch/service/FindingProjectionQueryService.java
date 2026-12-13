@@ -321,8 +321,11 @@ public class FindingProjectionQueryService {
                 + "finding_id IN (SELECT link.finding_id FROM ai_bom_resource_vulnerability_links link WHERE link.status = 'ACTIVE')"
                 + " OR (lower(coalesce(ecosystem, '')) || '|' || CASE WHEN lower(ecosystem) = 'pypi'"
                 + " THEN regexp_replace(lower(package_name), '[-_.]+', '-', 'g') ELSE lower(package_name) END) IN (:aiSoftwareKeys)"
-                + " OR ('*|' || lower(coalesce(package_name, ''))) IN (:aiSoftwareKeys))");
+                + " OR (lower(coalesce(package_name, '')) IN (:aiHostKeys)"
+                + " AND lower(coalesce(ecosystem, '')) NOT IN (:aiPackageEcosystems)))");
         params.addValue("aiSoftwareKeys", com.prototype.vulnwatch.service.AiSoftwareCatalog.keys());
+        params.addValue("aiHostKeys", com.prototype.vulnwatch.service.AiSoftwareCatalog.hostKeys());
+        params.addValue("aiPackageEcosystems", com.prototype.vulnwatch.service.AiSoftwareCatalog.PACKAGE_ECOSYSTEMS);
     }
 
     private void appendDueDateBand(StringBuilder where, MapSqlParameterSource params, String dueDateBand) {

@@ -72,6 +72,11 @@ describe('PatchConnectorPage', () => {
     });
     renderPage('intune');
     expect(await screen.findByText('Directory (tenant) ID')).toBeInTheDocument();
+    const intro = screen.getByText(/Register an Entra application/);
+    expect(intro).toHaveTextContent('WindowsUpdates.ReadWrite.All');
+    expect(intro).toHaveTextContent('DeviceManagementManagedDevices.Read.All');
+    expect(intro).not.toHaveTextContent('DeviceManagementConfiguration.Read.All');
+    expect(intro).toHaveTextContent(/not reported as installed apps/);
     fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }));
     expect(await screen.findByText(/Update profiles/)).toHaveTextContent('(optional)');
   });

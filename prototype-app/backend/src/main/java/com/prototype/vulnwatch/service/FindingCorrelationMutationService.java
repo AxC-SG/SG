@@ -27,20 +27,20 @@ public class FindingCorrelationMutationService {
     private final CorrelationCandidateService correlationCandidateService;
     private final ImpactEvaluationService impactEvaluationService;
     private final VexAssertionMatchService vexAssertionMatchService;
-    private final FindingSlaService findingSlaService;
+    private final FindingRiskService findingRiskService;
     private final ObjectMapper objectMapper;
 
     public FindingCorrelationMutationService(
             CorrelationCandidateService correlationCandidateService,
             ImpactEvaluationService impactEvaluationService,
             VexAssertionMatchService vexAssertionMatchService,
-            FindingSlaService findingSlaService,
+            FindingRiskService findingRiskService,
             ObjectMapper objectMapper
     ) {
         this.correlationCandidateService = correlationCandidateService;
         this.impactEvaluationService = impactEvaluationService;
         this.vexAssertionMatchService = vexAssertionMatchService;
-        this.findingSlaService = findingSlaService;
+        this.findingRiskService = findingRiskService;
         this.objectMapper = objectMapper;
     }
 
@@ -178,7 +178,7 @@ public class FindingCorrelationMutationService {
             Vulnerability vulnerability,
             PrecedenceResolverService.CandidateDecision selected,
             PrecedenceResolverService.PrecedenceResolution resolution,
-            double riskScore,
+            Vulnerability scoringVulnerability,
             String evidence,
             Instant now,
             RiskPolicy policy
@@ -192,13 +192,12 @@ public class FindingCorrelationMutationService {
         finding.setDecisionState(FindingDecisionState.AFFECTED);
         finding.setCreationSource(FindingCreationSource.AUTOMATIC);
         finding.setMatchedBy(selected.matchedBy());
-        finding.setRiskScore(riskScore);
         finding.setConfidenceScore(selected.confidence());
         finding.setFirstObservedAt(now);
         finding.setLastObservedAt(now);
-        finding.setDueAt(findingSlaService.deriveDueAt(now, riskScore, asset, policy));
         setEvidenceWithVex(finding, evidence);
         finding.setPrecedenceTrace(toJson(resolution.precedenceTrace()));
+        findingRiskService.write(finding, findingRiskService.evaluate(finding, scoringVulnerability, policy, now), now);
         finding.touch();
         return finding;
     }

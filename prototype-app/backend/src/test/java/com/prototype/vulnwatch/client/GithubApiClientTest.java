@@ -433,4 +433,31 @@ class GithubApiClientTest {
         );
         server.verify();
     }
+
+    @Test
+    void listRepoFiles_readsTheDefaultBranchTreeAndKeepsOnlyAcceptedBlobs() throws Exception {
+        ReflectionTestUtils.setField(client, "baseUrl", "https://api.github.com");
+        ReflectionTestUtils.setField(client, "allowlistEnabled", false);
+        server.expect(requestTo("https://api.github.com/repos/acme/agents"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"default_branch\":\"trunk\"}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://api.github.com/repos/acme/agents/git/trees/trunk?recursive=1"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("""
+                        {"tree": [
+                          {"path": ".mcp.json", "type": "blob", "sha": "a1", "size": 120},
+                          {"path": ".github/workflows", "type": "tree", "sha": "t1"},
+                          {"path": ".github/workflows/review.yml", "type": "blob", "sha": "b2", "size": 900},
+                          {"path": "src/main.py", "type": "blob", "sha": "c3", "size": 10}
+                        ]}
+                        """, MediaType.APPLICATION_JSON));
+
+        List<GithubApiClient.GithubRepoFileRef> files = client.listRepoFiles("Acme", "Agents",
+                path -> path.startsWith(".mcp") || path.startsWith(".github/workflows"));
+
+        assertEquals(List.of(
+                new GithubApiClient.GithubRepoFileRef(".mcp.json", "a1", 120),
+                new GithubApiClient.GithubRepoFileRef(".github/workflows/review.yml", "b2", 900)), files);
+        server.verify();
+    }
 }

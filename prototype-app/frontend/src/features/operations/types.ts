@@ -307,3 +307,26 @@ export type SloStatus = {
   overallCompliant: boolean;
   slos: SloEntry[];
 };
+
+/** Package advisory match rate per ecosystem, summed over active tenants (`GET /api/operations/ecosystem-match-rates`). */
+export type EcosystemMatchRate = {
+  ecosystem: string;
+  /** Active components with a package URL and a version. */
+  identifiedComponents: number;
+  /** Of those, components with at least one advisory package match. */
+  matchedComponents: number;
+  applicableComponents: number;
+  componentsWithFindings: number;
+  /** Findings on advisory package matches (any status). */
+  findings: number;
+  falsePositiveFindings: number;
+  matchRatePercent: number;
+  falsePositiveRatePercent: number;
+};
+
+export type EcosystemMatchRateReport = {
+  generatedAt: string;
+  tenantsMeasured: number;
+  tenantsFailed: number;
+  ecosystems: EcosystemMatchRate[];
+};

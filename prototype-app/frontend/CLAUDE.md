@@ -96,6 +96,7 @@ src/
     findings/          # Finding type, queries, filters
     cve-workbench/     # Largest feature — CVE Assessment Workbench types and helpers
     configurations/    # RiskPolicy (6 triage weight fields, frontend-only — not on the backend entity), OwnershipRule, SuppressionRule
+                       # findingsScore/: Findings Score editor, simulator and model (browser copy of the server scorer)
     ownership/         # Ownership & Directory hub (Configurations → Ownership, ?view=), its panels/dialogs,
                        # queries, permissions (visibility only), resolvedOwnership helpers for inventory/findings
     inventory/         # Asset, HostAssetDetail, InventoryComponentPage

@@ -161,6 +161,29 @@ describe('FindingDetailPage', () => {
     expect(screen.getByRole('button', { name: 'Confirm rotation and close' })).toBeDisabled();
   });
 
+  it('shows Risk with the Findings Score rules that set it', () => {
+    renderWithFinding({
+      ...FINDING,
+      riskScore: 9.5,
+      riskReasons: [
+        { option: 'VULNERABILITY.severity', operator: 'is', value: 'HIGH', actual: 'HIGH', points: 3, floor: null },
+        { option: 'VULNERABILITY.isInKev', operator: '=', value: 'true', actual: true, points: 3, floor: null },
+        { option: 'AI_CONTEXT.secretAccess', operator: '=', value: 'true', actual: true, points: 1.5, floor: null },
+      ],
+    });
+    const reasons = screen.getByLabelText('Risk reasons');
+    expect(screen.getAllByText('9.5').length).toBeGreaterThan(0);
+    expect(within(reasons).getByText('Severity HIGH')).toBeInTheDocument();
+    expect(within(reasons).getByText('Secret access')).toBeInTheDocument();
+    expect(within(reasons).getByText('+1.5')).toBeInTheDocument();
+    expect(screen.queryByText('Findings Score')).not.toBeInTheDocument();
+  });
+
+  it('says so when no Findings Score rule matched', () => {
+    renderWithFinding({ ...FINDING, riskScore: 0, riskReasons: [] });
+    expect(screen.getByText('No Findings Score rule matched this finding.')).toBeInTheDocument();
+  });
+
   function workflowBodies(fetchSpy: { mock: { calls: unknown[][] } }) {
     return fetchSpy.mock.calls
       .filter((call) => String(call[0]).includes('/workflow') && (call[1] as RequestInit | undefined)?.method === 'PUT')

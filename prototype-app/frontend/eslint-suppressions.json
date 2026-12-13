@@ -146,9 +146,6 @@
     }
   },
   "src/pages/ConfigurationsPage.tsx": {
-    "react-hooks/preserve-manual-memoization": {
-      "count": 1
-    },
     "react-hooks/purity": {
       "count": 1
     },

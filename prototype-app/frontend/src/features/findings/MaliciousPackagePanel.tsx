@@ -1,12 +1,20 @@
 import React from 'react';
 import { api } from '../../api/client';
+import { useActor } from '../auth/context';
+import { canLaunchCampaigns } from '../auth/roles';
+import { LaunchCampaignAction } from '../cve-workbench/components/LaunchCampaignAction';
+import { FindingTicketDialog } from './FindingTicketDialog';
 import { MaliciousBadge } from './MaliciousBadge';
+import { OwnerNotificationStatus } from './OwnerNotificationStatus';
+import { canCreateFindingTicket } from './ticketRouting';
 import { REMOVED_PENDING_ROTATION, type Finding } from './types';
 
 type Props = {
   finding: Finding;
   canAttest: boolean;
   onClosed: (finding: Finding) => void;
+  /** Called after a ticket is raised from the prompt, so the page can reload the finding. */
+  onTicketCreated?: () => void;
 };
 
 /**
@@ -14,7 +22,10 @@ type Props = {
  * panel lists the response; once a scan no longer reports it the finding stays open until the owner attests that
  * credentials were rotated and persistence was checked (decision December 12, 2026).
  */
-export function MaliciousPackagePanel({ finding, canAttest, onClosed }: Props) {
+export function MaliciousPackagePanel({ finding, canAttest, onClosed, onTicketCreated }: Props) {
+  const actor = useActor();
+  const [ticketOpen, setTicketOpen] = React.useState(false);
+  const [campaignNotice, setCampaignNotice] = React.useState('');
   const [credentialsRotated, setCredentialsRotated] = React.useState(false);
   const [persistenceChecked, setPersistenceChecked] = React.useState(false);
   const [note, setNote] = React.useState('');
@@ -52,6 +63,26 @@ export function MaliciousPackagePanel({ finding, canAttest, onClosed }: Props) {
           <li>Rotate every credential reachable from the affected host or repository: cloud keys, tokens and AI API keys.</li>
           <li>Check for persistence: start-up hooks, coding-agent configuration and scheduled jobs.</li>
         </ol>
+        <OwnerNotificationStatus findingId={finding.id} />
+        {open && !finding.incidentId && canCreateFindingTicket(actor, finding.status, finding.incidentId) && (
+          <div className="notice warning" role="status">
+            <p style={{ margin: '0 0 6px' }}>
+              No ticket tracks this yet. Raise one for the owner team so removal and credential rotation are tracked.
+            </p>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => setTicketOpen(true)}>Create ticket</button>
+            <FindingTicketDialog findingId={finding.id} isOpen={ticketOpen} onClose={() => setTicketOpen(false)}
+              onCreated={() => onTicketCreated?.()} />
+          </div>
+        )}
+        {open && finding.vulnerabilityId && canLaunchCampaigns(actor) && (
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', margin: '8px 0' }}>
+            <span className="panel-caption">Other hosts and repositories may have the same package.</span>
+            <LaunchCampaignAction cveId={finding.vulnerabilityId} selectedFindingIds={[]}
+              label={`Start campaign for ${finding.vulnerabilityId}`} defaultName={`${finding.vulnerabilityId} removal`}
+              onLaunched={(name) => setCampaignNotice(`Campaign “${name}” launched for every finding of ${finding.vulnerabilityId}.`)} />
+          </div>
+        )}
+        {campaignNotice && <div className="notice success" role="status">{campaignNotice}</div>}
         {removed && open && (
           <div className="notice" role="status">
             The package is no longer reported. Confirm credential rotation to close this finding.

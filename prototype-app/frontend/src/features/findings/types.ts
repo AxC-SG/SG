@@ -68,7 +68,10 @@ export type Finding = {
   eolDaysRemaining?: number;
   incidentId?: string;
   incidentStatus?: string;
-  findingsScore?: number;
+  /** The Findings Score rules that set `riskScore`, strongest first (stored with it on the server). */
+  riskReasons?: RiskReason[];
+  /** When Risk last changed; absent until first scored. */
+  riskScoredAt?: string | null;
   consecutiveMisses?: number;
   autoCloseEligibleAt?: string;
   closedAt?: string;
@@ -391,4 +394,31 @@ export type FindingExceptionSummary = {
   decidedBy?: string | null;
   decidedAt?: string | null;
   ownerTeamAtDecision?: ExceptionTeamRef | null;
+};
+
+/** One Findings Score rule that matched a finding (`FindingRisk.Reason` on the server). */
+export type RiskReason = {
+  /** The rule option, `TABLE.column` (for example `VULNERABILITY.isInKev`). */
+  option: string;
+  operator: string;
+  /** The rule's value. */
+  value: string;
+  /** The finding's value for the option. */
+  actual: unknown;
+  points: number;
+  /** The floor the rule sets, or null. */
+  floor: number | null;
+};
+
+/** Whether a finding's owner team was emailed (malicious-package owner email, `GET /findings/{id}/owner-notifications`). */
+export type FindingOwnerNotification = {
+  kind: 'MALICIOUS_PACKAGE';
+  status: 'PENDING' | 'PROCESSING' | 'SENT' | 'NOT_SENT' | 'FAILED' | 'UNKNOWN';
+  outcomeReason: 'FINDING_CLOSED' | 'OWNER_UNOWNED' | 'OWNER_CONFLICT' | 'EMAIL_NOT_CONFIGURED' | 'TENANT_KEY_NOT_READY'
+    | 'TEAM_HAS_NO_ADDRESS' | 'PROVIDER_REJECTED' | 'PROVIDER_NO_ANSWER' | null;
+  ownerTeamId: string | null;
+  ownerTeamName: string | null;
+  attemptCount: number;
+  createdAt: string;
+  completedAt: string | null;
 };

@@ -29,10 +29,6 @@ class FindingQueryServiceTest {
     @Mock
     private FindingRepository findingRepository;
     @Mock
-    private FindingsScoreService findingsScoreService;
-    @Mock
-    private RiskPolicyService riskPolicyService;
-    @Mock
     private TenantSchemaExecutionService tenantSchemaExecutionService;
     @Mock
     private FindingListProjectionService findingListProjectionService;
@@ -50,7 +46,7 @@ class FindingQueryServiceTest {
                 .when(tenantSchemaExecutionService).run(any(Tenant.class),
                         org.mockito.ArgumentMatchers.<java.util.function.Supplier<Object>>any());
         FindingQueryService service = new FindingQueryService(findingRepository, new ObjectMapper(),
-                findingsScoreService, riskPolicyService, tenantSchemaExecutionService,
+                tenantSchemaExecutionService,
                 findingListProjectionService, affectedResourceSummaryService);
         assertTrue(service.listEntitiesByTenantAndIds(tenant, List.of(id)).isEmpty());
     }
@@ -75,7 +71,7 @@ class FindingQueryServiceTest {
                 .run(any(Tenant.class), org.mockito.ArgumentMatchers.<java.util.function.Supplier<Object>>any());
 
         FindingQueryService service = new FindingQueryService(
-                findingRepository, new ObjectMapper(), findingsScoreService, riskPolicyService, tenantSchemaExecutionService, findingListProjectionService, affectedResourceSummaryService);
+                findingRepository, new ObjectMapper(), tenantSchemaExecutionService, findingListProjectionService, affectedResourceSummaryService);
 
         FindingFilterValuesResponse filters = service.listAvailableFilters(tenant);
 
@@ -114,18 +110,21 @@ class FindingQueryServiceTest {
         finding.setDecisionState(FindingDecisionState.AFFECTED);
         finding.setEvidence("{\"impactReason\":\"reachable\"}");
 
-        when(riskPolicyService.getFindingsScoreConfig(tenant)).thenReturn("{}");
-        when(findingsScoreService.compute("{}", finding)).thenThrow(new NullPointerException("missing relations"));
+        finding.setRiskReasons("[{\"option\":\"VULNERABILITY.severity\",\"operator\":\"is\",\"value\":\"HIGH\","
+                + "\"actual\":\"HIGH\",\"points\":3.0,\"floor\":null}]");
 
         FindingQueryService service = new FindingQueryService(
-                findingRepository, new ObjectMapper(), findingsScoreService, riskPolicyService, tenantSchemaExecutionService, findingListProjectionService, affectedResourceSummaryService);
+                findingRepository, new ObjectMapper(), tenantSchemaExecutionService, findingListProjectionService, affectedResourceSummaryService);
 
         FindingResponse response = service.toResponse(finding);
 
         assertEquals("CVE-2026-1234", response.vulnerabilityId());
         assertEquals("HIGH", response.severity());
         assertEquals(8.4, response.riskScore());
-        assertEquals(8.4, response.findingsScore());
+        // Risk and its reasons are the stored values; nothing is re-evaluated at read time.
+        assertEquals(1, response.riskReasons().size());
+        assertEquals("VULNERABILITY.severity", response.riskReasons().get(0).option());
+        assertEquals(3.0, response.riskReasons().get(0).points());
         assertEquals("reachable", response.impactReason());
         assertNull(response.componentId());
         assertNull(response.assetName());

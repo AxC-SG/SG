@@ -127,6 +127,28 @@ describe('AiFindingDetailPage', () => {
     expect(screen.queryByText('Evidence')).not.toBeInTheDocument();
   });
 
+  it('shows Risk, the rules that set it and the deadline', async () => {
+    vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding({
+      riskScore: 6.5,
+      dueAt: '2026-12-26T00:00:00Z',
+      riskReasons: [
+        { option: 'FINDING.ruleSeverity', operator: 'is', value: 'HIGH', actual: 'HIGH', points: 3, floor: null },
+        { option: 'ASSET.internetFacing', operator: '=', value: 'true', actual: true, points: 2, floor: null },
+        { option: 'AI_CONTEXT.sensitiveData', operator: '=', value: 'true', actual: true, points: 1.5, floor: null },
+      ],
+    }));
+    vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([buildPolicy()]);
+
+    renderWithProviders(<AiFindingDetailPage findingId="finding-1" />);
+
+    expect(await screen.findByText('6.5')).toBeInTheDocument();
+    const reasons = screen.getByLabelText('Risk reasons');
+    expect(within(reasons).getByText('AI rule severity HIGH')).toBeInTheDocument();
+    expect(within(reasons).getByText('Internet-facing')).toBeInTheDocument();
+    expect(within(reasons).getByText('Sensitive data')).toBeInTheDocument();
+    expect(screen.getByText('Due date')).toBeInTheDocument();
+  });
+
   it('shows artifact details in the Artifact tab', async () => {
     vi.spyOn(api, 'getAiSecurityFinding').mockResolvedValue(buildFinding());
     vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([buildPolicy()]);

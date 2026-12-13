@@ -10,7 +10,7 @@ import com.prototype.vulnwatch.domain.RiskPolicy;
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.repo.FindingRepository;
 import com.prototype.vulnwatch.service.FindingListProjectionService;
-import com.prototype.vulnwatch.service.FindingSlaService;
+import com.prototype.vulnwatch.service.FindingRiskService;
 import com.prototype.vulnwatch.service.FindingWorkflowService;
 import com.prototype.vulnwatch.service.RiskPolicyService;
 import java.time.Instant;
@@ -34,19 +34,19 @@ public class AiGridFindingService {
     private final ObjectMapper objectMapper;
     private final FindingRepository findings;
     private final RiskPolicyService riskPolicies;
-    private final FindingSlaService sla;
+    private final FindingRiskService risks;
     private final FindingWorkflowService workflow;
     private final FindingListProjectionService projections;
 
     public AiGridFindingService(NamedParameterJdbcTemplate jdbc, ObjectMapper objectMapper,
                                 FindingRepository findings, RiskPolicyService riskPolicies,
-                                FindingSlaService sla, FindingWorkflowService workflow,
+                                FindingRiskService risks, FindingWorkflowService workflow,
                                 FindingListProjectionService projections) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.findings = findings;
         this.riskPolicies = riskPolicies;
-        this.sla = sla;
+        this.risks = risks;
         this.workflow = workflow;
         this.projections = projections;
     }
@@ -182,7 +182,6 @@ public class AiGridFindingService {
 
     private boolean openOrUpdate(Tenant tenant, AssessmentResult assessment) {
         Instant observedAt = Instant.now();
-        double risk = risk(assessment.severity());
         String evidence = json(Map.of("assessmentId", assessment.assessmentId(),
                 "runId", assessment.runId(), "policyId", assessment.policyId(),
                 "policyVersion", assessment.policyVersion(), "facts", assessment.inputFacts()));
@@ -200,8 +199,7 @@ public class AiGridFindingService {
             finding.setConfidenceScore(1.0);
             finding.setFirstObservedAt(observedAt);
             finding.setSeverityOverride(assessment.severity());
-            finding.setDueAt(dueAt(tenant, observedAt, risk));
-            applyAssessment(finding, assessment, risk, evidence);
+            applyAssessment(finding, assessment, evidence);
             workflow.markObserved(finding, observedAt, assessment.runId());
             finding = findings.saveAndFlush(finding);
             workflow.appendEvent(finding, "CREATED_BY_AI_ASSESSMENT", "ai-grid-policy",
@@ -212,15 +210,19 @@ public class AiGridFindingService {
                     && (finding.getSuppressedUntil() == null || finding.getSuppressedUntil().isAfter(observedAt));
             if (!suppressionActive && finding.getStatus() != FindingStatus.OPEN) {
                 workflow.reopenByObservation(finding, observedAt, assessment.runId());
-                finding.setDueAt(dueAt(tenant, observedAt, risk));
+                // A recurrence restarts the remediation clock.
+                finding.setSlaStartedAt(observedAt);
+                finding.setDueAt(null);
             } else {
                 workflow.markObserved(finding, observedAt, assessment.runId());
             }
-            applyAssessment(finding, assessment, risk, evidence);
+            applyAssessment(finding, assessment, evidence);
             finding.touch();
             finding = findings.save(finding);
         }
         linkSubject(tenant, finding.getId(), assessment.subjectType(), assessment.subjectId());
+        // Scored after the subject link so the AI context of the subject counts.
+        if (risks.apply(finding, riskPolicies.getOrCreate(tenant), observedAt)) findings.save(finding);
         return true;
     }
 
@@ -274,20 +276,14 @@ public class AiGridFindingService {
         });
     }
 
-    private void applyAssessment(Finding finding, AssessmentResult assessment, double risk, String evidence) {
+    private void applyAssessment(Finding finding, AssessmentResult assessment, String evidence) {
         finding.setTitle(assessment.title());
         finding.setPolicyId(assessment.policyId());
         finding.setPolicyVersion(assessment.policyVersion());
         finding.setReasonCode(assessment.reasonCode());
         finding.setAssessmentId(assessment.assessmentId());
-        finding.setRiskScore(risk);
         finding.setSeverityOverride(assessment.severity());
         finding.setEvidence(evidence);
-    }
-
-    private Instant dueAt(Tenant tenant, Instant observedAt, double risk) {
-        RiskPolicy policy = riskPolicies.getOrCreate(tenant);
-        return sla.deriveDueAt(observedAt, risk, null, policy);
     }
 
     private void linkSubject(Tenant tenant, UUID findingId, String subjectType, UUID subjectId) {
@@ -297,15 +293,6 @@ public class AiGridFindingService {
                 on conflict do nothing
                 """, new MapSqlParameterSource().addValue("id", UUID.randomUUID()).addValue("tenantId", tenant.getId())
                 .addValue("findingId", findingId).addValue("subjectType", subjectType).addValue("subjectId", subjectId));
-    }
-
-    private double risk(String severity) {
-        return switch (severity) {
-            case "CRITICAL" -> 9.5;
-            case "HIGH" -> 8.0;
-            case "MEDIUM" -> 5.5;
-            default -> 3.0;
-        };
     }
 
     private String json(Object value) {

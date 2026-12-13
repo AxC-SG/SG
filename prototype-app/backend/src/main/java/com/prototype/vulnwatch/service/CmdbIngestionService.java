@@ -34,6 +34,20 @@ public class CmdbIngestionService {
         );
     }
 
+    /**
+     * Software for hosts the caller has already matched; the hosts themselves are not updated
+     * (see {@link CmdbInventoryIngestionRunner#ingestRowsForKnownHosts}).
+     */
+    @Transactional
+    public CmdbInventorySyncResponse ingestRowsForKnownHosts(
+            Tenant tenant,
+            String sourceSystem,
+            Map<com.prototype.vulnwatch.domain.Ci, List<Map<String, String>>> rowsByCi,
+            HostInventorySourceDescriptor sourceDescriptor
+    ) {
+        return cmdbInventoryIngestionRunner.ingestRowsForKnownHosts(tenant, sourceSystem, rowsByCi, sourceDescriptor);
+    }
+
     public record HostInventorySourceDescriptor(
             String originalFilename,
             String ingestionSourceType,

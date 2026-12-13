@@ -259,7 +259,9 @@ public class InventoryService {
                 component.getEolDate() != null
                         ? (int) java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(), component.getEolDate())
                         : null,
-                owner
+                owner,
+                aiClassName(AiSoftwareCatalog.classify(component)),
+                AiSoftwareCatalog.endpointToolKey(component.getEcosystem(), component.getPackageName())
         );
     }
 
@@ -532,5 +534,9 @@ public class InventoryService {
             List<String> cveIds
     ) {
         private static final ComponentVulnerabilitySummary NONE = new ComponentVulnerabilitySummary(0, 0, List.of());
+    }
+
+    private static String aiClassName(AiSoftwareCatalog.AiSoftwareClass type) {
+        return type == null ? null : type.name();
     }
 }

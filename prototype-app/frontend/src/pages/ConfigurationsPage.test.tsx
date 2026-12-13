@@ -115,12 +115,86 @@ describe('ConfigurationsPage', () => {
     expect((await screen.findAllByText(/Execute now/i)).length).toBeGreaterThan(0);
   });
 
-  it('renders default findings score rules out of the box', async () => {
+  it('renders the recommended findings score rules and simulates both sample findings', async () => {
     mockBaseApis();
     renderConfigPageAsTenantAdmin({ route: pathForConfigurationsView('findings-score') });
 
-    expect((await screen.findAllByText(/^Vulnerability$/i)).length).toBeGreaterThan(0);
-    expect((await screen.findAllByText(/^CVSS Score$/i)).length).toBeGreaterThan(0);
+    expect(await screen.findByRole('spinbutton', { name: 'In CISA KEV condition 1 points' })).toHaveValue(3);
+    expect(screen.getByRole('spinbutton', { name: 'Malicious package condition 1 floor' })).toHaveValue(10);
+    expect(screen.getByText('14 of 30 rules')).toBeInTheDocument();
+    // Plan worked examples: HIGH CVE in KEV, internet-reachable, secret access = 9.5; HIGH AI violation = 6.5.
+    expect(screen.getByTestId('findings-score-sim-score')).toHaveTextContent('9.5');
+    const reasons = screen.getByLabelText('Risk reasons');
+    expect(within(reasons).getByText('In CISA KEV')).toBeInTheDocument();
+    expect(within(reasons).getByText('+1.5')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'AI policy violation' }));
+    expect(screen.getByTestId('findings-score-sim-score')).toHaveTextContent('6.5');
+    expect(within(screen.getByLabelText('Risk reasons')).getByText('AI rule severity HIGH')).toBeInTheDocument();
+  });
+
+  it('saves points, not weights, and previews the change before saving', async () => {
+    mockBaseApis();
+    vi.spyOn(api, 'updateRiskPolicy').mockImplementation(async (policy) => policy as RiskPolicy);
+    renderConfigPageAsTenantAdmin({ route: pathForConfigurationsView('findings-score') });
+
+    fireEvent.change(await screen.findByRole('spinbutton', { name: 'In CISA KEV condition 1 points' }), { target: { value: '5' } });
+    expect(screen.getByTestId('findings-score-sim-score')).toHaveTextContent('10.0');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Configuration saved')).toBeInTheDocument();
+    const sent = vi.mocked(api.updateRiskPolicy).mock.calls[0][0].findingsScoreConfig ?? '';
+    expect(sent).not.toContain('weight');
+    expect(JSON.parse(sent)).toContainEqual({ table: 'VULNERABILITY', column: 'isInKev', values: [{ operator: '=', value: 'true', points: 5 }] });
+  });
+
+  it('blocks saving a condition that adds nothing, naming the rule', async () => {
+    mockBaseApis();
+    vi.spyOn(api, 'updateRiskPolicy');
+    renderConfigPageAsTenantAdmin({ route: pathForConfigurationsView('findings-score') });
+
+    fireEvent.change(await screen.findByRole('spinbutton', { name: 'In CISA KEV condition 1 points' }), { target: { value: '' } });
+    expect(await screen.findByText('In CISA KEV has a condition with no points or floor.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(api.updateRiskPolicy).not.toHaveBeenCalled();
+  });
+
+  it('adds a rule and resets to the recommended configuration from the server', async () => {
+    mockBaseApis();
+    const recommended = DEFAULT_FINDINGS_SCORE_CONFIG_JSON;
+    vi.spyOn(api, 'getRiskPolicy').mockResolvedValue({
+      ...defaultRiskPolicy(), findingsScoreConfig: '[]', recommendedFindingsScoreConfig: recommended,
+    });
+    vi.spyOn(api, 'updateRiskPolicy').mockImplementation(async (policy) => policy as RiskPolicy);
+    renderConfigPageAsTenantAdmin({ route: pathForConfigurationsView('findings-score') });
+
+    expect(await screen.findByText('No rules: every finding scores 0.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Add rule'), { target: { value: 'AI_CONTEXT.sensitiveData' } });
+    fireEvent.click(screen.getByRole('button', { name: '+ Add rule' }));
+    expect(screen.getByRole('spinbutton', { name: 'Sensitive data condition 1 points' })).toHaveValue(1);
+    expect(screen.getByText('1 of 30 rules')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset to recommended' }));
+    expect(screen.getByText('14 of 30 rules')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Configuration saved')).toBeInTheDocument();
+    expect(api.updateRiskPolicy).toHaveBeenCalledWith(expect.objectContaining({ findingsScoreConfig: recommended }));
+  });
+
+  it('queues open findings for rescoring on request', async () => {
+    mockBaseApis();
+    vi.spyOn(api, 'recomputeFindingsScores').mockResolvedValue({ queued: 42 });
+    renderConfigPageAsTenantAdmin({ route: pathForConfigurationsView('findings-score') });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Rescore open findings' }));
+    expect(await screen.findByText('42 open findings queued for rescoring')).toBeInTheDocument();
+  });
+
+  it('shows the findings score rules read-only to a reader', async () => {
+    mockBaseApis();
+    renderConfigPage({ route: pathForConfigurationsView('findings-score') });
+
+    expect(await screen.findByRole('spinbutton', { name: 'In CISA KEV condition 1 points' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '+ Add rule' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reset to recommended' })).not.toBeInTheDocument();
   });
 
   it('renders the starter auto-finding rule out of the box', async () => {

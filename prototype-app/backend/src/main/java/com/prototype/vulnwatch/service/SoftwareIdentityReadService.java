@@ -328,8 +328,27 @@ public class SoftwareIdentityReadService {
                 counts.criticalFindingCount(),
                 counts.highFindingCount(),
                 counts.openVulnerabilityCount(),
-                row.lastObservedAt()
+                row.lastObservedAt(),
+                aiSoftwareClass(row.ecosystems(), row.product()),
+                aiEndpointToolKey(row.ecosystems(), row.product())
         );
+    }
+
+    /** The identity's AI software class from any of its ecosystems; null when it is not AI software. */
+    static String aiSoftwareClass(List<String> ecosystems, String product) {
+        for (String ecosystem : ecosystems == null || ecosystems.isEmpty() ? List.<String>of("") : ecosystems) {
+            AiSoftwareCatalog.AiSoftwareClass type = AiSoftwareCatalog.classify(ecosystem, product, null);
+            if (type != null) return type.name();
+        }
+        return null;
+    }
+
+    static String aiEndpointToolKey(List<String> ecosystems, String product) {
+        for (String ecosystem : ecosystems == null || ecosystems.isEmpty() ? List.<String>of("") : ecosystems) {
+            String key = AiSoftwareCatalog.endpointToolKey(ecosystem, product);
+            if (key != null) return key;
+        }
+        return null;
     }
 
     private SoftwareIdentityProjectionRow toProjectionRow(ResultSet rs) throws SQLException {

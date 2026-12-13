@@ -143,6 +143,8 @@ Supported SBOM formats (`SbomFormat` enum): CycloneDX, SPDX.
 
 `GithubSbomSource` entity. Frequency: `GithubIngestionFrequency` enum (EVERY_5_MIN, HOURLY, DAILY).
 
+Source paths: `dependency-graph/sbom` (default), `ghcr/attestations`, `repository/cbom`, `repository/aibom` and `repository/ai-config`. The last reads one repository's MCP configuration and workflow files and ingests the exactly pinned packages they run as a separate keyed BOM source on the repository asset; unpinned declarations are returned as `NOT_ASSESSED` results (`RepositoryAiConfigScanner`).
+
 For saved-source and standalone repository runs, `assetsIngested` counts repositories that successfully ingested an SBOM. A partially successful run reports its repository failures separately.
 
 **BomController — `/api/bom`** *(undocumented until now)*
@@ -267,6 +269,8 @@ Backed by `vulnerability_intel_summary` + `vulnerability_intel_observations` pro
 | POST | `/queues` | Create queue (`TENANT_ADMIN`/`SECURITY_ANALYST`) |
 | PUT | `/queues/{queueRef}` | Update queue |
 | POST | `/queues/{queueRef}/duplicate` | Duplicate queue |
+| POST | `/{findingId}/malicious-removal-attestation` | Close a removed malicious package after both confirmations (`TENANT_ADMIN`/`SECURITY_ANALYST`) |
+| GET | `/{findingId}/owner-notifications` | Whether the owner team was emailed about the finding, with the reason when not (`FindingOwnerNotificationController`; any member who can read the finding; 404 outside the workspace) |
 | POST | `/queues/{queueRef}/default` | Set default queue |
 | DELETE | `/queues/{queueRef}` | Delete queue |
 | GET | `/filters` | Available filters |
@@ -363,6 +367,7 @@ Results are cached in memory (Caffeine).
 | GET | `/noise-lifecycle` | Noise lifecycle metrics |
 | GET | `/api-read-path` | API read path metrics |
 | GET | `/freshness-drift` | Freshness drift metrics |
+| GET | `/ecosystem-match-rates` | Package advisory match rate per ecosystem, summed over active tenants (`EcosystemMatchRateService`; counts only, 20-second statement timeout per tenant, failed tenants counted) |
 | GET | `/metric-catalog` | Metric catalog |
 | GET | `/performance-scorecard` | Performance scorecard |
 | GET | `/tenant-attention` | Tenants needing attention |
@@ -403,12 +408,12 @@ Requires `ROLE_PLATFORM_OWNER` (plus `TENANT_ADMIN`/`INVENTORY_ADMIN`/`SECURITY_
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/` | Get tenant risk policy |
-| POST | `/` | Update risk policy (`TENANT_ADMIN`) |
-| POST | `/recompute-findings-scores` | Recompute all finding scores (`TENANT_ADMIN`) |
+| GET | `/` | Get tenant risk policy, including `findingsScoreVersion` and `recommendedFindingsScoreConfig` |
+| POST | `/` | Update risk policy (`TENANT_ADMIN`); an invalid Findings Score configuration is 400, a changed one increments the version and queues every open or suppressed finding for rescoring |
+| POST | `/recompute-findings-scores` | Queue every open or suppressed finding for rescoring; returns `{queued}` (`TENANT_ADMIN`) |
 | POST | `/auto-close/execute-now` | Run the auto-close job immediately (`TENANT_ADMIN`) |
 
-`RiskPolicy` entity. Fields include: `sla*`, `triage*` (6 weight fields), `autoClose*`, `findingGenerationMode`, `findingsScoreConfig` (JSONB).
+`RiskPolicy` entity. Fields include: `sla*`, `autoClose*`, `findingGenerationMode`, `findingsScoreConfig` (JSONB, points model; null reads as the recommended configuration) and `findingsScoreVersion`. The six `triage*` weights exist only on the frontend type.
 
 **SuppressionRuleController — `/api/suppression-rules`**
 
@@ -696,7 +701,9 @@ Historical generic Azure scaffolding, currently contained. Auth types in retaine
 
 `SyncRun` entity tracks each connector sync job.
 
-**Patch management connectors (SCCM/MECM, Microsoft Intune, HCL BigFix, Tanium Cloud)** are served by `PatchConnectorController` (`/api/connectors/patch/{provider}`, `TENANT_ADMIN` or `INVENTORY_ADMIN`) with providers under `service/patch/`. Syncs run as durable `PATCH_SYNC` jobs. BigFix hosts must be listed in `BIGFIX_ALLOWED_HOSTS`; Tanium must be a `*.cloud.tanium.com` host; Intune uses `graph.microsoft.com` and `login.microsoftonline.com`. Intune, BigFix and Tanium are verified only against mocked APIs.
+**Patch management connectors (SCCM/MECM, Microsoft Intune, HCL BigFix, Tanium Cloud)** are served by `PatchConnectorController` (`/api/connectors/patch/{provider}`, `TENANT_ADMIN` or `INVENTORY_ADMIN`) with providers under `service/patch/`. Syncs run as durable `PATCH_SYNC` jobs. BigFix hosts must be listed in `BIGFIX_ALLOWED_HOSTS`; Tanium must be a `*.cloud.tanium.com` host; Intune uses `graph.microsoft.com` and `login.microsoftonline.com`. Intune also reads detected apps (`v1.0/deviceManagement/detectedApps`, same `DeviceManagementManagedDevices.Read.All` permission) and expands only entries on `AiSoftwareCatalog` to their devices; `PatchSnapshot.software` carries them and `PatchIngestionService` attaches them to the matched host through `CmdbIngestionService.ingestRowsForKnownHosts`, which writes software instances and components only and never updates the host. Intune, BigFix and Tanium are verified only against mocked APIs.
+
+**AI tools on endpoints** (`EndpointAiToolsController`, `GET /api/inventory/ai-tools` and `/{toolKey}/machines`, `ai.security` entitlement, every tenant inventory reader) are read by `EndpointAiToolsService` from host software inventory: active HOST assets, components whose name is an `AiSoftwareCatalog.hostKeys()` entry and whose ecosystem is not a package ecosystem. Machines group by canonical asset (`canonical_asset_member`, else the asset); each machine's version is its most recently observed component. Read-only, at most 50,000 rows per request (`truncated` flags more). `InventoryComponentResponse` and `SoftwareIdentitySummaryResponse` carry `aiSoftwareClass` and `aiEndpointToolKey` for the "AI" label in regular inventory.
 
 ### Auth / Admin
 
@@ -946,7 +953,7 @@ In the historical design, every key ended in `_observed` and was **non-validatin
 
 ### Resend (`ResendEmailClient`)
 
-Transactional email transport configured through `RESEND_API_KEY`; invitation and campaign delivery use the separate durable outboxes described [above](#durable-work-scheduling-and-delivery). Bootstrap owner setup-link delivery is a separate explicit CLI operation; it is not an app-startup send.
+Transactional email transport configured through `RESEND_API_KEY`; invitation, campaign and malicious-package owner delivery use separate durable outboxes (the last is `finding_owner_notification`, drained by `MaliciousOwnerNotificationService`, which resolves the owner team's address only when sending). Bootstrap owner setup-link delivery is a separate explicit CLI operation; it is not an app-startup send.
 
 ### Outbound HTTP Infrastructure
 
@@ -995,9 +1002,16 @@ The legacy `OwnershipRuleService` was removed (tenant V91); ownership comes only
 - **Producers.** `ServiceNowOwnershipProducer` publishes claims from synced CMDB `support_group` after a successful `ServiceNowCmdbSyncService` run, only with `app.ownership.servicenow.producer-enabled=true`. It pauses with a `PRODUCER_ANOMALY` review item when more than 20% (minimum 50) of active claims would change, and ends absent CIs' claims only after a complete scan.
 - **Tenant data keys.** `security/tenantkey/`: `TenantDataCipher` (`AesGcmTenantDataCipher`, `enc:t1:` prefix, AAD `tenantId|purpose|keyVersion`, HMAC blind indexes), `TenantKeyRegistry` (cached DEKs, bounded TTL), `KeyWrapper` with `LocalKeyWrapper` for local/test only. There is no AWS KMS wrapper yet.
 
-### Findings Score
+### Findings Risk and the Findings Score configuration
 
-`FindingsScoreService` evaluates the `findings_score_config` JSONB from `risk_policies` against each finding's attributes. Score (0–10) returned as `findingsScore` on every `FindingResponse`. `FindingsScoreRecomputeService.recomputeAll()` is triggered by `POST /api/risk-policy/recompute-findings-scores`.
+A finding's Risk (`findings.risk_score`, 0–10) is stored, with the rules that set it, for every finding kind. See root `CLAUDE.md` → Findings Risk for the model; the backend pieces:
+
+- `FindingsScoreService.score(config, FindingRiskAttributes)` evaluates the configuration (a JSON list of rules: `table`, `column`, `values` of conditions with `operator`, `value`, optional `operator2`/`value2` range, `points` and/or `floor`). Per rule the highest matching condition counts, rules add up, Risk = min(10, total) raised to the highest matching floor; it returns `FindingRisk` (score and `Reason`s, strongest first). `validateConfig` rejects unknown options or fields, points/floors outside 0–10, conditions adding nothing and more than 30 rules. The same service still evaluates suppression rule conditions.
+- `FindingRiskAttributes` holds the option list (`VULNERABILITY.*`, `ASSET.*`, `SOFTWARE.*` including `aiSoftwareClass` and `malicious`, `AI_CONTEXT.*`, `FINDING.kind`/`ruleSeverity`/`framework`) and builds the attribute map; a missing part leaves its options absent.
+- `aisecurity.service.FindingRiskContext` resolves a finding's AI context (AI Grid assessment subject, exposure path, or ACTIVE AI-BOM link to a LINKED declared resource), the resolved owner team and the policy frameworks, plus the earliest expiry of the facts used.
+- `FindingRiskService` is the single writer of `risk_score`, `risk_reasons`, `risk_config_version`, `risk_scored_at`, `risk_context_valid_until` and the Risk-derived deadline (`FindingSlaService` band from clock start; kept when manual, while NEEDS_EVIDENCE and once breached). `AiGridFindingService`, `AiGridExposureFindingService`, `CbomFindingMirrorService` and the CVE create/recompute/intelligence paths call it.
+- `FindingRiskRescoreService` handles `RISK_RESCORE` entries of `finding_delta_queue` (enqueued by tenant V100 triggers, the configuration save, the manual endpoint and its hourly sweep) and writes only changes.
+- Responses: `FindingResponse.riskReasons` and `riskScoredAt` are read from the stored values (no query-time score); the AI findings API (`AiSecurityApiService.FindingResponse`) returns `riskScore`, `riskReasons` and `dueAt`. `FindingRiskReasons` parses stored reasons and writes the ticket line ("Risk 9.5: Severity HIGH +3, …") used by `ServiceNowIncidentService` and `JiraTicketingProvider` for per-finding tickets.
 
 ### Suppression
 
@@ -1013,7 +1027,7 @@ Suppression rules evaluated at finding creation and on the 15-minute reopen swee
 
 ### AI Security / AI Grid Service Layer
 
-71 services under `com.prototype.vulnwatch.aisecurity.service`, backing the controllers in [AI Security / AI Grid](#ai-security--ai-grid) above. All tables are accessed via `JdbcTemplate` directly — there are no JPA entities or Spring Data repositories for this module. `AiSecurityJobWorkerService` polls `ingestion_jobs` (every 3s by default) for `AI_SECURITY_AWS_BEDROCK`, `AI_SECURITY_AZURE_DISCOVERY`, and `AI_SECURITY_COPILOT_STUDIO` jobs, dispatching to the corresponding provider under per-tenant/provider admission limits. Copilot's manual and scheduled discovery requests enqueue the same durable job as AWS/Azure; the worker applies its kill switch and budget admission before the Dataverse sweep, so it has the same queue visibility and terminal job record. All providers emit sanitized `ObservationEnvelopeV1` chunks (`AiSecurityMetadataSanitizer` — allow-listed fields only, no prompt bodies/secrets/PII). Once a scan scope completes, `AiSecurityObservationService` hands off to `AiGridPipelineService.processCompleteScope()`, which runs in order: **snapshot** (`AiGridSnapshotService` — immutable, hash-deduped, derives facts) → **ownership** (`AiGridOwnershipService` — CONFIRMED/INFERRED/CANDIDATE/UNOWNED, reuses the tenant's `ownership_rules`) → **system grouping** (`AiGridSystemService` — bounded BFS, depth 6/fan-out 100, with split/merge/successor lineage) → **policy assessment** (`AiGridAssessmentService` + `AiGridPredicateEngine`, a JSON predicate evaluator) → **R2 exposure correlation** (`AiGridExposureService` — three hardcoded graph-traversal templates, promoting hypotheses to "validated" only on exact, fresh evidence; `AiGridExposureFreshnessService` demotes stale ones) → **coverage/setup** (`AiGridReconciliationService`, `AiGridCoverageService`, `AiGridReadinessService`) → **finding bridge** (`AiGridFindingService`/`AiGridExposureFindingService` — writes into the canonical `findings` table with `finding_kind = AI_POSTURE`/`AI_EXPOSURE`, reusing `FindingWorkflowService`/SLA/ServiceNow, not a separate table). The governance track's `AiGridPolicyRolloutService` and `AiGridPolicyDeprecationService` each run their own `@Scheduled` worker (every 5s by default) draining a pending-task queue for GA/canary distribution and deprecation, respectively — see the Scheduled Jobs table above.
+71 services under `com.prototype.vulnwatch.aisecurity.service`, backing the controllers in [AI Security / AI Grid](#ai-security--ai-grid) above. All tables are accessed via `JdbcTemplate` directly — there are no JPA entities or Spring Data repositories for this module. `AiSecurityJobWorkerService` polls `ingestion_jobs` (every 3s by default) for `AI_SECURITY_AWS_BEDROCK`, `AI_SECURITY_AZURE_DISCOVERY`, and `AI_SECURITY_COPILOT_STUDIO` jobs, dispatching to the corresponding provider under per-tenant/provider admission limits. Copilot's manual and scheduled discovery requests enqueue the same durable job as AWS/Azure; the worker applies its kill switch and budget admission before the Dataverse sweep, so it has the same queue visibility and terminal job record. All providers emit sanitized `ObservationEnvelopeV1` chunks (`AiSecurityMetadataSanitizer` — allow-listed fields only, no prompt bodies/secrets/PII). Once a scan scope completes, `AiSecurityObservationService` hands off to `AiGridPipelineService.processCompleteScope()`, which runs in order: **snapshot** (`AiGridSnapshotService` — immutable, hash-deduped, derives facts) → **ownership** (`AiGridOwnershipService` — CONFIRMED/INFERRED/CANDIDATE/UNOWNED, reuses the tenant's `ownership_rules`) → **system grouping** (`AiGridSystemService` — bounded BFS, depth 6/fan-out 100, with split/merge/successor lineage) → **policy assessment** (`AiGridAssessmentService` + `AiGridPredicateEngine`, a JSON predicate evaluator) → **R2 exposure correlation** (`AiGridExposureService` — three hardcoded graph-traversal templates, promoting hypotheses to "validated" only on exact, fresh evidence; `AiGridExposureFreshnessService` demotes stale ones) → **coverage/setup** (`AiGridReconciliationService`, `AiGridCoverageService`, `AiGridReadinessService`) → **finding bridge** (`AiGridFindingService`/`AiGridExposureFindingService` — writes into the canonical `findings` table with `finding_kind = AI_POSTURE`/`AI_EXPOSURE`, reusing `FindingWorkflowService`, Risk and deadline through `FindingRiskService`, and ServiceNow, not a separate table). The governance track's `AiGridPolicyRolloutService` and `AiGridPolicyDeprecationService` each run their own `@Scheduled` worker (every 5s by default) draining a pending-task queue for GA/canary distribution and deprecation, respectively — see the Scheduled Jobs table above.
 
 **Scope-owned artifact attributes.** Several AWS scopes enrich the *same* agent artifact (agent basics, IAM evidence, Lambda URL auth, knowledge-base counts), so `AiSecurityObservationService.upsertArtifact()` does not blanket-replace `attributes_json`. Each attribute key a scope emits is recorded in `ai_security_artifact_attribute_ownership` keyed by `scope_key`. Only a scope that lands a single-chunk `COMPLETE` observation clears its own previously-owned keys before writing the new set — a `PARTIAL`, `FAILED`, `UNAUTHORIZED`, or `DISABLED` scope leaves prior values intact, and a key also owned by another scope is never removed. Net effect: a field the provider stopped reporting disappears after a genuinely complete scan, while a transient failure in one scope cannot erase authoritative evidence produced by another.
 
@@ -1126,7 +1140,9 @@ All cron times below are UTC. Deployed settings and replicas remain unverified.
 | Every 5 min | GitHub SBOM sources |
 | Every 5 min | Enabled ServiceNow / SCCM / AWS / GCP Discovery scheduled syncs; generic Azure contained |
 | Every 15 min | Reopen expired suppressions |
-| Every 2 sec | Drain `finding_delta_queue` (batches of 100) |
+| Every 2 sec | Drain `finding_delta_queue` (batches of 100), including `RISK_RESCORE` entries |
+| Every 60 sec (default) | Malicious-package owner email (`MaliciousOwnerNotificationService.poll`, `app.findings.owner-notification.poll-ms`): up to 20 due rows per tenant, leased, sent through Resend, outcome recorded as a finding event |
+| Hourly at :23 UTC (default) | Risk sweep (`FindingRiskRescoreService.sweep`, `app.findings.risk-sweep.cron`): queues findings never scored, scored under an older configuration version or past `risk_context_valid_until`, at most 5,000 per tenant |
 | Every 2 sec | Poll `ingestion_jobs` queue (`IngestionJobWorkerService`) |
 | Every 5 sec | Poll queued vulnerability ingestion runs (`VulnerabilityQueuedRunWorkerService`) |
 | Every 5 min | Refresh stale finding projections (`FindingProjectionMaintenanceService`) |

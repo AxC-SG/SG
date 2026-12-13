@@ -248,7 +248,9 @@ Files: `types.ts`, `context.ts`, `provider.tsx`, `roles.ts`, `entitlements.ts`, 
 
 Files: `types.ts`, `queries.ts`, `hooks.ts`, `components/`
 
-**Finding type** (50+ fields): `id`, `displayId`, `componentId`, `assetName`, `vulnerabilityId`, `severity` (CRITICAL/HIGH/MEDIUM/LOW), `status` (OPEN/RESOLVED/SUPPRESSED/AUTO_CLOSED), `decisionState`, `inKev`, `epss`, `riskScore`, `vexStatus`, `isEol`, `incidentId`, `findingsScore`, `ownership: OwnershipSummary`, and many more.
+**Finding type** (50+ fields): `id`, `displayId`, `componentId`, `assetName`, `vulnerabilityId`, `severity` (CRITICAL/HIGH/MEDIUM/LOW), `status` (OPEN/RESOLVED/SUPPRESSED/AUTO_CLOSED), `decisionState`, `inKev`, `epss`, `riskScore` (stored Risk), `riskReasons: RiskReason[]` (the Findings Score rules that set it), `riskScoredAt`, `vexStatus`, `isEol`, `incidentId`, `ownership: OwnershipSummary`, and many more. `RiskReason` (`option`, `operator`, `value`, `actual`, `points`, `floor`) lives in the same file; `AiSecurityFinding` carries `riskScore`, `riskReasons` and `dueAt`.
+
+Risk display: `riskReasons.ts` (`reasonLabel`, `reasonContribution`, `riskSummary` — the same wording as ticket bodies) and `RiskReasonsList.tsx` (breakdown rows reusing the `score-breakdown-*` primitives). The Findings Risk cell puts `riskSummary` in its title; finding detail and AI finding detail show the badge and the list in Details beside the due date.
 
 Supporting types: `FindingPage`, `FindingFilterValues`, `FindingBulkWorkflowRequest`, `FindingBulkWorkflowResponse`, `FindingTimeline`, `VulnerabilityDetail`.
 
@@ -257,7 +259,7 @@ Queries:
 - `useFindingFiltersQuery()` — queryKey `['finding-filters']`
 - Also `useFindingSummaryQuery`, `useFindingDistributionsQuery`, `useFindingBacklogHealthQuery`, `useFindingProjectionStatusQuery`, `useFindingQueuesQuery`, `useFindingGroupsQueries`, `useRebuildFindingProjectionMutation`
 
-Malicious packages and AI software (December 12, 2026): `Finding.malicious` and `Finding.aiSoftwareClass` come from the API; `FindingsFilterModel.malicious` and `aiSoftware` (cursor paging, pass `limit`) select them. `MaliciousBadge.tsx` is the text badge (the `cve-source-badge kev` style, no new token); `malicious.ts` holds `isMaliciousAdvisoryId` (OSV `MAL-` IDs, for Unified Records rows) and `aiSoftwareClassLabel`. `MaliciousPackagePanel.tsx` replaces the remediation-options panel on finding detail with removal and rotation guidance and, for a finding in `REMOVED_PENDING_ROTATION`, the attestation form (`api.attestMaliciousRemoval`). Findings has a "Malicious packages only" filter (`?malicious=true` deep link), Overview leads with a "Malicious packages present" card when any are open, AI Findings → Software Vulnerabilities uses the `aiSoftware` scope, and `computeFindingPriorityScore` returns 10 for an open malicious finding.
+Malicious packages and AI software (December 12, 2026): `Finding.malicious` and `Finding.aiSoftwareClass` come from the API; `FindingsFilterModel.malicious` and `aiSoftware` (cursor paging, pass `limit`) select them. `MaliciousBadge.tsx` is the text badge (the `cve-source-badge kev` style, no new token); `malicious.ts` holds `isMaliciousAdvisoryId` (OSV `MAL-` IDs, for Unified Records rows) and `aiSoftwareClassLabel`. `MaliciousPackagePanel.tsx` replaces the remediation-options panel on finding detail with removal and rotation guidance and, for a finding in `REMOVED_PENDING_ROTATION`, the attestation form (`api.attestMaliciousRemoval`). The panel also shows whether the owner team was emailed (`OwnerNotificationStatus.tsx`, `api.getFindingOwnerNotifications`), prompts for a ticket when an open finding has none (`FindingTicketDialog`, only for `canCreateFindingTicket`), and offers "Start campaign for MAL-…" (`LaunchCampaignAction` with `defaultName`/`label`, only for `canLaunchCampaigns`). Findings has a "Malicious packages only" filter (`?malicious=true` deep link), Overview leads with a "Malicious packages present" card when any are open, AI Findings → Software Vulnerabilities uses the `aiSoftware` scope, and `computeFindingPriorityScore` returns 10 for an open malicious finding.
 
 ### cve-workbench (`src/features/cve-workbench/`)
 
@@ -280,14 +282,14 @@ Types: `ApplicabilityDecision` (`APPLICABLE | NOT_APPLICABLE | NEEDS_REVIEW`), `
 
 ### configurations (`src/features/configurations/`)
 
-Files: `types.ts`
+Files: `types.ts`, `defaults.ts` (offline fallback of the recommended Findings Score configuration), `findingsScore/` (`model.ts` option catalogue, parse/serialize, validation and a browser copy of the server scorer for the simulator; `FindingsScoreSection.tsx` editor; `FindingsScoreSimulator.tsx`). `model.test.ts` reads the Java preset and option list and fails if the browser copies drift.
 
 **RiskPolicy** (key fields):
 - Score thresholds: `criticalThreshold`, `highThreshold`
 - SLA deadlines: `criticalSlaDays`, `highSlaDays`, `mediumSlaDays`, `lowSlaDays`
 - Asset SLA multipliers (criticality-based)
 - Automation: `autoCloseEnabled`, `autoCloseAfterDays`, `findingGenerationMode`
-- Custom scoring: `findingsScoreConfig` (JSONB)
+- Risk rules: `findingsScoreConfig` (JSON string, points model), `findingsScoreVersion`, `recommendedFindingsScoreConfig` (server preset, used by Reset to recommended)
 - **6 triage weight fields (frontend-only; the backend `RiskPolicy` has none):** `triageExploitabilityWeight`, `triageBlastRadiusWeight`, `triageEolRiskWeight`, `triageSlaBreachWeight`, `triageMissingOwnerBoost`, `triagePatchGapBoost`
 
 Other types: `SuppressionRule`, `SuppressionRuleRequest` (fields: `name`, `state` DRAFT/APPROVED/IN_REVIEW/REJECTED/EXPIRED, `recordType` CVE/FINDING, `validFrom`, `validTo`, `executionOrder`, `reason`)
@@ -334,9 +336,9 @@ Three connector-card sections render under `sources`: **Inventory** (CMDB, cloud
 
 ### operations (`src/features/operations/`)
 
-Files: `types.ts`, `queries.ts`
+Files: `types.ts`, `queries.ts`, `EcosystemMatchRatePanel.tsx` (Pipeline view; its own query `['operations','ecosystem-match-rates']`, 10-minute stale time, not polled, because it reads every tenant)
 
-**Types:** `OperationalDashboard` with sections `executiveHealth`, `ingestionEfficiency`, `normalizationQuality`, `correlationEffectiveness`, `noiseLifecycle`, `apiReadPath`, `freshnessDrift`, `metricCatalog`; `OperationalQualityIssue`, `OperationalQualityIssueDetail`, `SloStatus`, `SloEntry`. The type still exists but is no longer what the Pipeline view actually fetches — see `PipelinePayload` below.
+**Types:** `EcosystemMatchRateReport`; `OperationalDashboard` with sections `executiveHealth`, `ingestionEfficiency`, `normalizationQuality`, `correlationEffectiveness`, `noiseLifecycle`, `apiReadPath`, `freshnessDrift`, `metricCatalog`; `OperationalQualityIssue`, `OperationalQualityIssueDetail`, `SloStatus`, `SloEntry`. The type still exists but is no longer what the Pipeline view actually fetches — see `PipelinePayload` below.
 
 **Queries:**
 - `useOperationsViewQuery(selectedView)` — loads Pipeline or Platform Health data in parallel via `Promise.all`; `refetchInterval = OPERATIONS_REFRESH_INTERVAL_MS = 15s`. The Pipeline branch resolves a `PipelinePayload` (`{ ingestion, freshness }` only — normalization/correlation/noise are no longer fetched here; that analysis moved to Inventory's quality tabs).
@@ -924,7 +926,7 @@ Note: `endoflife-date`, `euvd-feed`, and `jvn-feed` are declared in the `Connect
 
 ### Configurations page sections
 
-7 sections in sidebar order: SLA & Remediation -> S.AI Prioritization (AI badge) -> Workflow Automation -> Ownership & Directory -> Findings Score -> Suppression Rules -> Auto-Finding Rules. All except Ownership & Directory persist to a single `RiskPolicy` record via `PUT /api/risk-policy`. Call `applyTriageDefaults()` on API responses to fill missing triage fields for older backends that predate the 6 triage weight fields.
+7 sections in sidebar order: SLA & Remediation -> S.AI Prioritization (AI badge) -> Workflow Automation -> Ownership & Directory -> Findings Score -> Suppression Rules -> Auto-Finding Rules. All except Ownership & Directory persist to a single `RiskPolicy` record via `PUT /api/risk-policy`. Findings Score renders `FindingsScoreSection`: one rule per option (Vulnerability, Asset, Software, AI context, Finding), conditions with points and/or a floor, at most 30 rules, Reset to recommended, Rescore open findings, and a simulator for a sample CVE and a sample AI violation; `validateRiskPolicy` adds the server's configuration checks so Save is blocked with the same messages. Call `applyTriageDefaults()` on API responses to fill missing triage fields for older backends that predate the 6 triage weight fields.
 
 Vulnerability Sources (the per-tenant feed filter rule editor, `VulnerabilitySourcesSection`) is no longer a Configurations tab — it now renders inside a collapsible "Vulnerability Intelligence" accordion on the Connect page (`/connect/sources`, gated by `canManageSourceFilters(actor)`).
 

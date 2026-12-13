@@ -69,6 +69,9 @@ class ApiSecurityWithoutCreatorKeyIntegrationTest {
     private TenantService tenantService;
 
     @MockitoBean
+    private com.prototype.vulnwatch.service.EcosystemMatchRateService ecosystemMatchRateService;
+
+    @MockitoBean
     private TenantRepository tenantRepository;
 
     @MockitoBean

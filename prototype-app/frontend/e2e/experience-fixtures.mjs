@@ -343,6 +343,17 @@ export function experienceFixtureFor(rawUrl, method = 'GET', body = null) {
   // Operations (tenant views and the platform console operations view)
   if (path === '/operations/ingestion-efficiency') return ok({ generatedAt: iso(0), data: ingestionEfficiency });
   if (path === '/operations/freshness-drift') return ok({ generatedAt: iso(0), data: freshnessDrift });
+  if (path === '/operations/ecosystem-match-rates') return ok({
+    generatedAt: iso(0), tenantsMeasured: 4, tenantsFailed: 0,
+    ecosystems: [
+      { ecosystem: 'npm', identifiedComponents: 18420, matchedComponents: 1312, applicableComponents: 402, componentsWithFindings: 37,
+        findings: 41, falsePositiveFindings: 3, matchRatePercent: 7.1, falsePositiveRatePercent: 7.3 },
+      { ecosystem: 'pypi', identifiedComponents: 6215, matchedComponents: 588, applicableComponents: 171, componentsWithFindings: 29,
+        findings: 33, falsePositiveFindings: 1, matchRatePercent: 9.5, falsePositiveRatePercent: 3.0 },
+      { ecosystem: 'maven', identifiedComponents: 4102, matchedComponents: 377, applicableComponents: 96, componentsWithFindings: 8,
+        findings: 9, falsePositiveFindings: 2, matchRatePercent: 9.2, falsePositiveRatePercent: 22.2 },
+    ],
+  });
   if (path === '/operations/api-read-path') return ok({ generatedAt: iso(0), data: apiReadPath });
   if (path === '/operations/metric-catalog') return ok({ generatedAt: iso(0), data: metricCatalog });
   if (path === '/operations/performance-scorecard') return ok(performanceScorecard);

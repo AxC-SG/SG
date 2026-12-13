@@ -699,9 +699,15 @@ Analyst-visible finding records. One row per `(component, vulnerability)` pair t
 | `creation_source` | `varchar(255)` | CHECK IN (`MANUAL`, `AUTOMATIC`) |
 | `matched_by` | `varchar(255)` | NOT NULL |
 | `confidence_score` | `double precision` | |
-| `risk_score` | `double precision` | NOT NULL |
+| `risk_score` | `double precision` | NOT NULL; Risk 0–10 from the Findings Score configuration, written only by `FindingRiskService` |
+| `risk_reasons` | `jsonb` | NOT NULL, DEFAULT `[]`, CHECK array (tenant V100): matched rules `{option, operator, value, actual, points, floor}`, strongest first |
+| `risk_config_version` | `integer` | `risk_policies.findings_score_version` the stored Risk used (V100) |
+| `risk_scored_at` | `timestamptz` | When Risk last changed (V100) |
+| `risk_context_valid_until` | `timestamptz` | Earliest expiry of the AI Grid facts used; the hourly risk sweep rescores after it (V100, partial index) |
+| `sla_started_at` | `timestamptz` | Start of the remediation clock; null = `first_observed_at`; set by a recurrence (V100) |
+| `due_at_manual` | `boolean` | NOT NULL, DEFAULT false: a person set `due_at`, so rescoring keeps it (V100, backfilled from `DUE_DATE_UPDATED` events) |
 | `severity_override` | `varchar(16)` | |
-| `due_at` | `timestamptz` | |
+| `due_at` | `timestamptz` | Clock start + Risk band days × asset criticality multiplier, unless manual; kept once breached |
 | `assignee_principal_id` | `uuid` | The assignee, a workspace member (FK `platform.app_users`); tenant V96 dropped the free-text `assigned_to` |
 | `assigned_by` | `varchar(255)` | |
 | `assigned_at` | `timestamptz` | |
@@ -730,6 +736,7 @@ Added in V44 (tenant migration line). Legacy migrations V3/V4 had created equiva
 | `display_id`, `severity`, `status`, `decision_state`, `creation_source`, `match_method` | `varchar` | |
 | `vex_status` / `vex_freshness` / `vex_provider` | `varchar` | |
 | `confidence_score` / `risk_score` | `double precision` | `risk_score` NOT NULL |
+| `risk_reasons` | `jsonb` | NOT NULL, DEFAULT `[]`; copied from `findings` (tenant V100) |
 | `vulnerability_id`, `package_name`, `ecosystem` | `varchar` | |
 | `assignee_principal_id` | `uuid` | Copied from `findings` (tenant V96) |
 | `incident_id`, `asset_name`, `support_group` | `varchar` | |
@@ -757,6 +764,30 @@ Immutable audit trail for all finding state changes.
 | `created_at` | `timestamptz` | NOT NULL |
 
 Index: `idx_finding_events_finding_created`.
+
+Owner-notification events (tenant V101): `OWNER_NOTIFIED` and `OWNER_NOT_NOTIFIED` (details: `kind`, `status`, `reason`, `ownerTeamId`), actor `system:owner-notification`.
+
+---
+
+### `finding_owner_notification`
+
+Tenant V101. One owner email per new malicious-package finding, queued by the trigger `queue_malicious_owner_notification` (AFTER INSERT ON `findings`, when the vulnerability's canonical ID starts with `MAL-`). Drained by `MaliciousOwnerNotificationService`; no backfill of earlier findings. FORCE RLS with the `tenant_isolation` policy.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` | PK, DEFAULT `gen_random_uuid()` |
+| `tenant_id` | `uuid` | NOT NULL; FK → `platform.tenants(id)` |
+| `finding_id` | `uuid` | NOT NULL; FK → `findings(id)` ON DELETE CASCADE; UNIQUE with `kind` |
+| `kind` | `varchar(32)` | CHECK `MALICIOUS_PACKAGE` |
+| `status` | `varchar(16)` | `PENDING`, `PROCESSING` (leased), `SENT`, `NOT_SENT`, `FAILED`, `UNKNOWN` |
+| `outcome_reason` | `varchar(40)` | Why not sent: `FINDING_CLOSED`, `OWNER_UNOWNED`, `OWNER_CONFLICT`, `EMAIL_NOT_CONFIGURED`, `TENANT_KEY_NOT_READY`, `TEAM_HAS_NO_ADDRESS`, `PROVIDER_REJECTED`, `PROVIDER_NO_ANSWER` |
+| `owner_team_id` | `uuid` | The owner team when it was known |
+| `attempt_count` | `integer` | Provider attempts (owner waits do not count); at most 8 |
+| `visible_at` / `claim_token` / `lease_expires_at` | | Retry time and the 120-second claim lease |
+| `provider_message_id` / `last_error_code` | `varchar` | Resend message ID; last provider error |
+| `created_at` / `completed_at` | `timestamptz` | |
+
+Partial index `finding_owner_notification_due_idx (visible_at, id) WHERE status IN ('PENDING','PROCESSING')`.
 
 ---
 
@@ -792,6 +823,8 @@ Async work queue driving incremental finding recomputation. Drained every 2 seco
 | `error_message` | `text` | |
 
 Indexes: `idx_fdq_dedupe_pending` (unique partial WHERE `status = 'PENDING'`), `idx_fdq_pending_visible` (partial WHERE `status = 'PENDING'`).
+
+`RISK_RESCORE` entries (tenant V100) carry the finding id in `component_id` and dedupe key `risk:<tenant>:<finding>`; they are queued by `enqueue_risk_rescore(finding_ids, tag)` from the V100 triggers (`risk_rescore_on_asset`, `_on_finding`, `_on_owner`, `_on_team`, `_on_ai_bom_link`, `_on_ai_bom_resource`, `_on_host_fact`, `_on_scope`, `_on_exposure_path`, `_on_exposure_association`, `_on_system`; each fires only when a Risk input column changes), by a Findings Score configuration save, the manual recompute endpoint and the hourly risk sweep, and handled by `FindingRiskRescoreService`. `risk_findings_for_artifacts(artifacts)` returns the findings whose AI context comes from the given artifacts.
 
 ---
 
@@ -859,7 +892,8 @@ One row per tenant. Controls finding generation mode, SLA, auto-close, triage we
 | `auto_close_enabled` | `boolean` | NOT NULL |
 | `auto_close_after_days` | `integer` | NOT NULL |
 | `auto_close_asset_identifier` | `varchar(255)` | |
-| `findings_score_config` | `jsonb` | Custom attribute-based scoring rules |
+| `findings_score_config` | `jsonb` | Findings Score rules (points model) that set every finding's Risk; null reads as the recommended configuration (V100 reset every tenant to null) |
+| `findings_score_version` | `integer` | NOT NULL, DEFAULT 1 (tenant V100); incremented on each saved change; stale `risk_config_version` values are rescored |
 | `updated_at` | `timestamptz` | NOT NULL |
 
 ---
@@ -1803,7 +1837,7 @@ There are **two independent Flyway migration lines**, never applied by the same 
 | Platform/reset | `postgres_reset/` | `public` and `platform`, plus an empty `tenant_default` schema | `public.flyway_schema_history` | Each file must open with a `-- migration-guard: platform-only` comment; `PostgresResetMigrationGuardTest` enforces this so tenant-schema DDL can't leak into the shared line by accident. |
 | Tenant | `tenant/` | Every tenant schema (`tenant_default` and each `tenant_<id>`), one Flyway run per schema | `<schema>.tenant_schema_history` | Tenant V1 is the reset baseline; this independent line owns tenant DDL and may use `${tenantId}` / `${tenantSchema}` placeholders. The platform-only guard must not be applied to tenant DDL. |
 
-Current latest: platform `V16__tenant_data_keys_and_ownership_authority.sql` and tenant `V23__ownership_projection_columns.sql`, each following its own immutable V1 baseline. The next platform migration is V17 and the next tenant migration is V24. Tenant request compatibility is V23–V23. Startup/readiness also require the retained platform work structures, the V6 waiting-state constraint, the schedule-occurrence index and the reviewed-intelligence structures; this structural check does not certify deployed migration history or rollback compatibility.
+Current latest: platform `V40__correct_ai_grid_rules.sql` and tenant `V101__malicious_owner_notification.sql`, each following its own immutable V1 baseline. The next platform migration is V41 and the next tenant migration is V102. Tenant request compatibility is V101–V101. Startup/readiness also require the retained platform work structures, the V6 waiting-state constraint, the schedule-occurrence index and the reviewed-intelligence structures; this structural check does not certify deployed migration history or rollback compatibility.
 
 **Rollout mechanics** (`TenantSchemaMigrationService.migrateAll()`, mirrored by `ProductionBootstrapCli` for the standalone production bootstrap path):
 1. Hold a Postgres advisory lock (`scout-tenant-schema-migrator` / `scout-production-bootstrap`, 30s timeout) so only one migration run proceeds at a time.
