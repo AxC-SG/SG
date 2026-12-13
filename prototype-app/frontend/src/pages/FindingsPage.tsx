@@ -43,6 +43,7 @@ import { useRiskPolicyQuery } from '../features/cve-workbench/queries';
 import { useActor } from '../features/auth/context';
 import { canRunSecurityWorkflow } from '../features/auth/roles';
 import { api } from '../api/client';
+import { MaliciousBadge } from '../features/findings/MaliciousBadge';
 import { computeFindingPriorityScore, riskScoreLabel } from '../lib/riskScoring';
 
 // ─── constants ────────────────────────────────────────────────────────────────
@@ -247,6 +248,8 @@ function PerSourceFindingsPage() {
   const [exceptionStateFilter, setExceptionStateFilter] = React.useState<'' | ExceptionState>('');
   const [suppressionRuleFilter, setSuppressionRuleFilter] = React.useState('');
   const [expiringSoonFilter, setExpiringSoonFilter] = React.useState(false);
+  // Malicious packages (OSV MAL- IDs); Overview links here with ?malicious=true.
+  const [maliciousOnly, setMaliciousOnly] = React.useState(() => searchParams.get('malicious') === 'true');
   const suppressionRulesQuery = useQuery({
     queryKey: ['suppression-rules'],
     queryFn: () => api.listSuppressionRules(),
@@ -308,9 +311,10 @@ function PerSourceFindingsPage() {
     suppressionRuleId: suppressionRuleFilter || undefined,
     expiringSoon: expiringSoonFilter || undefined,
     expiringSoonDays: expiringSoonFilter ? DEFAULT_EXPIRING_SOON_DAYS : undefined,
+    malicious: maliciousOnly || undefined,
   }), [colFilters, dueDateBand, assetTypeFilter, groupFilter, unassignedOnly, incidentLinked,
     ownerTeamFilter, ownershipStatusFilter,
-    exceptionTypeFilter, exceptionStateFilter, suppressionRuleFilter, expiringSoonFilter]);
+    exceptionTypeFilter, exceptionStateFilter, suppressionRuleFilter, expiringSoonFilter, maliciousOnly]);
 
   const availableQueues = queuesQuery.data ?? [];
   const {
@@ -464,6 +468,7 @@ function PerSourceFindingsPage() {
       suppressionRuleId: adHocFilters.suppressionRuleId ?? baseFilter.suppressionRuleId,
       expiringSoon: adHocFilters.expiringSoon ?? baseFilter.expiringSoon,
       expiringSoonDays: adHocFilters.expiringSoonDays ?? baseFilter.expiringSoonDays,
+      malicious: adHocFilters.malicious ?? baseFilter.malicious,
     };
   }
 
@@ -643,6 +648,7 @@ function PerSourceFindingsPage() {
     setExceptionStateFilter('');
     setSuppressionRuleFilter('');
     setExpiringSoonFilter(false);
+    setMaliciousOnly(false);
     setPage(0);
   }
 
@@ -670,6 +676,7 @@ function PerSourceFindingsPage() {
   if (exceptionStateFilter) activeChips.push({ key:'exceptionState', label:'Exception State', value: fmt(exceptionStateFilter), onRemove:()=>setExceptionStateFilter('') });
   if (suppressionRuleFilter) activeChips.push({ key:'suppressionRule', label:'Suppression Rule', value: suppressionRules.find(r=>r.id===suppressionRuleFilter)?.name ?? 'Selected rule', onRemove:()=>setSuppressionRuleFilter('') });
   if (expiringSoonFilter) activeChips.push({ key:'expiringSoon', label:'Expiring', value: `Within ${DEFAULT_EXPIRING_SOON_DAYS} days`, onRemove:()=>setExpiringSoonFilter(false) });
+  if (maliciousOnly) activeChips.push({ key:'malicious', label:'Threat', value: 'Malicious packages', onRemove:()=>setMaliciousOnly(false) });
   if (ownershipStatusFilter) activeChips.push({ key:'ownershipStatus', label:'Ownership', value: fmt(ownershipStatusFilter), onRemove:()=>setOwnershipStatusFilter('') });
 
   // ── selection ──────────────────────────────────────────────────────────────
@@ -939,7 +946,12 @@ function PerSourceFindingsPage() {
       ? <span className="fpl-assigned">{ownershipSupportGroup(row)}</span>
       : <span className="fpl-empty">—</span>;
     if (key==='package') return <div><div className="fpl-cell-main">{row.packageName}</div><div className="fpl-cell-sub mono">{row.packageVersion}</div></div>;
-    if (key==='severity') return <span className={severityClass(row.severity)}>{row.severity}</span>;
+    if (key==='severity') return (
+      <span className="cve-source-badges">
+        <span className={severityClass(row.severity)}>{row.severity}</span>
+        {row.malicious && <MaliciousBadge />}
+      </span>
+    );
     if (key==='status') return <span className={statusClass(row.status)}>{statusLabel(row)}</span>;
     if (key==='creationSource') return <span className="fpl-assigned">{row.creationSource === 'MANUAL' ? 'Manual' : 'Automatic'}</span>;
     if (key==='risk') {
@@ -1177,6 +1189,13 @@ function PerSourceFindingsPage() {
             <label>
               <input type="checkbox" checked={expiringSoonFilter} onChange={e=>{ setExpiringSoonFilter(e.target.checked); setPage(0); }} />
               <span>Expiring within {DEFAULT_EXPIRING_SOON_DAYS} days</span>
+            </label>
+          </div>
+
+          <div className="fpl-owner-filters" role="group" aria-label="Threat filters">
+            <label>
+              <input type="checkbox" checked={maliciousOnly} onChange={e=>{ setMaliciousOnly(e.target.checked); setPage(0); }} />
+              <span>Malicious packages only</span>
             </label>
           </div>
 

@@ -100,6 +100,13 @@ public class FindingWorkflowService {
         this.suppressionMutations = suppressionMutations;
     }
 
+    private RequestActorService requestActors;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRequestActors(RequestActorService requestActors) {
+        this.requestActors = requestActors;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
     public void setBackgroundTaskExecutionPolicy(BackgroundTaskExecutionPolicy backgroundTaskExecutionPolicy) {
         this.backgroundTaskExecutionPolicy = backgroundTaskExecutionPolicy == null
@@ -260,6 +267,11 @@ public class FindingWorkflowService {
         if (request.status() != null && !request.status().isBlank()) {
             FindingStatus nextStatus = FindingStatus.valueOf(request.status().trim().toUpperCase());
             FindingStatus previousStatus = finding.getStatus();
+            if (MaliciousAdvisories.awaitingRotation(finding)
+                    && (nextStatus == FindingStatus.RESOLVED || nextStatus == FindingStatus.AUTO_CLOSED)) {
+                throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                        "Confirm credential rotation to close this malicious package finding");
+            }
             if (nextStatus == FindingStatus.SUPPRESSED) {
                 applyDirectSuppression(finding, request, null, null, actor);
                 clearClosureMetadata(finding);
@@ -503,6 +515,9 @@ public class FindingWorkflowService {
         if (finding == null || finding.getStatus() == FindingStatus.AUTO_CLOSED) {
             return;
         }
+        if (holdMaliciousOpen(finding, reason, details)) {
+            return;
+        }
         FindingStatus previousStatus = finding.getStatus();
         finding.setStatus(FindingStatus.AUTO_CLOSED);
         finding.setDecisionState(FindingDecisionState.NOT_AFFECTED);
@@ -523,6 +538,89 @@ public class FindingWorkflowService {
                 "system",
                 summary == null || summary.isBlank() ? "Finding auto-closed" : summary,
                 eventDetails);
+    }
+
+    /**
+     * A malicious package is fixed by removal and credential rotation, not by its disappearing, so an open malicious
+     * finding is never closed automatically (decision December 12, 2026). When a complete scan no longer reports the
+     * package ({@code AUTO_COMPONENT_REMOVED}, {@code AUTO_NOT_OBSERVED}) it moves to {@code REMOVED_PENDING_ROTATION}
+     * and the owner closes it with an attestation. A source that stops reporting (asset retired or inactive) proves
+     * nothing, so the finding just stays open. A disabled source keeps the normal behaviour.
+     *
+     * @return true when the caller must not close the finding
+     */
+    public boolean holdMaliciousOpen(Finding finding, FindingCloseReason reason, Map<String, Object> details) {
+        if (finding == null || finding.getStatus() != FindingStatus.OPEN || !MaliciousAdvisories.isMalicious(finding)
+                || reason == FindingCloseReason.AUTO_SOURCE_DISABLED) {
+            return false;
+        }
+        boolean removed = reason == FindingCloseReason.AUTO_COMPONENT_REMOVED || reason == FindingCloseReason.AUTO_NOT_OBSERVED;
+        if (removed && !MaliciousAdvisories.awaitingRotation(finding)) {
+            finding.setWorkflowSubstate(MaliciousAdvisories.REMOVED_PENDING_ROTATION);
+            finding.touch();
+            Map<String, Object> eventDetails = new LinkedHashMap<>();
+            eventDetails.put("reason", reason.name());
+            if (details != null) {
+                eventDetails.putAll(details);
+            }
+            appendEvent(finding, "MALICIOUS_PACKAGE_REMOVED", "system",
+                    "Malicious package no longer observed; confirm credential rotation before closing", eventDetails);
+        }
+        return true;
+    }
+
+    /** The package was observed again after removal: the finding is plainly open again. */
+    public void clearMaliciousRemoval(Finding finding) {
+        if (!MaliciousAdvisories.awaitingRotation(finding)) {
+            return;
+        }
+        finding.setWorkflowSubstate(null);
+        finding.touch();
+        appendEvent(finding, "MALICIOUS_PACKAGE_REAPPEARED", "system",
+                "Malicious package observed again after removal", Map.of());
+    }
+
+    /**
+     * The owner's close of a malicious finding whose package is gone: they attest that credentials reachable from the
+     * affected hosts were rotated and that persistence (start-up hooks, agent configuration) was checked.
+     */
+    @Transactional
+    public Finding attestMaliciousRemoval(UUID findingId, boolean credentialsRotated, boolean persistenceChecked, String note) {
+        Finding finding = findingRepository.findById(findingId)
+                .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.NOT_FOUND, "Finding not found"));
+        if (!MaliciousAdvisories.isMalicious(finding) || !MaliciousAdvisories.awaitingRotation(finding)
+                || finding.getStatus() != FindingStatus.OPEN) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "Only an open malicious finding whose package was removed can be closed this way");
+        }
+        if (!credentialsRotated || !persistenceChecked) {
+            throw new IllegalArgumentException("Confirm that credentials were rotated and persistence was checked");
+        }
+        String trimmedNote = trimToNull(note);
+        if (trimmedNote != null && trimmedNote.length() > 2000) {
+            throw new IllegalArgumentException("The note must be 2000 characters or fewer");
+        }
+        // The authenticated principal attests, never a name from the request body.
+        String actor = requestActors == null ? "system" : actor(requestActors.currentActor().userId());
+        Instant now = Instant.now();
+        finding.setStatus(FindingStatus.RESOLVED);
+        finding.setWorkflowSubstate(null);
+        applyClosureMetadata(finding, FindingCloseReason.MANUAL_FIXED, actor, null, now);
+        finding.touch();
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("from", FindingStatus.OPEN.name());
+        details.put("to", FindingStatus.RESOLVED.name());
+        details.put("credentialsRotated", true);
+        details.put("persistenceChecked", true);
+        if (trimmedNote != null) {
+            details.put("note", trimmedNote);
+        }
+        appendEvent(finding, "MALICIOUS_REMOVAL_ATTESTED", actor,
+                "Owner confirmed removal, credential rotation and persistence check", details);
+        Finding saved = findingRepository.save(finding);
+        findingListProjectionService.refreshTenantWithSource(saved.getTenant());
+        return saved;
     }
 
     @Scheduled(zone = "UTC", cron = "0 */15 * * * *")

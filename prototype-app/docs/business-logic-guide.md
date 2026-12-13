@@ -230,6 +230,10 @@ The hourly auto-close job (`FindingWorkflowService.autoCloseFindingsByPolicy`) r
 
 ---
 
+### Malicious packages
+
+A malicious package (an OSV `MAL-` advisory, which includes OpenSSF malicious-packages data and GitHub malware advisories) is fixed by removing it and rotating credentials, not by upgrading. Its finding is always CRITICAL, ranks first (S.AI Priority 10) and is created automatically even at package-coordinate confidence. It never auto-closes: when a complete scan no longer reports the package, it stays OPEN in sub-state `REMOVED_PENDING_ROTATION` until the owner confirms credential rotation and a persistence check (`POST /api/findings/{id}/malicious-removal-attestation`). A host that stops reporting proves nothing, so the finding stays open as it was. Suppression follows the normal finding flow. Ordinary OSV and GHSA package advisories correlate the same way but, like other package-coordinate matches, stay below the automatic-finding confidence floor and appear as applicable CVEs in the workbench.
+
 ## Suppression System
 
 `SuppressionRule` entities define conditions under which findings or CVE records are suppressed.
@@ -556,6 +560,6 @@ See [durable work and delivery](backend.md#durable-work-scheduling-and-delivery)
 
 Local archives remain unavailable before file access; canonical descriptions and raw payloads stay in PostgreSQL and historical files/references remain untouched. Bounded retention observes existing holds/references and progress/audit rules; no additional period or destructive tenant purge is authorized.
 
-**P30 containment:** unsupported Patch Management cards, detail mounts and mock form modules have been retired, removing their input/credential logging. Old query IDs/direct paths cannot mount them. Fix Intelligence and the live patch connectors (`patch-sccm`, `patch-intune`, `patch-bigfix`, `patch-tanium`) replaced them on tenant V9; unfinished tenant OSV/runtime paths retain their independent containment.
+**P30 containment:** unsupported Patch Management cards, detail mounts and mock form modules have been retired, removing their input/credential logging. Old query IDs/direct paths cannot mount them. Fix Intelligence and the live patch connectors (`patch-sccm`, `patch-intune`, `patch-bigfix`, `patch-tanium`) replaced them on tenant V9; unfinished runtime paths retain their independent containment; tenant OSV correlation was released on December 12, 2026 (see Malicious packages below).
 
 Packaged migration heads are platform V6 / tenant V5, with required tenant range V5–V5; next versions are platform V7 / tenant V6. Preserve every applied migration. The last observed deployed backend predates the reset baselines; actual deployed history and a data-preserving upgrade/rollback remain unverified. Release qualification requires exact candidate/environment/result/date/reviewer evidence; local tests and reconciled prose do not close the formal register.

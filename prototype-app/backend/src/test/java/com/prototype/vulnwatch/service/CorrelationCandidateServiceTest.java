@@ -73,11 +73,11 @@ class CorrelationCandidateServiceTest {
                 .thenReturn(List.of());
         when(vulnerabilityTargetRepository.findByTargetTypeAndNormalizedTargetKeyIn(
                 eq(VulnerabilityTargetType.COORD),
-                eq(Set.of("maven::log4j", "maven:org.apache.logging.log4j:log4j"))))
+                eq(Set.of("maven::log4j", "maven:org.apache.logging.log4j:log4j", "maven::org.apache.logging.log4j:log4j"))))
                 .thenReturn(List.of());
         when(vulnerabilityTargetRepository.findByTargetTypeAndNormalizedTargetKeyIn(
                 eq(VulnerabilityTargetType.ADVISORY_PACKAGE),
-                eq(Set.of("maven::log4j", "maven:org.apache.logging.log4j:log4j"))))
+                eq(Set.of("maven::log4j", "maven:org.apache.logging.log4j:log4j", "maven::org.apache.logging.log4j:log4j"))))
                 .thenReturn(List.of());
         when(softwareInstanceRepository.findByInventoryComponent_IdIn(eq(Set.of(component.getId()))))
                 .thenReturn(List.of());
@@ -88,7 +88,7 @@ class CorrelationCandidateServiceTest {
         assertEquals(1, bundle.cpeTargetsByCpeId().get(cpeId).size());
         assertEquals(Set.of("pkg:maven/org.apache.logging.log4j/log4j@2.14.1"), bundle.componentPurlsByComponentId().get(component.getId()));
         assertEquals(
-                Set.of("maven::log4j", "maven:org.apache.logging.log4j:log4j"),
+                Set.of("maven::log4j", "maven:org.apache.logging.log4j:log4j", "maven::org.apache.logging.log4j:log4j"),
                 bundle.componentCoordKeysByComponentId().get(component.getId())
         );
     }

@@ -83,6 +83,10 @@ public record FindingResponse(
         /** DEFERRED, FALSE_POSITIVE or ACCEPTED_RISK on a SUPPRESSED finding; null otherwise. */
         String exceptionType,
         /** The assigned application principal (an active workspace member), or null. Release 3 F8. */
-        UUID assigneePrincipalId
+        UUID assigneePrincipalId,
+        /** The vulnerability is a malicious package (OSV {@code MAL-} ID): remove it, do not upgrade. */
+        boolean malicious,
+        /** {@code AiSoftwareCatalog} class of the component (for example AI_GATEWAY), or null when not AI software. */
+        String aiSoftwareClass
 ) {
 }

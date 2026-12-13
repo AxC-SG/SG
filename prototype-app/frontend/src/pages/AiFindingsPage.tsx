@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import React from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
+import { MaliciousBadge } from '../features/findings/MaliciousBadge';
+import { aiSoftwareClassLabel } from '../features/findings/malicious';
 import { AsyncSection } from '../components/AsyncSection';
 import { pathForAiFindingDetail, pathForAiFindings, pathForFindingDetail, pathForInventoryAiAsset } from '../app/routes';
 import { timeAgo } from '../lib/time';
@@ -41,12 +43,14 @@ function SoftwareVulnerabilitiesTab() {
   const location = useLocation();
   const [status, setStatus] = React.useState<'OPEN' | 'RESOLVED' | ''>('OPEN');
   const findingsQuery = useQuery({
-    queryKey: ['ai-bom-affected-vulnerability-findings', status],
+    // AI software: a declared AI-BOM resource is affected, or the component is in the curated AI software catalogue.
+    // The scope is served by cursor paging only, hence limit rather than size.
+    queryKey: ['ai-software-vulnerability-findings', status],
     queryFn: () => api.listFindings({
       findingKind: ['VULNERABILITY'],
-      hasAffectedAiResource: true,
+      aiSoftware: true,
       status: status ? [status] : undefined,
-      size: 100,
+      limit: 100,
     }),
   });
   const items = findingsQuery.data?.items ?? [];
@@ -55,9 +59,9 @@ function SoftwareVulnerabilitiesTab() {
     <>
       <section className="ai-security-hero findings">
         <div>
-          <span className="ai-security-kicker">CVE findings reaching declared AI resources</span>
+          <span className="ai-security-kicker">Known flaws in the software that runs your AI</span>
           <h2>Software Vulnerabilities</h2>
-          <p>Vulnerability findings that transitively affect a declared AI-BOM model or dataset through a dependency.</p>
+          <p>Vulnerability and malicious-package findings on AI gateways, model serving, frameworks, vector databases, MCP servers and coding agents, and on dependencies of declared AI-BOM resources.</p>
         </div>
         <select value={status} onChange={(event) => setStatus(event.target.value as 'OPEN' | 'RESOLVED' | '')} aria-label="Finding status">
           <option value="OPEN">Open</option>
@@ -81,17 +85,18 @@ function SoftwareVulnerabilitiesTab() {
         <section className="ai-security-empty">
           <div className="ai-security-empty-mark clean">0</div>
           <h3>No matching software vulnerabilities</h3>
-          <p>Findings appear here once a component a declared AI resource depends on has an open vulnerability finding.</p>
+          <p>Findings appear here once AI software in your inventory, or a dependency of a declared AI resource, has a vulnerability finding.</p>
         </section>
       ) : (
         <section className="panel ai-security-table-panel">
           <table className="data-table">
-            <thead><tr><th>Finding</th><th>Package</th><th>Affected AI resource</th><th>Status</th><th>Observed</th></tr></thead>
+            <thead><tr><th>Finding</th><th>Package</th><th>AI software</th><th>Affected AI resource</th><th>Status</th><th>Observed</th></tr></thead>
             <tbody>
               {items.map((finding) => (
                 <tr key={finding.id} onClick={() => navigate(pathForFindingDetail(finding.displayId || finding.id, `${location.pathname}${location.search}`), { state: { finding } })}>
-                  <td><span className={`severity-badge ${finding.severity.toLowerCase()}`}>{finding.severity}</span><strong>{finding.displayId}</strong></td>
+                  <td><span className={`severity-badge ${finding.severity.toLowerCase()}`}>{finding.severity}</span>{finding.malicious && <MaliciousBadge />}<strong>{finding.displayId}</strong></td>
                   <td>{finding.packageName}<small>{finding.packageVersion}</small></td>
+                  <td>{aiSoftwareClassLabel(finding.aiSoftwareClass) ?? '—'}</td>
                   <td>{(finding.affectedAiResources ?? []).map((resource) => resource.name).join(', ') || '—'}</td>
                   <td><span className="status-pill">{finding.status.replace(/_/g, ' ')}</span></td>
                   <td>{timeAgo(finding.lastObservedAt) ?? 'Unknown'}</td>
