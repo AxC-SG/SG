@@ -89,6 +89,9 @@ function narrow(items, params) {
     if (params.get('incidentLinked') === 'true' && !finding.incidentId) return false;
     if (params.get('dueDateBand') && dueBand(finding) !== params.get('dueDateBand')) return false;
     if (params.get('hasAffectedAiResource') === 'true' && !finding.affectedAiResources?.length) return false;
+    // Mirrors the backend: malicious = an OSV MAL- ID; AI software = an affected declared AI resource or a catalogued component.
+    if (params.get('malicious') === 'true' && !finding.malicious) return false;
+    if (params.get('aiSoftware') === 'true' && !finding.affectedAiResources?.length && !finding.aiSoftwareClass) return false;
     const groupField = params.get('groupField');
     if (groupField && params.has('groupValue') && String(finding[groupKey(groupField)] ?? '') !== params.get('groupValue')) return false;
     return true;

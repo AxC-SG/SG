@@ -12,7 +12,7 @@ November 25, 2026 cleanup (no per-domain authority switch or read waves); campai
 reconciler always run, and cron `-` stops only the reconciler. V27 is a forward migration and is incompatible with simply restoring the V23 binary. Do not modify
 applied migrations or shared/deployed data to make local tests pass. Deployment and live qualification remain pending.
 
-> **Current prerequisite contract (October 21, 2026):** release is not qualified. Generic Azure, local archive operations, tenant OSV, runtime evidence and destructive tenant purge remain contained; Fix Intelligence and the patch connectors are re-enabled (tenant V9) but not yet release-qualified; deployed pilot generative assistance remains off. The unsupported Patch Management mock forms and credential-logging handlers have been retired. Documentation completion is not release qualification.
+> **Current prerequisite contract (October 21, 2026):** release is not qualified. Generic Azure, local archive operations, runtime evidence and destructive tenant purge remain contained (tenant OSV correlation was released December 12, 2026: OSV advisories publish and correlate like GHSA); Fix Intelligence and the patch connectors are re-enabled (tenant V9) but not yet release-qualified; deployed pilot generative assistance remains off. The unsupported Patch Management mock forms and credential-logging handlers have been retired. Documentation completion is not release qualification.
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 

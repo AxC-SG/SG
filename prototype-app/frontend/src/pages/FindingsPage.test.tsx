@@ -281,6 +281,21 @@ describe('FindingsPage', () => {
     expect(screen.getByRole('button', { name: 'Remove filter Owner Team: Payments' })).toBeInTheDocument();
   });
 
+  it('marks malicious packages and narrows to them from the Overview deep link', async () => {
+    const { listFindings } = mockFindingsWorkspace();
+    listFindings.mockResolvedValue(pageOf([buildFinding({ vulnerabilityId: 'MAL-2026-1234', severity: 'CRITICAL', malicious: true })]));
+    renderWithProviders(<FindingsPage />, { route: '/findings?queue=all-findings&malicious=true&status=OPEN' });
+
+    expect(await screen.findByText('Malicious')).toHaveAttribute('title', expect.stringContaining('do not upgrade'));
+    await waitFor(() => expect(listFindings).toHaveBeenLastCalledWith(expect.objectContaining({ malicious: true, limit: 25 })));
+    const toggle = screen.getByLabelText('Malicious packages only');
+    expect(toggle).toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove filter Threat: Malicious packages' }));
+    await waitFor(() => expect(listFindings).toHaveBeenLastCalledWith(expect.objectContaining({ malicious: undefined })));
+    expect(screen.getByLabelText('Malicious packages only')).not.toBeChecked();
+  });
+
   it('shows the support group only as read-only evidence with no filter', async () => {
     const { listFindings, coverage } = mockFindingsWorkspace();
     coverage.mockResolvedValue({ owned: 1, unowned: 0, conflict: 0, unlinked: 0, refreshing: 0 });

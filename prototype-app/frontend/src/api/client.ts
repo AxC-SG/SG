@@ -1249,6 +1249,8 @@ function buildFindingsSearchParams(params?: FindingsFilterModel): URLSearchParam
   params?.findingKind?.forEach((value) => searchParams.append('findingKind', value));
   params?.affectedAiResourceId?.forEach((value) => searchParams.append('affectedAiResourceId', value));
   if (params?.hasAffectedAiResource != null) searchParams.set('hasAffectedAiResource', String(params.hasAffectedAiResource));
+  if (params?.malicious != null) searchParams.set('malicious', String(params.malicious));
+  if (params?.aiSoftware != null) searchParams.set('aiSoftware', String(params.aiSoftware));
   if (params?.ownerTeamId) searchParams.set('ownerTeamId', params.ownerTeamId);
   if (params?.ownershipStatus) searchParams.set('ownershipStatus', params.ownershipStatus);
   params?.exceptionType?.forEach((value) => searchParams.append('exceptionType', value));
@@ -2221,6 +2223,12 @@ export const api = {
   updateFindingWorkflow: (findingId: string, payload: Record<string, unknown>) =>
     request(`/findings/${encodeURIComponent(findingId)}/workflow`, {
       method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  /** Closes an open malicious-package finding whose package is gone, once the owner confirms rotation and a persistence check. */
+  attestMaliciousRemoval: (findingId: string, payload: { credentialsRotated: boolean; persistenceChecked: boolean; note?: string }) =>
+    request<Finding>(`/findings/${encodeURIComponent(findingId)}/malicious-removal-attestation`, {
+      method: 'POST',
       body: JSON.stringify(payload),
     }),
   createFindingIncident: (findingId: string, payload: CreateServiceNowIncidentRequest) =>

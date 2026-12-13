@@ -5,7 +5,7 @@ import java.util.Set;
 
 /** Connector names, normalized evidence and tenant preferences share this registry. */
 public final class IntelligenceSourceRegistry {
-    public static final Set<String> SOURCES=Set.of("nvd","kev","ghsa","redhat","microsoft","euvd","jvn","advisory","epss");
+    public static final Set<String> SOURCES=Set.of("nvd","kev","ghsa","osv","redhat","microsoft","euvd","jvn","advisory","epss");
     private IntelligenceSourceRegistry() { }
     public static String setting(String evidenceSource) {
         if(evidenceSource==null) return "";

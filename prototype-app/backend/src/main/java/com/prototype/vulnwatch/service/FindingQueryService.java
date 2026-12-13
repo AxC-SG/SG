@@ -315,6 +315,8 @@ public class FindingQueryService {
         // A crypto finding has no inventory component or CVE; its asset name and rule id stand in.
         boolean crypto = CbomFindingMirrorService.KIND.equals(finding.getFindingKind());
 
+        boolean malicious = MaliciousAdvisories.isMalicious(vulnerability);
+        AiSoftwareCatalog.AiSoftwareClass aiClass = AiSoftwareCatalog.classify(component);
         String scoreConfig = riskPolicyService.getFindingsScoreConfig(finding.getTenant());
         Double findingsScore = safeFindingsScore(scoreConfig, finding);
 
@@ -330,7 +332,8 @@ public class FindingQueryService {
                 vulnerability != null ? vulnerability.getExternalId() : crypto ? finding.getPolicyId() : null,
                 vulnerability != null && vulnerability.getSource() != null ? vulnerability.getSource().name() : null,
                 finding.getCreationSource(),
-                finding.getSeverityOverride() != null
+                // A malicious package is always CRITICAL, whatever the feed or an override says.
+                malicious ? "CRITICAL" : finding.getSeverityOverride() != null
                         ? finding.getSeverityOverride()
                         : finding.getIntelligenceSeverity() != null ? finding.getIntelligenceSeverity() : vulnerability != null ? vulnerability.getSeverity() : null,
                 finding.getIntelligenceInKev() != null ? finding.getIntelligenceInKev() : vulnerability != null && vulnerability.isInKev(),
@@ -385,7 +388,9 @@ public class FindingQueryService {
                 finding.getVerificationCompletedAt(),
                 finding.getVerificationActor(),
                 finding.getExceptionType() == null ? null : finding.getExceptionType().name(),
-                finding.getAssigneePrincipalId());
+                finding.getAssigneePrincipalId(),
+                malicious,
+                aiClass == null ? null : aiClass.name());
     }
 
     /**
