@@ -1,0 +1,71 @@
+{
+  "policyId": "AGCF-AZR-052",
+  "version": "2.0.0",
+  "name": "Storage used by AI accepts traffic from any network",
+  "description": "Public access is on and the firewall allows every network.",
+  "severity": "MEDIUM",
+  "severityReason": "Anyone with a stolen key or login can reach the data from anywhere.",
+  "trueMeans": "Public access is on and the firewall allows every network.",
+  "falseMeans": "Public access is off, or the firewall blocks networks by default. Settings that were not returned are unknown.",
+  "securityIntent": "Prevent the risk condition described by AGCF-AZR-052.",
+  "remediationIntent": "Set the storage firewall to deny by default. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-P2-AZURE-052",
+  "provider": "AZURE",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "data.storage_private_network_boundary",
+        "eq": false
+      },
+      "listAgents": true
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "DISABLED",
+  "releaseFamily": "AGCF_PHASE_2",
+  "wave": "PROVEN_RULES_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "DATA_STORE"
+  ],
+  "nativeKinds": [
+    "AZURE_STORAGE_ACCOUNTS"
+  ],
+  "requiredCapabilities": [
+    "AZURE_LINKED_DATA_STORES"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "data.storage_private_network_boundary",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "reasonCode": "AGCF_AZR_052_V2",
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM02",
+      "mappingType": "PARTIAL",
+      "rationale": "AZURE STORE evidence contributes directly to this risk but is not a certification claim."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "mergedPolicyIds": [],
+  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-052/2.0.0.json"
+}

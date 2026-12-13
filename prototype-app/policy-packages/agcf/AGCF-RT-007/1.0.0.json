@@ -93,13 +93,6 @@
       "controlId": "ASI02",
       "mappingType": "DIRECT",
       "rationale": "Uncontrolled egress after a sensitive read is an agentic data-leak path."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "DSP-17",
-      "mappingType": "PARTIAL",
-      "rationale": "Data egress control is a data security and privacy control."
     }
   ],
   "parameterDefinitions": [],

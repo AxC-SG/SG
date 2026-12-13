@@ -249,6 +249,10 @@ public class OsvApiClient {
   @NoArgsConstructor
   @AllArgsConstructor
   public static class OsvEvent {
+    /** Compatibility for callers predating OSV's explicit limit boundary support. */
+    public OsvEvent(String introduced, String fixed, String lastAffected) {
+      this(introduced, fixed, lastAffected, null);
+    }
     private String introduced;
     private String fixed;
     private String last_affected;

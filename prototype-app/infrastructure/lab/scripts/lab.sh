@@ -17,7 +17,7 @@
 #
 # Never prints credentials. Cloudflare DNS uses a Keychain token (service scoutgrid-cloudflare-dns)
 # limited to DNS Edit on scoutgrid.io; without it the script prints the record to set by hand.
-# See ../README.md, ../grants/LAB_CYCLE_MATRIX.md and the lab record in Working Knowledge/AWS/aws-lab/.
+# See ../README.md and ../grants/LAB_CYCLE_MATRIX.md.
 
 set -euo pipefail
 

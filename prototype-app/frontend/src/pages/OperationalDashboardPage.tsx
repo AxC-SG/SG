@@ -55,6 +55,7 @@ import { PageFreshnessStatus, latestFreshnessValue } from '../components/PageFre
 import { StatCard } from '../components/StatCard';
 import { MetricValue } from '../components/MetricValue';
 import { AsyncSection } from '../components/AsyncSection';
+import { EcosystemMatchRatePanel } from '../features/operations/EcosystemMatchRatePanel';
 import {
   type PipelinePayload,
   type PlatformHealthPayload,
@@ -586,6 +587,7 @@ function renderPipeline(payload: PipelinePayload) {
 
       {renderIngestion(payload.ingestion)}
       {renderFreshness(payload.freshness)}
+      <EcosystemMatchRatePanel />
     </div>
   );
 }

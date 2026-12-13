@@ -55,20 +55,6 @@
       "controlId": "LLM05",
       "mappingType": "PARTIAL",
       "rationale": "AWS DATA evidence contributes directly to this risk but is not a certification claim."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "MDS-02",
-      "mappingType": "PARTIAL",
-      "rationale": "AWS DATA normalized evidence contributes to this control."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "MDS-09",
-      "mappingType": "PARTIAL",
-      "rationale": "AWS DATA normalized evidence contributes to this control."
     }
   ],
   "parameterDefinitions": [],

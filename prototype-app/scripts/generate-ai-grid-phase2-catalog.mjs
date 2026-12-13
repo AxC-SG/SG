@@ -111,10 +111,8 @@ const replacements = [
 
 const mappings = (family, provider) => {
   const owasp = family === 'IAM' ? ['LLM03'] : family === 'COST' ? ['LLM06'] : family === 'MODEL' ? ['LLM04'] : family === 'DATA' ? ['LLM05'] : family === 'XSP' ? ['LLM02','LLM03'] : ['LLM02'];
-  const aicm = family === 'IAM' ? ['IAM-05','IAM-18'] : family === 'COST' ? ['LOG-14'] : family === 'MODEL' ? ['MDS-02','MDS-08'] : family === 'DATA' ? ['MDS-02','MDS-09'] : family === 'XSP' ? ['IAM-18','DSP-17'] : ['DSP-17','I&S-03'];
   return [
     ...owasp.map((controlId) => ({ framework: 'OWASP_GENAI_LLM_TOP_10', frameworkVersion: '2026', controlId, mappingType: 'PARTIAL', rationale: `${provider} ${family} evidence contributes directly to this risk but is not a certification claim.` })),
-    ...aicm.map((controlId) => ({ framework: 'CSA_AICM', frameworkVersion: '1.1', controlId, mappingType: 'PARTIAL', rationale: `${provider} ${family} normalized evidence contributes to this control.` })),
   ];
 };
 

@@ -315,8 +315,9 @@ class PlatformCatalogQueryPostgresIntegrationTest {
         assertEquals("UNKNOWN", euvd.historicalCoverageStatus());
         assertEquals(0, euvd.observedWindowCount());
         var osv = status.sources().stream().filter(source -> source.source().equals("OSV")).findFirst().orElseThrow();
-        assertEquals("INVENTORY_SCOPED_QUERY", osv.acquisitionScope());
-        org.junit.jupiter.api.Assertions.assertFalse(osv.tenantPolicySelectable());
+        // OSV is released: the platform sync stages the whole dataset and tenants can turn the source off like GHSA.
+        assertEquals("FULL_DATASET", osv.acquisitionScope());
+        org.junit.jupiter.api.Assertions.assertTrue(osv.tenantPolicySelectable());
         assertEquals(status.tenantDelivery().activeTenants(), status.tenantDelivery().currentTenants()
                 + status.tenantDelivery().updatingTenants() + status.tenantDelivery().failedTenants());
         org.junit.jupiter.api.Assertions.assertTrue(status.publication().activeGeneration() >= 0);

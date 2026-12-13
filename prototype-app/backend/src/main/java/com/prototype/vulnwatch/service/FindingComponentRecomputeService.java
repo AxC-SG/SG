@@ -43,7 +43,7 @@ public class FindingComponentRecomputeService {
     private final InventoryComponentRepository inventoryComponentRepository;
     private final CorrelationCandidateService correlationCandidateService;
     private final RiskPolicyService riskPolicyService;
-    private final FindingsScoreService findingsScoreService;
+    private final FindingRiskService findingRiskService;
     private final FindingWorkflowService findingWorkflowService;
     private final FindingEvidenceService findingEvidenceService;
     private final PrecedenceResolverService precedenceResolverService;
@@ -52,7 +52,6 @@ public class FindingComponentRecomputeService {
     private final EntityManager entityManager;
     private final FindingCorrelationAnalysisService findingCorrelationAnalysisService;
     private final FindingCorrelationMutationService findingCorrelationMutationService;
-    private final FindingSlaService findingSlaService;
     private final VulnerabilitySourceFilterConfigService vulnerabilitySourceFilterConfigService;
     private final VulnerabilityIntelSummarySourceRepository vulnerabilityIntelSummarySourceRepository;
     private final TenantSchemaExecutionService tenantSchemaExecutionService;
@@ -65,7 +64,7 @@ public class FindingComponentRecomputeService {
             InventoryComponentRepository inventoryComponentRepository,
             CorrelationCandidateService correlationCandidateService,
             RiskPolicyService riskPolicyService,
-            FindingsScoreService findingsScoreService,
+            FindingRiskService findingRiskService,
             FindingWorkflowService findingWorkflowService,
             FindingEvidenceService findingEvidenceService,
             PrecedenceResolverService precedenceResolverService,
@@ -74,7 +73,6 @@ public class FindingComponentRecomputeService {
             EntityManager entityManager,
             FindingCorrelationAnalysisService findingCorrelationAnalysisService,
             FindingCorrelationMutationService findingCorrelationMutationService,
-            FindingSlaService findingSlaService,
             VulnerabilitySourceFilterConfigService vulnerabilitySourceFilterConfigService,
             VulnerabilityIntelSummarySourceRepository vulnerabilityIntelSummarySourceRepository,
             TenantSchemaExecutionService tenantSchemaExecutionService,
@@ -85,7 +83,7 @@ public class FindingComponentRecomputeService {
         this.inventoryComponentRepository = inventoryComponentRepository;
         this.correlationCandidateService = correlationCandidateService;
         this.riskPolicyService = riskPolicyService;
-        this.findingsScoreService = findingsScoreService;
+        this.findingRiskService = findingRiskService;
         this.findingWorkflowService = findingWorkflowService;
         this.findingEvidenceService = findingEvidenceService;
         this.precedenceResolverService = precedenceResolverService;
@@ -94,7 +92,6 @@ public class FindingComponentRecomputeService {
         this.entityManager = entityManager;
         this.findingCorrelationAnalysisService = findingCorrelationAnalysisService;
         this.findingCorrelationMutationService = findingCorrelationMutationService;
-        this.findingSlaService = findingSlaService;
         this.vulnerabilitySourceFilterConfigService = vulnerabilitySourceFilterConfigService;
         this.vulnerabilityIntelSummarySourceRepository = vulnerabilityIntelSummarySourceRepository;
         this.tenantSchemaExecutionService = tenantSchemaExecutionService;
@@ -305,16 +302,13 @@ public class FindingComponentRecomputeService {
             Finding finding = existingByVulnerability.get(vulnerability.getId());
             PrecedenceResolverService.CandidateDecision findingSelected = selected;
             if (finding == null) {
-                findingSelected = findingCorrelationAnalysisService.selectAutomaticFindingCandidate(resolution, decisions);
+                findingSelected = findingCorrelationAnalysisService.selectAutomaticFindingCandidate(component, resolution, decisions);
                 if (findingSelected == null) {
                     continue;
                 }
             }
 
             Vulnerability effective=approvedIntelligence.resolve(vulnerability,enabledSources);
-            String existingSeverityOverride = finding != null ? finding.getSeverityOverride() : null;
-            double riskScore = findingsScoreService.computeFromParts(
-                    policy.getFindingsScoreConfig(), effective, component.getAsset(), component, existingSeverityOverride);
             VulnerabilityTarget target = findingSelected.target();
             String evidence = findingEvidenceService.buildEvidence(
                     component,
@@ -327,7 +321,6 @@ public class FindingComponentRecomputeService {
             evidence = findingCorrelationMutationService.withVexOverlayEvidence(evidence, vexOverlay);
             final PrecedenceResolverService.CandidateDecision selectedForUpsert = findingSelected;
             final String evidenceForUpsert = evidence;
-            final double riskScoreForUpsert = riskScore;
 
             Finding candidate = findingCorrelationMutationService.createFinding(
                     tenant,
@@ -336,7 +329,7 @@ public class FindingComponentRecomputeService {
                     vulnerability,
                     selectedForUpsert,
                     resolution,
-                    riskScoreForUpsert,
+                    effective,
                     evidenceForUpsert,
                     now,
                     policy
@@ -364,6 +357,10 @@ public class FindingComponentRecomputeService {
                     }
                     findingWorkflowService.markObserved(existingFinding, now, null);
                 }
+                if (MaliciousAdvisories.awaitingRotation(existingFinding)) {
+                    findingWorkflowService.clearMaliciousRemoval(existingFinding);
+                    changed = true;
+                }
 
                 FindingDecisionState nextDecisionState = impactAssessment.findingDecisionState();
                 if (existingFinding.getDecisionState() != nextDecisionState) {
@@ -373,11 +370,8 @@ public class FindingComponentRecomputeService {
                 if (!Objects.equals(existingFinding.getMatchedBy(), nextMatchedBy)) {
                     changed = true;
                 }
-                if (Double.compare(existingFinding.getRiskScore(), riskScoreForUpsert) != 0) {
-                    changed = true;
-                }
-                Instant nextDueAt = findingSlaService.deriveDueAt(existingFinding.getFirstObservedAt(), riskScoreForUpsert, component.getAsset(), policy);
-                if (!Objects.equals(existingFinding.getDueAt(), nextDueAt)) {
+                FindingRiskService.Evaluation risk = findingRiskService.evaluate(existingFinding, effective, policy, now);
+                if (findingRiskService.changes(existingFinding, risk)) {
                     changed = true;
                 }
                 if (Double.compare(existingFinding.getConfidenceScore(), selectedForUpsert.confidence()) != 0) {
@@ -395,8 +389,7 @@ public class FindingComponentRecomputeService {
                 }
                 existingFinding.setDecisionState(nextDecisionState);
                 existingFinding.setMatchedBy(nextMatchedBy);
-                existingFinding.setRiskScore(riskScoreForUpsert);
-                existingFinding.setDueAt(nextDueAt);
+                findingRiskService.write(existingFinding, risk, now);
                 existingFinding.setConfidenceScore(selectedForUpsert.confidence());
                 findingCorrelationMutationService.setEvidenceWithVex(existingFinding, evidenceForUpsert);
                 existingFinding.setPrecedenceTrace(nextPrecedenceTrace);
@@ -429,7 +422,9 @@ public class FindingComponentRecomputeService {
                 FindingCloseReason reason = sourceDisabledVulnerabilityIds.contains(vulnerabilityId)
                         ? FindingCloseReason.AUTO_SOURCE_DISABLED
                         : FindingCloseReason.AUTO_NOT_OBSERVED;
-                markMissingOrAutoClose(finding, policy, reason, now);
+                if (!findingWorkflowService.holdMaliciousOpen(finding, reason, Map.of())) {
+                    markMissingOrAutoClose(finding, policy, reason, now);
+                }
                 finding.touch();
                 toPersist.add(finding);
             }
@@ -509,6 +504,11 @@ public class FindingComponentRecomputeService {
             FindingCloseReason reason = component.getAsset() != null && component.getAsset().getState() != AssetState.ACTIVE
                     ? FindingCloseReason.AUTO_ASSET_RETIRED
                     : FindingCloseReason.AUTO_COMPONENT_REMOVED;
+            if (findingWorkflowService.holdMaliciousOpen(finding, reason,
+                    Map.of("componentStatus", component.getComponentStatus().name()))) {
+                toPersist.add(finding);
+                continue;
+            }
             boolean enabled = reason == FindingCloseReason.AUTO_ASSET_RETIRED
                     ? isAutoCloseEnabled(policy) && policy.isAutoCloseAssetRetiredEnabled()
                     : isAutoCloseEnabled(policy) && policy.isAutoCloseComponentRemovedEnabled();

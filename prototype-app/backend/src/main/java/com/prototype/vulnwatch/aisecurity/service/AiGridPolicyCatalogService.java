@@ -69,7 +69,7 @@ public class AiGridPolicyCatalogService {
             artifactTypes = normalizeArtifactTypes(artifactTypes, nativeKinds, command.evaluationMode(), command.name());
             if (!facts.isArray() || !artifactTypes.isArray() || !families.isArray() || !capabilities.isArray()
                     || !relationships.isArray() || !conditionalCapabilities.isArray() || !evidenceTiers.isArray()
-                    || !mappings.isArray() || mappings.isEmpty()) bad("Invalid policy package shape");
+                    || !mappings.isArray()) bad("Invalid policy package shape");
             validateArtifactTypes(artifactTypes);
             validateMappings(command.policyId(), mappings);
             validateParameterDefinitions(parameterDefinitions, predicate);
@@ -262,7 +262,7 @@ public class AiGridPolicyCatalogService {
                    d.approved_package_digest,d.release_decision_id,
                    p.version,p.name,p.severity,p.lifecycle,p.control_objective_id,p.provider,p.evaluation_mode,
                    p.artifact_types_json::text,p.native_kinds_json::text,
-                   p.base_evidence_tiers_json::text,p.conditional_capabilities_json::text,p.framework_mappings_json::text,
+                   p.base_evidence_tiers_json::text,p.conditional_capabilities_json::text,platform.ai_grid_registered_framework_mappings(p.framework_mappings_json)::text as framework_mappings_json,
                    p.release_family,p.release_wave
               from platform.ai_grid_policy_distribution d join lateral (
                   select * from platform.ai_grid_policy_versions p where p.policy_id=d.policy_id
@@ -281,7 +281,7 @@ public class AiGridPolicyCatalogService {
                    p.control_objective_id,o.name,o.security_intent,o.remediation_intent,p.provider,p.evaluation_mode,
                    p.evaluation_definition_json::text,p.base_evidence_tiers_json::text,p.conditional_capabilities_json::text,
                    p.required_capabilities_json::text,p.required_relationships_json::text,p.required_resource_families_json::text,
-                   p.native_kinds_json::text,p.required_facts_json::text,p.framework_mappings_json::text,p.certification_parameter_profile_json::text,
+                   p.native_kinds_json::text,p.required_facts_json::text,platform.ai_grid_registered_framework_mappings(p.framework_mappings_json)::text,p.certification_parameter_profile_json::text,
                    p.package_digest,p.package_source_ref,p.release_family,p.release_wave,
                    p.governance_owner,p.governance_status,p.tenant_configurable,p.governance_notes,
                    p.approved_by,p.approved_at,p.published_at,

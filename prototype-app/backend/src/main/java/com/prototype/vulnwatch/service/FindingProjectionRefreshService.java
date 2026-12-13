@@ -107,6 +107,7 @@ public class FindingProjectionRefreshService {
                         patch_available,
                         suppressed_until,
                         risk_score,
+                        risk_reasons,
                         updated_at,
                         created_at,
                         first_observed_at
@@ -139,6 +140,7 @@ public class FindingProjectionRefreshService {
                         patchable_cves.external_id_upper IS NOT NULL,
                         finding.suppressed_until,
                         finding.risk_score,
+                        finding.risk_reasons,
                         finding.updated_at,
                         finding.created_at,
                         finding.first_observed_at

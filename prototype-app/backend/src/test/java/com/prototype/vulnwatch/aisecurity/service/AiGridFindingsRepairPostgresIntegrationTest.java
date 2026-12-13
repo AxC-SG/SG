@@ -45,6 +45,15 @@ class AiGridFindingsRepairPostgresIntegrationTest {
 
     @Test void allSeededVersionMismatchesResolveToTheDistributedVersion() {
         Tenant tenant=tenant();
+        // Platform V35 hides these rules, so put their original pins back while checking version resolution.
+        String seeded=" where policy_id in (select policy_id from platform.ai_grid_policy_versions where version='1.0.1' and lifecycle='VALIDATED' and policy_id like 'AGCF-%')";
+        assertEquals(16,TenantContext.runAsPlatform(() -> jdbc.update("update platform.ai_grid_policy_distribution set available=true,rollout_stage='GENERAL_AVAILABILITY',pinned_version='1.0.0'"+seeded,Map.of())));
+        try { assertSeededPinsResolve(tenant); } finally {
+            TenantContext.runAsPlatform(() -> jdbc.update("update platform.ai_grid_policy_distribution set available=false,rollout_stage='PAUSED',pinned_version=null"+seeded,Map.of()));
+        }
+    }
+
+    private void assertSeededPinsResolve(Tenant tenant) {
         execution.run(tenant,() -> {
             List<String> mismatches=jdbc.query("""
                     select d.policy_id from platform.ai_grid_policy_distribution d
@@ -53,7 +62,11 @@ class AiGridFindingsRepairPostgresIntegrationTest {
                      where d.available and d.rollout_stage='GENERAL_AVAILABILITY' and old.version<>d.pinned_version
                        and d.policy_id not like 'RESOLUTION_%'
                     """,(rs,row) -> rs.getString(1));
-            assertEquals(16,mismatches.size(),"Seeded unpublished replacements previously displaced sixteen pins");
+            Integer proven=jdbc.queryForObject("select count(*) from platform.ai_grid_policy_versions v join platform.ai_grid_policy_distribution d"
+                    + " on d.policy_id=v.policy_id where v.release_wave='PROVEN_RULES_1' and d.available and d.rollout_stage='GENERAL_AVAILABILITY'"
+                    + " and d.pinned_version<>v.version and v.policy_id not in (:seeded)",Map.of("seeded",jdbc.queryForList(
+                    "select policy_id from platform.ai_grid_policy_versions where version='1.0.1' and lifecycle='VALIDATED' and policy_id like 'AGCF-%'",Map.of(),String.class)),Integer.class);
+            assertEquals(16+proven,mismatches.size(),"Seeded unpublished replacements previously displaced sixteen pins");
             Map<String,String> resolved=new java.util.HashMap<>();
             jdbc.query("select policy_id,version from "+AiGridPolicyResolution.versions(":tenantId")+" p",
                     Map.of("tenantId",tenant.getId()),rs -> { resolved.put(rs.getString(1),rs.getString(2)); });

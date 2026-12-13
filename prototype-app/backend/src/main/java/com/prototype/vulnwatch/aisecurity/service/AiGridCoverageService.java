@@ -273,7 +273,7 @@ public class AiGridCoverageService {
                        selection, assessment_id, applicability, evidence_readiness, decision,
                        case when assessment_id is null then 'MISSING_ASSESSMENT' end gap_state,
                        provider, account_id, region, resource_family, technology_id, environment, owner_name,
-                       framework_mappings_json::text, missing_evidence_json::text, input_facts_json::text
+                       platform.ai_grid_registered_framework_mappings(framework_mappings_json)::text framework_mappings_json, missing_evidence_json::text, input_facts_json::text
                   from ai_grid_current_expected_candidates where epoch_id = :epochId
                  order by provider, resource_family, artifact_type, artifact_id, policy_id
                 """, Map.of("epochId", state.epochId()), this::coverageItem);
@@ -288,7 +288,7 @@ public class AiGridCoverageService {
                        null::varchar provider, null::varchar account_id, null::varchar region,
                        null::varchar resource_family, null::varchar technology_id,
                        null::varchar environment, null::varchar owner_name,
-                       e.framework_mappings_json::text framework_mappings_json,
+                       platform.ai_grid_registered_framework_mappings(e.framework_mappings_json)::text framework_mappings_json,
                        coalesce(x.missing_evidence_json, '[]'::jsonb)::text missing_evidence_json,
                        coalesce(x.input_facts_json, '{}'::jsonb)::text input_facts_json
                   from expected e

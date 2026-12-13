@@ -25,6 +25,9 @@ import {
   writeSearchValuesToSearch
 } from '../features/inventory/searchState';
 import type { InventoryViewKey } from '../features/inventory/types';
+import { CanonicalAssetList } from '../features/inventory/linking/CanonicalAssetList';
+import { readerEnabled, useCanonicalReaders } from '../features/inventory/linking/queries';
+import { SegmentedControl } from '../components/SegmentedControl';
 import { OwnerFilters } from '../features/ownership/OwnerFilters';
 import { EMPTY_OWNER_FILTER, type OwnerFilterValue } from '../features/ownership/ownerFilterValue';
 import { hasResolvedOwnership, lacksResolvedOwner, resolvedOwnerLabel } from '../features/ownership/resolvedOwnership';
@@ -341,6 +344,11 @@ function HostRow({
 }
 
 export function InventoryPage(_: Props) {
+  // Asset dedup Phase 4 (INVENTORY_HOSTS): one row per real host, with the per-source list one click away.
+  const readersQuery = useCanonicalReaders();
+  const canonicalReader = readerEnabled(readersQuery.data, 'INVENTORY_HOSTS');
+  const [hostListView, setHostListView] = React.useState<'canonical' | 'source'>('canonical');
+  const showCanonicalHosts = canonicalReader && hostListView === 'canonical';
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -684,6 +692,22 @@ export function InventoryPage(_: Props) {
         refreshLabel="Refreshing host inventory while keeping current results visible…"
       />
 
+      {canonicalReader && (
+        <SegmentedControl
+          options={[{ value: 'canonical', label: 'Real hosts' }, { value: 'source', label: 'Source records' }]}
+          value={hostListView}
+          onChange={setHostListView}
+          ariaLabel="Host list view"
+        />
+      )}
+      {showCanonicalHosts ? (
+        <CanonicalAssetList
+          filters={{ type: 'HOST' }}
+          caption="One row per real host. Records from several tools that describe the same host are grouped; switch to Source records to see each record."
+          emptyMessage="No hosts have been evaluated for linking yet."
+        />
+      ) : (<>
+
       <div className="inventory-fpl-toolbar">
         <div className="findings-groupby-shell">
           <MultiGroupBy
@@ -956,6 +980,7 @@ export function InventoryPage(_: Props) {
           )}
         </div>
       )}
+      </>)}
     </InventoryShell>
   );
 }

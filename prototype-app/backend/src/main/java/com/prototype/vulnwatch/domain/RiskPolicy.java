@@ -103,6 +103,10 @@ public class RiskPolicy {
     @Column(name = "findings_score_config", columnDefinition = "jsonb")
     private String findingsScoreConfig = RiskPolicyPresets.DEFAULT_FINDINGS_SCORE_CONFIG_JSON;
 
+    /** Moves whenever the Findings Score configuration changes; findings store the version they were scored with. */
+    @Column(name = "findings_score_version", nullable = false)
+    private int findingsScoreVersion = 1;
+
     @Column(name = "agent_auto_threshold", nullable = false)
     private double agentAutoThreshold = 0.85;
 
@@ -302,6 +306,9 @@ public class RiskPolicy {
     public void setFindingGenerationMode(FindingGenerationMode findingGenerationMode) {
         this.findingGenerationMode = findingGenerationMode == null ? FindingGenerationMode.MANUAL : findingGenerationMode;
     }
+
+    public int getFindingsScoreVersion() { return findingsScoreVersion; }
+    public void setFindingsScoreVersion(int findingsScoreVersion) { this.findingsScoreVersion = findingsScoreVersion; }
 
     public String getFindingsScoreConfig() {
         return findingsScoreConfig == null || findingsScoreConfig.isBlank()

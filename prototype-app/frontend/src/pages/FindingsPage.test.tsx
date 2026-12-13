@@ -216,6 +216,22 @@ describe('FindingsPage', () => {
     expect(screen.queryByText(/This page could not be loaded/i)).not.toBeInTheDocument();
   });
 
+  it('names the rules that set Risk when hovering the Risk cell', async () => {
+    const { listFindings } = mockFindingsWorkspace();
+    listFindings.mockResolvedValue(pageOf([buildFinding({
+      riskScore: 9.1,
+      riskReasons: [
+        { option: 'VULNERABILITY.severity', operator: 'is', value: 'CRITICAL', actual: 'CRITICAL', points: 4, floor: null },
+        { option: 'VULNERABILITY.isInKev', operator: '=', value: 'true', actual: true, points: 3, floor: null },
+        { option: 'VULNERABILITY.epssScore', operator: '>=', value: '0.5', actual: 0.71, points: 2, floor: null },
+      ],
+    })]));
+
+    renderWithProviders(<FindingsPage />, { route: '/findings?status=OPEN' });
+
+    expect(await screen.findByTitle('Risk 9.1: Severity CRITICAL +4, In CISA KEV +3, EPSS ≥ 0.5 +2')).toHaveTextContent('9.1');
+  });
+
   it('keeps rows visible when a widget source fails and shows unavailable indicators instead of zero', async () => {
     const { summary, distributions } = mockFindingsWorkspace();
     summary.mockRejectedValue(new Error('summary down'));
@@ -279,6 +295,21 @@ describe('FindingsPage', () => {
     })));
     // The chip names the team by its display name while the request carries only the stable ID.
     expect(screen.getByRole('button', { name: 'Remove filter Owner Team: Payments' })).toBeInTheDocument();
+  });
+
+  it('marks malicious packages and narrows to them from the Overview deep link', async () => {
+    const { listFindings } = mockFindingsWorkspace();
+    listFindings.mockResolvedValue(pageOf([buildFinding({ vulnerabilityId: 'MAL-2026-1234', severity: 'CRITICAL', malicious: true })]));
+    renderWithProviders(<FindingsPage />, { route: '/findings?queue=all-findings&malicious=true&status=OPEN' });
+
+    expect(await screen.findByText('Malicious')).toHaveAttribute('title', expect.stringContaining('do not upgrade'));
+    await waitFor(() => expect(listFindings).toHaveBeenLastCalledWith(expect.objectContaining({ malicious: true, limit: 25 })));
+    const toggle = screen.getByLabelText('Malicious packages only');
+    expect(toggle).toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove filter Threat: Malicious packages' }));
+    await waitFor(() => expect(listFindings).toHaveBeenLastCalledWith(expect.objectContaining({ malicious: undefined })));
+    expect(screen.getByLabelText('Malicious packages only')).not.toBeChecked();
   });
 
   it('shows the support group only as read-only evidence with no filter', async () => {

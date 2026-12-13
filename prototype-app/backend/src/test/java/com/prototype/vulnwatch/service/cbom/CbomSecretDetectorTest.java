@@ -126,7 +126,7 @@ class CbomSecretDetectorTest {
     /** Secret-shaped values are built at run time; header literals are split so no fixture is secret-shaped. */
     private static Map<String, String> generatedTokens() throws Exception {
         var generator = KeyPairGenerator.getInstance("RSA");
-        generator.initialize(1024);
+        generator.initialize(2048);
         var pair = generator.generateKeyPair();
         String dash = "-----";
         Map<String, String> values = new LinkedHashMap<>();

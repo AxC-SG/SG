@@ -1,6 +1,6 @@
 import { assessmentMessage, assessmentPending, invalidateAiAssessmentQueries } from '../features/ai-security/assessment';
 import { useAssessmentUpdates } from '../features/ai-security/useAssessmentUpdates';
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
@@ -9,19 +9,15 @@ import { ActiveFilterChips, ResultScope, type ActiveFilter } from '../components
 import { pathForPolicyDetail } from '../app/routes';
 import { useActor } from '../features/auth/context';
 import { hasRole } from '../features/auth/roles';
+import { FrameworkLogos } from '../features/ai-security/FrameworkLogos';
+import { policyFrameworks } from '../features/ai-security/frameworkMappings';
 import { ProviderLogo } from '../features/ai-security/ProviderLogo';
 import { formatLabel, severityClassName } from '../features/cve-workbench/formatting';
-import type { AiFrameworkCoverage, AiFrameworkDefinition, AiGridPolicy, AiGridPolicyAssessmentStateSummary, AiGridPolicySelection } from '../features/ai-security/types';
+import type { AiGridPolicy, AiGridPolicyAssessmentStateSummary, AiGridPolicySelection } from '../features/ai-security/types';
 
 const SEVERITY_RANK: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
 const PROVIDER_ORDER = ['AWS', 'AZURE', 'MULTI_CLOUD'];
 const assessmentKey = (policyId: string, version: string) => `${policyId}:${version}`;
-const CAPABILITY_LABELS: Record<string, string> = {
-  AI_ACCOUNTS: 'AI account inventory',
-  DIAGNOSTIC_SETTINGS: 'diagnostic logging configuration',
-  FOUNDRY_DEPLOYMENTS_RAI: 'Azure AI Foundry deployment and responsible-AI policy data',
-  ML_WORKSPACES_ENDPOINTS: 'machine-learning workspace and endpoint data',
-};
 
 function statusClass(value: string): string {
   return `policy-status policy-status--${value.toLowerCase().replace(/_/g, '-')}`;
@@ -50,19 +46,6 @@ function parseStringArray(json: string): string[] {
   try { const value = JSON.parse(json || '[]'); return Array.isArray(value) ? value.map(String) : []; } catch { return []; }
 }
 
-function parseFrameworks(json: string): string[] {
-  try {
-    const value = JSON.parse(json || '[]');
-    if (!Array.isArray(value)) return [];
-    return Array.from(new Set(value.map((mapping) => {
-      if (typeof mapping === 'string') return mapping;
-      if (!mapping || typeof mapping !== 'object') return '';
-      const item = mapping as { framework?: unknown; frameworkVersion?: unknown };
-      return [item.framework, item.frameworkVersion].filter(Boolean).join(' ');
-    }).filter(Boolean)));
-  } catch { return []; }
-}
-
 function applicableArtifactTypes(policy: AiGridPolicy): string[] {
   const explicitTypes = parseStringArray(policy.artifactTypesJson);
   if (explicitTypes.length > 0) return Array.from(new Set(explicitTypes));
@@ -77,25 +60,6 @@ function providerNames(provider: string | null): string[] {
   return normalized.split(/[,/ ]+/).filter((name) => name === 'AWS' || name === 'AZURE');
 }
 
-function userReadableBlockers(blockers: string[]): string[] {
-  return Array.from(new Set(blockers.map((blocker) => {
-    if (blocker.startsWith('assessment:')) return 'A mapped policy has not yet produced decision-ready assessment evidence.';
-    const capability = /^capability:([^:]+):MISSING$/i.exec(blocker);
-    if (capability) {
-      const label = CAPABILITY_LABELS[capability[1]] ?? formatLabel(capability[1]);
-      return `Required connector data is unavailable: ${label}.`;
-    }
-    const messages: Record<string, string> = {
-      TENANT_SCHEMA_VERSION_UNAVAILABLE: 'This workspace needs a schema upgrade before framework coverage can be assessed.',
-      TENANT_SCHEMA_UPGRADE_REQUIRED: 'This workspace needs a schema upgrade before policy evidence can be assessed.',
-      NO_COVERAGE_EPOCH: 'Framework coverage has not been assessed yet.',
-      POLICY_PAUSED_PENDING_EVIDENCE: 'A mapped policy is paused until the required evidence is available.',
-      POLICY_NOT_DISTRIBUTED: 'A mapped policy is not available to this workspace.',
-    };
-    return messages[blocker] ?? formatLabel(blocker).replace(/\b\w/g, (character) => character.toLowerCase());
-  }).filter(Boolean)));
-}
-
 export function AiPoliciesPage() {
   useAssessmentUpdates();
   const actor = useActor();
@@ -108,11 +72,6 @@ export function AiPoliciesPage() {
     queryKey: ['ai-grid-policies'],
     queryFn: api.listAiGridPolicies,
   });
-  const frameworksQuery = useQuery({ queryKey: ['ai-frameworks'], queryFn: api.getAiFrameworks });
-  const coverageQueries = useQueries({ queries: (frameworksQuery.data ?? []).map((framework) => ({
-    queryKey: ['ai-framework-coverage', framework.framework, framework.frameworkVersion],
-    queryFn: () => api.getAiFrameworkCoverage(framework.framework, framework.frameworkVersion),
-  })) });
   const assessmentStatesQuery = useQuery({ queryKey: ['ai-assessment-states-latest'], queryFn: api.getLatestAiGridAssessmentStates });
   const mutation = useMutation({
     mutationFn: ({ id, selection }: { id: string; selection: AiGridPolicySelection }) =>
@@ -184,7 +143,7 @@ export function AiPoliciesPage() {
 
       {!policiesQuery.isError ? <PolicyInsights insights={policyInsights} loading={policiesQuery.isLoading} /> : null}
 
-      <TenantFrameworkCoverage frameworksQuery={frameworksQuery} coverageQueries={coverageQueries} />
+      {policies.length > 0 ? <FrameworkCounts policies={policies} /> : null}
 
       {policiesQuery.isLoading || policiesQuery.isError || policies.length === 0 ? (
         <section className="panel">
@@ -306,25 +265,23 @@ export function AiPoliciesPage() {
 
 type PolicyInsights = ReturnType<typeof buildPolicyInsights>;
 
-function TenantFrameworkCoverage({ frameworksQuery, coverageQueries }: {
-  frameworksQuery: { data?: AiFrameworkDefinition[]; isLoading: boolean; isError: boolean };
-  coverageQueries: Array<{ data?: AiFrameworkCoverage; isLoading: boolean; isError: boolean }>;
-}) {
-  return <section className="panel"><div className="panel-header"><div><h3>Framework risk coverage</h3><p className="panel-caption">Breadth shows mapped controls; effective coverage requires a policy available to this tenant, enabled, and backed by decision-ready evidence.</p></div></div>
-    {frameworksQuery.isLoading ? <p role="status">Loading framework coverage…</p> : null}
-    {frameworksQuery.isError ? <p className="notice error">The framework registry could not be loaded.</p> : null}
-    {!frameworksQuery.isLoading && !frameworksQuery.isError && coverageQueries.length === 0 ? <p>No active framework registry entries were returned.</p> : coverageQueries.map((queryResult, index) => {
-      const framework = frameworksQuery.data?.[index];
-      const coverage = queryResult.data;
-      return <div key={`${framework?.framework}:${framework?.frameworkVersion}`}><h4>{framework?.displayName}</h4>
-        {queryResult.isLoading ? <p role="status">Loading {framework?.displayName} coverage…</p> : null}
-        {queryResult.isError ? <p className="notice error">Coverage could not be loaded for this tenant.</p> : null}
-        {coverage ? <><div className="table-scroll"><table className="data-table"><thead><tr><th>Control</th><th>Status</th><th>Applicable</th><th>Decision ready</th><th>Blocking reasons</th></tr></thead><tbody>
-          {coverage.controls.map((control) => <tr key={control.controlId}><td><strong>{control.controlId}</strong><br /><small>{control.name}</small></td><td><span className={statusClass(control.coverageStatus)}>{control.coverageStatus}</span></td><td>{control.applicableCount}</td><td>{control.decisionReadyCount}</td><td>{userReadableBlockers(control.blockers).join(' ') || '—'}</td></tr>)}
-        </tbody></table></div><p className="panel-caption">Legacy compatibility: {coverage.legacyCompatibility.distributed} of {coverage.legacyCompatibility.policies} policies distributed.</p></> : null}
-      </div>;
-    })}
-  </section>;
+function FrameworkCounts({ policies }: { policies: AiGridPolicy[] }) {
+  const counts = new Map<string, number>();
+  let unlinked = 0;
+  policies.forEach((policy) => {
+    const frameworks = policyFrameworks(policy.frameworkMappingsJson);
+    if (frameworks.length === 0) unlinked += 1;
+    frameworks.forEach((framework) => counts.set(framework.name, (counts.get(framework.name) ?? 0) + 1));
+  });
+  const policyCount = (count: number) => (count === 1 ? 'policy mapped' : 'policies mapped');
+  return (
+    <section className="ai-policy-insight-grid" aria-label="Policies mapped to each framework">
+      {Array.from(counts).sort(([left], [right]) => left.localeCompare(right)).map(([name, count]) => (
+        <PolicyInsightCard key={name} tone="accent" label={name} value={count.toLocaleString()} detail={policyCount(count)} />
+      ))}
+      {unlinked > 0 ? <PolicyInsightCard tone="accent" label="No framework" value={unlinked.toLocaleString()} detail={unlinked === 1 ? 'policy not mapped' : 'policies not mapped'} /> : null}
+    </section>
+  );
 }
 
 function buildPolicyInsights(policies: AiGridPolicy[]) {
@@ -420,7 +377,6 @@ function PolicyRows({ policy, canManage, saving, detailPath, onOpen, onSelect, s
   assessmentState?: AiGridPolicyAssessmentStateSummary;
 }) {
   const conditionalCapabilities = parseStringArray(policy.conditionalCapabilitiesJson);
-  const frameworks = parseFrameworks(policy.frameworkMappingsJson);
   const artifactTypes = applicableArtifactTypes(policy);
   const providers = providerNames(policy.provider);
   return (
@@ -443,17 +399,14 @@ function PolicyRows({ policy, canManage, saving, detailPath, onOpen, onSelect, s
           ) : null}
         </td>
         <td><span className={severityClassName(policy.severity)}>{policy.severity}</span></td>
-        <td>
-          <div className="ai-policy-framework-list">
-            {frameworks.length > 0 ? frameworks.map((framework) => <span key={framework}>{formatLabel(framework)}</span>) : <small>—</small>}
-          </div>
-        </td>
+        <td><FrameworkLogos mappingsJson={policy.frameworkMappingsJson} /></td>
         <td><strong>{policy.failedArtifacts} / {policy.totalArtifacts}</strong></td>
         <td>{assessmentState ? <div className="ai-policy-framework-list" aria-label={`Assessment states for ${policy.name}`}>
           {assessmentState.fail > 0 ? <span className={statusClass('FAIL')}>Fail {assessmentState.fail}</span> : null}
           {assessmentState.unknown > 0 ? <span className={statusClass('UNKNOWN')}>Unknown {assessmentState.unknown}</span> : null}
           {assessmentState.pass > 0 ? <span className={statusClass('PASS')}>Pass {assessmentState.pass}</span> : null}
           {assessmentState.notAssessed > 0 ? <span className={statusClass('NOT_ASSESSED')}>Not assessed {assessmentState.notAssessed}</span> : null}
+          {assessmentState.noMatchingResource ? <span className={statusClass('NOT_ASSESSED')}>Not assessed: no matching resource found</span> : null}
         </div> : <small>Not evaluated</small>}</td>
         <td>
           <div className="ai-policy-provider-logos" aria-label={`Applicable providers: ${providers.join(', ')}`}>

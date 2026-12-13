@@ -22,8 +22,8 @@ The owner authorized **$50 inclusive monthly Sydney lab spend**, superseding old
 $20/pending-approval statements. Allocate **$25 inclusive** to the application run;
 November 12's conservative prior-run bound is about $4.59, with $20.41 unallocated
 monthly contingency. Target four hours and finish cleanup by eight. See the
-[current execution authorization](release-evidence/postmerge-20261111/EXECUTION_AUTHORIZATION_20261111.md)
-and [reproducible budget](release-evidence/postmerge-20261111/authorized-budget-20261111.json).
+[current execution authorization](decisions/EXECUTION_AUTHORIZATION_20261111.md)
+and reproducible budget.
 The application lab remains undeployed. Release/access/secret prerequisites and
 all remaining live qualification gates remain open. Older entries are historical.
 
@@ -57,7 +57,7 @@ Northern Virginia ties Ohio on the compared rates and is already supported by th
 
 ## P14 — Owner approved November 8, 2026
 
-The owner reviewed the first [Standard workflow mock](standard-ui-review.html) on November 8 and requested one more level of detail. The follow-up review asked how tenant administrators configure connectors and why the migration requires UI changes. The revised mock shows the existing AWS Discovery and GitHub paths from setup through the first run, alongside manual BOM import.
+The owner reviewed the first Standard workflow mock on November 8 and requested one more level of detail. The follow-up review asked how tenant administrators configure connectors and why the migration requires UI changes. The revised mock shows the existing AWS Discovery and GitHub paths from setup through the first run, alongside manual BOM import.
 
 The mock reviews changes within existing workflows. Reuse the **Request a demo** form (`/demo/contact`), **Platform → Demo Requests** (`/platform/demo-requests`), and the password setup and login entry points (`/setup` and `/login`). Use the existing request status and the operator runbook for provisioning and recovery. Adapt the current BOM upload flow for asynchronous acceptance and results. Reuse current connector and findings screens and qualify the offered provider paths. The GitHub form now describes tenant tokens and supported anonymous access.
 

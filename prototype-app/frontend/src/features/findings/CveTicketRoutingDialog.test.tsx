@@ -129,6 +129,8 @@ describe('CveTicketRoutingDialog', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Create ticket' }));
     await screen.findByText('Routing changed; review and confirm again');
     fireEvent.click(screen.getByRole('checkbox', { name: /reviewed the updated routing/i }));
+    // Dropping the override refetches the preview; Create stays disabled until that settles.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create ticket' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Create ticket' }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
     expect(create.mock.calls[1][1].batchOverrides).toBeUndefined();

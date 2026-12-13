@@ -1,3 +1,4 @@
+import type { RiskReason } from '../findings/types';
 import type { OwnershipSummary } from '../../types/ownership';
 export type AiArtifactType = 'AI_AGENT' | 'AI_AGENT_VERSION' | 'AI_PROMPT' | 'AI_TOOL' | 'AI_COMPONENT' | 'AI_MODEL' | 'AI_GUARDRAIL' | 'MCP_GATEWAY' | 'MCP_TARGET' | 'MCP_SERVER' | 'KNOWLEDGE_BASE' | 'DATA_SOURCE' | 'DATA_STORE' | 'SEARCH_INDEX' | 'SUPPORTING_RESOURCE' | 'OTHER_AI_ARTIFACT';
 export type AiProvider = 'AWS' | 'AZURE' | 'MICROSOFT_COPILOT';
@@ -184,6 +185,7 @@ export type AiGridPolicyAssessmentStateSummary = {
   fail: number;
   unknown: number;
   notAssessed: number;
+  noMatchingResource?: boolean;
 };
 
 export type AiGridBulkPolicySelectionResult = {
@@ -650,6 +652,10 @@ export type AiSecurityFinding = {
   exceptionType?: 'DEFERRED' | 'FALSE_POSITIVE' | 'ACCEPTED_RISK' | null;
   suppressionReason?: string | null;
   suppressedUntil?: string | null;
+  /** Risk (0–10) from the tenant's Findings Score configuration, the rules that set it, and the deadline. */
+  riskScore?: number;
+  riskReasons?: RiskReason[];
+  dueAt?: string | null;
 };
 
 export type AiSecurityPolicy = {
@@ -1034,6 +1040,17 @@ export type AiExposureIntelligenceOverview = {
   systemCount: number; assetCount: number; validatedExposureCount: number; criticalHighExposureCount: number;
   incompleteScopeCount: number; unsupportedScopeCount: number; authoritativeAt: string | null;
   topPriorities: AiExposurePriority[]; recentActivity: AiOverviewActivity[];
+};
+
+export type AiHealthProblem = {
+  policyId: string;
+  title: string;
+  artifactId: string;
+  resourceName: string;
+  nativeKind: string;
+  provider: string;
+  region: string | null;
+  observedAt: string;
 };
 
 export type AiActionQueueItem = {

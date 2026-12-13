@@ -8,7 +8,7 @@ import com.prototype.vulnwatch.domain.FindingStatus;
 import com.prototype.vulnwatch.domain.RiskPolicy;
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.repo.FindingRepository;
-import com.prototype.vulnwatch.service.FindingSlaService;
+import com.prototype.vulnwatch.service.FindingRiskService;
 import com.prototype.vulnwatch.service.FindingWorkflowService;
 import com.prototype.vulnwatch.service.RiskPolicyService;
 import java.time.Instant;
@@ -26,17 +26,17 @@ public class AiGridExposureFindingService {
     private final ObjectMapper objectMapper;
     private final FindingRepository findings;
     private final RiskPolicyService riskPolicies;
-    private final FindingSlaService sla;
+    private final FindingRiskService risks;
     private final FindingWorkflowService workflow;
 
     public AiGridExposureFindingService(NamedParameterJdbcTemplate jdbc, ObjectMapper objectMapper,
                                         FindingRepository findings, RiskPolicyService riskPolicies,
-                                        FindingSlaService sla, FindingWorkflowService workflow) {
+                                        FindingRiskService risks, FindingWorkflowService workflow) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.findings = findings;
         this.riskPolicies = riskPolicies;
-        this.sla = sla;
+        this.risks = risks;
         this.workflow = workflow;
     }
 
@@ -88,20 +88,24 @@ public class AiGridExposureFindingService {
             } catch (java.io.IOException error) { throw new IllegalStateException("Invalid saved exposure deadline",error); }
         });
     }
-    private void recoverSla(Tenant tenant,Finding finding,Instant now,double risk) {
+    /**
+     * Validating evidence is back: the clock restarts (once) when the saved deadline had not passed, otherwise the
+     * saved deadline returns. Returns whether the clock restarted; the caller scores and records the recovery.
+     */
+    private boolean recoverSla(Finding finding,Instant now) {
         SlaState saved=savedSla(finding.getId());
-        Instant deadline=saved.deadline();
-        boolean mayReset=!saved.consumed() && deadline!=null && deadline.isAfter(now);
-        if (mayReset) deadline=dueAt(tenant,now,risk);
-        finding.setDueAt(deadline);
-        workflow.appendEvent(finding,"EXPOSURE_SLA_RECOVERED","ai-grid-correlation","Validating evidence recovered",
-                Map.of("savedDeadline",deadline==null ? "" : deadline.toString(),"resetConsumed",true,"freshReset",mayReset));
+        boolean mayReset=!saved.consumed() && saved.deadline()!=null && saved.deadline().isAfter(now);
+        finding.setWorkflowClass("VALIDATED_EXPOSURE");
+        if (mayReset) { finding.setSlaStartedAt(now); finding.setDueAt(null); }
+        else finding.setDueAt(saved.deadline());
+        return mayReset;
     }
     private record SlaState(Instant deadline,boolean consumed) {}
 
     public UUID reconcileValidated(Tenant tenant, ExposureFinding input) {
         Instant now = Instant.now();
         Finding finding = findings.findByTenantAndFingerprint(tenant, input.fingerprint()).orElse(null);
+        Boolean recovered = null;
         if (finding == null) {
             List<UUID> sharedRootFinding = jdbc.query("""
                     select f.id from findings f join finding_subjects fs on fs.finding_id=f.id
@@ -114,7 +118,6 @@ public class AiGridExposureFindingService {
         }
         String evidence = json(Map.of("exposurePathId", input.exposureId(), "runId", input.runId(),
                 "correlationId", input.correlationId(), "path", input.path(), "evidence", input.evidence()));
-        double risk = risk(input.severity());
         if (finding == null) {
             finding = new Finding();
             finding.setTenant(tenant);
@@ -126,14 +129,13 @@ public class AiGridExposureFindingService {
             finding.setCreationSource(FindingCreationSource.AI_SECURITY);
             finding.setMatchedBy("ai-grid-correlation");
             finding.setFirstObservedAt(now);
-            finding.setDueAt(dueAt(tenant, now, risk));
         } else {
             boolean suppressionActive=finding.getStatus()==FindingStatus.SUPPRESSED
                     && (finding.getSuppressedUntil()==null || finding.getSuppressedUntil().isAfter(now));
             boolean verifiedRecurrence=finding.getStatus()==FindingStatus.RESOLVED
                     && finding.getClosedReason()==com.prototype.vulnwatch.domain.FindingCloseReason.VERIFIED_REMEDIATION;
-            if (verifiedRecurrence) finding.setDueAt(dueAt(tenant,now,risk));
-            else if ("NEEDS_EVIDENCE".equals(finding.getWorkflowClass())) recoverSla(tenant,finding,now,risk);
+            if (verifiedRecurrence) { finding.setSlaStartedAt(now); finding.setDueAt(null); }
+            else if ("NEEDS_EVIDENCE".equals(finding.getWorkflowClass())) recovered=recoverSla(finding,now);
             if (!suppressionActive && finding.getStatus()!=FindingStatus.OPEN) workflow.reopenByObservation(finding,now,input.runId());
         }
         finding.setTitle(input.title());
@@ -141,7 +143,6 @@ public class AiGridExposureFindingService {
         finding.setPolicyId(input.correlationId());
         finding.setPolicyVersion(input.correlationVersion());
         finding.setReasonCode("VALIDATED_EXPOSURE");
-        finding.setRiskScore(risk);
         finding.setConfidenceScore(input.confidence());
         finding.setSeverityOverride(input.severity());
         finding.setEvidence(evidence);
@@ -152,6 +153,13 @@ public class AiGridExposureFindingService {
         link(tenant, finding.getId(), "AI_SYSTEM", input.systemId(), "AFFECTED", input.systemRevision());
         link(tenant, finding.getId(), "ARTIFACT", input.entryArtifactId(), "ENTRY_POINT", null);
         link(tenant, finding.getId(), "ARTIFACT", input.rootCauseArtifactId(), "ROOT_CAUSE", null);
+        // Scored after the links so the path and its artifacts count.
+        if (risks.apply(finding, riskPolicies.getOrCreate(tenant), now)) findings.save(finding);
+        if (recovered != null) {
+            workflow.appendEvent(finding,"EXPOSURE_SLA_RECOVERED","ai-grid-correlation","Validating evidence recovered",
+                    Map.of("savedDeadline",finding.getDueAt()==null ? "" : finding.getDueAt().toString(),
+                            "resetConsumed",true,"freshReset",recovered));
+        }
         return finding.getId();
     }
 
@@ -198,13 +206,6 @@ public class AiGridExposureFindingService {
                 .addValue("revision", revision == null ? null : revision.toString()).addValue("role", role));
     }
 
-    private Instant dueAt(Tenant tenant, Instant observedAt, double risk) {
-        RiskPolicy policy = riskPolicies.getOrCreate(tenant);
-        return sla.deriveDueAt(observedAt, risk, null, policy);
-    }
-    private double risk(String severity) {
-        return switch (severity) { case "CRITICAL" -> 9.5; case "HIGH" -> 8.0; case "MEDIUM" -> 5.5; default -> 3.0; };
-    }
     private String json(Object value) {
         try { return objectMapper.writeValueAsString(value); }
         catch (Exception e) { throw new IllegalArgumentException("Unable to serialize exposure finding", e); }

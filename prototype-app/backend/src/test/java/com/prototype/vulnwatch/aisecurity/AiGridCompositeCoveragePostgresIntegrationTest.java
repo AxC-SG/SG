@@ -83,7 +83,7 @@ class AiGridCompositeCoveragePostgresIntegrationTest {
                 .filter(item -> item.candidateCount() > 0)
                 .map(AiGridReadinessService.PolicyReadinessView::policyId).collect(Collectors.toSet());
         assertTrue(readyPolicies.stream().anyMatch(policy -> policy.startsWith("AWS_BEDROCK_")));
-        assertTrue(readyPolicies.contains("AZURE_RAI_POLICY_NON_BLOCKING_FILTER"));
+        assertTrue(readyPolicies.contains("AGCF-AZR-010"));
 
         UUID emptyAzureRun = UUID.randomUUID();
         tenantExecution.run(tenant, () -> {

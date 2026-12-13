@@ -1,0 +1,77 @@
+{
+  "policyId": "AGCF-AZR-026",
+  "version": "2.0.0",
+  "name": "Azure AI Search accepts admin keys",
+  "description": "Key login is allowed. Azure allows it unless it is turned off.",
+  "severity": "MEDIUM",
+  "severityReason": "A copied admin key gives full control of the search data.",
+  "trueMeans": "Key login is allowed. Azure allows it unless it is turned off.",
+  "falseMeans": "Key login is turned off. Settings that could not be read are unknown.",
+  "securityIntent": "Prevent the risk condition described by AGCF-AZR-026.",
+  "remediationIntent": "Turn off key login for the search service. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-AZR-026",
+  "provider": "AZURE",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "identity.search_local_admin_auth_enabled_configured",
+        "eq": true
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "REQUIRED",
+  "releaseFamily": "AGCF_PHASE_2",
+  "wave": "PROVEN_RULES_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "OTHER_AI_ARTIFACT"
+  ],
+  "nativeKinds": [
+    "AZURE_SEARCH_SERVICES"
+  ],
+  "requiredCapabilities": [
+    "SEARCH_CONTROL_PLANE"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "identity.search_local_admin_auth_enabled_configured",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "reasonCode": "AGCF_AZR_026_V2",
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM03",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM09",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "mergedPolicyIds": [],
+  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-026/2.0.0.json"
+}

@@ -102,6 +102,9 @@ public class AiGridPredicateEngine {
             case "eq" -> value.equals(expected);
             case "neq" -> !value.equals(expected);
             case "in" -> contains(expected, value);
+            case "not_in_list" -> !values(expected).contains(value.asText());
+            case "any_not_in" -> anyNotIn(value, expected);
+            case "any_not_under" -> anyNotUnder(value, expected);
             case "gt" -> compare(value, expected) > 0;
             case "gte" -> compare(value, expected) >= 0;
             case "lt" -> compare(value, expected) < 0;
@@ -126,7 +129,7 @@ public class AiGridPredicateEngine {
         while (fields.hasNext()) {
             String field = fields.next();
             if ("fact".equals(field)) continue;
-            if (!java.util.Set.of("exists", "eq", "neq", "in", "gt", "gte", "lt", "lte", "strength_lt",
+            if (!java.util.Set.of("exists", "eq", "neq", "in", "any_not_in", "any_not_under", "not_in_list", "gt", "gte", "lt", "lte", "strength_lt",
                     "empty", "non_empty", "count_gt", "count_gte", "count_lt", "count_lte", "count_eq", "age_gt_seconds", "age_gte_seconds").contains(field)
                     || found != null) {
                 throw new IllegalArgumentException("Leaf predicate requires exactly one allowed operator");
@@ -151,6 +154,34 @@ public class AiGridPredicateEngine {
         if (!values.isArray()) throw new IllegalArgumentException("in requires an array value");
         for (JsonNode value : values) if (value.equals(actual)) return true;
         return false;
+    }
+    /** True when a list fact holds a value outside the list. A tenant saves its list as one separated string. */
+    private boolean anyNotIn(JsonNode actual, JsonNode list) {
+        if (!actual.isArray()) throw new IllegalArgumentException("any_not_in requires a list fact");
+        java.util.Set<String> allowed = new java.util.HashSet<>(values(list));
+        for (JsonNode value : actual) if (!allowed.contains(value.asText())) return true;
+        return false;
+    }
+
+    /** True when a list fact holds a path that is neither an allowed path nor below one. */
+    private boolean anyNotUnder(JsonNode actual, JsonNode list) {
+        if (!actual.isArray()) throw new IllegalArgumentException("any_not_under requires a list fact");
+        java.util.List<String> allowed = values(list).stream()
+                .map(value -> value.toLowerCase(java.util.Locale.ROOT).replaceAll("/+$", "")).filter(value -> !value.isEmpty()).toList();
+        for (JsonNode value : actual) {
+            String path = value.asText().toLowerCase(java.util.Locale.ROOT);
+            if (allowed.stream().noneMatch(prefix -> path.equals(prefix) || path.startsWith(prefix + "/"))) return true;
+        }
+        return false;
+    }
+
+    /** Reads a list setting from an array or one separated string; a blank setting is an empty list. */
+    public static java.util.List<String> values(JsonNode list) {
+        if (list == null || list.isNull()) return java.util.List.of();
+        java.util.List<String> result = new java.util.ArrayList<>();
+        if (list.isArray()) list.forEach(value -> result.add(value.asText()));
+        else for (String value : list.asText().split("[,;\\s\\[\\]\"]+")) if (!value.isBlank()) result.add(value);
+        return result;
     }
     private boolean parameterReference(JsonNode value) { return value != null && value.isObject() && value.hasNonNull("parameter") && value.size() == 1; }
     private boolean isEmpty(JsonNode value) {

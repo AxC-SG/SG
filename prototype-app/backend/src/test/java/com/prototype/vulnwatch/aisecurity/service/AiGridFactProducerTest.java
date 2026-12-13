@@ -28,6 +28,46 @@ class AiGridFactProducerTest {
     }
 
     @Test
+    void anUnreadRoleNeverReusesPermissionsStoredEarlier() throws Exception {
+        for (boolean available : new boolean[] {true, false}) {
+            var input = new AiGridFactProducer.FactInput("AWS", "SAGEMAKER_COMPUTE", "SUPPORTING_RESOURCE", "AWS_IAM_ROLE",
+                    mapper.readTree("{\"iamEvidenceAvailable\":" + available
+                            + ",\"iamWildcardActions\":false,\"iamPassRole\":false}"), null, null, Instant.now());
+            var keys = new AwsAiGridFactProducer().produce(input).stream()
+                    .map(AiGridFactProducer.ProducedFact::factKey).toList();
+            assertEquals(available, keys.contains("identity.wildcard_permission_observed"));
+            assertEquals(available, keys.contains("identity.pass_role_pattern_observed"));
+        }
+    }
+
+    @Test
+    void statusesAreCapitalLettersAndUnknownWordsAreNoAnswer() throws Exception {
+        for (boolean aws : new boolean[] {true, false}) {
+            var known = new AiGridFactProducer.FactInput(aws ? "AWS" : "AZURE", "F", "T", "K",
+                    mapper.readTree("{\"status\":\"Update_Failed\"}"), null, null, Instant.now());
+            assertEquals("UPDATE_FAILED", fact(aws, known, "resource.status_observed").value().asText());
+            for (String word : new String[] {"", " ", "unknown", "UNKNOWN"}) {
+                var unknown = new AiGridFactProducer.FactInput(aws ? "AWS" : "AZURE", "F", "T", "K",
+                        mapper.readTree("{\"status\":\"" + word + "\"}"), null, null, Instant.now());
+                assertEquals("UNKNOWN", fact(aws, unknown, "resource.status_observed").state());
+            }
+        }
+        for (String word : new String[] {"", "UNKNOWN"}) {
+            var login = new AiGridFactProducer.FactInput("AWS", "F", "T", "K",
+                    mapper.readTree("{\"inboundAuthType\":\"" + word + "\"}"), null, null, Instant.now());
+            assertEquals("UNKNOWN", fact(true, login, "mcp.inbound_auth_type").state());
+            var azure = new AiGridFactProducer.FactInput("AZURE", "F", "T", "K",
+                    mapper.readTree("{\"configuredAuthType\":\"" + word + "\"}"), null, null, Instant.now());
+            assertEquals("UNKNOWN", fact(false, azure, "mcp.configured_auth_type").state());
+        }
+    }
+
+    private static AiGridFactProducer.ProducedFact fact(boolean aws, AiGridFactProducer.FactInput input, String key) {
+        return (aws ? new AwsAiGridFactProducer() : new AzureAiGridFactProducer()).produce(input).stream()
+                .filter(fact -> key.equals(fact.factKey())).findFirst().orElseThrow();
+    }
+
+    @Test
     void unknownSensitivityIsExplicitEvidenceNotAFalseNegative() {
         var input = new AiGridFactProducer.FactInput("AZURE", "AZURE_PURVIEW", "DATA_STORE", "AZURE_SEARCH_INDEX",
                 mapper.createObjectNode(), "UNKNOWN", "AZURE_PURVIEW", Instant.now());

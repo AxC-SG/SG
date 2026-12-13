@@ -52,13 +52,24 @@ public interface AssetRepository extends JpaRepository<Asset, UUID> {
     @Query("select asset from Asset asset where asset.identifier = :identifier")
     Optional<Asset> lockByIdentifier(@Param("identifier") String identifier);
 
-    /** Host assets whose name is the given short hostname, or that hostname plus a domain. */
+    /**
+     * Host assets whose name is the given short hostname, or that hostname plus a domain. {@code _}, {@code %} and
+     * {@code \} in the hostname are matched literally (asset dedup D6).
+     */
+    default List<Asset> findHostsByShortName(String hostname) {
+        return findHostsByNameOrDomainPrefix(hostname, escapeLikeLiteral(hostname) + ".%");
+    }
+
     @Query("""
             select a from Asset a
              where a.type = com.prototype.vulnwatch.domain.AssetType.HOST
-               and (lower(a.name) = :hostname or lower(a.name) like concat(:hostname, '.%'))
+               and (lower(a.name) = :hostname or lower(a.name) like :domainPrefix escape '\\')
             """)
-    List<Asset> findHostsByShortName(@Param("hostname") String hostname);
+    List<Asset> findHostsByNameOrDomainPrefix(@Param("hostname") String hostname, @Param("domainPrefix") String domainPrefix);
+
+    static String escapeLikeLiteral(String value) {
+        return value.replace("\\", "\\\\").replace("_", "\\_").replace("%", "\\%");
+    }
     List<Asset> findByState(AssetState state);
 
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)

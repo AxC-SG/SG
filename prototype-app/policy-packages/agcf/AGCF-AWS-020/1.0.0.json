@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AWS-020",
   "version": "1.0.0",
-  "name": "Bedrock data-source configuration is absent",
-  "description": "Detects when bedrock data-source configuration is absent using only declared evidence.",
+  "name": "Bedrock knowledge base has no data source",
+  "description": "The knowledge base lists no data sources.",
   "securityIntent": "Prevent the risk condition described by AGCF-AWS-020.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Add a data source to the knowledge base, or delete the knowledge base if nothing uses it. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -28,12 +28,14 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "KNOWLEDGE_BASE"
+  ],
   "nativeKinds": [
     "AWS_BEDROCK_KNOWLEDGE_BASE"
   ],
   "requiredCapabilities": [
-    "BEDROCK_AGENTS"
+    "BEDROCK_KNOWLEDGE_BASES"
   ],
   "requiredRelationships": [],
   "requiredResourceFamilies": [],
@@ -54,21 +56,9 @@
       "controlId": "LLM09",
       "mappingType": "PARTIAL",
       "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "DSP-03",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "DSP-05",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-020/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-020/1.0.0.json",
+  "trueMeans": "The number of data sources is zero.",
+  "falseMeans": "At least one data source is configured."
 }

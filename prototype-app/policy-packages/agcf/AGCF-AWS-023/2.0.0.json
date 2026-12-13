@@ -1,0 +1,88 @@
+{
+  "policyId": "AGCF-AWS-023",
+  "version": "2.0.0",
+  "name": "S3 bucket used by AI has not been checked for sensitive data",
+  "description": "Macie was read and is not enabled for this account and region.",
+  "severity": "LOW",
+  "severityReason": "This is a gap in knowledge, not an exposure by itself.",
+  "trueMeans": "Macie was read and is not enabled for this account and region.",
+  "falseMeans": "Macie gave a result for this bucket. No result, no permission or a failed lookup is unknown.",
+  "securityIntent": "Prevent the risk condition described by AGCF-AWS-023.",
+  "remediationIntent": "Enable Amazon Macie in the bucket's region and run sensitive data discovery on the bucket. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-AWS-023",
+  "provider": "AWS",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "data.source_sensitivity",
+        "eq": "NOT_SCANNED"
+      },
+      "passRequires": {
+        "fact": "data.source_sensitivity",
+        "in": [
+          "SENSITIVE_CONFIRMED",
+          "NO_SENSITIVE_SIGNAL"
+        ]
+      },
+      "listAgents": true
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [
+    "MACIE_CLASSIFICATION"
+  ],
+  "defaultSelection": "ENABLED",
+  "releaseFamily": "AGCF_PHASE_2",
+  "wave": "PROVEN_RULES_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "DATA_STORE"
+  ],
+  "nativeKinds": [
+    "AWS_S3_BUCKET"
+  ],
+  "requiredCapabilities": [
+    "AWS_LINKED_DATA_STORES",
+    "MACIE_CLASSIFICATION"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "data.source_sensitivity",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "reasonCode": "AGCF_AWS_023_V2",
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM02",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM09",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "mergedPolicyIds": [],
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-023/2.0.0.json"
+}

@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AZR-010",
   "version": "1.0.0",
-  "name": "Azure RAI policy explicitly disables or does not block a returned filter",
-  "description": "Detects when azure RAI policy explicitly disables or does not block a returned filter using only declared evidence.",
+  "name": "Azure content filter policy has a filter that is off or does not block",
+  "description": "At least one listed content filter is turned off or set not to block.",
   "securityIntent": "Prevent the risk condition described by AGCF-AZR-010.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Open the content filter policy in Azure AI Foundry, turn on each filter and set it to block. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -28,7 +28,9 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "AI_GUARDRAIL"
+  ],
   "nativeKinds": [
     "AZURE_RAI_POLICIES"
   ],
@@ -61,28 +63,9 @@
       "controlId": "LLM10",
       "mappingType": "PARTIAL",
       "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "TVM-13",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "AIS-09",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "AIS-10",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-010/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-010/1.0.0.json",
+  "trueMeans": "At least one filter is off or does not block.",
+  "falseMeans": "Every listed filter is on and set to block. If any filter could not be read fully, the answer is unknown."
 }

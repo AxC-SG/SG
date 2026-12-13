@@ -12,6 +12,8 @@ import {
   DEFAULT_AUTO_FINDING_RULES_STORAGE_KEY,
   DEFAULT_FINDINGS_SCORE_CONFIG_JSON,
 } from '../features/configurations/defaults';
+import { FindingsScoreSection } from '../features/configurations/findingsScore/FindingsScoreSection';
+import { parseRules, validateRules } from '../features/configurations/findingsScore/model';
 import type { VulnerabilitySourceFilterConfig, VulnerabilitySourceFilterConfigRequest, VulnerabilitySourceSystem } from '../features/connect/types';
 import { useRiskPolicyQuery } from '../features/cve-workbench/queries';
 import { cveWorkbenchApi } from '../features/cve-workbench/api';
@@ -113,22 +115,7 @@ const TRIAGE_SIGNALS: TriageSignalDef[] = [
   },
 ];
 
-// ── Findings Score configuration ───────────────────────────────────────────
-
-interface FindingsScoreValueWeight {
-  operator: string;
-  value: string;
-  /** Optional second bound for range conditions on numeric columns (AND-ed with the first). */
-  operator2?: string;
-  value2?: string;
-  weight: number; // 0–1
-}
-
-interface FindingsScoreColumn {
-  table: string;
-  column: string;
-  values: FindingsScoreValueWeight[];
-}
+// ── Rule columns (suppression rules) ───────────────────────────────────────
 
 const FINDINGS_SCORE_TABLES = [
   { value: 'VULNERABILITY', label: 'Vulnerability' },
@@ -233,39 +220,6 @@ function defaultOperatorForType(t: ColumnDataType): string {
   if (t === 'numeric') return '>=';
   return '=';
 }
-function evaluateSingleCondition(op: string, ruleVal: string, actual: string, t: ColumnDataType): boolean {
-  if (!ruleVal.trim() || actual === '') return false;
-  if (t === 'numeric') {
-    const rv = parseFloat(ruleVal);
-    const av = parseFloat(actual);
-    if (isNaN(rv) || isNaN(av)) return false;
-    switch (op) {
-      case '>':  return av > rv;
-      case '<':  return av < rv;
-      case '>=': return av >= rv;
-      case '<=': return av <= rv;
-      case '!=': return av !== rv;
-      default:   return av === rv;
-    }
-  }
-  if (t === 'string') {
-    const lo = actual.toLowerCase();
-    const rv = ruleVal.toLowerCase();
-    if (op === 'contains') return lo.includes(rv);
-    if (op === 'not contains') return !lo.includes(rv);
-    return actual === ruleVal; // exact match
-  }
-  return op === '!=' ? actual !== ruleVal : actual === ruleVal;
-}
-
-function evaluateCondition(v: FindingsScoreValueWeight, actual: string, t: ColumnDataType): boolean {
-  if (!evaluateSingleCondition(v.operator, v.value, actual, t)) return false;
-  if (v.operator2 && v.value2 && v.value2.trim()) {
-    return evaluateSingleCondition(v.operator2, v.value2, actual, t);
-  }
-  return true;
-}
-
 // ── Validation ──────────────────────────────────────────────────────────────
 
 type PolicyValidationError = {
@@ -305,10 +259,14 @@ function validateRiskPolicy(policy: RiskPolicy): PolicyValidationError[] {
   chk('triageSlaBreachWeight', policy.triageSlaBreachWeight, 0, 2, 'SLA breach weight');
   chk('triageMissingOwnerBoost', policy.triageMissingOwnerBoost, 0, 2, 'Missing owner boost');
   chk('triagePatchGapBoost', policy.triagePatchGapBoost, 0, 2, 'Patch gap boost');
+  for (const message of validateRules(parseRules(policy.findingsScoreConfig))) {
+    errors.push({ field: 'findingsScoreConfig', message });
+  }
   return errors;
 }
 
 const SECTION_FIELDS: Partial<Record<ConfigNavKey, ReadonlyArray<keyof RiskPolicy>>> = {
+  'findings-score': ['findingsScoreConfig'],
   triage: [
     'triageExploitabilityWeight',
     'triageBlastRadiusWeight',
@@ -446,11 +404,6 @@ export function ConfigurationsPage() {
   const [triageSimMissingOwner, setTriageSimMissingOwner] = React.useState(false);
   const [triageSimPatchGap, setTriageSimPatchGap] = React.useState(false);
 
-  // Findings Score — add-column form state
-  const [newColTable, setNewColTable] = React.useState('VULNERABILITY');
-  const [newColColumn, setNewColColumn] = React.useState('severity');
-  // Findings Score — simulator selected values (key: "TABLE:column")
-  const [simFindingsValues, setSimFindingsValues] = React.useState<Record<string, string>>({});
   // Findings Score — recompute state
   const [recomputeInProgress, setRecomputeInProgress] = React.useState(false);
   const [recomputeMessage, setRecomputeMessage] = React.useState('');
@@ -459,119 +412,6 @@ export function ConfigurationsPage() {
     () => (policy == null ? [] : validateRiskPolicy(policy)),
     [policy]
   );
-
-  const parsedFindingsColumns = React.useMemo((): FindingsScoreColumn[] => {
-    try {
-      const parsed = JSON.parse(policy?.findingsScoreConfig ?? '[]');
-      if (!Array.isArray(parsed)) return [];
-      return (parsed as FindingsScoreColumn[]).map((col) => {
-        const colType = getColumnDataType(col.table, col.column);
-        return {
-          ...col,
-          values: col.values.map((v) => ({
-            ...v,
-            operator: v.operator ?? defaultOperatorForType(colType),
-            // Boolean selects have no blank option; if value was saved as '' (before
-            // the fix), default it to 'true' so existing conditions evaluate correctly.
-            value: (v.value === '' && colType === 'boolean') ? 'true' : v.value,
-          })),
-        };
-      });
-    } catch {
-      return [];
-    }
-  }, [policy?.findingsScoreConfig]);
-
-  // Each column contributes its maximum matched weight to the total
-  const totalFindingsWeight = React.useMemo(
-    () => parsedFindingsColumns.reduce((sum, col) => {
-      if (col.values.length === 0) return sum;
-      return sum + Math.max(...col.values.map((v) => v.weight));
-    }, 0),
-    [parsedFindingsColumns]
-  );
-
-  const saveFindingsColumns = (cols: FindingsScoreColumn[]): void => {
-    updatePolicy('findingsScoreConfig', JSON.stringify(cols));
-  };
-
-  const addFindingsColumn = (): void => {
-    if (!policy || parsedFindingsColumns.length >= 10) return;
-    if (parsedFindingsColumns.some((c) => c.table === newColTable && c.column === newColColumn)) return;
-    const colType = getColumnDataType(newColTable, newColColumn);
-    const defaultOp = defaultOperatorForType(colType);
-    const defaultVal = colType === 'boolean' ? 'true' : '';
-    saveFindingsColumns([...parsedFindingsColumns, { table: newColTable, column: newColColumn, values: [{ operator: defaultOp, value: defaultVal, weight: 0 }] }]);
-  };
-
-  const removeFindingsColumn = (ci: number): void => {
-    saveFindingsColumns(parsedFindingsColumns.filter((_, i) => i !== ci));
-  };
-
-  const addValueToColumn = (ci: number): void => {
-    const col = parsedFindingsColumns[ci];
-    const colType = getColumnDataType(col.table, col.column);
-    const defaultOp = defaultOperatorForType(colType);
-    const defaultVal = colType === 'boolean' ? 'true' : '';
-    saveFindingsColumns(parsedFindingsColumns.map((c, i) =>
-      i === ci ? { ...c, values: [...c.values, { operator: defaultOp, value: defaultVal, weight: 0 }] } : c
-    ));
-  };
-
-  const removeValueFromColumn = (ci: number, vi: number): void => {
-    saveFindingsColumns(
-      parsedFindingsColumns
-        .map((col, i) => i === ci ? { ...col, values: col.values.filter((_, j) => j !== vi) } : col)
-        .filter((col) => col.values.length > 0)
-    );
-  };
-
-  const updateValueInColumn = (
-    ci: number, vi: number,
-    field: 'operator' | 'value' | 'operator2' | 'value2' | 'weight',
-    val: string | number
-  ): void => {
-    saveFindingsColumns(parsedFindingsColumns.map((col, i) =>
-      i === ci ? { ...col, values: col.values.map((v, j) => j === vi ? { ...v, [field]: val } : v) } : col
-    ));
-  };
-
-  const addSecondBound = (ci: number, vi: number): void => {
-    const _col = parsedFindingsColumns[ci];
-    saveFindingsColumns(parsedFindingsColumns.map((c, i) =>
-      i === ci ? {
-        ...c, values: c.values.map((v, j) => j === vi
-          ? { ...v, operator2: '<=', value2: '' }
-          : v)
-      } : c
-    ));
-  };
-
-  const removeSecondBound = (ci: number, vi: number): void => {
-    saveFindingsColumns(parsedFindingsColumns.map((c, i) =>
-      i === ci ? {
-        ...c, values: c.values.map((v, j) => {
-          if (j !== vi) return v;
-          const { operator2: _op2, value2: _val2, ...rest } = v;
-          return rest;
-        })
-      } : c
-    ));
-  };
-
-  // For each column: evaluate all conditions against the sim input, take the max matching weight
-  const findingsSimScore = React.useMemo((): number => {
-    return parsedFindingsColumns.reduce((sum, col) => {
-      const key = `${col.table}:${col.column}`;
-      const actual = simFindingsValues[key] ?? '';
-      if (actual === '') return sum;
-      const colType = getColumnDataType(col.table, col.column);
-      const matching = col.values
-        .filter((v) => evaluateCondition(v, actual, colType))
-        .map((v) => v.weight);
-      return sum + (matching.length > 0 ? Math.max(...matching) : 0);
-    }, 0);
-  }, [parsedFindingsColumns, simFindingsValues]);
 
   React.useEffect(() => {
     if (riskPolicyQuery.data && !policyDirtyRef.current) {
@@ -632,7 +472,7 @@ export function ConfigurationsPage() {
     setRecomputeMessage('');
     try {
       const result = await api.recomputeFindingsScores();
-      setRecomputeMessage(`Done — ${result.updated} finding${result.updated === 1 ? '' : 's'} updated`);
+      setRecomputeMessage(`${result.queued} open finding${result.queued === 1 ? '' : 's'} queued for rescoring`);
     } catch (e) {
       setRecomputeMessage(e instanceof Error ? e.message : String(e));
     } finally {
@@ -714,7 +554,7 @@ export function ConfigurationsPage() {
         {errs.length > 0 && (
           <div className="notice error" style={{ marginTop: 12 }}>
             <ul style={{ margin: 0, paddingLeft: 18 }}>
-              {errs.map((e) => <li key={e.field}>{e.message}</li>)}
+              {errs.map((e, i) => <li key={`${e.field}-${i}`}>{e.message}</li>)}
             </ul>
           </div>
         )}
@@ -1179,320 +1019,36 @@ export function ConfigurationsPage() {
 
   // ── Dev tools section ──────────────────────────────────────────────────────
   // ── Findings Score section ─────────────────────────────────────────────────
-  const renderFindingsScore = () => {
-    const weightOk = parsedFindingsColumns.length === 0 || Math.abs(totalFindingsWeight - 1) < 0.001;
-    const hdr: React.CSSProperties = { color: 'var(--text-2)', fontWeight: 600, textTransform: 'uppercase', fontSize: '0.71rem', letterSpacing: '0.04em' };
-    const grid = '120px 140px 1fr 70px';
-
-    return (
-      <div className="config-section-body">
-        <div className="config-section-intro">
-          <p>
-            Configure up to <strong>10 columns</strong>. For each column, add one or more
-            condition → weight pairs (weight 0–1). The column contributes its{' '}
-            <strong>highest matching weight</strong> to the total; all column contributions
-            must sum to <strong>1.0</strong>. Score is scaled to 0–10.
-          </p>
-        </div>
-
-        {parsedFindingsColumns.length > 0 && (
-          <div style={{ marginBottom: 16 }}>
-            {/* Header row */}
-            <div style={{ display: 'grid', gridTemplateColumns: grid, gap: 8, padding: '4px 0 6px', borderBottom: '2px solid var(--dp-border)' }}>
-              <span style={hdr}>Table</span>
-              <span style={hdr}>Column</span>
-              <span style={hdr}>Condition &amp; Weight</span>
-              <span />
-            </div>
-
-            {parsedFindingsColumns.map((col, ci) => {
-              const tableLabel = FINDINGS_SCORE_TABLES.find((t) => t.value === col.table)?.label ?? col.table;
-              const colLabel = (FINDINGS_SCORE_COLUMNS[col.table] ?? []).find((c) => c.value === col.column)?.label ?? col.column;
-              const colType = getColumnDataType(col.table, col.column);
-              const operators = getOperatorsForType(colType);
-              const isNumeric = colType === 'numeric';
-              const isBoolean = colType === 'boolean';
-
-              return (
-                <React.Fragment key={ci}>
-                  {/* One row per value */}
-                  {col.values.map((vw, vi) => (
-                    <div key={vi} style={{ display: 'grid', gridTemplateColumns: grid, gap: 8, padding: '6px 0', alignItems: 'center' }}>
-                      {/* Table + Column labels — only on first value row */}
-                      {vi === 0 ? (
-                        <>
-                          <span style={{ fontSize: '0.83rem', fontWeight: 600 }}>{tableLabel}</span>
-                          <span style={{ fontSize: '0.83rem', color: 'var(--text-2)' }}>{colLabel}</span>
-                        </>
-                      ) : (
-                        <><span /><span /></>
-                      )}
-
-                      {/* Condition chip: [op] [val] [AND op2 val2] Weight: [w] [×] */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--dp-surface-2)', border: '1px solid var(--dp-border)', borderRadius: 4, padding: '4px 10px', width: 'fit-content' }}>
-                        {/* First bound */}
-                        <select
-                          value={vw.operator}
-                          style={{ minWidth: 100, margin: 0, fontSize: '0.8rem' }}
-                          onChange={(e) => updateValueInColumn(ci, vi, 'operator', e.target.value)}
-                          disabled={!canEditRiskPolicy}
-                        >
-                          {operators.map((op) => <option key={op.value} value={op.value}>{op.label}</option>)}
-                        </select>
-
-                        {isBoolean ? (
-                          <select
-                            value={vw.value}
-                            style={{ width: 80, margin: 0, fontSize: '0.8rem' }}
-                            onChange={(e) => updateValueInColumn(ci, vi, 'value', e.target.value)}
-                            disabled={!canEditRiskPolicy}
-                          >
-                            <option value="true">true</option>
-                            <option value="false">false</option>
-                          </select>
-                        ) : (
-                          <input
-                            type={isNumeric ? 'number' : 'text'}
-                            placeholder="value"
-                            value={vw.value}
-                            onChange={(e) => updateValueInColumn(ci, vi, 'value', e.target.value)}
-                            style={{ width: 86, border: 'none', borderBottom: '1px solid var(--dp-border)', background: 'transparent', fontSize: '0.8rem', outline: 'none' }}
-                            disabled={!canEditRiskPolicy}
-                          />
-                        )}
-
-                        {/* AND second bound — numeric only */}
-                        {isNumeric && (vw.operator2 != null ? (
-                          <>
-                            <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-2)', padding: '0 2px' }}>AND</span>
-                            <select
-                              value={vw.operator2}
-                              style={{ minWidth: 80, margin: 0, fontSize: '0.8rem' }}
-                              onChange={(e) => updateValueInColumn(ci, vi, 'operator2', e.target.value)}
-                              disabled={!canEditRiskPolicy}
-                            >
-                              {NUMERIC_OPS.map((op) => <option key={op.value} value={op.value}>{op.label}</option>)}
-                            </select>
-                            <input
-                              type="number"
-                              placeholder="value"
-                              value={vw.value2 ?? ''}
-                              onChange={(e) => updateValueInColumn(ci, vi, 'value2', e.target.value)}
-                              style={{ width: 72, border: 'none', borderBottom: '1px solid var(--dp-border)', background: 'transparent', fontSize: '0.8rem', outline: 'none' }}
-                              disabled={!canEditRiskPolicy}
-                            />
-                            {canEditRiskPolicy && (
-                              <button type="button" onClick={() => removeSecondBound(ci, vi)} title="Remove AND condition" style={{ border: 'none', background: 'none', color: 'var(--text-2)', cursor: 'pointer', fontSize: '0.75rem', lineHeight: 1, padding: '0 1px' }}>✕</button>
-                            )}
-                          </>
-                        ) : canEditRiskPolicy && (
-                          <button
-                            type="button"
-                            onClick={() => addSecondBound(ci, vi)}
-                            style={{ border: 'none', background: 'none', color: 'var(--dp-accent)', cursor: 'pointer', fontSize: '0.75rem', whiteSpace: 'nowrap', padding: '0 2px' }}
-                          >+ and</button>
-                        ))}
-
-                        {/* Weight */}
-                        <span style={{ color: 'var(--text-2)', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>Weight:</span>
-                        <input
-                          type="number"
-                          min={0}
-                          max={1}
-                          step={0.05}
-                          value={vw.weight}
-                          onChange={(e) => updateValueInColumn(ci, vi, 'weight', Math.min(1, Math.max(0, Number(e.target.value))))}
-                          style={{ width: 60, padding: '2px 5px', border: '1px solid var(--dp-border)', borderRadius: 3, background: 'var(--panel-bg, var(--dp-bg))', fontSize: '0.8rem', fontWeight: 600 }}
-                          disabled={!canEditRiskPolicy}
-                        />
-
-                        {canEditRiskPolicy && (
-                          <button type="button" onClick={() => removeValueFromColumn(ci, vi)} style={{ border: 'none', background: 'none', color: 'var(--dp-critical)', cursor: 'pointer', fontSize: '1rem', lineHeight: 1, padding: '0 2px' }}>×</button>
-                        )}
-                      </div>
-
-                      {/* Remove column — only on first value row */}
-                      {vi === 0 && canEditRiskPolicy ? (
-                        <button type="button" className="btn-link" onClick={() => removeFindingsColumn(ci)} style={{ color: 'var(--dp-critical)', fontSize: '0.78rem' }}>Remove</button>
-                      ) : <span />}
-                    </div>
-                  ))}
-
-                  {/* + value row (below all value rows, no table/col labels) */}
-                  <div style={{ display: 'grid', gridTemplateColumns: grid, gap: 8, padding: '2px 0 10px', borderBottom: '1px solid var(--dp-border)' }}>
-                    <span /><span />
-                    {canEditRiskPolicy && (
-                      <button type="button" className="btn-link" onClick={() => addValueToColumn(ci)} style={{ fontSize: '0.78rem', textAlign: 'left' }}>+ value</button>
-                    )}
-                    <span />
-                  </div>
-                </React.Fragment>
-              );
-            })}
-
-            {/* Total weight */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0 0', fontSize: '0.83rem' }}>
-              <span style={{ color: 'var(--text-2)' }}>Total weight:</span>
-              <span style={{ fontWeight: 700, color: weightOk ? 'var(--dp-low)' : 'var(--dp-medium)' }}>
-                {totalFindingsWeight.toFixed(2)}{weightOk ? ' ✓' : ' ⚠ must equal 1.00'}
-              </span>
-              <span style={{ color: 'var(--text-2)', fontSize: '0.77rem' }}>· {parsedFindingsColumns.length}/10 columns</span>
-            </div>
-          </div>
-        )}
-
-        {/* Add column form */}
-        {parsedFindingsColumns.length < 10 ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '0.82rem', color: 'var(--text-2)', whiteSpace: 'nowrap' }}>Add column:</span>
-            <select
-              value={newColTable}
-              style={{ width: 140, margin: 0 }}
-              onChange={(e) => { setNewColTable(e.target.value); setNewColColumn(FINDINGS_SCORE_COLUMNS[e.target.value]?.[0]?.value ?? ''); }}
-              disabled={!canEditRiskPolicy}
-            >
-              {FINDINGS_SCORE_TABLES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-            </select>
-            <select
-              value={newColColumn}
-              style={{ width: 180, margin: 0 }}
-              onChange={(e) => setNewColColumn(e.target.value)}
-              disabled={!canEditRiskPolicy}
-            >
-              {(FINDINGS_SCORE_COLUMNS[newColTable] ?? []).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-            </select>
+  const renderFindingsScore = () => (
+    <FindingsScoreSection
+      config={policy?.findingsScoreConfig}
+      recommendedConfig={riskPolicyQuery.data?.recommendedFindingsScoreConfig}
+      canEdit={canEditRiskPolicy}
+      onChange={(config) => updatePolicy('findingsScoreConfig', config)}
+      actions={(
+        <>
+          {renderSaveRow('findings-score')}
+          <div className="button-row" style={{ marginTop: 8 }}>
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={addFindingsColumn}
-              disabled={!canEditRiskPolicy || parsedFindingsColumns.some((c) => c.table === newColTable && c.column === newColColumn)}
-              style={{ whiteSpace: 'nowrap' }}
+              onClick={recomputeFindingsScores}
+              disabled={!canEditRiskPolicy || recomputeInProgress}
+              title="Queue every open finding for rescoring with the saved configuration"
             >
-              + Add Column
+              {recomputeInProgress ? 'Queuing…' : 'Rescore open findings'}
             </button>
-            <span style={{ fontSize: '0.77rem', color: 'var(--text-2)' }}>{parsedFindingsColumns.length}/10</span>
-          </div>
-        ) : (
-          <div className="notice" style={{ marginBottom: 16 }}>Maximum of 10 columns reached.</div>
-        )}
-
-        {renderSaveRow('findings-score')}
-
-        <div className="button-row" style={{ marginTop: 8 }}>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={recomputeFindingsScores}
-            disabled={!canEditRiskPolicy || recomputeInProgress}
-            title="Recompute risk scores for all open findings using the saved Findings Score config"
-          >
-            {recomputeInProgress ? 'Recalculating…' : 'Recalculate Findings'}
-          </button>
-          {policyDirty && (
             <span className="field-hint" style={{ marginLeft: 10 }}>
-              Recalculation uses the saved configuration, not your unsaved changes.
+              Saving a change rescores open findings automatically.{policyDirty ? ' Rescoring uses the saved configuration, not unsaved changes.' : ''}
             </span>
-          )}
-          {recomputeMessage && (
-            <span className="field-hint" style={{ marginLeft: 10, color: recomputeMessage.includes('updated') ? 'var(--dp-low)' : 'var(--dp-critical)' }}>
-              {recomputeMessage}
-            </span>
-          )}
-        </div>
-
-        {/* Simulator */}
-        {parsedFindingsColumns.length > 0 && (
-          <div className="score-sim" style={{ marginTop: 20 }}>
-            <div className="score-sim-header">Findings Score Simulator — preview how conditions evaluate against sample values</div>
-            <div className="score-sim-body">
-              <div className="score-sim-inputs">
-                {parsedFindingsColumns.map((col, ci) => {
-                  const colLabel = (FINDINGS_SCORE_COLUMNS[col.table] ?? []).find((c) => c.value === col.column)?.label ?? col.column;
-                  const key = `${col.table}:${col.column}`;
-                  const colType = getColumnDataType(col.table, col.column);
-                  const currentVal = simFindingsValues[key] ?? '';
-                  return (
-                    <div key={ci} className="score-sim-input-row">
-                      <label>{colLabel}</label>
-                      {colType === 'boolean' ? (
-                        <select value={currentVal} onChange={(e) => setSimFindingsValues((p) => ({ ...p, [key]: e.target.value }))}>
-                          <option value="">(not set)</option>
-                          <option value="true">true</option>
-                          <option value="false">false</option>
-                        </select>
-                      ) : colType === 'numeric' ? (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <input
-                            type="range"
-                            min={0}
-                            max={col.column === 'epssScore' ? 1 : 10}
-                            step={col.column === 'epssScore' ? 0.01 : 0.1}
-                            value={currentVal || '0'}
-                            onChange={(e) => setSimFindingsValues((p) => ({ ...p, [key]: e.target.value }))}
-                            style={{ flex: 1 }}
-                          />
-                          <span className="triage-weight-value">{currentVal || '0'}</span>
-                        </div>
-                      ) : (
-                        <input
-                          type="text"
-                          placeholder="enter value to test"
-                          value={currentVal}
-                          onChange={(e) => setSimFindingsValues((p) => ({ ...p, [key]: e.target.value }))}
-                        />
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="score-sim-result">
-                {(() => {
-                  const score = Math.min(10, findingsSimScore * 10);
-                  const { label, color } = scoreSeverityLabel(score);
-                  const contributions = parsedFindingsColumns.map((col) => {
-                    const key = `${col.table}:${col.column}`;
-                    const actual = simFindingsValues[key] ?? '';
-                    const colType = getColumnDataType(col.table, col.column);
-                    const matching = col.values
-                      .filter((v) => evaluateCondition(v, actual, colType))
-                      .map((v) => v.weight);
-                    const colLabel = (FINDINGS_SCORE_COLUMNS[col.table] ?? []).find((c) => c.value === col.column)?.label ?? col.column;
-                    return { label: colLabel, val: matching.length > 0 ? Math.max(...matching) : 0 };
-                  });
-                  const maxVal = Math.max(...contributions.map((c) => c.val), 0.01);
-                  return (
-                    <>
-                      <div
-                        className="score-sim-badge"
-                        style={{ background: `color-mix(in srgb, ${color} 12%, var(--dp-surface-2))`, border: `1px solid color-mix(in srgb, ${color} 30%, var(--dp-border))` }}
-                      >
-                        <div>
-                          <div className="score-sim-badge-number" style={{ color }}>{score.toFixed(1)}</div>
-                          <div className="score-sim-badge-label" style={{ color }}>Findings Score — {label}</div>
-                        </div>
-                      </div>
-                      <div className="score-breakdown-list">
-                        {contributions.map(({ label: lbl, val }) => (
-                          <div key={lbl} className="score-breakdown-row">
-                            <span className="score-breakdown-label">{lbl}</span>
-                            <div className="score-breakdown-bar-bg">
-                              <div className="score-breakdown-bar-fill" style={{ width: `${Math.min(100, (val / maxVal) * 100)}%`, background: 'var(--dp-accent)' }} />
-                            </div>
-                            <span className="score-breakdown-value">{val.toFixed(2)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </>
-                  );
-                })()}
-              </div>
-            </div>
+            {recomputeMessage && (
+              <span className="field-hint" role="status" style={{ marginLeft: 10 }}>{recomputeMessage}</span>
+            )}
           </div>
-        )}
-      </div>
-    );
-  };
+        </>
+      )}
+    />
+  );
 
   // ── Suppress section ──────────────────────────────────────────────────────
   const renderSuppress = () => (
@@ -1527,7 +1083,7 @@ export function ConfigurationsPage() {
     'findings-score': {
       title: 'Findings Score',
       description:
-        'Define custom attribute-based scoring rules that boost a finding\'s risk score when specific values are matched.',
+        'Rules that set the Risk of every finding from its severity, exploitation and where it sits, including AI context.',
     },
     suppress: {
       title: 'Suppression Rules',
@@ -1586,7 +1142,7 @@ export function ConfigurationsPage() {
 
 // ── SuppressionSection — standalone component (hoisted) ─────────────────────
 
-const ALL_VULN_SOURCES: VulnerabilitySourceSystem[] = ['nvd', 'kev', 'ghsa', 'redhat', 'microsoft', 'euvd', 'jvn', 'advisory', 'epss', 'deps-dev'];
+const ALL_VULN_SOURCES: VulnerabilitySourceSystem[] = ['nvd', 'kev', 'ghsa', 'osv', 'redhat', 'microsoft', 'euvd', 'jvn', 'advisory', 'epss', 'deps-dev'];
 
 const VULNERABILITY_SOURCE_COPY: Record<VulnerabilitySourceSystem, { label: string; description: string; badge: string }> = {
   'deps-dev': { label: 'deps.dev package advisories', description: 'Reviewed and published advisory evidence for exact public package versions. Package enrichment and tenant external lookup permissions are configured separately.', badge: 'Package advisory evidence' },
@@ -1601,6 +1157,11 @@ const VULNERABILITY_SOURCE_COPY: Record<VulnerabilitySourceSystem, { label: stri
     label: 'KEV',
     description: 'CISA Known Exploited Vulnerabilities — active exploitation context used to prioritize critical findings.',
     badge: 'CISA',
+  },
+  osv: {
+    label: 'OSV',
+    description: 'Open Source Vulnerabilities — package advisories (PyPI, npm, Go, crates.io and more) including known malicious packages (MAL- IDs).',
+    badge: 'OSV.dev',
   },
   ghsa: {
     label: 'GHSA',

@@ -82,8 +82,7 @@ public class AdvisoryFetchService {
         ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, req, String.class);
         String body = response.getBody();
         if (body == null) return null;
-        String text = body.replaceAll("(?s)<style[^>]{0,500}>.*?</style>", " ")
-                          .replaceAll("(?s)<script[^>]{0,500}>.*?</script>", " ")
+        String text = removeElements(removeElements(body, "style"), "script")
                           .replaceAll("<[^>]{0,500}>", " ")
                           .replaceAll("&amp;", "&")
                           .replaceAll("&lt;", "<")
@@ -100,5 +99,40 @@ public class AdvisoryFetchService {
             }
         }
         return out.toString().trim();
+    }
+
+    /**
+     * Replaces each {@code <tag ...>...</tag>} element (tag name case-insensitive) with a space, and drops everything from
+     * an element that is never closed. A single forward scan: a regex such as {@code <style[^>]*>.*?</style>} rescans the
+     * rest of the page from every unclosed opening tag, which is quadratic on a hostile page.
+     */
+    static String removeElements(String html, String tag) {
+        String open = "<" + tag;
+        String close = "</" + tag + ">";
+        StringBuilder out = new StringBuilder(html.length());
+        int position = 0;
+        while (position < html.length()) {
+            int start = indexOfIgnoreCase(html, open, position);
+            if (start < 0) {
+                out.append(html, position, html.length());
+                break;
+            }
+            out.append(html, position, start).append(' ');
+            int end = indexOfIgnoreCase(html, close, start + open.length());
+            if (end < 0) {
+                break;
+            }
+            position = end + close.length();
+        }
+        return out.toString();
+    }
+
+    private static int indexOfIgnoreCase(String text, String needle, int from) {
+        for (int i = from; i <= text.length() - needle.length(); i++) {
+            if (text.regionMatches(true, i, needle, 0, needle.length())) {
+                return i;
+            }
+        }
+        return -1;
     }
 }

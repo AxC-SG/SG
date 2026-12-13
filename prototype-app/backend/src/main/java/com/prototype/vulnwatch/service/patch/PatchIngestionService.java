@@ -1,5 +1,9 @@
 package com.prototype.vulnwatch.service.patch;
 
+import com.prototype.vulnwatch.service.assetidentity.AssetIdentityObservationService;
+import com.prototype.vulnwatch.service.assetidentity.HostIdentityNormalizer;
+import com.prototype.vulnwatch.service.assetidentity.IdentityExclusions;
+
 import com.prototype.vulnwatch.domain.Asset;
 import com.prototype.vulnwatch.domain.AssetState;
 import com.prototype.vulnwatch.domain.AssetType;
@@ -23,9 +27,11 @@ import com.prototype.vulnwatch.repo.FixPatchDetailRepository;
 import com.prototype.vulnwatch.repo.FixRecordCveRepository;
 import com.prototype.vulnwatch.repo.FixRecordRepository;
 import com.prototype.vulnwatch.repo.PatchDeploymentRepository;
+import com.prototype.vulnwatch.service.CmdbIngestionService;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -66,6 +72,8 @@ public class PatchIngestionService {
     private final FixAssetRepository fixAssets;
     private final FixAssetEventRepository events;
     private final KbCveResolver kbCveResolver;
+    private final CmdbIngestionService hostSoftware;
+    private final AssetIdentityObservationService identityObservations;
 
     public PatchIngestionService(
             AssetRepository assets,
@@ -77,8 +85,11 @@ public class PatchIngestionService {
             PatchDeploymentRepository deployments,
             FixAssetRepository fixAssets,
             FixAssetEventRepository events,
-            KbCveResolver kbCveResolver
+            KbCveResolver kbCveResolver,
+            CmdbIngestionService hostSoftware,
+            AssetIdentityObservationService identityObservations
     ) {
+        this.identityObservations = identityObservations;
         this.assets = assets;
         this.cis = cis;
         this.devices = devices;
@@ -89,6 +100,7 @@ public class PatchIngestionService {
         this.fixAssets = fixAssets;
         this.events = events;
         this.kbCveResolver = kbCveResolver;
+        this.hostSoftware = hostSoftware;
     }
 
     public record Result(
@@ -100,6 +112,7 @@ public class PatchIngestionService {
             int deploymentsUpserted,
             int statusesUpserted,
             int statusChanges,
+            int softwareRecords,
             List<String> warnings
     ) {}
 
@@ -120,6 +133,7 @@ public class PatchIngestionService {
                 warnings.add("Device " + safe(device.hostname()) + " matches more than one host; its patch state was skipped");
             }
         }
+        observeDeviceNetworks(provider, snapshot, assetByDevice);
 
         KbCveResolver.Lookup kbLookup = kbCveResolver.newLookup();
         Map<String, UUID> fixByPatch = new HashMap<>();
@@ -143,11 +157,70 @@ public class PatchIngestionService {
                     status.deploymentExternalId() == null ? null : deploymentIds.get(status.deploymentExternalId()),
                     now, counters);
         }
+        // Last: host software ingestion clears the persistence context.
+        int software = attachSoftware(tenant, provider, snapshot.software(), assetByDevice, warnings);
         return new Result(counters.matched, counters.created, counters.skipped, counters.patches, counters.cveLinks,
-                counters.deployments, counters.statuses, counters.changes, List.copyOf(warnings));
+                counters.deployments, counters.statuses, counters.changes, software, List.copyOf(warnings));
+    }
+
+    // ── Installed software ───────────────────────────────────────────────────────────────────
+
+    /**
+     * Installed applications become software inventory on the host the device already matched, through the
+     * shared host-software path, so they are classified and correlated like any other source's. The host itself
+     * is not updated: its name, owner and criticality stay as the source that owns them set them.
+     */
+    private int attachSoftware(Tenant tenant, PatchProviderType provider, List<PatchSnapshot.InstalledSoftware> software,
+                               Map<String, UUID> assetByDevice, List<String> warnings) {
+        if (software == null || software.isEmpty()) return 0;
+        Map<UUID, List<Map<String, String>>> rowsByAsset = new LinkedHashMap<>();
+        for (PatchSnapshot.InstalledSoftware app : software) {
+            UUID assetId = assetByDevice.get(app.deviceExternalId());
+            if (assetId == null || blank(app.displayName())) continue;
+            Map<String, String> row = new HashMap<>();
+            row.put("display_name", truncate(app.displayName().trim(), 255));
+            if (!blank(app.publisher())) row.put("publisher", truncate(app.publisher().trim(), 255));
+            if (!blank(app.version())) row.put("version", truncate(app.version().trim(), 255));
+            rowsByAsset.computeIfAbsent(assetId, ignored -> new ArrayList<>()).add(row);
+        }
+        if (rowsByAsset.isEmpty()) return 0;
+        Map<Ci, List<Map<String, String>>> rowsByCi = new LinkedHashMap<>();
+        for (Ci ci : cis.findByAsset_IdIn(rowsByAsset.keySet())) {
+            List<Map<String, String>> rows = rowsByAsset.remove(ci.getAsset().getId());
+            if (rows != null) rowsByCi.put(ci, rows);
+        }
+        if (!rowsByAsset.isEmpty()) {
+            warnings.add(rowsByAsset.size() + " matched host(s) have no configuration item; their installed software was skipped");
+        }
+        if (rowsByCi.isEmpty()) return 0;
+        String source = provider.name().toLowerCase(Locale.ROOT);
+        hostSoftware.ingestRowsForKnownHosts(tenant, source, rowsByCi,
+                new CmdbIngestionService.HostInventorySourceDescriptor(
+                        source + "-installed-software", source + "-installed-software", source, null, null,
+                        "application/json", null));
+        return rowsByCi.values().stream().mapToInt(List::size).sum();
     }
 
     // ── Devices ──────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Asset dedup §7.2: the MAC addresses a patch tool reports (Intune) become identity signals of the matched host.
+     * Serials and hostnames already reach the observation through {@code device_identities}.
+     */
+    private void observeDeviceNetworks(PatchProviderType provider, PatchSnapshot snapshot, Map<String, UUID> assetByDevice) {
+        boolean flushed = false;
+        for (PatchSnapshot.Device device : snapshot.devices()) {
+            UUID assetId = assetByDevice.get(device.externalId());
+            if (assetId == null || device.macAddresses().isEmpty()) continue;
+            if (!flushed) {
+                devices.flush();
+                flushed = true;
+            }
+            identityObservations.observeHost(assetId, new AssetIdentityObservationService.HostSignals(
+                    "patch-" + provider.name().toLowerCase(Locale.ROOT), null, device.hostname(),
+                    device.serialNumber(), null, null, null, null, device.macAddresses(), List.of()));
+        }
+    }
 
     private Optional<UUID> resolveDevice(Tenant tenant, PatchProviderType provider, PatchSnapshot.Device device,
                                          Instant now, Counters counters) {
@@ -194,13 +267,15 @@ public class PatchIngestionService {
     }
 
     private Match matchExisting(PatchSnapshot.Device device, String shortName) {
-        if (!blank(device.serialNumber())) {
+        // D4: a serial that many machines report (e.g. "To be filled by O.E.M.") never matches.
+        if (IdentityExclusions.usableSerial(device.serialNumber()) != null) {
             Set<UUID> bySerial = new LinkedHashSet<>();
             devices.findBySerialNumber(device.serialNumber().trim()).forEach(d -> bySerial.add(d.getAssetId()));
             if (bySerial.size() == 1) return new Match(bySerial.iterator().next(), false);
             if (bySerial.size() > 1) return Match.AMBIGUOUS;
         }
-        if (shortName == null) return Match.NONE;
+        // D1, D5: an IP address, an instance ID or a generic name ("localhost", "ip-10-0-0-5") is not a match key.
+        if (!HostIdentityNormalizer.usableAsMatchKey(shortName)) return Match.NONE;
         Set<UUID> byName = new LinkedHashSet<>();
         devices.findByNormalizedHostname(shortName).forEach(d -> byName.add(d.getAssetId()));
         assets.findHostsByShortName(shortName).forEach(a -> byName.add(a.getId()));
@@ -384,14 +459,10 @@ public class PatchIngestionService {
 
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────
 
+    /** The short hostname, or null for a blank name, an IP address or an instance ID (never "10" for 10.0.0.5). */
     static String shortHostname(String hostname) {
-        if (blank(hostname)) return null;
-        String trimmed = hostname.trim().toLowerCase(Locale.ROOT);
-        int backslash = trimmed.lastIndexOf('\\');
-        if (backslash >= 0) trimmed = trimmed.substring(backslash + 1);
-        int dot = trimmed.indexOf('.');
-        String shortName = dot > 0 ? trimmed.substring(0, dot) : trimmed;
-        return shortName.isBlank() ? null : truncate(shortName, 255);
+        String shortName = HostIdentityNormalizer.shortHostname(hostname);
+        return shortName == null || shortName.isBlank() ? null : truncate(shortName, 255);
     }
 
     static String normalizeKb(String kb) {

@@ -27,7 +27,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const frontend = path.resolve(here, '..');
 const versions = (args.versions ?? process.env.E2E_VERSIONS ?? 'ui2').split(',');
 if (versions.length !== 1 || versions[0] !== 'ui2') {
-  throw new Error('Candidate checks run only on UI 2. Use tools/rollback-rehearsal.mjs for the checksum-verified frozen UI 1 artifact.');
+  throw new Error('Candidate checks run only on UI 2.');
 }
 const JOURNEYS = ['findings', 'cve', 'inventory', 'governance', 'connect', 'experience'];
 const THEMES = ['dark', 'light'];

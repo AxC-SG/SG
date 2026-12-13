@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AZR-019",
   "version": "1.0.0",
-  "name": "Foundry MCP server uses NONE or UNKNOWN configured authentication",
-  "description": "Detects when foundry MCP server uses NONE or UNKNOWN configured authentication using only declared evidence.",
+  "name": "Foundry agent calls a tool server without a login",
+  "description": "The tool setting or its connection says no login is used.",
   "securityIntent": "Prevent the risk condition described by AGCF-AZR-019.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Use a project connection or a managed identity for the tool. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -15,27 +15,23 @@
     "mode": "ARTIFACT_FACTS",
     "artifactFacts": {
       "predicate": {
-        "fact": "mcp.configured_auth_type",
-        "in": [
-          "NONE",
-          "UNKNOWN",
-          ""
-        ]
-      }
+        "fact": "mcp.foundry_auth_authoritative",
+        "eq": false
+      },
+      "listAgents": true
     }
   },
   "baseEvidenceTiers": [
     "E0"
   ],
-  "conditionalCapabilities": [
-    "PURVIEW_CLASSIFICATION",
-    "FOUNDRY_AGENTS_OR_SEARCH_DATA_PLANE"
-  ],
+  "conditionalCapabilities": [],
   "defaultSelection": "REQUIRED",
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "MCP_SERVER"
+  ],
   "nativeKinds": [
     "AZURE_FOUNDRY_MCP_SERVER"
   ],
@@ -46,8 +42,8 @@
   "requiredResourceFamilies": [],
   "requiredFacts": [
     {
-      "factKey": "mcp.configured_auth_type",
-      "valueType": "STRING",
+      "factKey": "mcp.foundry_auth_authoritative",
+      "valueType": "BOOLEAN",
       "evidenceClasses": [
         "CONFIGURATION"
       ],
@@ -68,21 +64,11 @@
       "controlId": "LLM04",
       "mappingType": "PARTIAL",
       "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "IAM-13",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "IAM-18",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-019/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-019/1.0.0.json",
+  "trueMeans": "The tool setting or its connection says no login is used.",
+  "falseMeans": "The tool uses OAuth, a managed identity or a connection with a login. Custom headers and unread connections are unknown.",
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null
 }

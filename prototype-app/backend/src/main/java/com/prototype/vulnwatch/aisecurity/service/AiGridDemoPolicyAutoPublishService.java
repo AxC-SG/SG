@@ -55,6 +55,9 @@ public class AiGridDemoPolicyAutoPublishService {
                      where p.package_source_ref like :source
                        and p.package_digest is not null
                        and p.lifecycle in ('VALIDATED','APPROVED','PUBLISHED','CANARY')
+                       and not exists (select 1 from platform.ai_grid_policy_distribution d
+                                        where d.policy_id=p.policy_id and not d.available
+                                          and d.rollout_stage in ('PAUSED','RETIRED'))
                      order by p.policy_id,p.published_at desc nulls last,p.version desc
                     """, Map.of("source", BUNDLED_SOURCE), (rs, row) -> new Policy(
                     rs.getString("policy_id"), rs.getString("version"),

@@ -61,13 +61,6 @@
       "controlId": "LLM03",
       "mappingType": "PARTIAL",
       "rationale": "Unapproved runtime versions are a supply-chain risk."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "AIS-04",
-      "mappingType": "PARTIAL",
-      "rationale": "Approved-version enforcement is an application security control."
     }
   ],
   "parameterDefinitions": [],

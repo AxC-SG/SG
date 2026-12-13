@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AZR-005",
   "version": "1.0.0",
-  "name": "Azure AI diagnostic logging is disabled",
-  "description": "Detects when azure AI diagnostic logging is disabled using only declared evidence.",
+  "name": "Azure AI account does not send logs anywhere",
+  "description": "No diagnostic setting on the account has both a log turned on and a place to send it.",
   "securityIntent": "Prevent the risk condition described by AGCF-AZR-005.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "In the account, open Diagnostic settings, turn on the logs you need and choose a destination. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -28,11 +28,14 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "OTHER_AI_ARTIFACT"
+  ],
   "nativeKinds": [
-    "AZURE_DIAGNOSTIC_SETTINGS"
+    "AZURE_AI_ACCOUNTS"
   ],
   "requiredCapabilities": [
+    "AI_ACCOUNTS",
     "DIAGNOSTIC_SETTINGS"
   ],
   "requiredRelationships": [],
@@ -54,28 +57,9 @@
       "controlId": "LLM02",
       "mappingType": "PARTIAL",
       "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "LOG-03",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "LOG-07",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "LOG-09",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-005/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-005/1.0.0.json",
+  "trueMeans": "The log settings were all read, and none is on with a destination.",
+  "falseMeans": "At least one log is on and has a destination. If settings could not be read, the answer is unknown."
 }

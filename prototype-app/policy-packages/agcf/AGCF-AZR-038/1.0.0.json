@@ -55,20 +55,6 @@
       "controlId": "LLM03",
       "mappingType": "PARTIAL",
       "rationale": "AZURE IAM evidence contributes directly to this risk but is not a certification claim."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "IAM-05",
-      "mappingType": "PARTIAL",
-      "rationale": "AZURE IAM normalized evidence contributes to this control."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "IAM-18",
-      "mappingType": "PARTIAL",
-      "rationale": "AZURE IAM normalized evidence contributes to this control."
     }
   ],
   "parameterDefinitions": [],

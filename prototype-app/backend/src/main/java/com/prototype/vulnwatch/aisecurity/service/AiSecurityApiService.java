@@ -1058,6 +1058,7 @@ public class AiSecurityApiService {
                            f.status, f.title, f.evidence::text evidence_json,
                            f.first_observed_at, f.last_observed_at, f.closed_at resolved_at,
                            f.closed_reason, f.exception_type, f.suppression_reason, f.suppressed_until,
+                           f.risk_score, f.risk_reasons::text risk_reasons_json, f.due_at,
                            coalesce(review.disposition, 'UNREVIEWED') as disposition
                       from findings f
                       """ + FINDING_CONTEXT + FINDING_PATHS + """
@@ -1332,7 +1333,8 @@ public class AiSecurityApiService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "Unsupported value for parameter " + spec.key());
             }
-            validated.put(spec.key(), value.toUpperCase(Locale.ROOT));
+            // Lists hold names and addresses, where capital letters matter.
+            validated.put(spec.key(), "STRING_LIST".equals(spec.type()) ? value.trim() : value.toUpperCase(Locale.ROOT));
         }
         reevaluationService.preflight(tenant, policyId, new LinkedHashMap<>(validated));
         return tenantExecution.run(tenant, () -> transactionTemplate.execute(status -> {
@@ -1423,7 +1425,7 @@ public class AiSecurityApiService {
     private List<PolicyDefinition> catalogPolicies(Tenant tenant) {
         return jdbc.query("""
                 select distinct on (p.policy_id) p.policy_id,p.version,p.name,p.severity,p.artifact_types_json::text,
-                       p.required_resource_families_json::text,p.description,p.remediation,p.framework_mappings_json::text
+                       p.required_resource_families_json::text,p.description,p.remediation,platform.ai_grid_registered_framework_mappings(p.framework_mappings_json)::text framework_mappings_json
                   from %s p
                   join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id
                  where coalesce(p.evaluation_mode, '') not like 'RUNTIME_%%' and p.policy_id not like 'AGCF-RT-%%'
@@ -1438,7 +1440,7 @@ public class AiSecurityApiService {
     private java.util.Optional<PolicyDefinition> catalogDefinition(Tenant tenant, String policyId) {
         List<PolicyDefinition> definitions = jdbc.query("""
                 select p.policy_id,p.version,p.name,p.severity,p.artifact_types_json::text,
-                       p.required_resource_families_json::text,p.description,p.remediation,p.framework_mappings_json::text
+                       p.required_resource_families_json::text,p.description,p.remediation,platform.ai_grid_registered_framework_mappings(p.framework_mappings_json)::text framework_mappings_json
                   from %s p
                   join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id
                  where p.policy_id=:id and coalesce(p.evaluation_mode, '') not like 'RUNTIME_%%' and p.policy_id not like 'AGCF-RT-%%'
@@ -1750,6 +1752,7 @@ public class AiSecurityApiService {
                        f.status, f.title, f.evidence::text evidence_json,
                        f.first_observed_at, f.last_observed_at, f.closed_at resolved_at,
                        f.closed_reason, f.exception_type, f.suppression_reason, f.suppressed_until,
+                           f.risk_score, f.risk_reasons::text risk_reasons_json, f.due_at,
                        coalesce(review.disposition, 'UNREVIEWED') as disposition
                   from findings f
                   """ + FINDING_CONTEXT + FINDING_PATHS + """
@@ -1862,7 +1865,10 @@ public class AiSecurityApiService {
                 instant(rs, "last_observed_at"),
                 instant(rs, "resolved_at"),
                 rs.getString("closed_reason"),rs.getString("finding_kind"),readPathSummaries(rs.getString("path_summaries")),
-                rs.getString("exception_type"), rs.getString("suppression_reason"), instant(rs, "suppressed_until"));
+                rs.getString("exception_type"), rs.getString("suppression_reason"), instant(rs, "suppressed_until"),
+                rs.getDouble("risk_score"),
+                com.prototype.vulnwatch.service.FindingRiskReasons.parse(objectMapper, rs.getString("risk_reasons_json")),
+                instant(rs, "due_at"));
     }
 
     private RunResponse run(SyncRun run) {
@@ -2047,7 +2053,9 @@ public class AiSecurityApiService {
             String reviewDisposition, Instant firstObservedAt, Instant lastObservedAt, Instant resolvedAt
             , String closedReason, String findingKind, List<ExposurePathSummary> exposurePaths,
             /** DEFERRED, FALSE_POSITIVE or ACCEPTED_RISK on a SUPPRESSED finding; null otherwise or on a row with no stored type. */
-            String exceptionType, String suppressionReason, Instant suppressedUntil
+            String exceptionType, String suppressionReason, Instant suppressedUntil,
+            /** Risk (0–10) from the tenant's Findings Score configuration, the rules that set it, and its deadline. */
+            double riskScore, List<com.prototype.vulnwatch.service.FindingRisk.Reason> riskReasons, Instant dueAt
     ) {
     }
 

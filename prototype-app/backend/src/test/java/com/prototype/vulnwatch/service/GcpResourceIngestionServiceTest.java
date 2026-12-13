@@ -48,7 +48,8 @@ class GcpResourceIngestionServiceTest {
     void setUp() {
         tenant = new Tenant();
         tenant.setId(UUID.randomUUID());
-        service = new GcpResourceIngestionService(assets, cis, cmdb, new ObjectMapper(), mock(EntityManager.class));
+        service = new GcpResourceIngestionService(assets, cis, cmdb, new ObjectMapper(), mock(EntityManager.class),
+                mock(com.prototype.vulnwatch.service.assetidentity.AssetIdentityObservationService.class));
         when(assets.findByIdentifier(anyString())).thenAnswer(call -> stored.stream()
                 .filter(a -> call.getArgument(0).equals(a.getIdentifier())).findFirst());
         when(assets.save(any(Asset.class))).thenAnswer(call -> {

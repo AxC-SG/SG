@@ -73,7 +73,7 @@ class AiGridPolicyCatalogServiceTest {
 
         assertThrows(ResponseStatusException.class, () -> service.importDraft(
                 command("TEST_RELEASE", "[\"AI_ARTIFACT\"]", "[]", "[{\"factKey\":\"test.fact\",\"valueType\":\"BOOLEAN\"}]",
-                        "[{\"framework\":\"CSA_AICM\",\"frameworkVersion\":\"1.1\",\"controlId\":\"AIS-01\",\"mappingType\":\"INFORMATIVE\",\"rationale\":\"Legacy-only mapping.\"}]"),
+                        "[{\"framework\":\"OWASP_GENAI_LLM_TOP_10\",\"frameworkVersion\":\"2026\",\"controlId\":\"LLM01\",\"mappingType\":\"INFORMATIVE\",\"rationale\":\"Legacy-only mapping.\"}]"),
                 "test-actor"));
     }
 
@@ -84,7 +84,7 @@ class AiGridPolicyCatalogServiceTest {
 
         assertThrows(ResponseStatusException.class, () -> service.importDraft(
                 command("TEST_RELEASE", "[\"AI_ARTIFACT\"]", "[]", "[{\"factKey\":\"test.fact\",\"valueType\":\"BOOLEAN\"}]",
-                        "[{\"framework\":\"CSA_AICM\",\"frameworkVersion\":\"1.1\",\"controlId\":\"AIS-01\",\"mappingType\":\"SUPPORTING\",\"rationale\":\"This control is independently mapped to the policy's stated security intent.\"}]"),
+                        "[{\"framework\":\"OWASP_GENAI_LLM_TOP_10\",\"frameworkVersion\":\"2026\",\"controlId\":\"LLM01\",\"mappingType\":\"SUPPORTING\",\"rationale\":\"This control is independently mapped to the policy's stated security intent.\"}]"),
                 "test-actor"));
     }
 
@@ -95,7 +95,7 @@ class AiGridPolicyCatalogServiceTest {
 
         assertThrows(ResponseStatusException.class, () -> service.importDraft(
                 command("TEST_RELEASE", "[\"AI_ARTIFACT\"]", "[]", "[{\"factKey\":\"test.fact\",\"valueType\":\"BOOLEAN\"}]",
-                        "[{\"framework\":\"CSA_AICM\",\"frameworkVersion\":\"1.1\",\"controlId\":\"AIS-01\",\"mappingType\":\"SUPPORTING\",\"rationale\":\"AWS STORE normalized evidence contributes to this control.\"}]"),
+                        "[{\"framework\":\"OWASP_GENAI_LLM_TOP_10\",\"frameworkVersion\":\"2026\",\"controlId\":\"LLM01\",\"mappingType\":\"SUPPORTING\",\"rationale\":\"AWS STORE normalized evidence contributes to this control.\"}]"),
                 "test-actor"));
     }
 
@@ -191,7 +191,7 @@ class AiGridPolicyCatalogServiceTest {
     private AiGridPolicyCatalogService.PolicyPackageCommand command(
             String releaseFamily, String artifactTypes, String nativeKinds, String requiredFacts) {
         return command(releaseFamily, artifactTypes, nativeKinds, requiredFacts,
-                "[{\"framework\":\"CSA_AICM\",\"frameworkVersion\":\"1.1\",\"controlId\":\"AIS-01\",\"mappingType\":\"DIRECT\",\"rationale\":\"Test mapping.\"}]");
+                "[{\"framework\":\"OWASP_GENAI_LLM_TOP_10\",\"frameworkVersion\":\"2026\",\"controlId\":\"LLM01\",\"mappingType\":\"DIRECT\",\"rationale\":\"Test mapping.\"}]");
     }
 
     private AiGridPolicyCatalogService.PolicyPackageCommand command(
@@ -222,7 +222,7 @@ class AiGridPolicyCatalogServiceTest {
                 "TEST-RUNTIME-001", "1.0.0", "Runtime catalog test", "Validate runtime references.", "HIGH",
                 "POSTURE_FINDING", "PREVIEW", "[\"AI_AGENT\"]", "[]", "[]", "[]", "{}",
                 "RUNTIME_TEST", "Review the runtime action.",
-                "[{\"framework\":\"CSA_AICM\",\"frameworkVersion\":\"1.1\",\"controlId\":\"AIS-01\",\"mappingType\":\"DIRECT\",\"rationale\":\"Runtime decision enforcement is directly tested.\"}]",
+                "[{\"framework\":\"OWASP_GENAI_LLM_TOP_10\",\"frameworkVersion\":\"2026\",\"controlId\":\"LLM01\",\"mappingType\":\"DIRECT\",\"rationale\":\"Runtime decision enforcement is directly tested.\"}]",
                 "test://runtime-catalog", null, "[]", "[]", "[]", "TEST-OBJECTIVE", "AWS",
                 mode, definition, "[\"E1\"]", "[]", null, "AGCF_PHASE_2", "WAVE_2B",
                 findingAggregationGrain);

@@ -12,7 +12,6 @@ const id = (prefix, value) => `${prefix}-${String(value).padStart(3, '0')}`;
 const frameworkVersions = new Map([
   ['OWASP_GENAI_LLM_TOP_10', '2026'],
   ['OWASP_AGENTIC_TOP_10', '2026'],
-  ['CSA_AICM', '1.1'],
 ]);
 
 if (contract.release !== 'AGCF_PHASE_2') fail('release must be AGCF_PHASE_2');
@@ -85,7 +84,7 @@ if (entries.size !== 83) fail('explicit policy IDs must be unique');
 for (const policy of entries.values()) {
   if (policy.version !== '1.0.0' || policy.lifecycle !== 'VALIDATED' || policy.releaseStatus !== 'PAUSED') fail(`${policy.policyId} must be 1.0.0 VALIDATED/PAUSED`);
   if (policy.releaseFamily !== 'AGCF_PHASE_2' || !policy.provider || !policy.name || !policy.description) fail(`${policy.policyId} is missing package metadata`);
-  if (!policy.requiredCapabilities?.length || !policy.requiredFacts || !policy.evaluationDefinition || !policy.frameworkMappings?.length) fail(`${policy.policyId} is missing executable contract metadata`);
+  if (!policy.requiredCapabilities?.length || !policy.requiredFacts || !policy.evaluationDefinition || !Array.isArray(policy.frameworkMappings)) fail(`${policy.policyId} is missing executable contract metadata`);
   for (const mapping of policy.frameworkMappings) {
     if (frameworkVersions.get(mapping.framework) !== mapping.frameworkVersion
         || !['DIRECT', 'PARTIAL', 'SUPPORTING'].includes(mapping.mappingType)

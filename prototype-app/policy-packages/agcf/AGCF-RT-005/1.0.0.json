@@ -79,13 +79,6 @@
       "controlId": "LLM06",
       "mappingType": "PARTIAL",
       "rationale": "Excessive agency is realised when approval gates do not hold."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "GRC-05",
-      "mappingType": "PARTIAL",
-      "rationale": "Approval enforcement is a governance control."
     }
   ],
   "parameterDefinitions": [],

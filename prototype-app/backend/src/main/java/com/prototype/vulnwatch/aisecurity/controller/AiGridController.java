@@ -2,6 +2,7 @@ package com.prototype.vulnwatch.aisecurity.controller;
 
 import com.prototype.vulnwatch.aisecurity.service.AiGridApiService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridCapabilityService;
+import com.prototype.vulnwatch.aisecurity.service.AiGridHealthCheckService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridOwnerAssignmentService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridPolicyPortfolioService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridManifestApprovalService;
@@ -46,6 +47,7 @@ public class AiGridController {
     private final ObjectProvider<AiGridManifestApprovalService> manifestApprovals;
     private final ObjectProvider<AiGridRuntimeTelemetryReadinessService> runtimeTelemetryReadiness;
     private final ObjectProvider<AiGridOwnerAssignmentService> ownerAssignments;
+    private final ObjectProvider<AiGridHealthCheckService> healthChecks;
 
     public AiGridController(WorkspaceService workspaces, RequestActorService actors,
                             AiSecurityAccessService access, AiGridApiService api,
@@ -55,7 +57,8 @@ public class AiGridController {
                             AiGridPolicyPortfolioService policyPortfolio,
                             ObjectProvider<AiGridManifestApprovalService> manifestApprovals,
                             ObjectProvider<AiGridRuntimeTelemetryReadinessService> runtimeTelemetryReadiness,
-                            ObjectProvider<AiGridOwnerAssignmentService> ownerAssignments) {
+                            ObjectProvider<AiGridOwnerAssignmentService> ownerAssignments,
+                            ObjectProvider<AiGridHealthCheckService> healthChecks) {
         this.workspaces = workspaces;
         this.actors = actors;
         this.access = access;
@@ -67,6 +70,7 @@ public class AiGridController {
         this.manifestApprovals = manifestApprovals;
         this.runtimeTelemetryReadiness = runtimeTelemetryReadiness;
         this.ownerAssignments = ownerAssignments;
+        this.healthChecks = healthChecks;
     }
 
     @GetMapping("/ai-systems")
@@ -114,6 +118,11 @@ public class AiGridController {
     public List<AiExposureIntelligenceService.ExposurePriority> exposurePriorities() {
         return intelligence.priorities(tenant());
     }
+    @GetMapping("/ai-health-problems")
+    public List<AiGridHealthCheckService.HealthProblem> healthProblems() {
+        return healthChecks.getObject().problems(tenant());
+    }
+
     @GetMapping("/ai-action-queue")
     public List<AiExposureIntelligenceService.ActionQueueItem> actionQueue() { return intelligence.actionQueue(tenant()); }
     @GetMapping("/ai-assets/{id}/posture")

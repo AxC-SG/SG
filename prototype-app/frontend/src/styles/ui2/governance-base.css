@@ -1111,6 +1111,20 @@
   font-size: 0.72rem;
 }
 
+:where(html[data-ui='2']) .ai-policy-framework-logos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+:where(html[data-ui='2']) .ai-policy-framework-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--dp-text);
+  font-size: 0.75rem;
+}
+
 :where(html[data-ui='2']) .ai-policy-provider-logos {
   display: flex;
   align-items: center;

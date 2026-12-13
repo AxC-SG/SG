@@ -126,7 +126,7 @@ Fresh browser evidence remains **pending**. The UI implementation owner must:
 4. Reproduce each candidate UI defect and record route, role/entitlement, state, viewport/theme, expected/actual and evidence path. Reclassify already-fixed items, including recent public/auth fixes; do not create tickets from stale screenshots alone.
 5. Add keyboard, zoom and workbench transition checks missing from the representative sweep. Any live write/persistence verification belongs to separately identified disposable test data and the non-UI dependencies.
 
-Use the [canonical browser instructions](../ui2-styles-and-rollback.md#browser-gates). Do not fake the Playwright image environment, loosen assertions/tolerances, or update baselines just to remove failures. A pass against known axe/journey baselines is a regression comparison, not zero defects. If an environment check cannot run, record the missing prerequisite and leave that evidence pending.
+Use the [canonical browser instructions](../../../docs/ui/ui2-styles.md#browser-gates). Do not fake the Playwright image environment, loosen assertions/tolerances, or update baselines just to remove failures. A pass against known axe/journey baselines is a regression comparison, not zero defects. If an environment check cannot run, record the missing prerequisite and leave that evidence pending.
 
 ### Stage 0 evidence record — October 29, 2026
 

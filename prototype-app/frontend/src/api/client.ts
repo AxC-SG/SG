@@ -23,6 +23,7 @@ import type {
   FindingQueueUpsertRequest,
   FindingPage,
   FindingsFilterModel,
+  FindingOwnerNotification,
   FindingSummary
 } from '../features/findings/types';
 import type {
@@ -68,6 +69,7 @@ import type {
   ClusterImpactResult,
   ConnectorIssueGroup,
   CorrelationOverridePayload,
+  EcosystemMatchRateReport,
   NormalizationOverridePayload,
   OperationalDashboard,
   PerformanceScorecard,
@@ -682,6 +684,42 @@ export type AiBomDeclaredResource = {
   ownership?: AiOwnershipEnvelope | null;
 };
 
+/** AI tools on endpoints: catalogued AI applications in host software inventory, counted per machine. */
+export type EndpointAiToolVersion = { version: string; machineCount: number; openFindings: number };
+
+export type EndpointAiTool = {
+  key: string;
+  name: string;
+  aiSoftwareClass: string | null;
+  aiSoftwareClassLabel: string | null;
+  machineCount: number;
+  openFindings: number;
+  versions: EndpointAiToolVersion[];
+  sources: string[];
+  lastObservedAt: string | null;
+};
+
+export type EndpointAiToolsSummary = {
+  tools: EndpointAiTool[];
+  machineCount: number;
+  sources: string[];
+  truncated: boolean;
+  coverageNote: string;
+};
+
+export type EndpointAiToolMachine = {
+  machineId: string;
+  assetId: string;
+  assetName: string | null;
+  version: string | null;
+  sources: string[];
+  reportingHosts: number;
+  openFindings: number;
+  lastObservedAt: string | null;
+};
+
+export type EndpointAiToolMachines = { tool: EndpointAiTool; machines: EndpointAiToolMachine[]; truncated: boolean };
+
 export type AiBomCorrelationEvidence = {
   paths: Array<{
     id: string; findingId: string; status: 'ACTIVE' | 'RETIRED'; bomId: string; sourceRevision: number;
@@ -860,6 +898,7 @@ import type {
   AiGridExposureDetail,
   AiExposureIntelligenceOverview,
   AiExposurePriority,
+  AiHealthProblem,
   AiActionQueueItem,
   AiAssetPosture,
   PolicyAssistExplanation,
@@ -1255,6 +1294,8 @@ function buildFindingsSearchParams(params?: FindingsFilterModel): URLSearchParam
   params?.findingKind?.forEach((value) => searchParams.append('findingKind', value));
   params?.affectedAiResourceId?.forEach((value) => searchParams.append('affectedAiResourceId', value));
   if (params?.hasAffectedAiResource != null) searchParams.set('hasAffectedAiResource', String(params.hasAffectedAiResource));
+  if (params?.malicious != null) searchParams.set('malicious', String(params.malicious));
+  if (params?.aiSoftware != null) searchParams.set('aiSoftware', String(params.aiSoftware));
   if (params?.ownerTeamId) searchParams.set('ownerTeamId', params.ownerTeamId);
   if (params?.ownershipStatus) searchParams.set('ownershipStatus', params.ownershipStatus);
   params?.exceptionType?.forEach((value) => searchParams.append('exceptionType', value));
@@ -1409,6 +1450,7 @@ export const api = {
   getOperationalOverview: () => request<OperationalSectionResponse<OperationalDashboard['executiveHealth']>>('/operations/overview'),
   getOperationalIngestionEfficiency: () => request<OperationalSectionResponse<OperationalDashboard['ingestionEfficiency']>>('/operations/ingestion-efficiency'),
   getOperationalNormalizationQuality: () => request<OperationalSectionResponse<OperationalDashboard['normalizationQuality']>>('/operations/normalization-quality'),
+  getEcosystemMatchRates: () => request<EcosystemMatchRateReport>('/operations/ecosystem-match-rates'),
   getOperationalCorrelationEffectiveness: () => request<OperationalSectionResponse<OperationalDashboard['correlationEffectiveness']>>('/operations/correlation-effectiveness'),
   getOperationalNoiseLifecycle: () => request<OperationalSectionResponse<OperationalDashboard['noiseLifecycle']>>('/operations/noise-lifecycle'),
   getOperationalApiReadPath: () => request<OperationalSectionResponse<OperationalDashboard['apiReadPath']>>('/operations/api-read-path'),
@@ -1786,7 +1828,7 @@ export const api = {
   executeAutoCloseNow: () => request<{ updated: number }>('/risk-policy/auto-close/execute-now', {
     method: 'POST'
   }),
-  recomputeFindingsScores: () => request<{ updated: number }>('/risk-policy/recompute-findings-scores', {
+  recomputeFindingsScores: () => request<{ queued: number }>('/risk-policy/recompute-findings-scores', {
     method: 'POST'
   }),
   // ── Ownership & Directory (ownership MVP plan §8) ─────────────────────────
@@ -2080,6 +2122,7 @@ export const api = {
   },
   getAiExposureIntelligenceOverview: () => request<AiExposureIntelligenceOverview>('/ai-overview'),
   listAiExposurePriorities: () => request<AiExposurePriority[]>('/ai-exposure-priorities'),
+  listAiHealthProblems: () => request<AiHealthProblem[]>('/ai-health-problems'),
   listAiActionQueue: () => request<AiActionQueueItem[]>('/ai-action-queue'),
   getAiAssetPosture: (artifactId: string) => request<AiAssetPosture>(
     `/ai-assets/${encodeURIComponent(artifactId)}/posture`,
@@ -2228,6 +2271,14 @@ export const api = {
   updateFindingWorkflow: (findingId: string, payload: Record<string, unknown>) =>
     request(`/findings/${encodeURIComponent(findingId)}/workflow`, {
       method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  /** Closes an open malicious-package finding whose package is gone, once the owner confirms rotation and a persistence check. */
+  getFindingOwnerNotifications: (findingId: string) =>
+    request<FindingOwnerNotification[]>(`/findings/${encodeURIComponent(findingId)}/owner-notifications`),
+  attestMaliciousRemoval: (findingId: string, payload: { credentialsRotated: boolean; persistenceChecked: boolean; note?: string }) =>
+    request<Finding>(`/findings/${encodeURIComponent(findingId)}/malicious-removal-attestation`, {
+      method: 'POST',
       body: JSON.stringify(payload),
     }),
   createFindingIncident: (findingId: string, payload: CreateServiceNowIncidentRequest) =>
@@ -2794,6 +2845,10 @@ export const api = {
       `/bom/declared-resources${deploymentState ? `?deploymentState=${deploymentState}` : ''}`),
   listAiBomSetupActions: () =>
     request<BomSetupAction[]>('/bom/declared-resources/setup-actions'),
+  listEndpointAiTools: () =>
+    request<EndpointAiToolsSummary>('/inventory/ai-tools'),
+  listEndpointAiToolMachines: (toolKey: string) =>
+    request<EndpointAiToolMachines>(`/inventory/ai-tools/${encodeURIComponent(toolKey)}/machines`),
   getAiBomDeclaredResource: (resourceId: string) =>
     request<AiBomDeclaredResourceDetail>(`/bom/declared-resources/${encodeURIComponent(resourceId)}`),
   getAiBomDeclaredResourceFindings: (resourceId: string) =>

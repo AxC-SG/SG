@@ -81,6 +81,14 @@ public class OrgCveRecordService {
         this.approvedIntelligence=approvedIntelligence;this.sourceSettings=sourceSettings;
     }
 
+    private com.prototype.vulnwatch.service.assetidentity.CanonicalReadService canonicalReads;
+
+    /** Asset dedup Phase 4: with the tenant's ASSET_COUNTS reader on, affected assets are counted per canonical asset. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCanonicalReads(com.prototype.vulnwatch.service.assetidentity.CanonicalReadService canonicalReads) {
+        this.canonicalReads = canonicalReads;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
     public void setTransactionManager(PlatformTransactionManager transactionManager) {
         if (transactionManager == null) {
@@ -192,6 +200,10 @@ public class OrgCveRecordService {
                     }
                 });
 
+        Map<UUID, Long> canonicalAssetCounts = canonicalReads != null
+                && canonicalReads.isEnabled(com.prototype.vulnwatch.service.assetidentity.CanonicalReadService.Reader.ASSET_COUNTS)
+                ? canonicalReads.canonicalMatchedAssetCounts(existingVulnerabilityIds) : null;
+
         // Source settings are tenant-scoped and stable for this batch. Avoid querying
         // every configured provider again for each vulnerability in the catalog.
         var enabledSources = sourceSettings.enabledSourcesForCorrelation(tenant);
@@ -215,6 +227,9 @@ public class OrgCveRecordService {
             long matchedSoftwareCount = applicabilityAggregate == null ? 0 : applicabilityAggregate.getMatchedSoftwareCount();
             long applicableComponentCount = applicabilityAggregate == null ? 0 : applicabilityAggregate.getApplicableComponentCount();
             long matchedAssetCount = applicabilityAggregate == null ? 0 : applicabilityAggregate.getMatchedAssetCount();
+            if (canonicalAssetCounts != null && matchedAssetCount > 0) {
+                matchedAssetCount = canonicalAssetCounts.getOrDefault(vulnerabilityId, matchedAssetCount);
+            }
             long noPatchComponentCount = agg == null ? 0 : agg.getNoPatchCount();
             long impactedComponentCount = agg == null ? 0 : agg.getImpactedCount();
             long underInvestigationComponentCount = agg == null ? 0 : agg.getUnderInvestigationCount();

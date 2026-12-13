@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AZR-011",
   "version": "1.0.0",
-  "name": "Azure RAI policy has no content-filter definitions",
-  "description": "Detects when azure RAI policy has no content-filter definitions using only declared evidence.",
+  "name": "Azure content filter policy lists no filters",
+  "description": "The content filter policy's own list of filters is empty.",
   "securityIntent": "Prevent the risk condition described by AGCF-AZR-011.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Open the content filter policy in Azure AI Foundry and add filters for the harm types you need to block. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -28,7 +28,9 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "AI_GUARDRAIL"
+  ],
   "nativeKinds": [
     "AZURE_RAI_POLICIES"
   ],
@@ -61,14 +63,9 @@
       "controlId": "LLM10",
       "mappingType": "PARTIAL",
       "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "TVM-13",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-011/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-011/1.0.0.json",
+  "trueMeans": "The filter list was read and is empty.",
+  "falseMeans": "The filter list has at least one filter."
 }

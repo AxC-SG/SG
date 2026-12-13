@@ -73,13 +73,6 @@
       "controlId": "ASI04",
       "mappingType": "DIRECT",
       "rationale": "Undeclared components break the agent supply chain contract."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "AIS-04",
-      "mappingType": "PARTIAL",
-      "rationale": "Component allowlisting is an application security control."
     }
   ],
   "parameterDefinitions": [],

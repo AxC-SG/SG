@@ -1,5 +1,7 @@
 package com.prototype.vulnwatch.service.sbomingestion;
 
+import com.prototype.vulnwatch.service.assetidentity.ApplicationIdentifierNormalizer;
+
 import com.prototype.vulnwatch.client.GithubApiClient;
 import com.prototype.vulnwatch.domain.BomType;
 import com.prototype.vulnwatch.domain.AssetType;
@@ -9,7 +11,10 @@ import com.prototype.vulnwatch.dto.BomIngestionResultResponse;
 import com.prototype.vulnwatch.dto.GithubSbomIngestionBatchResponse;
 import com.prototype.vulnwatch.dto.GithubSbomIngestionRequest;
 import com.prototype.vulnwatch.dto.SbomIngestionResponse;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.prototype.vulnwatch.repo.BomSourceRepository;
 import com.prototype.vulnwatch.service.BomIngestionOrchestrator;
+import com.prototype.vulnwatch.service.BomInventoryReadService;
 import com.prototype.vulnwatch.service.SbomIngestionService;
 import java.io.IOException;
 import java.time.Instant;
@@ -23,21 +28,33 @@ import org.springframework.stereotype.Service;
 @Service
 public class GithubSbomIngestionCoordinator {
 
+    private static final int MAX_AI_CONFIG_FILES = 200;
+    private static final int MAX_AI_CONFIG_DECLARATIONS = 500;
+
     private final GithubApiClient githubApiClient;
     private final SbomFetchGuardService sbomFetchGuardService;
     private final SbomUploadSupportService sbomUploadSupportService;
     private final BomIngestionOrchestrator bomIngestionOrchestrator;
+    private final BomSourceRepository bomSourceRepository;
+    private final BomInventoryReadService bomInventoryReadService;
+    private final ObjectMapper objectMapper;
 
     public GithubSbomIngestionCoordinator(
             GithubApiClient githubApiClient,
             SbomFetchGuardService sbomFetchGuardService,
             SbomUploadSupportService sbomUploadSupportService,
-            BomIngestionOrchestrator bomIngestionOrchestrator
+            BomIngestionOrchestrator bomIngestionOrchestrator,
+            BomSourceRepository bomSourceRepository,
+            BomInventoryReadService bomInventoryReadService,
+            ObjectMapper objectMapper
     ) {
         this.githubApiClient = githubApiClient;
         this.sbomFetchGuardService = sbomFetchGuardService;
         this.sbomUploadSupportService = sbomUploadSupportService;
         this.bomIngestionOrchestrator = bomIngestionOrchestrator;
+        this.bomSourceRepository = bomSourceRepository;
+        this.bomInventoryReadService = bomInventoryReadService;
+        this.objectMapper = objectMapper;
     }
 
     public GithubSbomIngestionBatchResponse ingestFromGithub(Tenant tenant, GithubSbomIngestionRequest request) throws IOException {
@@ -375,6 +392,143 @@ public class GithubSbomIngestionCoordinator {
                 componentsIngested, findingsGenerated, results);
     }
 
+    /**
+     * Scans one repository's AI tool configuration (MCP server definitions and workflow actions) and reports the
+     * packages with an exact version as components of the repository asset; everything else is listed as not
+     * assessed. When nothing assessable remains, the previous scan is withdrawn rather than left standing.
+     */
+    public GithubSbomIngestionBatchResponse ingestAiConfigFromGithub(Tenant tenant, GithubSbomIngestionRequest request)
+            throws IOException {
+        String owner = normalize(request.owner());
+        String repo = normalize(request.repo() == null ? "" : request.repo());
+        if (owner.isBlank()) {
+            throw new IOException("GitHub owner is required");
+        }
+        if (repo.isBlank()) {
+            throw new IOException("GitHub repository is required for the AI configuration scan");
+        }
+        String assetName = resolveSingleGithubAssetName(owner, repo, request.assetName());
+        String assetIdentifier = resolveSingleGithubAssetIdentifier(owner, repo, request.assetIdentifier());
+
+        List<GithubApiClient.GithubRepoFileRef> files;
+        try {
+            files = githubApiClient.listRepoFiles(owner, repo, RepositoryAiConfigScanner::isScannedPath);
+        } catch (IOException ex) {
+            sbomUploadSupportService.recordGithubFetchFailureEvidence(
+                    tenant, AssetType.APPLICATION, assetName, assetIdentifier, owner, repo,
+                    owner + "/" + repo + " (AI configuration scan)", ex.getMessage());
+            throw ex;
+        }
+        files = files.stream().sorted(java.util.Comparator.comparing(GithubApiClient.GithubRepoFileRef::path))
+                .limit(MAX_AI_CONFIG_FILES).toList();
+
+        List<GithubRepoIngestionResult> results = new ArrayList<>();
+        List<RepositoryAiConfigScanner.Declaration> declarations = new ArrayList<>();
+        List<Map<String, Object>> fileEvidence = new ArrayList<>();
+        int filesFailed = 0;
+        for (GithubApiClient.GithubRepoFileRef file : files) {
+            try {
+                byte[] content = githubApiClient.fetchRepoFileContent(owner, repo, file.path());
+                sbomFetchGuardService.ensurePayloadWithinLimit(content.length);
+                List<RepositoryAiConfigScanner.Declaration> found = RepositoryAiConfigScanner.scan(
+                        file.path(), new String(content, java.nio.charset.StandardCharsets.UTF_8), objectMapper);
+                declarations.addAll(found);
+                fileEvidence.add(Map.of("path", file.path(), "sha", file.sha() == null ? "" : file.sha()));
+                results.add(new GithubRepoIngestionResult(owner, repo, file.path(), "SUCCESS", found.size(), 0,
+                        found.size() + " package declarations"));
+            } catch (IOException ex) {
+                filesFailed++;
+                results.add(new GithubRepoIngestionResult(owner, repo, file.path(), "FAILURE", null, null, ex.getMessage()));
+            }
+        }
+        if (!files.isEmpty() && filesFailed == files.size()) {
+            throw new IOException("Failed to read any AI configuration file from " + owner + "/" + repo + ". "
+                    + results.get(results.size() - 1).message());
+        }
+
+        Map<String, RepositoryAiConfigScanner.Declaration> assessable = new java.util.TreeMap<>();
+        List<Map<String, Object>> declarationEvidence = new ArrayList<>();
+        for (RepositoryAiConfigScanner.Declaration declaration : declarations) {
+            if (declaration.assessable()) {
+                assessable.putIfAbsent(declaration.purl(), declaration);
+            } else {
+                results.add(new GithubRepoIngestionResult(owner, repo, declaration.file(), "NOT_ASSESSED", null, null,
+                        declaration.reference() + " is not pinned to an exact version (" + declaration.pinning() + ")"));
+            }
+            if (declarationEvidence.size() < MAX_AI_CONFIG_DECLARATIONS) {
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("kind", declaration.kind().name());
+                entry.put("file", declaration.file());
+                entry.put("ecosystem", declaration.ecosystem());
+                entry.put("name", declaration.name());
+                entry.put("version", declaration.version());
+                entry.put("pinning", declaration.pinning().name());
+                entry.put("reference", declaration.reference());
+                declarationEvidence.add(entry);
+            }
+        }
+
+        if (assessable.isEmpty()) {
+            withdrawPreviousAiConfigScan(tenant, assetIdentifier);
+            return new GithubSbomIngestionBatchResponse(files.size(), results.size(), files.size() - filesFailed,
+                    filesFailed, 0, 0, results);
+        }
+
+        byte[] document = aiConfigDocument(assetName, assessable.values());
+        sbomFetchGuardService.ensurePayloadWithinLimit(document.length);
+        Map<String, Object> evidence = new LinkedHashMap<>();
+        evidence.put("ingestionMode", "github-ai-config");
+        evidence.put("owner", owner);
+        evidence.put("repo", repo);
+        evidence.put("files", fileEvidence);
+        evidence.put("declarations", declarationEvidence);
+        evidence.put("fetchedAt", Instant.now());
+        SbomIngestionSourceMetadata metadata = new SbomIngestionSourceMetadata(
+                "GITHUB_REPOSITORY",
+                "github",
+                owner + "/" + repo,
+                null,
+                null,
+                "application/json",
+                (long) document.length,
+                sbomUploadSupportService.toJson(evidence)
+        );
+        BomIngestionResultResponse result = bomIngestionOrchestrator.ingestGithubRepoAiConfig(
+                tenant, assetName, assetIdentifier, document, metadata);
+        return new GithubSbomIngestionBatchResponse(files.size(), results.size(), files.size() - filesFailed,
+                filesFailed, result.componentCount(), result.findingsGenerated(), results);
+    }
+
+    private void withdrawPreviousAiConfigScan(Tenant tenant, String assetIdentifier) {
+        bomSourceRepository.findBySourceKey(BomIngestionOrchestrator.githubAiConfigSourceKey(assetIdentifier))
+                .map(source -> source.getCurrentBomId())
+                .ifPresent(bomId -> bomInventoryReadService.softDelete(tenant, bomId));
+    }
+
+    /** A CycloneDX document of the assessable declarations, sorted and without timestamps so an unchanged scan is identical. */
+    private byte[] aiConfigDocument(String assetName, java.util.Collection<RepositoryAiConfigScanner.Declaration> declarations)
+            throws IOException {
+        var root = objectMapper.createObjectNode();
+        root.put("bomFormat", "CycloneDX");
+        root.put("specVersion", "1.6");
+        root.put("version", 1);
+        root.putObject("metadata").putObject("component").put("type", "application").put("name", assetName);
+        var components = root.putArray("components");
+        for (RepositoryAiConfigScanner.Declaration declaration : declarations) {
+            var component = components.addObject();
+            component.put("type", "library");
+            component.put("name", declaration.name());
+            component.put("version", declaration.version());
+            component.put("purl", declaration.purl());
+            component.put("bom-ref", declaration.purl());
+        }
+        try {
+            return objectMapper.writeValueAsBytes(root);
+        } catch (Exception failure) {
+            throw new IOException("Failed to build the AI configuration document", failure);
+        }
+    }
+
     private BomType bomTypeForPath(String path) {
         if (path == null) return BomType.SBOM;
         return switch (path.trim().toLowerCase(Locale.ROOT)) {
@@ -578,7 +732,8 @@ public class GithubSbomIngestionCoordinator {
         if (override == null || override.isBlank()) {
             return defaultGithubAssetIdentifier(owner, repo);
         }
-        return override.trim();
+        // D7: an override is normalized like every other application identifier.
+        return ApplicationIdentifierNormalizer.normalize(override);
     }
 
     private String normalize(String value) {

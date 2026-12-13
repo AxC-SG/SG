@@ -43,7 +43,6 @@ class FindingCorrelationMutationServiceTest {
     @Mock private CorrelationCandidateService correlationCandidateService;
     @Mock private ImpactEvaluationService impactEvaluationService;
     @Mock private VexAssertionMatchService vexAssertionMatchService;
-    @Mock private FindingSlaService findingSlaService;
 
     private FindingCorrelationMutationService service;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -54,7 +53,7 @@ class FindingCorrelationMutationServiceTest {
                 correlationCandidateService,
                 impactEvaluationService,
                 vexAssertionMatchService,
-                findingSlaService,
+                TestFindingRisk.create(),
                 objectMapper
         );
     }
@@ -196,10 +195,11 @@ class FindingCorrelationMutationServiceTest {
         PrecedenceResolverService.PrecedenceResolution res = resolution();
         Instant now = Instant.now();
 
-        when(findingSlaService.deriveDueAt(any(), any(Double.class), any(), any())).thenReturn(null);
+        vuln.setSeverity("HIGH");
+        vuln.setInKev(true);
 
         Finding finding = service.createFinding(
-                tenant, asset, comp, vuln, selected, res, 7.5, null, now, new RiskPolicy()
+                tenant, asset, comp, vuln, selected, res, vuln, null, now, new RiskPolicy()
         );
 
         assertNotNull(finding);
@@ -207,7 +207,11 @@ class FindingCorrelationMutationServiceTest {
         assertEquals(FindingDecisionState.AFFECTED, finding.getDecisionState());
         assertEquals(FindingCreationSource.AUTOMATIC, finding.getCreationSource());
         assertEquals("cpe-nvd", finding.getMatchedBy());
-        assertEquals(7.5, finding.getRiskScore());
+        // Default configuration: HIGH 3 + KEV 3, scored through the single Risk write path with its reasons.
+        assertEquals(6.0, finding.getRiskScore());
+        org.assertj.core.api.Assertions.assertThat(finding.getRiskReasons()).contains("VULNERABILITY.isInKev");
+        assertEquals(now, finding.getRiskScoredAt());
+        assertNotNull(finding.getDueAt());
         assertEquals(0.92, finding.getConfidenceScore());
         assertNull(finding.getSuppressionReason());
         assertNull(finding.getSuppressedUntil());

@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AZR-006",
   "version": "1.0.0",
-  "name": "Diagnostic settings have no enabled destination",
-  "description": "Detects when diagnostic settings have no enabled destination using only declared evidence.",
+  "name": "Azure diagnostic setting has no destination",
+  "description": "The diagnostic setting names nowhere to send logs.",
   "securityIntent": "Prevent the risk condition described by AGCF-AZR-006.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Open the diagnostic setting and choose a destination, or delete the setting. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -28,7 +28,9 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "OTHER_AI_ARTIFACT"
+  ],
   "nativeKinds": [
     "AZURE_DIAGNOSTIC_SETTINGS"
   ],
@@ -54,21 +56,9 @@
       "controlId": "LLM02",
       "mappingType": "PARTIAL",
       "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "LOG-02",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "LOG-07",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-006/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AZR-006/1.0.0.json",
+  "trueMeans": "No workspace, storage account, event hub or partner is configured.",
+  "falseMeans": "At least one destination is configured."
 }

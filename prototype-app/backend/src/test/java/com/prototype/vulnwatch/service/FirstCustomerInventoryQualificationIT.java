@@ -428,7 +428,7 @@ class FirstCustomerInventoryQualificationIT {
                     update risk_policies set findings_score_config=?::jsonb
                     """, """
                     [{"table":"VULNERABILITY","column":"epssScore",
-                      "values":[{"operator":">=","value":"0.9","weight":1.0}]}]
+                      "values":[{"operator":">=","value":"0.9","points":10}]}]
                     """);
         });
     }

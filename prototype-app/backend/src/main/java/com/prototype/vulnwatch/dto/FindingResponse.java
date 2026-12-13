@@ -50,7 +50,13 @@ public record FindingResponse(
         Integer eolDaysRemaining,
         String incidentId,
         String incidentStatus,
-        Double findingsScore,
+        /**
+         * The Findings Score rules that set {@code riskScore}, strongest first, as stored with it by
+         * {@code FindingRiskService}. Empty when no rule matched or the finding has not been scored yet.
+         */
+        java.util.List<com.prototype.vulnwatch.service.FindingRisk.Reason> riskReasons,
+        /** When Risk last changed; null until the finding is first scored. */
+        Instant riskScoredAt,
         UUID suppressedByRuleId,
         String suppressedByRuleName,
         Integer consecutiveMisses,
@@ -83,6 +89,10 @@ public record FindingResponse(
         /** DEFERRED, FALSE_POSITIVE or ACCEPTED_RISK on a SUPPRESSED finding; null otherwise. */
         String exceptionType,
         /** The assigned application principal (an active workspace member), or null. Release 3 F8. */
-        UUID assigneePrincipalId
+        UUID assigneePrincipalId,
+        /** The vulnerability is a malicious package (OSV {@code MAL-} ID): remove it, do not upgrade. */
+        boolean malicious,
+        /** {@code AiSoftwareCatalog} class of the component (for example AI_GATEWAY), or null when not AI software. */
+        String aiSoftwareClass
 ) {
 }

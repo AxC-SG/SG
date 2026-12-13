@@ -55,20 +55,6 @@
       "controlId": "LLM03",
       "mappingType": "DIRECT",
       "rationale": "AZURE evidence directly evaluates this mapped risk. The mapping does not make the policy effective until validation and rollout gates pass."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "IAM-05",
-      "mappingType": "PARTIAL",
-      "rationale": "AZURE IAM normalized evidence contributes to this control."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "IAM-18",
-      "mappingType": "PARTIAL",
-      "rationale": "AZURE IAM normalized evidence contributes to this control."
     }
   ],
   "parameterDefinitions": [],

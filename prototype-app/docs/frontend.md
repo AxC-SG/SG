@@ -29,11 +29,11 @@ Versions above describe declared package constraints; `package-lock.json` pins r
 
 The app is a pure SPA. There is no SSR. All pages are lazy-loaded via `React.lazy`. The dev server runs strictly on port 5173 (`--strictPort`). Vite proxies `/api/**` to `http://localhost:8080` in dev so the frontend calls the backend without a separate CORS config.
 
-**Quality gate order:** `lint` → `typecheck` → `build` → `test:coverage`. Pull request browser CI builds and checks the UI 2 artifact and runs fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full route and accessibility sweep and screenshot comparison. See [browser gates](<../Working Knowledge/New UI 2.0/ui2-styles-and-rollback.md#browser-gates>).
+**Quality gate order:** `lint` → `typecheck` → `build` → `test:coverage`. Pull request browser CI builds and checks the UI 2 artifact and runs fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full route and accessibility sweep and screenshot comparison.
 
-**New development:** follow [the UI development standard](<../Working Knowledge/New UI 2.0/ui-development-standard.md>) for architecture, component reuse, state/accessibility coverage and approval for departures. UI 2.0 is the only app/auth presentation; the public `/demo` boundary is intentional.
+**New development:** reuse the shared shell, components and tokens, cover loading/error/permission states and accessibility, and get approval for departures. UI 2.0 is the only app/auth presentation; the public `/demo` boundary is intentional.
 
-The sidebar uses route links with `aria-current` and separate disclosure buttons with `aria-expanded`. Subsections start collapsed and reset on workspace changes. `AppShell` renders the authenticated page’s single `h1` and `main`. Pages register a record-specific title or actions with `usePageHeader` when needed. See the [shell and heading contracts](<../Working Knowledge/New UI 2.0/ui-development-standard.md#reuse-what-exists>).
+The sidebar uses route links with `aria-current` and separate disclosure buttons with `aria-expanded`. Subsections start collapsed and reset on workspace changes. `AppShell` renders the authenticated page’s single `h1` and `main`. Pages register a record-specific title or actions with `usePageHeader` when needed.
 
 ---
 
@@ -81,7 +81,7 @@ frontend/src/
     index.ts                Re-exports only — source of truth is always the feature directory
     ownership.ts            OwnershipSummary type
   styles/
-    index.css               Single entry: public sheets, then ui2/index.css (see ui2-styles-and-rollback.md)
+    index.css               Single entry: public sheets, then ui2/index.css
     public*.css             Public marketing/blog/demo presentation (html:not([data-ui='2']))
     ui2/                    App presentation: tokens, shell, primitives, per-family sheets, scope.test.ts
   test/
@@ -124,6 +124,7 @@ All routes are registered in `src/App.tsx` using React Router v7 nested routes. 
 | `/inventory/ai/executions` | Redirect | Legacy bookmarks return to `/inventory/ai`; no runtime request |
 | `/inventory/ai/:assetId` | `AiAssetDetailPage` (via `InventoryAiAssetRoute`) | Single AI artifact detail — overview/policies/findings/relationships + dependency graph |
 | `/findings/ai` | `AiFindingsPage` | Deterministic AI policy-failure findings (separate stream from CVE findings) |
+| `/findings/ai` (Resource Health tab) | `AiFindingsPage` | Broken AI resources from `/ai-health-problems`; not findings |
 | `/findings/ai/vulnerabilities` | `AiFindingsPage` (Software Vulnerabilities tab) | Canonical `VULNERABILITY` findings affecting declared AI-BOM resources |
 | `/findings/ai/:findingId` | `AiFindingDetailPage` (via `AiFindingDetailRoute`) | AI finding detail — evidence, review workflow, ServiceNow incident creation |
 | `/findings/ai/exposures` | `AiExposuresPage` | Cross-system "AI Grid" validated exposure paths |
@@ -247,7 +248,9 @@ Files: `types.ts`, `context.ts`, `provider.tsx`, `roles.ts`, `entitlements.ts`, 
 
 Files: `types.ts`, `queries.ts`, `hooks.ts`, `components/`
 
-**Finding type** (50+ fields): `id`, `displayId`, `componentId`, `assetName`, `vulnerabilityId`, `severity` (CRITICAL/HIGH/MEDIUM/LOW), `status` (OPEN/RESOLVED/SUPPRESSED/AUTO_CLOSED), `decisionState`, `inKev`, `epss`, `riskScore`, `vexStatus`, `isEol`, `incidentId`, `findingsScore`, `ownership: OwnershipSummary`, and many more.
+**Finding type** (50+ fields): `id`, `displayId`, `componentId`, `assetName`, `vulnerabilityId`, `severity` (CRITICAL/HIGH/MEDIUM/LOW), `status` (OPEN/RESOLVED/SUPPRESSED/AUTO_CLOSED), `decisionState`, `inKev`, `epss`, `riskScore` (stored Risk), `riskReasons: RiskReason[]` (the Findings Score rules that set it), `riskScoredAt`, `vexStatus`, `isEol`, `incidentId`, `ownership: OwnershipSummary`, and many more. `RiskReason` (`option`, `operator`, `value`, `actual`, `points`, `floor`) lives in the same file; `AiSecurityFinding` carries `riskScore`, `riskReasons` and `dueAt`.
+
+Risk display: `riskReasons.ts` (`reasonLabel`, `reasonContribution`, `riskSummary` — the same wording as ticket bodies) and `RiskReasonsList.tsx` (breakdown rows reusing the `score-breakdown-*` primitives). The Findings Risk cell puts `riskSummary` in its title; finding detail and AI finding detail show the badge and the list in Details beside the due date.
 
 Supporting types: `FindingPage`, `FindingFilterValues`, `FindingBulkWorkflowRequest`, `FindingBulkWorkflowResponse`, `FindingTimeline`, `VulnerabilityDetail`.
 
@@ -255,6 +258,8 @@ Queries:
 - `useFindingsQuery(params)` — queryKey `['findings', params]`, uses `keepPreviousData`
 - `useFindingFiltersQuery()` — queryKey `['finding-filters']`
 - Also `useFindingSummaryQuery`, `useFindingDistributionsQuery`, `useFindingBacklogHealthQuery`, `useFindingProjectionStatusQuery`, `useFindingQueuesQuery`, `useFindingGroupsQueries`, `useRebuildFindingProjectionMutation`
+
+Malicious packages and AI software (December 12, 2026): `Finding.malicious` and `Finding.aiSoftwareClass` come from the API; `FindingsFilterModel.malicious` and `aiSoftware` (cursor paging, pass `limit`) select them. `MaliciousBadge.tsx` is the text badge (the `cve-source-badge kev` style, no new token); `malicious.ts` holds `isMaliciousAdvisoryId` (OSV `MAL-` IDs, for Unified Records rows) and `aiSoftwareClassLabel`. `MaliciousPackagePanel.tsx` replaces the remediation-options panel on finding detail with removal and rotation guidance and, for a finding in `REMOVED_PENDING_ROTATION`, the attestation form (`api.attestMaliciousRemoval`). The panel also shows whether the owner team was emailed (`OwnerNotificationStatus.tsx`, `api.getFindingOwnerNotifications`), prompts for a ticket when an open finding has none (`FindingTicketDialog`, only for `canCreateFindingTicket`), and offers "Start campaign for MAL-…" (`LaunchCampaignAction` with `defaultName`/`label`, only for `canLaunchCampaigns`). Findings has a "Malicious packages only" filter (`?malicious=true` deep link), Overview leads with a "Malicious packages present" card when any are open, AI Findings → Software Vulnerabilities uses the `aiSoftware` scope, and `computeFindingPriorityScore` returns 10 for an open malicious finding.
 
 ### cve-workbench (`src/features/cve-workbench/`)
 
@@ -277,14 +282,14 @@ Types: `ApplicabilityDecision` (`APPLICABLE | NOT_APPLICABLE | NEEDS_REVIEW`), `
 
 ### configurations (`src/features/configurations/`)
 
-Files: `types.ts`
+Files: `types.ts`, `defaults.ts` (offline fallback of the recommended Findings Score configuration), `findingsScore/` (`model.ts` option catalogue, parse/serialize, validation and a browser copy of the server scorer for the simulator; `FindingsScoreSection.tsx` editor; `FindingsScoreSimulator.tsx`). `model.test.ts` reads the Java preset and option list and fails if the browser copies drift.
 
 **RiskPolicy** (key fields):
 - Score thresholds: `criticalThreshold`, `highThreshold`
 - SLA deadlines: `criticalSlaDays`, `highSlaDays`, `mediumSlaDays`, `lowSlaDays`
 - Asset SLA multipliers (criticality-based)
 - Automation: `autoCloseEnabled`, `autoCloseAfterDays`, `findingGenerationMode`
-- Custom scoring: `findingsScoreConfig` (JSONB)
+- Risk rules: `findingsScoreConfig` (JSON string, points model), `findingsScoreVersion`, `recommendedFindingsScoreConfig` (server preset, used by Reset to recommended)
 - **6 triage weight fields (frontend-only; the backend `RiskPolicy` has none):** `triageExploitabilityWeight`, `triageBlastRadiusWeight`, `triageEolRiskWeight`, `triageSlaBreachWeight`, `triageMissingOwnerBoost`, `triagePatchGapBoost`
 
 Other types: `SuppressionRule`, `SuppressionRuleRequest` (fields: `name`, `state` DRAFT/APPROVED/IN_REVIEW/REJECTED/EXPIRED, `recordType` CVE/FINDING, `validFrom`, `validTo`, `executionOrder`, `reason`)
@@ -309,6 +314,10 @@ Files: `types.ts`, `api-types.ts`, `queries.ts`, `helpers.ts`, `searchState.ts`,
 
 **Host quick filters:** `all | online | with-findings | with-cves | with-eol | external-with-cves | linux | windows`
 
+**Asset linking** (`linking/`): `LinkedSourcesPanel` on host detail shows the other tools that report the host (its canonical asset's members), why each is linked (`format.ts` `linkReasons`), the canonical owner when the `OWNERSHIP` reader is on (`CanonicalOwnerLine`), and for `canManageInventorySources` roles an Unlink action that previews first and confirms in the shared `ConfirmDialog`. A 404 from `by-asset` is the "not evaluated yet" empty state. `LinkedAssetsPage` (`/inventory/linked-assets`, Inventory pill "Linked Assets") has Linked assets (hosts/images/repositories, `CanonicalAssetList`), Review queue (`ReviewQueuePanel`, side-by-side signals, link/keep separate after a preview) and Settings (`LinkingSettingsPanel`: pause, reader switches, exclusions) for admins, and Coverage gaps (`CoverageGapsPanel`) for everyone. `useCanonicalReaders` reads the tenant's reader switches; a failed read leaves each screen on its per-source view. With `INVENTORY_HOSTS` the Hosts view starts on "Real hosts"; with `FINDINGS_GROUPING` `FindingsPage` starts on "By host" (`CanonicalFindingGroups`) and keeps "Each source finding"; with `CAMPAIGNS` campaign detail adds a Real Hosts tile (`CampaignRealHostsTile`). API calls in `linking/api.ts` (`canonicalAssetsApi`) go through `apiRequest`.
+
+**AI artifact groups** (`pages/AiArtifactGroupsPage.tsx`, `/inventory/ai/groups`, AI Inventory "Groups"): MCP endpoints, model roll-ups and declared-resource groups from `features/ai-security/artifactGroups.ts`, behind `AiSecurityRoute`.
+
 ### connect (`src/features/connect/`)
 
 The NVD full-sync key entered on the Sources page stays in memory while the page is open. Opening the page also clears the legacy sessionStorage entry. Enter the key again after leaving or reloading the page.
@@ -323,13 +332,13 @@ Files: `types.ts`, `queries.ts`
 
 **Connector catalog card-grid rework (`ConnectPage`, `/connect/sources`):** the catalog no longer stacks connectors in a fixed two-column list; cards center in an auto-fill grid (the scoped `ui2/connect-base.css` and `ui2/connect.css` own its responsive layout; both load eagerly through the UI 2 entry, so it must not rely on a retired or lazy stylesheet). Cards show each connector's real vendor mark as inline SVG (Microsoft's four squares, the `aws` wordmark, Azure's triangle, ServiceNow's `NOW` tile, BigFix's slate-blue "b", Tanium's red-disc "T") rather than a generic icon-well glyph, so no third-party logo files are committed to the repo. There's no room in the card for a stacked "Last sync · 2h ago" / "Failed · …" line, so connector health now lives on the status dot's `title`/`aria-label` — assert against the accessible label in tests, not card body text, when checking a failed-connector state.
 
-Three connector-card sections render under `sources`: **Inventory** (CMDB, cloud — including `gcp-discovery` / `GcpDiscoveryConnectorPage` — and entitlement-gated static AI sources), **BOM Management** (`sbom-endpoint`, `bom-management`) and **Incident & Ticketing Tools** (`jira-ticketing`, rendered by `JiraTicketingConnectorPage` using `useJiraTicketingConfigQuery` / `useTicketingProviderStatusQuery`; its card health comes from the last connection test via `buildTicketingConnectorStatus`, not a sync timestamp). Ticket creation from the CVE workbench and AI finding detail uses the provider-neutral `cveWorkbenchApi.createCveTickets` / `api.createFindingTicket`, and the UI labels each ticket with the provider named in the response. Unsupported Patch Management IDs/cards and detail branches were removed; `SccmPatchConnectorPage`, `BigFixPatchConnectorPage`, `TaniumPatchConnectorPage` and the unused `PatchConnectorPage` mock catalog were retired, removing all their input/credential logging. The URL is the single selection source: only catalog IDs are accepted, invalid IDs are removed without dropping other query parameters, and direct unsupported `/connect/:connectView` paths normalize to Sources. Catalog, query, app-route and in-page navigation regressions cover this containment. See [repair evidence](<../Working Knowledge/AWS/DOCUMENTATION_RECONCILIATION.md#p30-frontend-repair>). Backend patch scaffolding remains unwired.
+Three connector-card sections render under `sources`: **Inventory** (CMDB, cloud — including `gcp-discovery` / `GcpDiscoveryConnectorPage` — and entitlement-gated static AI sources), **BOM Management** (`sbom-endpoint`, `bom-management`) and **Incident & Ticketing Tools** (`jira-ticketing`, rendered by `JiraTicketingConnectorPage` using `useJiraTicketingConfigQuery` / `useTicketingProviderStatusQuery`; its card health comes from the last connection test via `buildTicketingConnectorStatus`, not a sync timestamp). Ticket creation from the CVE workbench and AI finding detail uses the provider-neutral `cveWorkbenchApi.createCveTickets` / `api.createFindingTicket`, and the UI labels each ticket with the provider named in the response. Unsupported Patch Management IDs/cards and detail branches were removed; `SccmPatchConnectorPage`, `BigFixPatchConnectorPage`, `TaniumPatchConnectorPage` and the unused `PatchConnectorPage` mock catalog were retired, removing all their input/credential logging. The URL is the single selection source: only catalog IDs are accepted, invalid IDs are removed without dropping other query parameters, and direct unsupported `/connect/:connectView` paths normalize to Sources. Catalog, query, app-route and in-page navigation regressions cover this containment. Backend patch scaffolding remains unwired.
 
 ### operations (`src/features/operations/`)
 
-Files: `types.ts`, `queries.ts`
+Files: `types.ts`, `queries.ts`, `EcosystemMatchRatePanel.tsx` (Pipeline view; its own query `['operations','ecosystem-match-rates']`, 10-minute stale time, not polled, because it reads every tenant)
 
-**Types:** `OperationalDashboard` with sections `executiveHealth`, `ingestionEfficiency`, `normalizationQuality`, `correlationEffectiveness`, `noiseLifecycle`, `apiReadPath`, `freshnessDrift`, `metricCatalog`; `OperationalQualityIssue`, `OperationalQualityIssueDetail`, `SloStatus`, `SloEntry`. The type still exists but is no longer what the Pipeline view actually fetches — see `PipelinePayload` below.
+**Types:** `EcosystemMatchRateReport`; `OperationalDashboard` with sections `executiveHealth`, `ingestionEfficiency`, `normalizationQuality`, `correlationEffectiveness`, `noiseLifecycle`, `apiReadPath`, `freshnessDrift`, `metricCatalog`; `OperationalQualityIssue`, `OperationalQualityIssueDetail`, `SloStatus`, `SloEntry`. The type still exists but is no longer what the Pipeline view actually fetches — see `PipelinePayload` below.
 
 **Queries:**
 - `useOperationsViewQuery(selectedView)` — loads Pipeline or Platform Health data in parallel via `Promise.all`; `refetchInterval = OPERATIONS_REFRESH_INTERVAL_MS = 15s`. The Pipeline branch resolves a `PipelinePayload` (`{ ingestion, freshness }` only — normalization/correlation/noise are no longer fetched here; that analysis moved to Inventory's quality tabs).
@@ -408,7 +417,7 @@ Ownership MVP Release 1 (PR #71). `OwnershipDirectoryHub` renders inside the Con
 - **Host detail:** Resolved ownership and Observed ownership evidence panels; the raw `ownerTeam`/`ownerEmail`/`supportGroup` evidence is never relabelled.
 - **Findings:** an Ownership Status column (Owned, Unowned, Conflict). Owner-team and ownership-status filters filter by stable team ID and are carried by filter chips and saved views (`ownerTeamId`, `ownershipStatus`).
 
-Tests: `OwnershipDirectoryHub.test.tsx`, `resolvedOwnership.test.ts`, and the Configurations, Findings, Inventory and HostAssetDetail page tests. [The Phase 0A design](ownership-phase-0a-design.md) §11.3 lists the hub's browser verification (journeys, visual baselines, axe, a live session and screenshots) as not yet done.
+Tests: `OwnershipDirectoryHub.test.tsx`, `resolvedOwnership.test.ts`, and the Configurations, Findings, Inventory and HostAssetDetail page tests. The hub's browser verification (journeys, visual baselines, axe, a live session and screenshots) is not yet done.
 
 ### ai-security (`src/features/ai-security/`)
 
@@ -493,7 +502,7 @@ Each `FilterBuilderField` has: `key`, `label`, `categoryKey`, `description`, `ty
 
 ### ConfirmDialog (`src/components/ConfirmDialog.tsx`)
 
-Confirmation wrapper around the shared native `Dialog`. Escape and backdrop clicks call `onCancel`. See the [modal contract](<../Working Knowledge/New UI 2.0/ui-development-standard.md#reuse-what-exists>) for focus and pending-write behavior.
+Confirmation wrapper around the shared native `Dialog`. Escape and backdrop clicks call `onCancel`.
 
 Props: `isOpen`, `title`, `message`, `confirmLabel?` (default `'Confirm'`), `cancelLabel?` (default `'Cancel'`), `confirmDisabled?`, `onConfirm`, `onCancel`
 
@@ -513,7 +522,7 @@ Props: `options: MultiGroupByOption[]`, `value: string[]`, `onChange: (next: str
 
 A selected CVE opens six peer tabs at `/vuln-repo/org-cves/:cveId` with Overview, Investigation, Applicability, Impacted Assets, Fixes and Notify Groups. `workbenchLocation.ts` owns `tab` and Investigation's `task` query parameters. Overview omits both parameters. Missing or invalid Investigation tasks resolve to the first task. The adapter preserves unrelated query parameters.
 
-Inactive panels unmount. The CVE-keyed Workbench retains the drafts it owns and prompts before a dirty tab change or a guarded link leaves the record. **Save and continue** is available when all affected sections have a save operation. Notify Groups downloads local drafts for manual delivery. Full shell and browser-history exit guards are tracked under N07a. See the [Stage 4 implementation record](<../Working Knowledge/New UI 2.0/UI 2.0 improvements/UI_IMPLEMENTATION_PLAN.md#stage-4-implementation-record--october-29-2026>).
+Inactive panels unmount. The CVE-keyed Workbench retains the drafts it owns and prompts before a dirty tab change or a guarded link leaves the record. **Save and continue** is available when all affected sections have a save operation. Notify Groups downloads local drafts for manual delivery. Full shell and browser-history exit guards are tracked under N07a.
 
 ### CVEInvestigationSummary (`src/components/CVEInvestigationSummary.tsx`)
 
@@ -839,7 +848,7 @@ Two themes: `light` and `dark`. `AppShell` defaults to dark when `scoutai-theme`
 
 ### Tokens, fonts and CSS file organization
 
-App styles use `--dp-*` tokens from `src/styles/ui2/tokens.css`, scoped to `html[data-ui='2']`. `main.tsx` imports only `styles/index.css`, which loads public styles followed by `ui2/index.css`; all application styles are eager. The legacy `base.css`, `shared.css`, page stylesheet imports, compatibility bridge and version switch are retired. App token stacks are `--dp-font` (Inter/system fallbacks) and `--dp-mono` (JetBrains Mono/monospace fallbacks); declaring them does not bundle those fonts. The entry still contains the original public Google Fonts import, which is not a new dependency to copy into app screens. See [stylesheet ownership and browser gates](<../Working Knowledge/New UI 2.0/ui2-styles-and-rollback.md>) and the required [UI development standard](<../Working Knowledge/New UI 2.0/ui-development-standard.md>).
+App styles use `--dp-*` tokens from `src/styles/ui2/tokens.css`, scoped to `html[data-ui='2']`. `main.tsx` imports only `styles/index.css`, which loads public styles followed by `ui2/index.css`; all application styles are eager. The legacy `base.css`, `shared.css`, page stylesheet imports, compatibility bridge and version switch are retired. App token stacks are `--dp-font` (Inter/system fallbacks) and `--dp-mono` (JetBrains Mono/monospace fallbacks); declaring them does not bundle those fonts. The entry still contains the original public Google Fonts import, which is not a new dependency to copy into app screens.
 
 ### CSS class naming patterns
 
@@ -917,7 +926,7 @@ Note: `endoflife-date`, `euvd-feed`, and `jvn-feed` are declared in the `Connect
 
 ### Configurations page sections
 
-7 sections in sidebar order: SLA & Remediation -> S.AI Prioritization (AI badge) -> Workflow Automation -> Ownership & Directory -> Findings Score -> Suppression Rules -> Auto-Finding Rules. All except Ownership & Directory persist to a single `RiskPolicy` record via `PUT /api/risk-policy`. Call `applyTriageDefaults()` on API responses to fill missing triage fields for older backends that predate the 6 triage weight fields.
+7 sections in sidebar order: SLA & Remediation -> S.AI Prioritization (AI badge) -> Workflow Automation -> Ownership & Directory -> Findings Score -> Suppression Rules -> Auto-Finding Rules. All except Ownership & Directory persist to a single `RiskPolicy` record via `PUT /api/risk-policy`. Findings Score renders `FindingsScoreSection`: one rule per option (Vulnerability, Asset, Software, AI context, Finding), conditions with points and/or a floor, at most 30 rules, Reset to recommended, Rescore open findings, and a simulator for a sample CVE and a sample AI violation; `validateRiskPolicy` adds the server's configuration checks so Save is blocked with the same messages. Call `applyTriageDefaults()` on API responses to fill missing triage fields for older backends that predate the 6 triage weight fields.
 
 Vulnerability Sources (the per-tenant feed filter rule editor, `VulnerabilitySourcesSection`) is no longer a Configurations tab — it now renders inside a collapsible "Vulnerability Intelligence" accordion on the Connect page (`/connect/sources`, gated by `canManageSourceFilters(actor)`).
 

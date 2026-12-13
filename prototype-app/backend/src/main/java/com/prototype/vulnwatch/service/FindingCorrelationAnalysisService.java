@@ -5,6 +5,7 @@ import com.prototype.vulnwatch.domain.RiskPolicy;
 import com.prototype.vulnwatch.domain.Vulnerability;
 import com.prototype.vulnwatch.domain.VulnerabilityConfigExpr;
 import com.prototype.vulnwatch.domain.VulnerabilityTarget;
+import com.prototype.vulnwatch.domain.VulnerabilityTargetType;
 import com.prototype.vulnwatch.repo.VulnerabilityConfigExprRepository;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -22,6 +23,8 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class FindingCorrelationAnalysisService {
+
+    private static final Set<String> UNKNOWN_VERSIONS = Set.of("unknown", "latest", "*", "n/a", "none", "-");
 
     @Value("${app.correlation.non-cpe-create-min-confidence:0.68}")
     private double nonCpeCreateMinConfidence;
@@ -79,6 +82,7 @@ public class FindingCorrelationAnalysisService {
     }
 
     public PrecedenceResolverService.CandidateDecision selectAutomaticFindingCandidate(
+            InventoryComponent component,
             PrecedenceResolverService.PrecedenceResolution resolution,
             List<PrecedenceResolverService.CandidateDecision> decisions
     ) {
@@ -92,7 +96,7 @@ public class FindingCorrelationAnalysisService {
                 || !primary.applicabilityDecision().isAffected()) {
             return null;
         }
-        if (isFindingCreationEligible(primary)) {
+        if (isFindingCreationEligible(component, primary)) {
             return primary;
         }
 
@@ -101,7 +105,7 @@ public class FindingCorrelationAnalysisService {
                 .filter(Objects::nonNull)
                 .filter(candidate -> candidate.target() != null)
                 .filter(candidate -> candidate.applicabilityDecision() != null && candidate.applicabilityDecision().isAffected())
-                .filter(this::isFindingCreationEligible)
+                .filter(candidate -> isFindingCreationEligible(component, candidate))
                 .filter(candidate -> precedenceResolverService.sourcePriority(candidate.target().getSource()) == sourcePriority)
                 .sorted(Comparator
                         .comparingInt(PrecedenceResolverService.CandidateDecision::rank)
@@ -229,11 +233,63 @@ public class FindingCorrelationAnalysisService {
         return matchedBy.trim().toLowerCase(Locale.ROOT).startsWith("cpe-");
     }
 
-    private boolean isFindingCreationEligible(PrecedenceResolverService.CandidateDecision decision) {
+    private boolean isFindingCreationEligible(
+            InventoryComponent component,
+            PrecedenceResolverService.CandidateDecision decision
+    ) {
         if (decision == null || !hasText(decision.matchedBy())) {
             return false;
         }
+        // A known-malicious package on the inventory is reported at package-coordinate confidence: the name and
+        // version are the threat itself, and missing one means a compromise rather than a missed patch.
+        if (decision.target() != null && MaliciousAdvisories.isMalicious(decision.target().getVulnerability())
+                && isSupportedNonCpeMatch(decision.matchedBy())) {
+            return true;
+        }
+        if (isEligibleAiSoftwareAdvisory(component, decision)) {
+            return true;
+        }
         return isFindingCreationEligible(decision.matchedBy(), decision.confidence());
+    }
+
+    /**
+     * Vulnerable AI software is reported without the package-coordinate confidence floor (decision December 12,
+     * 2026): a component identified by package URL, with a known version, inside an advisory's explicit range or
+     * exact version, is a more precise match than a CPE. Only HIGH/CRITICAL or KEV advisories qualify; host
+     * applications matched by name, unknown versions and open-ended ranges stay applicable CVEs without a finding.
+     */
+    private boolean isEligibleAiSoftwareAdvisory(
+            InventoryComponent component,
+            PrecedenceResolverService.CandidateDecision decision
+    ) {
+        VulnerabilityTarget target = decision.target();
+        if (component == null || target == null || target.getTargetType() != VulnerabilityTargetType.ADVISORY_PACKAGE) {
+            return false;
+        }
+        if (!isSupportedNonCpeMatch(decision.matchedBy())
+                || !hasKnownVersion(component.getVersion())
+                || AiSoftwareCatalog.classifyPackageUrl(component.getPurl()) == null
+                || !hasBoundedRange(target)) {
+            return false;
+        }
+        Vulnerability vulnerability = target.getVulnerability();
+        if (vulnerability == null) {
+            return false;
+        }
+        String severity = vulnerability.getSeverity() == null ? "" : vulnerability.getSeverity().trim().toUpperCase(Locale.ROOT);
+        return vulnerability.isInKev() || "HIGH".equals(severity) || "CRITICAL".equals(severity);
+    }
+
+    private boolean hasBoundedRange(VulnerabilityTarget target) {
+        return hasText(target.getVersionExact()) || hasText(target.getFixed()) || hasText(target.getVersionEnd());
+    }
+
+    private boolean hasKnownVersion(String version) {
+        if (!hasText(version)) {
+            return false;
+        }
+        String normalized = version.trim().toLowerCase(Locale.ROOT);
+        return !UNKNOWN_VERSIONS.contains(normalized);
     }
 
     private boolean isFindingCreationEligible(String matchedBy, Double confidenceScore) {

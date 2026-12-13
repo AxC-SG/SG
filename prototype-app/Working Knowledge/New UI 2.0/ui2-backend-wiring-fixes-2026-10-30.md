@@ -31,7 +31,7 @@ Live browser assertions confirm that AWS's absent configuration is HTTP 200 with
 - Read-only live interaction journeys pass **106/106 checks** across both themes, with two explicitly skipped declared-resource detail/history checks because the tenant has no declared resources.
 - All **823/823 fixture browser checks** pass across all six suites: findings, CVE, inventory, governance, connectors, and experience. No failures were added to a baseline or suppressed.
 
-Browser evidence: [AWS initial setup](verification/ui2-backend-2026-10-30/fixes/aws-setup.png) and [corrected SBOM result](verification/ui2-backend-2026-10-30/fixes/sbom-count.png).
+Browser evidence: AWS initial setup and corrected SBOM result.
 
 ## Review and limits
 
@@ -47,4 +47,4 @@ The React review retained hook ordering, existing lazy route boundaries, and exi
 
 These results establish the repaired local behavior, not a claim that every external integration has been qualified. Real platform-owner credentials, provider success tests, full PostgreSQL integration suites and deployed-service verification remain outside the available evidence. Fixture-based policy and platform checks do not replace those live checks.
 
-[Post-fix machine-readable evidence](verification/ui2-backend-2026-10-30/fixes/summary.json) records the final test counts, network observations and browser assertions. The initial audit's evidence remains unchanged.
+Post-fix machine-readable evidence records the final test counts, network observations and browser assertions. The initial audit's evidence remains unchanged.

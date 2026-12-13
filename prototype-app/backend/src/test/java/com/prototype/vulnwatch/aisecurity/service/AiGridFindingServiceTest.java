@@ -12,7 +12,7 @@ import com.prototype.vulnwatch.domain.FindingCloseReason;
 import com.prototype.vulnwatch.domain.FindingStatus;
 import com.prototype.vulnwatch.repo.FindingRepository;
 import com.prototype.vulnwatch.service.FindingListProjectionService;
-import com.prototype.vulnwatch.service.FindingSlaService;
+import com.prototype.vulnwatch.service.FindingRiskService;
 import com.prototype.vulnwatch.service.FindingWorkflowService;
 import com.prototype.vulnwatch.service.RiskPolicyService;
 import java.util.Map;
@@ -28,7 +28,7 @@ class AiGridFindingServiceTest {
     private final FindingWorkflowService workflow = mock(FindingWorkflowService.class);
     private final FindingListProjectionService projections = mock(FindingListProjectionService.class);
     private final AiGridFindingService service = new AiGridFindingService(jdbc, new ObjectMapper(), findings,
-            mock(RiskPolicyService.class), mock(FindingSlaService.class), workflow, projections);
+            mock(RiskPolicyService.class), mock(FindingRiskService.class), workflow, projections);
     private final Tenant tenant = mock(Tenant.class);
 
     @Test

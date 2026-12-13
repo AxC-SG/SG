@@ -18,6 +18,7 @@ import { ExceptionCounts } from '../features/findings/ExceptionCounts';
 import { SUPPRESSION_KIND_LABEL, suppressionKind } from '../features/findings/suppressionKind';
 import { readHostAssetIdFromSearch } from '../features/inventory/searchState';
 import { FixContextPanel } from '../features/fix-intelligence/FixContextPanel';
+import { LinkedSourcesPanel } from '../features/inventory/linking/LinkedSourcesPanel';
 import { hasResolvedOwnership, ownershipAssignmentKind, resolvedOwnerLabel } from '../features/ownership/resolvedOwnership';
 
 type HostAssetDetailPageProps = {

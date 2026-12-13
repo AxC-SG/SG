@@ -3,6 +3,7 @@ package com.prototype.vulnwatch.service;
 import com.prototype.vulnwatch.domain.Asset;
 import com.prototype.vulnwatch.domain.AssetState;
 import com.prototype.vulnwatch.domain.Finding;
+import com.prototype.vulnwatch.domain.FindingCloseReason;
 import com.prototype.vulnwatch.domain.FindingDecisionState;
 import com.prototype.vulnwatch.domain.FindingStatus;
 import com.prototype.vulnwatch.domain.InventoryComponent;
@@ -37,13 +38,12 @@ public class FindingAssetRecomputeService {
     private final InventoryComponentRepository inventoryComponentRepository;
     private final CorrelationCandidateService correlationCandidateService;
     private final RiskPolicyService riskPolicyService;
-    private final FindingsScoreService findingsScoreService;
+    private final FindingRiskService findingRiskService;
     private final FindingWorkflowService findingWorkflowService;
     private final ImpactEvaluationService impactEvaluationService;
     private final FindingEvidenceService findingEvidenceService;
     private final PrecedenceResolverService precedenceResolverService;
     private final OrgCveRecordService orgCveRecordService;
-    private final FindingSlaService findingSlaService;
     private final FindingCorrelationAnalysisService findingCorrelationAnalysisService;
     private final FindingCorrelationMutationService findingCorrelationMutationService;
     private final FindingUpsertService findingUpsertService;
@@ -54,13 +54,12 @@ public class FindingAssetRecomputeService {
             InventoryComponentRepository inventoryComponentRepository,
             CorrelationCandidateService correlationCandidateService,
             RiskPolicyService riskPolicyService,
-            FindingsScoreService findingsScoreService,
+            FindingRiskService findingRiskService,
             FindingWorkflowService findingWorkflowService,
             ImpactEvaluationService impactEvaluationService,
             FindingEvidenceService findingEvidenceService,
             PrecedenceResolverService precedenceResolverService,
             OrgCveRecordService orgCveRecordService,
-            FindingSlaService findingSlaService,
             FindingCorrelationAnalysisService findingCorrelationAnalysisService,
             FindingCorrelationMutationService findingCorrelationMutationService,
             FindingUpsertService findingUpsertService
@@ -69,13 +68,12 @@ public class FindingAssetRecomputeService {
         this.inventoryComponentRepository = inventoryComponentRepository;
         this.correlationCandidateService = correlationCandidateService;
         this.riskPolicyService = riskPolicyService;
-        this.findingsScoreService = findingsScoreService;
+        this.findingRiskService = findingRiskService;
         this.findingWorkflowService = findingWorkflowService;
         this.impactEvaluationService = impactEvaluationService;
         this.findingEvidenceService = findingEvidenceService;
         this.precedenceResolverService = precedenceResolverService;
         this.orgCveRecordService = orgCveRecordService;
-        this.findingSlaService = findingSlaService;
         this.findingCorrelationAnalysisService = findingCorrelationAnalysisService;
         this.findingCorrelationMutationService = findingCorrelationMutationService;
         this.findingUpsertService = findingUpsertService;
@@ -97,6 +95,9 @@ public class FindingAssetRecomputeService {
 
         if (asset.getState() != AssetState.ACTIVE) {
             for (Finding finding : existing) {
+                if (findingWorkflowService.holdMaliciousOpen(finding, FindingCloseReason.AUTO_ASSET_RETIRED, Map.of())) {
+                    continue;
+                }
                 if (finding.getStatus() != FindingStatus.RESOLVED && finding.getStatus() != FindingStatus.AUTO_CLOSED) {
                     FindingStatus previousStatus = finding.getStatus();
                     finding.setStatus(FindingStatus.RESOLVED);
@@ -232,7 +233,7 @@ public class FindingAssetRecomputeService {
                 Finding finding = existingByKey.get(key);
                 PrecedenceResolverService.CandidateDecision findingSelected = selected;
                 if (finding == null) {
-                    findingSelected = findingCorrelationAnalysisService.selectAutomaticFindingCandidate(resolution, decisions);
+                    findingSelected = findingCorrelationAnalysisService.selectAutomaticFindingCandidate(component, resolution, decisions);
                     if (findingSelected == null) {
                         continue;
                     }
@@ -243,9 +244,6 @@ public class FindingAssetRecomputeService {
                     continue;
                 }
 
-                String existingSeverityOverride = finding != null ? finding.getSeverityOverride() : null;
-                double riskScore = findingsScoreService.computeFromParts(
-                        policy.getFindingsScoreConfig(), vulnerability, asset, component, existingSeverityOverride);
                 String evidence = findingEvidenceService.buildEvidence(
                         component,
                         vulnerability,
@@ -257,7 +255,6 @@ public class FindingAssetRecomputeService {
                 evidence = findingCorrelationMutationService.withVexOverlayEvidence(evidence, vexOverlay);
                 final PrecedenceResolverService.CandidateDecision selectedForUpsert = findingSelected;
                 final String evidenceForUpsert = evidence;
-                final double riskScoreForUpsert = riskScore;
 
                 if (finding == null && !isAutomaticFindingGenerationEnabled(policy)) {
                     continue;
@@ -269,7 +266,7 @@ public class FindingAssetRecomputeService {
                         vulnerability,
                         findingSelected,
                         resolution,
-                        riskScoreForUpsert,
+                        vulnerability,
                         evidenceForUpsert,
                         now,
                         policy
@@ -278,6 +275,10 @@ public class FindingAssetRecomputeService {
                 FindingUpsertService.UpsertResult upsertResult = findingUpsertService.upsert(candidate, existingFinding -> {
                     boolean reopened = false;
                     boolean changed = false;
+                    if (MaliciousAdvisories.awaitingRotation(existingFinding)) {
+                        findingWorkflowService.clearMaliciousRemoval(existingFinding);
+                        changed = true;
+                    }
 
                     if (existingFinding.getStatus() == FindingStatus.AUTO_CLOSED) {
                         suppressionMutations.clearMetadata(existingFinding, "system", "SUPPRESSION_CLEARED_REOPEN",
@@ -312,11 +313,8 @@ public class FindingAssetRecomputeService {
                     if (!java.util.Objects.equals(existingFinding.getMatchedBy(), selectedForUpsert.matchedBy())) {
                         changed = true;
                     }
-                    if (Double.compare(existingFinding.getRiskScore(), riskScoreForUpsert) != 0) {
-                        changed = true;
-                    }
-                    Instant nextDueAt = findingSlaService.deriveDueAt(existingFinding.getFirstObservedAt(), riskScoreForUpsert, asset, policy);
-                    if (!java.util.Objects.equals(existingFinding.getDueAt(), nextDueAt)) {
+                    FindingRiskService.Evaluation risk = findingRiskService.evaluate(existingFinding, policy, now);
+                    if (findingRiskService.changes(existingFinding, risk)) {
                         changed = true;
                     }
                     if (Double.compare(existingFinding.getConfidenceScore(), selectedForUpsert.confidence()) != 0) {
@@ -334,8 +332,7 @@ public class FindingAssetRecomputeService {
                     }
                     existingFinding.setDecisionState(impactAssessment.findingDecisionState());
                     existingFinding.setMatchedBy(selectedForUpsert.matchedBy());
-                    existingFinding.setRiskScore(riskScoreForUpsert);
-                    existingFinding.setDueAt(nextDueAt);
+                    findingRiskService.write(existingFinding, risk, now);
                     existingFinding.setConfidenceScore(selectedForUpsert.confidence());
                     findingCorrelationMutationService.setEvidenceWithVex(existingFinding, evidenceForUpsert);
                     existingFinding.setPrecedenceTrace(nextPrecedenceTrace);
@@ -354,6 +351,11 @@ public class FindingAssetRecomputeService {
 
         for (Finding finding : existing) {
             String key = exposureKey(finding.getComponent().getId(), finding.getVulnerability().getId());
+            if (!activeKeys.contains(key)
+                    && findingWorkflowService.holdMaliciousOpen(finding, FindingCloseReason.AUTO_NOT_OBSERVED, Map.of())) {
+                toPersist.add(finding);
+                continue;
+            }
             if (!activeKeys.contains(key)
                     && finding.getStatus() != FindingStatus.RESOLVED
                     && finding.getStatus() != FindingStatus.AUTO_CLOSED) {

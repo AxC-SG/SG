@@ -55,7 +55,8 @@ class RiskPolicyServiceTest {
                 inventoryComponentRepository,
                 findingDeltaQueueServiceProvider,
                 tenantSchemaExecutionService,
-                transactionManager
+                transactionManager,
+                new FindingsScoreService(new com.fasterxml.jackson.databind.ObjectMapper())
         );
     }
 
@@ -116,6 +117,23 @@ class RiskPolicyServiceTest {
         assertNotNull(response);
         assertEquals(3, existing.getCriticalSlaDays());
         verify(riskPolicyRepository).save(existing);
+    }
+
+    @Test
+    void update_rejectsFindingsScoreConfigWithRetiredWeightsBeforeSaving() {
+        RiskPolicyRequest req = new RiskPolicyRequest(
+                null, null, null, null, null, null,
+                null, null, null, null,
+                null, null, null, null,
+                "[{\"table\":\"VULNERABILITY\",\"column\":\"severity\",\"values\":"
+                        + "[{\"operator\":\"is\",\"value\":\"HIGH\",\"weight\":0.3}]}]",
+                null, null, null
+        );
+
+        org.springframework.web.server.ResponseStatusException error = org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class, () -> service.update(tenant(), req));
+        assertEquals(400, error.getStatusCode().value());
+        verify(riskPolicyRepository, never()).save(any());
     }
 
     @Test

@@ -40,6 +40,8 @@ class ServiceNowAiFindingIncidentServiceTest {
         when(finding.getTitle()).thenReturn("Weak attached guardrail");
         when(finding.getSeverityOverride()).thenReturn("HIGH");
         when(finding.getRiskScore()).thenReturn(8.0);
+        when(finding.getRiskReasons()).thenReturn("[{\"option\":\"AI_CONTEXT.secretAccess\",\"operator\":\"=\","
+                + "\"value\":\"true\",\"actual\":true,\"points\":1.5,\"floor\":null}]");
         when(finding.getPolicyId()).thenReturn("AWS_BEDROCK_WEAK_GUARDRAIL");
         when(finding.getReasonCode()).thenReturn("BEDROCK_GUARDRAIL_BELOW_APPROVED_STRENGTH");
         when(findings.findById(findingId)).thenReturn(Optional.of(finding));
@@ -60,6 +62,13 @@ class ServiceNowAiFindingIncidentServiceTest {
                         null, java.util.List.of()));
 
         assertEquals("INC0012345", result.incidentNumber());
+        org.mockito.ArgumentCaptor<HttpEntity> request = org.mockito.ArgumentCaptor.forClass(HttpEntity.class);
+        verify(outbound).exchange(eq("https://example.service-now.com/api/now/table/incident"), eq(HttpMethod.POST),
+                request.capture(), eq(String.class), anyString(), any(), any());
+        String description = new ObjectMapper().readTree(String.valueOf(request.getValue().getBody()))
+                .path("description").asText();
+        org.junit.jupiter.api.Assertions.assertTrue(description.contains("Risk       : Risk 8.0: Secret access +1.5"),
+                description);
         verify(finding).setIncidentId("INC0012345");
         verify(finding).setIncidentStatus("New");
         verify(findings).save(finding);

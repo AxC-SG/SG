@@ -35,7 +35,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 /**
  * MVP 6.14 / 8.5: a suppression rule never keys on ownership. Create and update reject such a predicate with a stable
- * 400 code, the nightly run skips any stored rule that has one, and scoring rules keep their ASSET.owner attribute.
+ * 400 code, the nightly run skips any stored rule that has one, and scoring rules read ASSET.owner as the resolved team.
  */
 @PostgresControllerIntegrationTest
 class SuppressionRuleOwnershipPredicatePostgresIntegrationTest {
@@ -131,16 +131,19 @@ class SuppressionRuleOwnershipPredicatePostgresIntegrationTest {
     }
 
     @Test
-    void scoringRulesMayStillUseAssetOwner() {
+    void scoringRulesUseTheResolvedOwnerTeamNotTheCmdbLabel() {
         Asset asset = new Asset();
         asset.setOwnerTeam("Payments");
         Vulnerability vulnerability = new Vulnerability();
         vulnerability.setSeverity("LOW");
         InventoryComponent component = new InventoryComponent();
         String config = "[{\"table\":\"ASSET\",\"column\":\"owner\",\"values\":"
-                + "[{\"operator\":\"is\",\"value\":\"Payments\",\"weight\":1.0}]}]";
+                + "[{\"operator\":\"is\",\"value\":\"Payments\",\"points\":10}]}]";
 
-        assertThat(scores.computeFromParts(config, vulnerability, asset, component, null)).isEqualTo(10.0);
+        assertThat(scores.score(config, FindingRiskAttributes.builder().vulnerability(vulnerability, null)
+                .asset(asset).component(component).build()).score()).isEqualTo(0.0);
+        assertThat(scores.score(config, FindingRiskAttributes.builder().vulnerability(vulnerability, null)
+                .asset(asset).component(component).resolvedOwnerTeam("Payments").build()).score()).isEqualTo(10.0);
     }
 
     private UUID store(Tenant tenant, String name, String conditions) {

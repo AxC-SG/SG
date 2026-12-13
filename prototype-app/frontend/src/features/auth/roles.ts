@@ -82,6 +82,11 @@ export function canCreateTickets(actor: ActorContext | null): boolean {
   return !isPlatformScopeOnly(actor) && hasAnyRole(actor, ['PLATFORM_OWNER', 'TENANT_ADMIN', 'SECURITY_ANALYST']);
 }
 
+/** Preview and launch a remediation campaign (mirrors the backend: PLATFORM_OWNER, TENANT_ADMIN, SECURITY_ANALYST). */
+export function canLaunchCampaigns(actor: ActorContext | null): boolean {
+  return !isPlatformScopeOnly(actor) && hasAnyRole(actor, ['PLATFORM_OWNER', 'TENANT_ADMIN', 'SECURITY_ANALYST']);
+}
+
 /** Add a custom (non-owner) campaign recipient; the server needs TENANT_ADMIN or SECURITY_ANALYST. */
 export function canAddCustomCampaignRecipient(actor: ActorContext | null): boolean {
   return !isPlatformScopeOnly(actor) && hasAnyRole(actor, ['TENANT_ADMIN', 'SECURITY_ANALYST']);

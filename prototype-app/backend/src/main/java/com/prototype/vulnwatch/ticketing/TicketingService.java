@@ -73,6 +73,7 @@ public class TicketingService {
     private TicketRoutingService routing;
     private JdbcTemplate jdbc;
     private TransactionTemplate independent;
+    private com.prototype.vulnwatch.service.assetidentity.CanonicalReadService canonicalReads;
 
     public TicketingService(TicketingProviderRegistry registry, FindingRepository findingRepository) {
         this.registry = registry;
@@ -85,6 +86,12 @@ public class TicketingService {
         this.jdbc = jdbc;
         this.independent = new TransactionTemplate(transactions);
         this.independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    /** Asset dedup Phase 4 (TICKETS reader): one ticket per canonical asset and vulnerability. */
+    @Autowired(required = false)
+    void setCanonicalReads(com.prototype.vulnwatch.service.assetidentity.CanonicalReadService canonicalReads) {
+        this.canonicalReads = canonicalReads;
     }
 
     // ------------------------------------------------------------------ previews
@@ -130,6 +137,18 @@ public class TicketingService {
         String provider = active.system().key();
         try {
             assertEligible(finding);
+            Optional<com.prototype.vulnwatch.service.assetidentity.CanonicalReadService.SiblingTicket> sibling =
+                    canonicalReads == null ? Optional.empty() : canonicalReads.siblingTicket(findingId);
+            if (sibling.isPresent()) {
+                // The same machine and vulnerability already has a ticket through another source's finding: link this
+                // finding to it rather than raise a duplicate. The ticket keeps its own system.
+                TicketRef shared = linkToSibling(finding, sibling.get());
+                findingRepository.save(finding);
+                recordAttempt(attempt, shared.system().key(), context, "SUCCEEDED", shared.externalKey(), null);
+                log.info("Linked finding {} to existing {} ticket {} of the same canonical asset", finding.getDisplayId(),
+                        shared.system().key(), shared.externalKey());
+                return shared;
+            }
             Plan plan = routing.plan(tenant, List.of(findingId), context.safeChoice());
             TicketRequest effective = request == null ? TicketRequest.empty() : request;
             routing.requireCurrent(tenant, plan, context.routingHash(), context.safeChoice());
@@ -329,6 +348,15 @@ public class TicketingService {
         return new ResponseStatusException(SERVICE_UNAVAILABLE,
                 "No ticketing system is configured for this tenant. Configure the Jira or "
                         + "ServiceNow connector under Incident & Ticketing Tools first.");
+    }
+
+    private TicketRef linkToSibling(Finding finding,
+                                    com.prototype.vulnwatch.service.assetidentity.CanonicalReadService.SiblingTicket sibling) {
+        TicketingSystem system = TicketingSystem.fromKey(sibling.incidentProvider()).orElse(TicketingSystem.SERVICENOW);
+        TicketRef ref = new TicketRef(system, sibling.incidentId(), null, null, sibling.incidentStatus(),
+                "Linked to the existing ticket for the same asset and vulnerability");
+        link(finding, ref);
+        return ref;
     }
 
     private void link(Finding finding, TicketRef ref) {

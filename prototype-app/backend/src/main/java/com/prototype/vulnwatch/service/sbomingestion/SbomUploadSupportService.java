@@ -1,5 +1,7 @@
 package com.prototype.vulnwatch.service.sbomingestion;
 
+import com.prototype.vulnwatch.service.assetidentity.ApplicationIdentifierNormalizer;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.Asset;
 import com.prototype.vulnwatch.domain.AssetType;
@@ -114,8 +116,19 @@ public class SbomUploadSupportService {
         );
     }
 
-    public Asset resolveAsset(Tenant tenant, AssetType assetType, String assetName, String assetIdentifier) {
+    /**
+     * Finds or creates the asset a BOM describes. An application identifier is normalized first (asset dedup D7), so a
+     * repository pushed by the GitHub connector and by the BOM API is one asset; an asset stored under the exact
+     * earlier spelling is still found.
+     */
+    public Asset resolveAsset(Tenant tenant, AssetType assetType, String assetName, String requestedIdentifier) {
+        String assetIdentifier = assetType == AssetType.APPLICATION
+                ? ApplicationIdentifierNormalizer.normalize(requestedIdentifier)
+                : requestedIdentifier;
         return tenantSchemaExecutionService.run(tenant, () -> assetRepository.findByIdentifier(assetIdentifier)
+                .or(() -> assetIdentifier.equals(requestedIdentifier) || requestedIdentifier == null
+                        ? java.util.Optional.empty()
+                        : assetRepository.findByIdentifier(requestedIdentifier.trim()))
                 .orElseGet(() -> {
                     Asset created = new Asset();
                     created.setTenant(tenant);

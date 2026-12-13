@@ -571,7 +571,7 @@ async function authorityJourney(theme) {
   const { page, requests } = tenant;
   await page.goto(`${base}/policies`, { waitUntil: 'networkidle' });
   await settle(page);
-  check(tag('tenant policies route renders'), new URL(page.url()).pathname === '/policies' && await visible(page.getByText('Framework risk coverage')));
+  check(tag('tenant policies route renders'), new URL(page.url()).pathname === '/policies' && await visible(page.getByRole('region', { name: 'Policies mapped to each framework' })));
   await shot(page, `policies_${theme}`);
   await page.goto(`${base}/admin/users`, { waitUntil: 'networkidle' });
   const memberRows = page.locator('.um-table-scroll .data-table tbody tr');

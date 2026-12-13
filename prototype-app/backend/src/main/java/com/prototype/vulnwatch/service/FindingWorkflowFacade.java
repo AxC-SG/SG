@@ -47,10 +47,9 @@ public class FindingWorkflowFacade {
     private final ComponentVulnerabilityStateRepository componentVulnerabilityStateRepository;
     private final InventoryComponentRepository inventoryComponentRepository;
     private final RiskPolicyService riskPolicyService;
-    private final FindingsScoreService findingsScoreService;
+    private final FindingRiskService findingRiskService;
     private final FindingWorkflowService findingWorkflowService;
     private final OrgCveRecordService orgCveRecordService;
-    private final FindingSlaService findingSlaService;
     private final ObjectMapper objectMapper;
     private final TenantSchemaExecutionService tenantSchemaExecutionService;
     private final FindingUpsertService findingUpsertService;
@@ -65,10 +64,9 @@ public class FindingWorkflowFacade {
             ComponentVulnerabilityStateRepository componentVulnerabilityStateRepository,
             InventoryComponentRepository inventoryComponentRepository,
             RiskPolicyService riskPolicyService,
-            FindingsScoreService findingsScoreService,
+            FindingRiskService findingRiskService,
             FindingWorkflowService findingWorkflowService,
             OrgCveRecordService orgCveRecordService,
-            FindingSlaService findingSlaService,
             ObjectMapper objectMapper,
             TenantSchemaExecutionService tenantSchemaExecutionService,
             FindingUpsertService findingUpsertService
@@ -77,10 +75,9 @@ public class FindingWorkflowFacade {
         this.componentVulnerabilityStateRepository = componentVulnerabilityStateRepository;
         this.inventoryComponentRepository = inventoryComponentRepository;
         this.riskPolicyService = riskPolicyService;
-        this.findingsScoreService = findingsScoreService;
+        this.findingRiskService = findingRiskService;
         this.findingWorkflowService = findingWorkflowService;
         this.orgCveRecordService = orgCveRecordService;
-        this.findingSlaService = findingSlaService;
         this.objectMapper = objectMapper;
         this.tenantSchemaExecutionService = tenantSchemaExecutionService;
         this.findingUpsertService = findingUpsertService;
@@ -247,9 +244,6 @@ public class FindingWorkflowFacade {
 
             eligibleCount++;
             Finding finding = findingsByComponentId.get(component.getId());
-            String existingSeverityOverride = finding != null ? finding.getSeverityOverride() : severityOverride;
-            double riskScore = findingsScoreService.computeFromParts(
-                    policy.getFindingsScoreConfig(), vulnerability, component.getAsset(), component, existingSeverityOverride);
             ApplicabilityState effectiveApplicability = effectiveApplicabilityState(state, applicabilityDecisions);
             AnalystDisposition effectiveDisposition = effectiveAnalystDisposition(state, analystDispositions);
             boolean analystOverrideApplied = !state.isEligibleForFinding()
@@ -270,7 +264,6 @@ public class FindingWorkflowFacade {
                     component,
                     vulnerability,
                     state,
-                    riskScore,
                     evidence,
                     now,
                     policy,
@@ -285,11 +278,7 @@ public class FindingWorkflowFacade {
                 existingFinding.setStatus(FindingStatus.OPEN);
                 existingFinding.setDecisionState(FindingDecisionState.AFFECTED);
                 existingFinding.setMatchedBy(hasText(state.getMatchedBy()) ? state.getMatchedBy() : "manual-org-cve-review");
-                existingFinding.setRiskScore(riskScore);
-                existingFinding.setDueAt(dueDateOverride != null
-                        ? dueDateOverride
-                        : findingSlaService.deriveDueAt(existingFinding.getFirstObservedAt(), riskScore, component.getAsset(), policy));
-                if (severityOverride != null && !severityOverride.isBlank()) {
+                if (severityOverride != null && !severityOverride.isBlank() && !MaliciousAdvisories.isMalicious(existingFinding)) {
                     existingFinding.setSeverityOverride(severityOverride.toUpperCase());
                 }
                 existingFinding.setConfidenceScore(state.getConfidenceScore() == null ? 0.0 : state.getConfidenceScore());
@@ -298,6 +287,7 @@ public class FindingWorkflowFacade {
                 suppressionMutations.clearMetadata(existingFinding, userId, "SUPPRESSION_CLEARED_MANUAL_REOPEN",
                         "Suppression metadata cleared during manual reopen");
                 existingFinding.setLastObservedAt(now);
+                applyRisk(existingFinding, dueDateOverride, policy, now);
                 existingFinding.touch();
                 return FindingUpsertService.UpsertAction.REOPENED;
             });
@@ -342,10 +332,6 @@ public class FindingWorkflowFacade {
                     // state, leaving it stuck at "Not Applicable" in the CVE Assessment Workbench.
                     upsertManualApplicabilityState(tenant, vulnerability, component, userId, normalizedJustification, now);
 
-                    Finding existing = findingsByComponentId.get(component.getId());
-                    double riskScore = findingsScoreService.computeFromParts(
-                            policy.getFindingsScoreConfig(), vulnerability, component.getAsset(), component,
-                            existing != null ? existing.getSeverityOverride() : severityOverride);
                     String evidence = buildUncorrelatedFindingEvidence(normalizedJustification, userId);
                     Finding created = new Finding();
                     created.setTenant(tenant);
@@ -356,15 +342,14 @@ public class FindingWorkflowFacade {
                     created.setDecisionState(FindingDecisionState.AFFECTED);
                     created.setCreationSource(FindingCreationSource.MANUAL);
                     created.setMatchedBy("manual-org-cve-review");
-                    created.setRiskScore(riskScore);
                     created.setConfidenceScore(0.0);
                     created.setFirstObservedAt(now);
                     created.setLastObservedAt(now);
-                    created.setDueAt(dueDateOverride != null ? dueDateOverride : findingSlaService.deriveDueAt(now, riskScore, component.getAsset(), policy));
                     if (severityOverride != null && !severityOverride.isBlank()) {
-                        created.setSeverityOverride(severityOverride.toUpperCase());
+                        if (!MaliciousAdvisories.isMalicious(created)) created.setSeverityOverride(severityOverride.toUpperCase());
                     }
                     applyManualEvidence(created, evidence);
+                    applyRisk(created, dueDateOverride, policy, now);
                     created.touch();
 
                     FindingUpsertService.UpsertResult upsertResult = findingUpsertService.upsert(created, existingFinding -> {
@@ -375,18 +360,15 @@ public class FindingWorkflowFacade {
                         existingFinding.setStatus(FindingStatus.OPEN);
                         existingFinding.setDecisionState(FindingDecisionState.AFFECTED);
                         existingFinding.setMatchedBy("manual-org-cve-review");
-                        existingFinding.setRiskScore(riskScore);
-                        existingFinding.setDueAt(dueDateOverride != null
-                                ? dueDateOverride
-                                : findingSlaService.deriveDueAt(existingFinding.getFirstObservedAt(), riskScore, component.getAsset(), policy));
                         if (severityOverride != null && !severityOverride.isBlank()) {
-                            existingFinding.setSeverityOverride(severityOverride.toUpperCase());
+                            if (!MaliciousAdvisories.isMalicious(existingFinding)) existingFinding.setSeverityOverride(severityOverride.toUpperCase());
                         }
                         existingFinding.setConfidenceScore(0.0);
                         applyManualEvidence(existingFinding, evidence);
                         suppressionMutations.clearMetadata(existingFinding, userId, "SUPPRESSION_CLEARED_MANUAL_REOPEN",
                                 "Suppression metadata cleared during manual reopen");
                         existingFinding.setLastObservedAt(now);
+                        applyRisk(existingFinding, dueDateOverride, policy, now);
                         existingFinding.touch();
                         return FindingUpsertService.UpsertAction.REOPENED;
                     });
@@ -617,7 +599,6 @@ public class FindingWorkflowFacade {
             InventoryComponent component,
             Vulnerability vulnerability,
             ComponentVulnerabilityState state,
-            double riskScore,
             String evidence,
             Instant now,
             RiskPolicy policy,
@@ -633,18 +614,26 @@ public class FindingWorkflowFacade {
         finding.setDecisionState(FindingDecisionState.AFFECTED);
         finding.setCreationSource(FindingCreationSource.MANUAL);
         finding.setMatchedBy(hasText(state.getMatchedBy()) ? state.getMatchedBy() : "manual-org-cve-review");
-        finding.setRiskScore(riskScore);
         finding.setConfidenceScore(state.getConfidenceScore() == null ? 0.0 : state.getConfidenceScore());
         finding.setFirstObservedAt(now);
         finding.setLastObservedAt(now);
-        finding.setDueAt(dueDateOverride != null ? dueDateOverride : findingSlaService.deriveDueAt(now, riskScore, asset, policy));
-        if (severityOverride != null && !severityOverride.isBlank()) {
+        if (severityOverride != null && !severityOverride.isBlank() && !MaliciousAdvisories.isMalicious(vulnerability)) {
             finding.setSeverityOverride(severityOverride.toUpperCase());
         }
         applyManualEvidence(finding, evidence);
         finding.setPrecedenceTrace(state.getTraceJson());
+        applyRisk(finding, dueDateOverride, policy, now);
         finding.touch();
         return finding;
+    }
+
+    /** Scores through the single Risk write path; a due date the analyst chose is kept by later rescoring. */
+    private void applyRisk(Finding finding, Instant dueDateOverride, RiskPolicy policy, Instant now) {
+        if (dueDateOverride != null) {
+            finding.setDueAt(dueDateOverride);
+            finding.setDueAtManual(true);
+        }
+        findingRiskService.apply(finding, policy, now);
     }
 
     /** Links created and reopened findings to their ownership subject, and records the requested assignee (never an owner). */

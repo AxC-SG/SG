@@ -1,3 +1,6 @@
+import { SegmentedControl } from '../components/SegmentedControl';
+import { CanonicalFindingGroups } from '../features/inventory/linking/CanonicalFindingGroups';
+import { readerEnabled, useCanonicalReaders } from '../features/inventory/linking/queries';
 import { SUPPRESSION_KIND_LABEL, suppressionKind } from '../features/findings/suppressionKind';
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -40,7 +43,9 @@ import { useRiskPolicyQuery } from '../features/cve-workbench/queries';
 import { useActor } from '../features/auth/context';
 import { canRunSecurityWorkflow } from '../features/auth/roles';
 import { api } from '../api/client';
+import { MaliciousBadge } from '../features/findings/MaliciousBadge';
 import { computeFindingPriorityScore, riskScoreLabel } from '../lib/riskScoring';
+import { riskSummary } from '../features/findings/riskReasons';
 
 // ─── constants ────────────────────────────────────────────────────────────────
 
@@ -202,7 +207,7 @@ function sourceState(query: { data?: unknown; isError: boolean }): SourceState {
 
 // ─── main component ───────────────────────────────────────────────────────────
 
-export function FindingsPage() {
+function PerSourceFindingsPage() {
   const actor = useActor();
   const canMutateFindings = canRunSecurityWorkflow(actor);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -244,6 +249,8 @@ export function FindingsPage() {
   const [exceptionStateFilter, setExceptionStateFilter] = React.useState<'' | ExceptionState>('');
   const [suppressionRuleFilter, setSuppressionRuleFilter] = React.useState('');
   const [expiringSoonFilter, setExpiringSoonFilter] = React.useState(false);
+  // Malicious packages (OSV MAL- IDs); Overview links here with ?malicious=true.
+  const [maliciousOnly, setMaliciousOnly] = React.useState(() => searchParams.get('malicious') === 'true');
   const suppressionRulesQuery = useQuery({
     queryKey: ['suppression-rules'],
     queryFn: () => api.listSuppressionRules(),
@@ -305,9 +312,10 @@ export function FindingsPage() {
     suppressionRuleId: suppressionRuleFilter || undefined,
     expiringSoon: expiringSoonFilter || undefined,
     expiringSoonDays: expiringSoonFilter ? DEFAULT_EXPIRING_SOON_DAYS : undefined,
+    malicious: maliciousOnly || undefined,
   }), [colFilters, dueDateBand, assetTypeFilter, groupFilter, unassignedOnly, incidentLinked,
     ownerTeamFilter, ownershipStatusFilter,
-    exceptionTypeFilter, exceptionStateFilter, suppressionRuleFilter, expiringSoonFilter]);
+    exceptionTypeFilter, exceptionStateFilter, suppressionRuleFilter, expiringSoonFilter, maliciousOnly]);
 
   const availableQueues = queuesQuery.data ?? [];
   const {
@@ -461,6 +469,7 @@ export function FindingsPage() {
       suppressionRuleId: adHocFilters.suppressionRuleId ?? baseFilter.suppressionRuleId,
       expiringSoon: adHocFilters.expiringSoon ?? baseFilter.expiringSoon,
       expiringSoonDays: adHocFilters.expiringSoonDays ?? baseFilter.expiringSoonDays,
+      malicious: adHocFilters.malicious ?? baseFilter.malicious,
     };
   }
 
@@ -640,6 +649,7 @@ export function FindingsPage() {
     setExceptionStateFilter('');
     setSuppressionRuleFilter('');
     setExpiringSoonFilter(false);
+    setMaliciousOnly(false);
     setPage(0);
   }
 
@@ -667,6 +677,7 @@ export function FindingsPage() {
   if (exceptionStateFilter) activeChips.push({ key:'exceptionState', label:'Exception State', value: fmt(exceptionStateFilter), onRemove:()=>setExceptionStateFilter('') });
   if (suppressionRuleFilter) activeChips.push({ key:'suppressionRule', label:'Suppression Rule', value: suppressionRules.find(r=>r.id===suppressionRuleFilter)?.name ?? 'Selected rule', onRemove:()=>setSuppressionRuleFilter('') });
   if (expiringSoonFilter) activeChips.push({ key:'expiringSoon', label:'Expiring', value: `Within ${DEFAULT_EXPIRING_SOON_DAYS} days`, onRemove:()=>setExpiringSoonFilter(false) });
+  if (maliciousOnly) activeChips.push({ key:'malicious', label:'Threat', value: 'Malicious packages', onRemove:()=>setMaliciousOnly(false) });
   if (ownershipStatusFilter) activeChips.push({ key:'ownershipStatus', label:'Ownership', value: fmt(ownershipStatusFilter), onRemove:()=>setOwnershipStatusFilter('') });
 
   // ── selection ──────────────────────────────────────────────────────────────
@@ -936,12 +947,18 @@ export function FindingsPage() {
       ? <span className="fpl-assigned">{ownershipSupportGroup(row)}</span>
       : <span className="fpl-empty">—</span>;
     if (key==='package') return <div><div className="fpl-cell-main">{row.packageName}</div><div className="fpl-cell-sub mono">{row.packageVersion}</div></div>;
-    if (key==='severity') return <span className={severityClass(row.severity)}>{row.severity}</span>;
+    if (key==='severity') return (
+      <span className="cve-source-badges">
+        <span className={severityClass(row.severity)}>{row.severity}</span>
+        {row.malicious && <MaliciousBadge />}
+      </span>
+    );
     if (key==='status') return <span className={statusClass(row.status)}>{statusLabel(row)}</span>;
     if (key==='creationSource') return <span className="fpl-assigned">{row.creationSource === 'MANUAL' ? 'Manual' : 'Automatic'}</span>;
     if (key==='risk') {
       const riskScore = Number(row.riskScore);
-      return <span className="fpl-risk">{Number.isFinite(riskScore) ? riskScore.toFixed(1) : '—'}</span>;
+      if (!Number.isFinite(riskScore)) return <span className="fpl-risk">—</span>;
+      return <span className="fpl-risk" title={riskSummary(riskScore, row.riskReasons)}>{riskScore.toFixed(1)}</span>;
     }
     if (key==='priority') {
       const p = computeFindingPriorityScore(row, policyQuery.data);
@@ -1174,6 +1191,13 @@ export function FindingsPage() {
             <label>
               <input type="checkbox" checked={expiringSoonFilter} onChange={e=>{ setExpiringSoonFilter(e.target.checked); setPage(0); }} />
               <span>Expiring within {DEFAULT_EXPIRING_SOON_DAYS} days</span>
+            </label>
+          </div>
+
+          <div className="fpl-owner-filters" role="group" aria-label="Threat filters">
+            <label>
+              <input type="checkbox" checked={maliciousOnly} onChange={e=>{ setMaliciousOnly(e.target.checked); setPage(0); }} />
+              <span>Malicious packages only</span>
             </label>
           </div>
 
@@ -1431,5 +1455,27 @@ export function FindingsPage() {
       )}
       {renderQueueDialog()}
     </div>
+  );
+}
+
+/**
+ * Findings. With the tenant's FINDINGS_GROUPING reader on (asset dedup Phase 4), the default view groups findings by
+ * real host and vulnerability; the per-source list stays one click away for comparison.
+ */
+export function FindingsPage() {
+  const readersQuery = useCanonicalReaders();
+  const grouping = readerEnabled(readersQuery.data, 'FINDINGS_GROUPING');
+  const [view, setView] = React.useState<'grouped' | 'source'>('grouped');
+  if (!grouping) return <PerSourceFindingsPage />;
+  return (
+    <>
+      <SegmentedControl
+        options={[{ value: 'grouped', label: 'By host' }, { value: 'source', label: 'Each source finding' }]}
+        value={view}
+        onChange={setView}
+        ariaLabel="Findings view"
+      />
+      {view === 'grouped' ? <CanonicalFindingGroups /> : <PerSourceFindingsPage />}
+    </>
   );
 }

@@ -20,7 +20,7 @@ describe('PlatformAiPolicyStudio', () => {
     vi.spyOn(api, 'listPlatformAiGridPolicyRollouts').mockResolvedValue([]);
     renderWithProviders(<PlatformAiPolicyStudio />);
     expect(await screen.findByText('Guardrail attached')).toBeInTheDocument();
-    expect(screen.getByText('OWASP GenAI LLM Top 10 2026 · LLM01 (DIRECT)')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'OWASP GenAI LLM Top 10 2026: LLM01' })).toBeInTheDocument();
     expect(screen.getByText('digest verified')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open policy: Guardrail attached' })).toHaveAttribute('href', '/platform/ai-policies/AGCF-AWS-001');
   });

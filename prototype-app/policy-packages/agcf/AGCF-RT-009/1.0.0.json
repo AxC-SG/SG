@@ -59,13 +59,6 @@
       "controlId": "LLM10",
       "mappingType": "PARTIAL",
       "rationale": "Unbounded consumption is the direct risk."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "GRC-05",
-      "mappingType": "PARTIAL",
-      "rationale": "Runtime resource bounding is a governance control."
     }
   ],
   "parameterDefinitions": [

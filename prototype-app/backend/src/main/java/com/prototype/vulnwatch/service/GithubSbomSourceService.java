@@ -41,6 +41,8 @@ public class GithubSbomSourceService {
     public static final String PATH_REPOSITORY_AIBOM = "repository/aibom";
     public static final String SYNC_TYPE_GITHUB_REPOSITORY_CBOM = "GITHUB_REPOSITORY_CBOM";
     public static final String SYNC_TYPE_GITHUB_REPOSITORY_AIBOM = "GITHUB_REPOSITORY_AIBOM";
+    public static final String PATH_REPOSITORY_AI_CONFIG = "repository/ai-config";
+    public static final String SYNC_TYPE_GITHUB_REPOSITORY_AI_CONFIG = "GITHUB_REPOSITORY_AI_CONFIG";
     private static final String SOURCE_STATUS_QUEUED = "QUEUED";
     private static final String SOURCE_STATUS_RUNNING = "RUNNING";
 
@@ -305,6 +307,18 @@ public class GithubSbomSourceService {
                     SbomIngestionService.GithubGhcrIngestionSummary summary =
                             sbomIngestionService.ingestAllFromGithubContainerRegistry(tenant, snapshot.owner());
                     completeGhcrSourceRun(sourceId, runId, summary);
+                } else if (isAiConfigScanPath(snapshot.path())) {
+                    var summary = sbomIngestionService.ingestAiConfigFromGithub(tenant,
+                            new GithubSbomIngestionRequest(
+                                    snapshot.owner(),
+                                    snapshot.repo(),
+                                    false,
+                                    AssetType.APPLICATION,
+                                    snapshot.assetName(),
+                                    snapshot.assetIdentifier(),
+                                    snapshot.path()
+                            ));
+                    completeRepositorySourceRun(sourceId, runId, summary);
                 } else if (isBomFileScanPath(snapshot.path())) {
                     var summary = sbomIngestionService.ingestBomFilesFromGithub(tenant,
                             new GithubSbomIngestionRequest(
@@ -357,7 +371,10 @@ public class GithubSbomSourceService {
             markStandaloneRunRunning(runId);
             try (GithubTokenProvider.TokenScope ignored = githubTokenProvider.customerCredentials(null)) {
                 Tenant tenant = workspaceService.getWorkspace();
-                if (isBomFileScanPath(request.path())) {
+                if (isAiConfigScanPath(request.path())) {
+                    var summary = sbomIngestionService.ingestAiConfigFromGithub(tenant, request);
+                    completeStandaloneRepositoryRun(runId, request, summary);
+                } else if (isBomFileScanPath(request.path())) {
                     var summary = sbomIngestionService.ingestBomFilesFromGithub(tenant, request);
                     completeStandaloneRepositoryRun(runId, request, summary);
                 } else {
@@ -436,6 +453,7 @@ public class GithubSbomSourceService {
         if (isGhcrSourcePath(normalized)) return PATH_GHCR_ATTESTATIONS;
         if (normalized.equals(PATH_REPOSITORY_CBOM)) return PATH_REPOSITORY_CBOM;
         if (normalized.equals(PATH_REPOSITORY_AIBOM)) return PATH_REPOSITORY_AIBOM;
+        if (normalized.equals(PATH_REPOSITORY_AI_CONFIG)) return PATH_REPOSITORY_AI_CONFIG;
         return PATH_REPOSITORY_SBOM;
     }
 
@@ -471,11 +489,17 @@ public class GithubSbomSourceService {
         if (isGhcrSourcePath(path)) return SYNC_TYPE_GITHUB_GHCR_SBOM;
         if (PATH_REPOSITORY_CBOM.equalsIgnoreCase(path)) return SYNC_TYPE_GITHUB_REPOSITORY_CBOM;
         if (PATH_REPOSITORY_AIBOM.equalsIgnoreCase(path)) return SYNC_TYPE_GITHUB_REPOSITORY_AIBOM;
+        if (PATH_REPOSITORY_AI_CONFIG.equalsIgnoreCase(path)) return SYNC_TYPE_GITHUB_REPOSITORY_AI_CONFIG;
         return SYNC_TYPE_GITHUB_REPOSITORY_SBOM;
     }
 
     private boolean isBomFileScanPath(String path) {
-        return PATH_REPOSITORY_CBOM.equalsIgnoreCase(path) || PATH_REPOSITORY_AIBOM.equalsIgnoreCase(path);
+        return PATH_REPOSITORY_CBOM.equalsIgnoreCase(path) || PATH_REPOSITORY_AIBOM.equalsIgnoreCase(path)
+                || isAiConfigScanPath(path);
+    }
+
+    private boolean isAiConfigScanPath(String path) {
+        return PATH_REPOSITORY_AI_CONFIG.equalsIgnoreCase(path == null ? "" : path.trim());
     }
 
     private ClaimedGithubSourceRun claimSourceRun(Tenant tenant, UUID sourceId, Instant sweepStartedAt) {

@@ -196,7 +196,7 @@ public class AiGridPolicyPortfolioService {
     }
 
     public List<Candidate> candidates() { return TenantContext.runAsPlatform(() -> jdbc.query("""
-            select id,title,source_type,status,technology_id,rationale,framework_mappings_json::text,risk_score,reach_score,evidence_maturity,remediation_clarity,owner,created_by,created_at,updated_at
+            select id,title,source_type,status,technology_id,rationale,platform.ai_grid_registered_framework_mappings(framework_mappings_json)::text framework_mappings_json,risk_score,reach_score,evidence_maturity,remediation_clarity,owner,created_by,created_at,updated_at
               from platform.ai_grid_policy_candidates order by (risk_score*35+reach_score*20+evidence_maturity*30+remediation_clarity*15) desc,created_at desc
             """, (rs,n) -> new Candidate(rs.getObject(1, UUID.class),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getInt(8),rs.getInt(9),rs.getInt(10),rs.getInt(11),rs.getString(12),rs.getString(13),rs.getTimestamp(14).toInstant(),rs.getTimestamp(15).toInstant()))); }
     public Candidate create(CandidateCommand command, String actor) { return TenantContext.runAsPlatform(() -> {

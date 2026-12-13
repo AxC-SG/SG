@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AWS-010",
   "version": "1.0.0",
-  "name": "Bedrock guardrail is failed, deleting, or otherwise non-active",
-  "description": "Detects when bedrock guardrail is failed, deleting, or otherwise non-active using only declared evidence.",
+  "name": "Bedrock guardrail has failed",
+  "description": "AWS reports the guardrail as failed.",
   "securityIntent": "Prevent the risk condition described by AGCF-AWS-010.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Open the guardrail in the Bedrock console, read the failure reason, fix it and create a working version. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -17,9 +17,17 @@
       "predicate": {
         "fact": "resource.status_observed",
         "in": [
-          "FAILED",
-          "DELETING",
-          "INACTIVE"
+          "FAILED"
+        ]
+      },
+      "passRequires": {
+        "fact": "resource.status_observed",
+        "in": [
+          "CREATING",
+          "UPDATING",
+          "VERSIONING",
+          "READY",
+          "DELETING"
         ]
       }
     }
@@ -32,7 +40,9 @@
   "releaseFamily": "AGCF_PHASE_1",
   "wave": "PHASE_1",
   "workflowClass": "POSTURE_FINDING",
-  "artifactTypes": [],
+  "artifactTypes": [
+    "AI_GUARDRAIL"
+  ],
   "nativeKinds": [
     "AWS_BEDROCK_GUARDRAIL"
   ],
@@ -58,21 +68,9 @@
       "controlId": "LLM01",
       "mappingType": "PARTIAL",
       "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "TVM-13",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "MDS-11",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-010/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-010/1.0.0.json",
+  "trueMeans": "The guardrail status is FAILED.",
+  "falseMeans": "The guardrail has any other known AWS status. Any other status, or one that was not read, is unknown."
 }

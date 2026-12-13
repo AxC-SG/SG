@@ -21,7 +21,6 @@ const writableMappingTypes = new Set(['DIRECT', 'PARTIAL', 'SUPPORTING']);
 const frameworkVersions = new Map([
   ['OWASP_GENAI_LLM_TOP_10', '2026'],
   ['OWASP_AGENTIC_TOP_10', '2026'],
-  ['CSA_AICM', '1.1'],
 ]);
 
 const manifestFile = required('--manifest');
@@ -95,8 +94,8 @@ const compiled = expected.map((id) => {
   if (runtimeMode && policy.evaluationDefinition.mode !== policy.evaluationMode) {
     throw new Error(`Runtime package has no matching evaluation contract: ${id}`);
   }
-  if (!Array.isArray(policy.frameworkMappings) || policy.frameworkMappings.length === 0) {
-    throw new Error(`Package has no framework mappings: ${id}`);
+  if (!Array.isArray(policy.frameworkMappings)) {
+    throw new Error(`Package has no framework mapping list: ${id}`);
   }
   for (const mapping of policy.frameworkMappings) {
     if (frameworkVersions.get(mapping.framework) !== mapping.frameworkVersion

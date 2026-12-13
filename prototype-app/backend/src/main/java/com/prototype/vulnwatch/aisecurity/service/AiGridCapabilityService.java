@@ -18,6 +18,11 @@ import org.springframework.stereotype.Service;
 @Service
 public class AiGridCapabilityService {
     private static final List<String> DECISIVE = List.of("COMPLETE");
+    /**
+     * Collected once for the subscription. RBAC_ASSIGNMENTS and BOT_CONFIGURATION are still registered by region on
+     * purpose: registering them here would turn on live rules that give wrong answers.
+     */
+    private static final Set<String> AZURE_GLOBAL_CAPABILITIES = Set.of("AZURE_EFFECTIVE_ACCESS", "AZURE_SEARCH_MCP_SECURITY");
     private static final Set<String> AWS_GLOBAL_FAMILIES = Set.of("IAM_GLOBAL");
     private final NamedParameterJdbcTemplate jdbc;
     private final TenantSchemaExecutionService tenantExecution;
@@ -138,12 +143,14 @@ public class AiGridCapabilityService {
             }
             List<String> effectiveRegions = regions == null || regions.isEmpty() ? List.of("GLOBAL") : regions;
             for (Map.Entry<String, List<String>> entry : familiesByCapability.entrySet()) {
-                boolean global = "AWS".equalsIgnoreCase(provider)
+                boolean azureGlobal = "AZURE".equalsIgnoreCase(provider)
+                        && AZURE_GLOBAL_CAPABILITIES.contains(entry.getKey());
+                boolean global = azureGlobal || "AWS".equalsIgnoreCase(provider)
                         && entry.getValue().stream().allMatch(AWS_GLOBAL_FAMILIES::contains);
                 for (String region : global ? List.of("GLOBAL") : effectiveRegions) {
                     List<String> scopeKeys = entry.getValue().stream().map(family -> scopeKey(
                             provider, accountId,
-                            "AWS".equalsIgnoreCase(provider) && AWS_GLOBAL_FAMILIES.contains(family)
+                            azureGlobal || "AWS".equalsIgnoreCase(provider) && AWS_GLOBAL_FAMILIES.contains(family)
                                     ? "GLOBAL" : region,
                             family)).distinct().sorted().toList();
                     jdbc.update("""
@@ -294,7 +301,7 @@ public class AiGridCapabilityService {
                 case "EFFECTIVE_ACCESS", "AWS_EFFECTIVE_ACCESS" -> List.of("AWS_EFFECTIVE_ACCESS");
                 case "LINKED_DATA_STORES", "AWS_LINKED_DATA_STORES" -> List.of("AWS_LINKED_DATA_STORES");
                 case "CONSUMPTION_TELEMETRY", "AWS_CONSUMPTION_TELEMETRY" -> List.of("AWS_CONSUMPTION_TELEMETRY");
-                case "MODEL_DATA_PROVENANCE", "AWS_MODEL_DATA_PROVENANCE" -> List.of("AWS_MODEL_DATA_PROVENANCE");
+                case "MODEL_DATA_PROVENANCE", "AWS_MODEL_DATA_PROVENANCE", "SAGEMAKER_MODELS" -> List.of("AWS_MODEL_DATA_PROVENANCE");
                 case "BEDROCK_AGENT_ROUTES" -> List.of("BEDROCK_AGENT_ROUTING");
                 case "BEDROCK_AGENT_VERSIONS" -> List.of("BEDROCK_AGENT_VERSIONS_ALIASES");
                 case "BEDROCK_AGENTS" -> List.of("BEDROCK_AGENTS");
@@ -306,6 +313,7 @@ public class AiGridCapabilityService {
                 case "IAM_GLOBAL" -> List.of("IAM_ROLE_POLICIES", "AWS_EFFECTIVE_ACCESS");
                 case "LAMBDA_URLS" -> List.of("LAMBDA_URLS");
                 case "S3_EXPOSURE" -> List.of("AWS_LINKED_DATA_STORES");
+                case "AWS_VECTOR_STORES" -> List.of("AWS_VECTOR_STORES");
                 case "AWS_AGENTCORE_RUNTIME", "AWS_AGENTCORE_RUNTIMES", "AWS_AGENTCORE_BROWSERS",
                         "AWS_AGENTCORE_CODE_INTERPRETERS", "AWS_AGENTCORE_MEMORIES" -> List.of("AGENTCORE_RUNTIME_TOOLS");
                 case "AWS_AGENTCORE_GATEWAYS", "AWS_AGENTCORE_GATEWAY_TARGETS" -> List.of("AGENTCORE_GATEWAYS_TARGETS");
@@ -329,8 +337,10 @@ public class AiGridCapabilityService {
             if (family.startsWith("AZURE_FOUNDRY_AGENTS") || family.startsWith("AZURE_FOUNDRY_AGENT_TOOLS")) return List.of("FOUNDRY_AGENTS_TOOLS");
             if (family.startsWith("AZURE_ML_")) return List.of("ML_WORKSPACES_ENDPOINTS");
             if (family.startsWith("AZURE_SEARCH")) return List.of("SEARCH_CONTROL_PLANE");
+            if ("AZURE_BOT_SERVICES".equals(family)) return List.of("BOT_CONFIGURATION", "AZURE_SEARCH_MCP_SECURITY");
             if (family.startsWith("AZURE_BOT")) return List.of("BOT_CONFIGURATION");
-            if (family.startsWith("AZURE_RBAC")) return List.of("RBAC_ASSIGNMENTS");
+            if (family.startsWith("AZURE_STORAGE")) return List.of("AZURE_LINKED_DATA_STORES");
+            if (family.startsWith("AZURE_RBAC")) return List.of("RBAC_ASSIGNMENTS", "AZURE_EFFECTIVE_ACCESS");
             if (family.startsWith("AZURE_PURVIEW")) return List.of("PURVIEW_CLASSIFICATION");
         }
         if ("MICROSOFT_COPILOT".equalsIgnoreCase(provider) && "COPILOT_STUDIO".equals(family)) {

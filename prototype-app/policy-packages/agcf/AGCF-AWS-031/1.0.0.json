@@ -1,10 +1,10 @@
 {
   "policyId": "AGCF-AWS-031",
   "version": "1.0.0",
-  "name": "AgentCore gateway inbound authorization is missing or outside the approved auth types",
-  "description": "Detects when agentCore gateway inbound authorization is missing or outside the approved auth types using only declared evidence.",
+  "name": "AgentCore gateway lets anyone in without a login",
+  "description": "The gateway's login type is NONE.",
   "securityIntent": "Prevent the risk condition described by AGCF-AWS-031.",
-  "remediationIntent": "Correct the provider configuration or relationship and reassess with complete, fresh evidence.",
+  "remediationIntent": "Set the gateway's authorizer to AWS IAM or custom JWT. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "PUBLISHED",
   "releaseStatus": "GENERAL_AVAILABILITY",
@@ -16,10 +16,13 @@
     "artifactFacts": {
       "predicate": {
         "fact": "mcp.inbound_auth_type",
+        "eq": "NONE"
+      },
+      "passRequires": {
+        "fact": "mcp.inbound_auth_type",
         "in": [
-          "NONE",
-          "UNKNOWN",
-          ""
+          "AWS_IAM",
+          "CUSTOM_JWT"
         ]
       }
     }
@@ -58,28 +61,11 @@
       "controlId": "LLM03",
       "mappingType": "DIRECT",
       "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "IAM-13",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "IAM-15",
-      "mappingType": "DIRECT",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "AIS-08",
-      "mappingType": "PARTIAL",
-      "rationale": "This control is independently mapped to the policy's stated security intent."
     }
   ],
-  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-031/1.0.0.json"
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-031/1.0.0.json",
+  "trueMeans": "The gateway's login type is NONE.",
+  "falseMeans": "The gateway uses AWS IAM or a JWT login. Any other or unread login type is unknown.",
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null
 }

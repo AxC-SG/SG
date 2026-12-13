@@ -1,6 +1,7 @@
 package com.prototype.vulnwatch.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -60,10 +61,8 @@ class FindingWorkflowFacadeTest {
     @Mock private ComponentVulnerabilityStateRepository componentVulnerabilityStateRepository;
     @Mock private InventoryComponentRepository inventoryComponentRepository;
     @Mock private RiskPolicyService riskPolicyService;
-    @Mock private FindingsScoreService findingsScoreService;
     @Mock private FindingWorkflowService findingWorkflowService;
     @Mock private OrgCveRecordService orgCveRecordService;
-    @Mock private FindingSlaService findingSlaService;
     @Mock private TenantSchemaExecutionService tenantSchemaExecutionService;
     private FindingWorkflowFacade facade;
     private Tenant tenant;
@@ -78,10 +77,9 @@ class FindingWorkflowFacadeTest {
                 componentVulnerabilityStateRepository,
                 inventoryComponentRepository,
                 riskPolicyService,
-                findingsScoreService,
+                TestFindingRisk.create(),
                 findingWorkflowService,
                 orgCveRecordService,
-                findingSlaService,
                 new ObjectMapper().registerModule(new JavaTimeModule()),
                 tenantSchemaExecutionService,
                 new FindingUpsertService(findingRepository)
@@ -94,6 +92,7 @@ class FindingWorkflowFacadeTest {
         tenant = new Tenant();
         tenant.setId(tenantId);
         vulnerability = new Vulnerability();
+        vulnerability.setSeverity("HIGH");
         vulnerabilityId = UUID.randomUUID();
         setField(vulnerability, "id", vulnerabilityId);
     }
@@ -337,7 +336,11 @@ class FindingWorkflowFacadeTest {
         Finding saved = savedCaptor.getValue();
         assertEquals(FindingStatus.OPEN, saved.getStatus());
         assertEquals("cpe-match", saved.getMatchedBy());
-        assertEquals(7.5, saved.getRiskScore(), 0.0001);
+        // Default configuration on a HIGH, non-KEV CVE: severity HIGH 3.
+        assertEquals(3.0, saved.getRiskScore(), 0.0001);
+        assertTrue(saved.getRiskReasons().contains("VULNERABILITY.severity"));
+        assertNotNull(saved.getDueAt());
+        assertFalse(saved.isDueAtManual());
 
         ArgumentCaptor<Map> meta = ArgumentCaptor.forClass(Map.class);
         verify(findingWorkflowService).appendEvent(eq(saved), eq("CREATED_BY_MANUAL_CVE_REVIEW"), eq("alice"), any(), meta.capture());
@@ -706,8 +709,6 @@ class FindingWorkflowFacadeTest {
         when(findingRepository.saveAndFlush(any(Finding.class))).thenAnswer(invocation -> persistLikeJpa(invocation.getArgument(0)));
         when(findingRepository.save(any(Finding.class))).thenAnswer(invocation -> persistLikeJpa(invocation.getArgument(0)));
         when(riskPolicyService.getOrCreate(tenant)).thenReturn(new RiskPolicy());
-        when(findingsScoreService.computeFromParts(anyString(), any(), any(), any(), any())).thenReturn(7.5);
-        when(findingSlaService.deriveDueAt(any(), anyDouble(), any(), any())).thenReturn(Instant.now().plusSeconds(86400));
     }
 
     private Finding persistLikeJpa(Finding finding) {

@@ -14,6 +14,13 @@ class PatchHelpersTest {
     }
 
     @Test
+    void ipAddressIsNotCutIntoAShortHostname() {
+        // Asset dedup D1: "10.0.0.5" used to become "10" and match every 10.x device.
+        assertThat(PatchIngestionService.shortHostname("10.0.0.5")).isNull();
+        assertThat(PatchIngestionService.shortHostname("i-0abc123def4567890")).isNull();
+    }
+
+    @Test
     void kbNumbersNormalizeToDigits() {
         assertThat(PatchIngestionService.normalizeKb("KB5034441")).isEqualTo("5034441");
         assertThat(PatchIngestionService.normalizeKb("5034441")).isEqualTo("5034441");

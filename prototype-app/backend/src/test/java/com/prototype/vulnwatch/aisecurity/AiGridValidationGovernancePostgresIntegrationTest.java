@@ -215,6 +215,38 @@ class AiGridValidationGovernancePostgresIntegrationTest {
     }
 
     @Test
+    void devDeploymentAndTestNoteCannotReplaceReleaseEvidence() {
+        String policyId = "GOVERNANCE_BYPASS_POLICY";
+        TenantContext.runAsPlatform(() -> jdbc.update("""
+                insert into platform.ai_grid_policy_versions (
+                    policy_id, version, name, description, severity, lifecycle, workflow_class,
+                    default_selection, artifact_types_json, required_capabilities_json,
+                    required_relationships_json, required_resource_families_json, required_facts_json,
+                    predicate_json, reason_code, remediation, framework_mappings_json,
+                    native_kinds_json, scope_resolution, package_digest)
+                select 'GOVERNANCE_BYPASS_POLICY', version, 'Bypass test policy', description, 'HIGH', 'VALIDATED',
+                    workflow_class, default_selection, artifact_types_json, required_capabilities_json,
+                    required_relationships_json, required_resource_families_json, required_facts_json,
+                    predicate_json, 'GOVERNANCE_BYPASS_REASON', remediation, framework_mappings_json,
+                    native_kinds_json, scope_resolution, 'bypass-policy-material-digest'
+                  from platform.ai_grid_policy_versions
+                 where policy_id = 'GOVERNANCE_TEST_POLICY' and version = '1.0.0'
+                on conflict do nothing
+                """, Map.of()));
+        List<UUID> tenantIds = tenantService.listTenants().stream()
+                .filter(tenant -> "ACTIVE".equals(tenant.getStatus())).map(Tenant::getId).toList();
+        governance.deployToDevTenants(policyId, tenantIds, "Tested in dev", "release-owner");
+
+        var decision = governance.approvePolicy(policyId, "Looks correct in dev", "release-owner");
+
+        assertFalse(decision.approved());
+        assertTrue(decision.reason().contains("answer-key"));
+        assertTrue(decision.reason().contains("precision"));
+        assertThrows(ResponseStatusException.class, () -> governance.publishApprovedPolicy(
+                policyId, new PublishCommand(tenantIds), "release-owner"));
+    }
+
+    @Test
     void blocksPublicationUntilFreshAnswerKeyAndDualReviewedPrecisionPass() throws Exception {
         String policyId = "GOVERNANCE_TEST_POLICY";
         String version = "1.0.0";

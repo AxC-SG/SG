@@ -49,10 +49,9 @@ public class AwsMaciePiiLookupService {
                     .findingIds(listed.findingIds()).build()).findings();
             return scannedPiiFound(findings);
         } catch (AccessDeniedException ex) {
-            // Macie's own APIs return AccessDeniedException both when the caller lacks
-            // permission and (far more commonly) when Macie simply isn't enabled for this
-            // account/bucket. Treat either case as "not scanned" rather than a hard failure.
-            return notScanned();
+            // Macie answers the same way when it is off and when the caller lacks permission, so this
+            // proves neither. It is unknown, never "not scanned".
+            return unknown();
         } catch (Exception ex) {
             return lookupFailed();
         }

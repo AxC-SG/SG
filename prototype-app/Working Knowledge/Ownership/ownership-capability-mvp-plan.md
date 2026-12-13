@@ -5,7 +5,7 @@ Audience: product, architecture, backend, frontend, security, SRE, QA and connec
 Related target-state plan: `docs/ownership-capability-final-plan.md`
 
 Current integration disposition (November 17, 2026): **lab-only; release blocked**, explicitly accepted by the user.
-The [integration review](ownership-release-2-integration-review.md) records the combined ownership/AWS/CI/CD baseline,
+The [integration review](../../docs/ownership/ownership-release-2-integration-review.md) records the combined ownership/AWS/CI/CD baseline,
 fixes and verification. The no-customer assumption below is not evidence that deployed campaign recipients are absent:
 V26 deletes their plaintext email column, and replacement email writes need a deployed tenant-key wrapper that is not
 implemented. Read-wave switches do not restore old campaign writes or disable the reconciler.
@@ -24,7 +24,7 @@ Migrations stay append-only. The release block above still applies to any real e
 **Implementation is complete; release qualification is not.** All code in sections 16.4 to 16.7 is built: Release 1,
 Release 2, Release 3 and the cleanup. The only open product item is the Jira component, label or team-field mapping,
 which needs a customer Jira. Everything still open is listed under [Pending: before any release](#pending-before-any-release-not-code)
-and as OPEN in [ownership-release-3-qualification.md](ownership-release-3-qualification.md); none of it can be closed
+and as OPEN in [ownership-release-3-qualification.md](../../docs/ownership/ownership-release-3-qualification.md); none of it can be closed
 without a real tenant, a real provider account, a deployed environment or an accountable owner's sign-off.
 
 This section records where the plan stands. It has no dates. Detail, evidence and runbooks are in
@@ -62,7 +62,7 @@ the CORE domain cutover, and resolved ownership in inventory and findings with o
 
 ### Built: Release 3 and cleanup (qualification open)
 
-**Release 3: built (§16.6), not release-qualified.** The gate contract is [ownership-phase-0c-contracts.md](ownership-phase-0c-contracts.md) (decisions D1–D7 approved; tenant V82–V90). Tasks T0.1 through F9 are done on `feat/ownership-release-3`, and the F7 evidence, scorecard, STRIDE review, enablement order, rollback table and runbooks are in [ownership-release-3-qualification.md](ownership-release-3-qualification.md). Every Release 3 switch is off by default and the pilot stays all-LEGACY (D1). What stays OPEN is listed there: a real Entra tenant and Okta org, the deployed KMS tenant-key wrapper, the AI_GRID canary tolerance, the AI owner filter and AI coverage service levels (a fix on `fix/ownership-ai-cached-filter` passes its ITs but was never benchmarked or merged, so the §18 Performance row stays **not passing**), CVE coverage at 300,000 and inventory coverage at 5M rows (not run), the pinned-image visual comparison, live service levels, operator-exercised alerts and runbooks, and the penetration test. The three Low STRIDE findings are fixed in code with tests written and compiled but not executed, and the full backend, frontend and browser gates were not re-run on the final tip. §18 rows that pass are those marked Automated in the qualification scorecard as of `1d20bea6`; every row above stays OPEN.
+**Release 3: built (§16.6), not release-qualified.** The gate contract is [ownership-phase-0c-contracts.md](ownership-phase-0c-contracts.md) (decisions D1–D7 approved; tenant V82–V90). Tasks T0.1 through F9 are done on `feat/ownership-release-3`, and the F7 evidence, scorecard, STRIDE review, enablement order, rollback table and runbooks are in [ownership-release-3-qualification.md](../../docs/ownership/ownership-release-3-qualification.md). Every Release 3 switch is off by default and the pilot stays all-LEGACY (D1). What stays OPEN is listed there: a real Entra tenant and Okta org, the deployed KMS tenant-key wrapper, the AI_GRID canary tolerance, the AI owner filter and AI coverage service levels (a fix on `fix/ownership-ai-cached-filter` passes its ITs but was never benchmarked or merged, so the §18 Performance row stays **not passing**), CVE coverage at 300,000 and inventory coverage at 5M rows (not run), the pinned-image visual comparison, live service levels, operator-exercised alerts and runbooks, and the penetration test. The three Low STRIDE findings are fixed in code with tests written and compiled but not executed, and the full backend, frontend and browser gates were not re-run on the final tip. §18 rows that pass are those marked Automated in the qualification scorecard as of `1d20bea6`; every row above stays OPEN.
 
 The Release 3 scope below is kept for reference.
 

@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+# The manifest was removed from the tree; its allowlist stays because full-history scans still read it.
+# The controls only need the historical path inside a synthetic repository.
 MANIFEST = "prototype-app/Working Knowledge/AWS/release-evidence/postmerge-20261111/packaged-source-verification.json"
 FILES = ["V9__bom_ingest_api_keys.sql", "V2__invitation_token_hashes.sql"]
 
@@ -52,8 +54,6 @@ def main():
     args = parser.parse_args()
     scanner = args.scanner.resolve()
     records = {"postgres_reset/" + name: hashlib.sha256((ROOT / "prototype-app/backend/src/main/resources/db/migration/postgres_reset" / name).read_bytes()).hexdigest() for name in FILES}
-    recorded = json.loads((ROOT / MANIFEST).read_text())["migration_sha256"]
-    assert all(recorded[key] == value for key, value in records.items())
     check(scanner, MANIFEST, records, False)
     check(scanner, "unrelated.json", records, True)
     check_detected(scanner, MANIFEST, lambda: {"postgres_reset/" + FILES[0]: secrets.token_urlsafe(32)})

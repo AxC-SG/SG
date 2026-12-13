@@ -242,6 +242,7 @@ public class PatchSyncService {
             metadata.put("deployments", result.deploymentsUpserted());
             metadata.put("statuses", result.statusesUpserted());
             metadata.put("statusChanges", result.statusChanges());
+            metadata.put("softwareRecords", result.softwareRecords());
             run.setMetadataJson(toJson(metadata));
             syncRuns.save(run);
             configs.findById(configId).ifPresent(config -> {

@@ -40,8 +40,6 @@ public class FindingQueryService {
 
     private final FindingRepository findingRepository;
     private final ObjectMapper objectMapper;
-    private final FindingsScoreService findingsScoreService;
-    private final RiskPolicyService riskPolicyService;
     private final TenantSchemaExecutionService tenantSchemaExecutionService;
     private final FindingListProjectionService findingListProjectionService;
     private final AiBomAffectedResourceSummaryService affectedResourceSummaryService;
@@ -49,16 +47,12 @@ public class FindingQueryService {
     public FindingQueryService(
             FindingRepository findingRepository,
             ObjectMapper objectMapper,
-            FindingsScoreService findingsScoreService,
-            RiskPolicyService riskPolicyService,
             TenantSchemaExecutionService tenantSchemaExecutionService,
             FindingListProjectionService findingListProjectionService,
             AiBomAffectedResourceSummaryService affectedResourceSummaryService
     ) {
         this.findingRepository = findingRepository;
         this.objectMapper = objectMapper;
-        this.findingsScoreService = findingsScoreService;
-        this.riskPolicyService = riskPolicyService;
         this.tenantSchemaExecutionService = tenantSchemaExecutionService;
         this.findingListProjectionService = findingListProjectionService;
         this.affectedResourceSummaryService = affectedResourceSummaryService;
@@ -315,8 +309,8 @@ public class FindingQueryService {
         // A crypto finding has no inventory component or CVE; its asset name and rule id stand in.
         boolean crypto = CbomFindingMirrorService.KIND.equals(finding.getFindingKind());
 
-        String scoreConfig = riskPolicyService.getFindingsScoreConfig(finding.getTenant());
-        Double findingsScore = safeFindingsScore(scoreConfig, finding);
+        boolean malicious = MaliciousAdvisories.isMalicious(vulnerability);
+        AiSoftwareCatalog.AiSoftwareClass aiClass = AiSoftwareCatalog.classify(component);
 
         return new FindingResponse(
                 finding.getId(),
@@ -330,7 +324,8 @@ public class FindingQueryService {
                 vulnerability != null ? vulnerability.getExternalId() : crypto ? finding.getPolicyId() : null,
                 vulnerability != null && vulnerability.getSource() != null ? vulnerability.getSource().name() : null,
                 finding.getCreationSource(),
-                finding.getSeverityOverride() != null
+                // A malicious package is always CRITICAL, whatever the feed or an override says.
+                malicious ? "CRITICAL" : finding.getSeverityOverride() != null
                         ? finding.getSeverityOverride()
                         : finding.getIntelligenceSeverity() != null ? finding.getIntelligenceSeverity() : vulnerability != null ? vulnerability.getSeverity() : null,
                 finding.getIntelligenceInKev() != null ? finding.getIntelligenceInKev() : vulnerability != null && vulnerability.isInKev(),
@@ -363,7 +358,8 @@ public class FindingQueryService {
                         : null,
                 finding.getIncidentId(),
                 finding.getIncidentStatus(),
-                findingsScore,
+                FindingRiskReasons.parse(objectMapper, finding.getRiskReasons()),
+                finding.getRiskScoredAt(),
                 finding.getSuppressedByRuleId(),
                 finding.getSuppressedByRuleName(),
                 finding.getConsecutiveMisses(),
@@ -385,7 +381,9 @@ public class FindingQueryService {
                 finding.getVerificationCompletedAt(),
                 finding.getVerificationActor(),
                 finding.getExceptionType() == null ? null : finding.getExceptionType().name(),
-                finding.getAssigneePrincipalId());
+                finding.getAssigneePrincipalId(),
+                malicious,
+                aiClass == null ? null : aiClass.name());
     }
 
     /**
@@ -423,15 +421,6 @@ public class FindingQueryService {
 
     private static void putIfPresent(Map<String, String> map, String key, Object value) {
         if (value != null) map.put(key, value.toString());
-    }
-
-    private Double safeFindingsScore(String scoreConfig, Finding finding) {
-        if (finding.getIntelligenceRevision() > 0) return finding.getRiskScore();
-        try {
-            return findingsScoreService.compute(scoreConfig, finding);
-        } catch (RuntimeException ignored) {
-            return finding.getRiskScore();
-        }
     }
 
     private Map<String, Object> readEvidencePayload(String evidence) {

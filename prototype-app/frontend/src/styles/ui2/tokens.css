@@ -1,5 +1,5 @@
-/* UI 2.0 canonical design tokens. Development rules and ownership:
- * prototype-app/docs/ui-development-standard.md and ui2-styles-and-rollback.md.
+/* UI 2.0 canonical design tokens. Extend these tokens rather than adding
+ * per-screen values.
  *
  * Scoped to the app route boundary (src/lib/presentationBoundary.ts). The
  * Google Fonts import is not carried over because the deployed CSP (font-src 'self')

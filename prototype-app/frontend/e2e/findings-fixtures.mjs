@@ -24,6 +24,24 @@ const PACKAGES = [
 const OWNERS = ['Priya Raman', undefined, 'Marcus Lee', 'Ana Souza', 'Team Platform', undefined];
 const GROUPS = ['Payments Platform', 'Core Infra', 'Identity', undefined];
 
+// Risk and its reasons as the server stores them (recommended Findings Score points): severity, KEV, EPSS, AI context
+// for AI-linked findings, end of life. Risk is the capped sum, strongest reason first.
+const SEVERITY_POINTS = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
+const reason = (option, operator, value, actual, points) => ({ option, operator, value, actual, points, floor: null });
+function riskOf({ severity, inKev, epss, aiLinked, isEol }) {
+  const reasons = [reason('VULNERABILITY.severity', 'is', severity, severity, SEVERITY_POINTS[severity])];
+  if (inKev) reasons.push(reason('VULNERABILITY.isInKev', '=', 'true', true, 3));
+  if (epss >= 0.5) reasons.push(reason('VULNERABILITY.epssScore', '>=', '0.5', epss, 2));
+  else if (epss >= 0.1) reasons.push(reason('VULNERABILITY.epssScore', '>=', '0.1', epss, 1));
+  if (aiLinked) {
+    reasons.push(reason('ASSET.internetFacing', '=', 'true', true, 2), reason('AI_CONTEXT.secretAccess', '=', 'true', true, 1.5));
+  }
+  if (isEol) reasons.push(reason('SOFTWARE.isEol', '=', 'true', true, 0.5));
+  reasons.sort((left, right) => right.points - left.points);
+  const riskScore = Math.min(10, reasons.reduce((sum, item) => sum + item.points, 0));
+  return { riskScore, riskReasons: reasons };
+}
+
 export const findings = Array.from({ length: 62 }, (_, index) => {
   const [assetName, assetType] = ASSETS[index % ASSETS.length];
   const [packageName, packageVersion] = PACKAGES[index % PACKAGES.length];
@@ -46,7 +64,10 @@ export const findings = Array.from({ length: 62 }, (_, index) => {
     severity,
     inKev: index % 4 === 1,
     epss: Number(((index * 7) % 97 / 100).toFixed(2)),
-    riskScore: Number((9.8 - (index % 12) * 0.6).toFixed(1)),
+    ...riskOf({
+      severity, inKev: index % 4 === 1, epss: Number(((index * 7) % 97 / 100).toFixed(2)), aiLinked, isEol: index % 11 === 4,
+    }),
+    riskScoredAt: iso(-(index % 5)),
     confidenceScore: 0.92,
     matchedBy: 'CPE',
     assignedTo: OWNERS[index % OWNERS.length],
@@ -89,6 +110,9 @@ function narrow(items, params) {
     if (params.get('incidentLinked') === 'true' && !finding.incidentId) return false;
     if (params.get('dueDateBand') && dueBand(finding) !== params.get('dueDateBand')) return false;
     if (params.get('hasAffectedAiResource') === 'true' && !finding.affectedAiResources?.length) return false;
+    // Mirrors the backend: malicious = an OSV MAL- ID; AI software = an affected declared AI resource or a catalogued component.
+    if (params.get('malicious') === 'true' && !finding.malicious) return false;
+    if (params.get('aiSoftware') === 'true' && !finding.affectedAiResources?.length && !finding.aiSoftwareClass) return false;
     const groupField = params.get('groupField');
     if (groupField && params.has('groupValue') && String(finding[groupKey(groupField)] ?? '') !== params.get('groupValue')) return false;
     return true;
@@ -152,6 +176,15 @@ const filterValues = {
   owners: OWNERS.filter(Boolean), supportGroups: GROUPS.filter(Boolean), assignedTo: OWNERS.filter(Boolean), ownershipSources: [],
 };
 
+function aiRisk(severity, index) {
+  const reasons = [reason('FINDING.ruleSeverity', 'is', severity, severity, SEVERITY_POINTS[severity])];
+  if (index < 3) reasons.push(reason('ASSET.internetFacing', '=', 'true', true, 2));
+  if (index === 0 || index === 2) reasons.push(reason('AI_CONTEXT.sensitiveData', '=', 'true', true, 1.5));
+  if (index === 2) reasons.push(reason('AI_CONTEXT.onValidatedExposurePath', '=', 'true', true, 2));
+  reasons.sort((left, right) => right.points - left.points);
+  return { riskScore: Math.min(10, reasons.reduce((sum, item) => sum + item.points, 0)), riskReasons: reasons };
+}
+
 export const aiFindings = [
   ['AIF-101B8AF0', 'HIGH', 'Guardrail contains a non-blocking filter', 'customer-support-guardrail', 'AZURE', 'AI_POSTURE'],
   ['AIF-209C7BD1', 'CRITICAL', 'Model endpoint allows public access', 'support-agent-model', 'AWS', 'AI_POSTURE'],
@@ -177,6 +210,9 @@ export const aiFindings = [
   firstObservedAt: iso(-12 + index),
   lastObservedAt: iso(-index * 0.01),
   resolvedAt: index === 4 ? iso(-1) : null,
+  // Risk from the rule severity plus AI context, as the server stores it.
+  ...aiRisk(severity, index),
+  dueAt: index === 4 ? null : iso(14 - index * 3),
 }));
 
 const aiPolicy = (finding) => ({

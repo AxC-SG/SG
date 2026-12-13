@@ -1,0 +1,70 @@
+{
+  "policyId": "AGCF-AWS-009",
+  "version": "2.0.0",
+  "name": "Bedrock does not log what its models are asked",
+  "description": "Model invocation logging is off in this region.",
+  "severity": "MEDIUM",
+  "severityReason": "It exposes nothing by itself, but you could not investigate misuse.",
+  "trueMeans": "Model invocation logging is off in this region.",
+  "falseMeans": "Model invocation logging is on in this region.",
+  "securityIntent": "Prevent the risk condition described by AGCF-AWS-009.",
+  "remediationIntent": "Turn on model invocation logging in the Bedrock settings. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-AWS-009",
+  "provider": "AWS",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "logging.model_invocation_enabled_configured",
+        "eq": false
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "REQUIRED",
+  "releaseFamily": "AGCF_PHASE_2",
+  "wave": "PROVEN_RULES_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "ACCOUNT_CONFIGURATION"
+  ],
+  "nativeKinds": [
+    "AWS_BEDROCK_INVOCATION_LOGGING"
+  ],
+  "requiredCapabilities": [
+    "BEDROCK_INVOCATION_LOGGING"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "logging.model_invocation_enabled_configured",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "reasonCode": "AGCF_AWS_009_V2",
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM02",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "mergedPolicyIds": [],
+  "packageSourceRef": "policy-packages/agcf/AGCF-AWS-009/2.0.0.json"
+}

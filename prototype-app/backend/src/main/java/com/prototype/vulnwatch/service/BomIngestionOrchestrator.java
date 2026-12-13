@@ -359,6 +359,38 @@ public class BomIngestionOrchestrator {
     }
 
     /**
+     * The packages a repository's AI tool configuration runs (MCP servers, workflow actions), as a source of its
+     * own on the repository asset so it never replaces the dependency-graph SBOM of the same repository.
+     */
+    public BomIngestionResultResponse ingestGithubRepoAiConfig(
+            Tenant tenant,
+            String assetName,
+            String assetIdentifier,
+            byte[] content,
+            SbomIngestionSourceMetadata metadata
+    ) throws IOException {
+        return ingestFetchedContent(
+                tenant,
+                BomType.SBOM,
+                com.prototype.vulnwatch.domain.AssetType.APPLICATION,
+                assetName,
+                assetIdentifier,
+                null,
+                metadata.sourceEndpoint(),
+                "GITHUB_REPOSITORY",
+                content,
+                "github-ai-config.json",
+                metadata,
+                null,
+                BomSourceSelector.keyed(githubAiConfigSourceKey(assetIdentifier))
+        );
+    }
+
+    public static String githubAiConfigSourceKey(String assetIdentifier) {
+        return automatedSourceKey("github-ai-config", BomType.SBOM, assetIdentifier);
+    }
+
+    /**
      * Deterministic source identity for an automated caller. Includes the BOM type so an
      * SBOM and an AI-BOM from the same repository remain separate sources rather than
      * replacing one another.

@@ -1634,6 +1634,14 @@
   line-height: 1.25;
 }
 
+.blog-article-body h3 {
+  margin: 32px 0 12px;
+  color: #171923;
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  line-height: 1.35;
+}
+
 .blog-article-body ul {
   margin: 0 0 26px;
   padding-left: 25px;

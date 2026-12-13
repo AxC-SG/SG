@@ -729,3 +729,16 @@ describe('computeOrgImpact', () => {
     expect(computeOrgImpact(baseItem({ cvssScore: 5.0 }), 3.0, 0)).toBe('LOW');
   });
 });
+
+describe('computeFindingPriorityScore for malicious packages', () => {
+  it('pins an open malicious package to 10 with the removal reason', () => {
+    const result = computeFindingPriorityScore(buildFinding({ malicious: true, status: 'OPEN', severity: 'LOW' }));
+    expect(result.score).toBe(10);
+    expect(result.topReasons).toEqual(['Malicious package: remove and rotate credentials']);
+  });
+
+  it('scores a closed malicious finding like any other closed finding', () => {
+    const result = computeFindingPriorityScore(buildFinding({ malicious: true, status: 'RESOLVED' }));
+    expect(result.score).toBeLessThan(10);
+  });
+});

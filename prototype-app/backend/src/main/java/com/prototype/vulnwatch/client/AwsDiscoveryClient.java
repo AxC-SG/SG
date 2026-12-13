@@ -18,6 +18,8 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.ec2.Ec2Client;
 import software.amazon.awssdk.services.ec2.model.DescribeInstancesRequest;
 import software.amazon.awssdk.services.ec2.model.Instance;
+import software.amazon.awssdk.services.ec2.model.InstanceNetworkInterface;
+import software.amazon.awssdk.services.ec2.model.InstancePrivateIpAddress;
 import software.amazon.awssdk.services.ec2.model.Reservation;
 import software.amazon.awssdk.services.ec2.paginators.DescribeInstancesIterable;
 import software.amazon.awssdk.services.ssm.SsmClient;
@@ -85,7 +87,10 @@ public class AwsDiscoveryClient {
                                     instance.state() != null ? instance.state().nameAsString() : null,
                                     instance.launchTime(),
                                     tags,
-                                    instance.iamInstanceProfile() == null ? null : instance.iamInstanceProfile().arn()
+                                    instance.iamInstanceProfile() == null ? null : instance.iamInstanceProfile().arn(),
+                                    instance.privateDnsName(),
+                                    macAddresses(instance),
+                                    ipAddresses(instance)
                             ));
                         }
                     }
@@ -96,6 +101,32 @@ public class AwsDiscoveryClient {
             }
         }
         return new AwsEc2FetchResult(results, regionErrors);
+    }
+
+    /** ENI MAC addresses, for asset dedup rules H5 and H8 (§7.2). */
+    static List<String> macAddresses(Instance instance) {
+        List<String> out = new ArrayList<>();
+        for (InstanceNetworkInterface eni : instance.networkInterfaces()) {
+            if (eni.macAddress() != null && !out.contains(eni.macAddress())) out.add(eni.macAddress());
+        }
+        return out;
+    }
+
+    /** Private and public addresses of every ENI plus the primary ones, without duplicates. */
+    static List<String> ipAddresses(Instance instance) {
+        List<String> out = new ArrayList<>();
+        java.util.function.Consumer<String> add = ip -> {
+            if (ip != null && !ip.isBlank() && !out.contains(ip)) out.add(ip);
+        };
+        add.accept(instance.privateIpAddress());
+        add.accept(instance.publicIpAddress());
+        for (InstanceNetworkInterface eni : instance.networkInterfaces()) {
+            for (InstancePrivateIpAddress address : eni.privateIpAddresses()) {
+                add.accept(address.privateIpAddress());
+                if (address.association() != null) add.accept(address.association().publicIp());
+            }
+        }
+        return out;
     }
 
     /** Test connectivity: STS GetCallerIdentity + EC2 DescribeInstances probe in configured regions. */
@@ -193,8 +224,24 @@ public class AwsDiscoveryClient {
             String state,
             Instant launchTime,
             Map<String, String> tags,
-            String iamInstanceProfileArn
-    ) {}
+            String iamInstanceProfileArn,
+            String privateDnsName,
+            List<String> macAddresses,
+            List<String> ipAddresses
+    ) {
+        public AwsResourceRecord {
+            macAddresses = macAddresses == null ? List.of() : List.copyOf(macAddresses);
+            ipAddresses = ipAddresses == null ? List.of() : List.copyOf(ipAddresses);
+        }
+
+        /** A record without network identity (callers that do not read ENIs). */
+        public AwsResourceRecord(String resourceType, String arn, String name, String region, String availabilityZone,
+                                 String accountId, String instanceType, String vpcId, String subnetId, String platformVersion,
+                                 String state, Instant launchTime, Map<String, String> tags, String iamInstanceProfileArn) {
+            this(resourceType, arn, name, region, availabilityZone, accountId, instanceType, vpcId, subnetId, platformVersion,
+                    state, launchTime, tags, iamInstanceProfileArn, null, List.of(), List.of());
+        }
+    }
 
     public record AwsConnectivityResult(
             boolean success,

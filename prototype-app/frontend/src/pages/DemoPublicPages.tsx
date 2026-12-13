@@ -172,6 +172,7 @@ const ZERO_DAY_BLOG_PATH = '/demo/blog/zero-day-response-hours-not-weeks';
 const MYTHOS_READINESS_BLOG_PATH = '/demo/blog/mythos-readiness';
 const PHP2SHELL_BLOG_PATH = '/demo/blog/php2shell-critical-cve-response-starts-with-inventory';
 const SBOM_EXPLOITABILITY_BLOG_PATH = '/demo/blog/why-your-sbom-tool-doesnt-know-whats-exploitable';
+const CBOM_PQC_BLOG_PATH = '/demo/blog/post-quantum-readiness-starts-with-a-list';
 
 export function BlogIndexPage() {
   return (
@@ -236,6 +237,21 @@ export function BlogIndexPage() {
               See how Scoutgrid turns a critical CVE into a prioritized, owned remediation queue.
             </p>
             <Link className="blog-read-more" to={PHP2SHELL_BLOG_PATH}>
+              Read more <span aria-hidden="true">→</span>
+            </Link>
+          </article>
+          <article className="blog-card">
+            <time dateTime="2026-12-11">December 11, 2026</time>
+            <h2>
+              <Link to={CBOM_PQC_BLOG_PATH}>
+                Post-quantum readiness starts with a list: turning a CBOM into a migration plan
+              </Link>
+            </h2>
+            <p>
+              Post-quantum cryptography is no longer a 2035 roadmap item. See how Scoutgrid turns a CBOM into an
+              owned, tracked migration program with campaigns and proof of change.
+            </p>
+            <Link className="blog-read-more" to={CBOM_PQC_BLOG_PATH}>
               Read more <span aria-hidden="true">→</span>
             </Link>
           </article>
@@ -618,6 +634,195 @@ export function Php2ShellBlogPage() {
               <li>Applicability, exploit signals, criticality and ownership should drive remediation order &mdash; not severity alone.</li>
               <li>Temporary mitigation reduces risk, but upgrading to a fixed or vendor-supported build is the durable answer.</li>
               <li>Scoutgrid connects the CVE to the assets, owners and evidence needed to close the exposure.</li>
+            </ul>
+          </aside>
+        </div>
+      </article>
+    </PublicDemoShell>
+  );
+}
+
+const PQC_LEADERSHIP_QUESTIONS: Array<{ question: string; cost: string }> = [
+  {
+    question: 'Where are we exposed?',
+    cost: 'No credible response for the board, regulators, insurers or government customers. Frameworks such as DORA and PCI DSS already expect a maintained inventory of cryptography.'
+  },
+  {
+    question: 'What do we fix first?',
+    cost: 'Effort spread evenly across thousands of assets while production systems holding long-lived data wait.'
+  },
+  { question: 'Who owns each fix?', cost: 'A spreadsheet with no accountable team and no date.' },
+  { question: 'Is it improving?', cost: 'Migration spend with no trend line, and no way to justify the next budget.' },
+  {
+    question: 'What if guidance changes?',
+    cost: 'Rebuilding the inventory every time the target moves. Crypto-agility, not any one algorithm, is the real deliverable.'
+  },
+  {
+    question: 'Will a certificate expire and cause an outage?',
+    cost: 'Emergency rotations, because expirations were never tracked.'
+  }
+];
+
+export function CbomPqcReadinessBlogPage() {
+  return (
+    <PublicDemoShell>
+      <article className="blog-article">
+        <header className="blog-article-header">
+          <Link className="blog-back-link" to="/demo/blog">← All blogs</Link>
+          <span className="blog-article-kicker">SCOUTGRID BLOG · POST-QUANTUM READINESS</span>
+          <h1>Post-quantum readiness starts with a list: turning a CBOM into a migration plan</h1>
+          <p className="blog-article-deck">CBOM inventory + ownership, campaigns and proof of change.</p>
+          <time dateTime="2026-12-11">December 11, 2026</time>
+        </header>
+
+        <div className="blog-article-body">
+          <p>
+            In the first week of December, post-quantum cryptography stopped being a 2035 roadmap item. The NSA advised
+            owners of national security systems to &ldquo;immediately accelerate&rdquo; their transition, a coalition of
+            major technology companies backed the guidance, and infrastructure providers began pulling their own
+            deadlines forward. Within days, leadership teams everywhere were asking the same question: <em>where is our
+            vulnerable cryptography, and who is fixing it?</em>
+          </p>
+          <p>
+            Most security teams cannot answer in a day. That gap, not the cryptography itself, is the real risk.
+          </p>
+
+          <section>
+            <h2>The standards are settled. The visibility is not.</h2>
+            <p>
+              NIST finalized its first post-quantum standards in 2024: ML-KEM for key establishment, and ML-DSA and
+              SLH-DSA for signatures. NIST&rsquo;s transition guidance deprecates RSA and elliptic-curve public-key
+              cryptography after 2030 and disallows it after 2035, and NSA&rsquo;s CNSA 2.0 timeline starts in 2027 for
+              new national-security acquisitions. Industry coverage this month was equally clear on what has not
+              happened: NIST says it remains confident in its standards, and government agencies say recent research
+              poses no immediate, widespread threat.
+            </p>
+            <p>So the urgency is about time, not a broken algorithm. Two things make time the enemy:</p>
+            <ul>
+              <li><strong>Harvest now, decrypt later.</strong> Adversaries can record encrypted traffic today and decrypt it once the protecting cryptography fails. Anything that must stay confidential for a decade, such as health records, intellectual property and government or financial data, is exposed by timing alone.</li>
+              <li><strong>Forged trust.</strong> Quantum attacks on public-key signatures would threaten software updates, certificates and identity systems, not just confidentiality.</li>
+            </ul>
+            <p>
+              Symmetric cryptography is in better shape: AES-256 and modern hashes need little change. The migration is
+              concentrated in public-key cryptography: RSA, Diffie-Hellman and elliptic curves, in TLS, VPNs, PKI and
+              code signing. That is good news, because it narrows what you need to find. But those algorithms are
+              buried in protocols, certificates, libraries and hardware that nobody documented, and adoption is uneven.
+              Recent measurements show about 71% of web requests using post-quantum key exchange at the network edge,
+              but only about 18% of the origin servers behind it.
+            </p>
+          </section>
+
+          <blockquote>
+            You cannot migrate what you cannot find, and you cannot fund what you cannot measure.
+          </blockquote>
+
+          <section>
+            <h2>What leadership is really asking</h2>
+            <div className="sgw-legal-table" role="region" aria-label="What leadership is really asking" tabIndex={0}>
+              <table>
+                <thead>
+                  <tr><th scope="col">The question</th><th scope="col">The cost of not having an answer</th></tr>
+                </thead>
+                <tbody>
+                  {PQC_LEADERSHIP_QUESTIONS.map((row) => (
+                    <tr key={row.question}><th scope="row">{row.question}</th><td>{row.cost}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section>
+            <h2>How Scoutgrid turns a CBOM into a program</h2>
+            <p>
+              A Cryptographic Bill of Materials (CBOM) is the inventory: algorithms, keys, certificates and protocols,
+              with their parameters. It is the right starting point, and Scoutgrid&rsquo;s CBOM module is built to take
+              it all the way to a tracked migration.
+            </p>
+
+            <h3>1. A defensible answer to &ldquo;what do we use?&rdquo;</h3>
+            <p>
+              Scoutgrid assesses each ingested cryptographic asset and places it in one of five readiness classes:
+              quantum-vulnerable (RSA, ECDSA, ECDH, DH, DSA, EdDSA, X25519 and similar), classically weak (MD5, SHA-1,
+              DES, 3DES, RC4), PQC-ready (ML-KEM, ML-DSA, SLH-DSA, and hybrid schemes that pair a classical and a
+              post-quantum algorithm), quantum-safe and unknown. Protocols and keys that only point at an algorithm are
+              classified by what they use, worst case first. When Scoutgrid cannot decide it says unknown instead of
+              guessing, so the figure you hand the board holds up under questioning.
+            </p>
+
+            <h3>2. Posture you can trust, and the proof of how much you have seen</h3>
+            <p>
+              The executive overview shows open critical and high findings, production assets at risk,
+              quantum-vulnerable components, overdue crypto findings and suppressions about to expire. Beside them sit
+              assessment coverage, confidence and completeness, so you can state not just what you found but how much of
+              the estate you have actually seen. A daily trend snapshot produces the chart that justifies the budget.
+            </p>
+
+            <h3>3. Prioritize by exposure, not by volume</h3>
+            <p>
+              Findings carry their asset and environment, so production assets with critical or high cryptographic risk
+              rise above development noise. The same assessment catches the weaknesses that sit beside quantum risk:
+              small RSA keys, weak algorithms, deprecated protocols, and expired or expiring certificates. A daily
+              evidence check re-evaluates certificates and keys as they cross expiry thresholds, which turns
+              certificate rotation from an emergency into a routine.
+            </p>
+
+            <h3>4. An owner and a due date on every fix</h3>
+            <p>
+              Crypto risks arrive in the main findings queue as CRYPTO findings, in the same workflow as
+              vulnerabilities. Each crypto asset resolves to an accountable team through Scoutgrid&rsquo;s ownership
+              model, and portfolio rollups show crypto assets, critical findings, quantum-vulnerable components and
+              overdue findings per team. One action plans a PQC migration campaign with a due date and links every open
+              quantum-vulnerable finding in scope. The migration view shows how many are in a campaign and how many are
+              not: the one number a sponsor can read in ten seconds.
+            </p>
+
+            <h3>5. See the blast radius before you rotate</h3>
+            <p>
+              Replacing an algorithm on one interface can break everything that trusts it, and hybrid deployments add
+              larger keys and signatures that tools and hardware must handle. Scoutgrid maps relationships between
+              cryptographic assets and draws a blast-radius graph, so teams see which protocols, certificates and keys
+              depend on a component before they change it. A contradictions view flags assets where sources disagree, so
+              conflicting claims are reviewed rather than silently merged.
+            </p>
+
+            <h3>6. Proof of progress, and a gate against regression</h3>
+            <p>
+              When a new CBOM arrives, Scoutgrid compares it with the last one and labels each outcome precisely:
+              remediated, not observed (omitted, which is not proof of a fix), withdrawn, accepted risk, still open,
+              introduced or ambiguous. An asset that vanishes from a report is never counted as fixed. CI/CD can push a
+              CBOM with a single-use gate token and receive a pass, fail or indeterminate result against a
+              per-environment policy, so a newly introduced classical key exchange or SHA-1 certificate is stopped
+              before release. Persisted, checksummed reports, labeled unsigned and audited on every download, give
+              auditors evidence they can rely on.
+            </p>
+
+            <h3>7. Agility when the guidance moves</h3>
+            <p>
+              This month showed how quickly the target can shift. Scoutgrid separates what an asset declares from how it
+              is judged. Assessment logic ships as versioned rule packages that roll out in stages, from observe to
+              canary to batches to general availability, and a rollout reassesses existing inventory. When guidance
+              tightens you do not rebuild the inventory; the same data is re-evaluated against the new rules, with
+              notice and a grace period before anything pinned is retired.
+            </p>
+          </section>
+
+          <div className="blog-closing-callout">
+            <strong>Post-quantum readiness is not a problem you solve once. It is visibility you keep solved.</strong>
+            <span>
+              Scoutgrid gives you the list regulators and boards are asking for, ranks it, assigns owners, tracks the
+              migration and proves what changed.
+            </span>
+            <p>Want to see your own cryptographic posture? Talk to the Scoutgrid team about a CBOM walkthrough.</p>
+          </div>
+
+          <aside className="blog-takeaways">
+            <strong>Key takeaways</strong>
+            <ul>
+              <li>The standards are final and the timelines are firming up. The gap for most organizations is knowing where their public-key cryptography lives.</li>
+              <li>The risk is time-based: harvest-now-decrypt-later and trust in signatures, not a broken algorithm today.</li>
+              <li>A CBOM is the starting inventory. Classification, ownership, campaigns and proof of change turn it into a migration program.</li>
+              <li>Build for agility: guidance will keep moving, and your inventory should be re-assessable without starting over.</li>
             </ul>
           </aside>
         </div>

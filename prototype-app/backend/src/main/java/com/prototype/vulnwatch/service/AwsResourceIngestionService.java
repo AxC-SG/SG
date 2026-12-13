@@ -1,6 +1,7 @@
 package com.prototype.vulnwatch.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.prototype.vulnwatch.service.assetidentity.AssetIdentityObservationService;
 import com.prototype.vulnwatch.client.AwsDiscoveryClient.AwsResourceRecord;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
@@ -21,6 +22,8 @@ import com.prototype.vulnwatch.repo.CiRepository;
 import jakarta.persistence.EntityManager;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.UUID;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -66,6 +69,7 @@ public class AwsResourceIngestionService {
 
     private final Executor ssmExecutor;
     private final TransactionTemplate ssmMergeTransactions;
+    private final AssetIdentityObservationService identityObservations;
 
     public AwsResourceIngestionService(
             AssetRepository assetRepository,
@@ -75,8 +79,10 @@ public class AwsResourceIngestionService {
             EntityManager entityManager,
             TenantSchemaExecutionService tenantSchemaExecutionService,
             @Qualifier("ssmInventoryExecutor") Executor ssmExecutor,
-            TransactionTemplate ssmMergeTransactions
+            TransactionTemplate ssmMergeTransactions,
+            AssetIdentityObservationService identityObservations
     ) {
+        this.identityObservations = identityObservations;
         this.assetRepository = assetRepository;
         this.ciRepository = ciRepository;
         this.cmdbIngestionService = cmdbIngestionService;
@@ -150,6 +156,7 @@ public class AwsResourceIngestionService {
         int componentsCreated = 0;
         int componentsUpdated = 0;
         int index = 0;
+        Map<UUID, AssetIdentityObservationService.HostSignals> identitySignals = new LinkedHashMap<>();
 
         for (AwsResourceRecord record : records) {
             if (!hasText(record.arn()) || !"EC2".equalsIgnoreCase(record.resourceType())) {
@@ -160,16 +167,19 @@ public class AwsResourceIngestionService {
             observedScopes.add(scopeFor(record.resourceType(), record.region()));
 
             Asset asset = upsertAsset(record, config, tenant, resourceIdentifier);
+            identitySignals.put(asset.getId(), hostSignals(record, asset));
             assetsUpserted++;
 
             index++;
             if (index % FLUSH_INTERVAL == 0) {
                 entityManager.flush();
+                writeObservations(identitySignals);
                 entityManager.clear();
             }
         }
 
         entityManager.flush();
+        writeObservations(identitySignals);
 
         // Mark stale assets INACTIVE only inside scopes this run actually observed.
         int markedInactive = markStaleAssetsInactive(
@@ -182,6 +192,28 @@ public class AwsResourceIngestionService {
         );
 
         return new IngestionResult(assetsUpserted, componentsCreated, componentsUpdated, markedInactive);
+    }
+
+    // ── Identity observations (asset dedup §7.2) ─────────────────────────────────────────────────
+
+    /** Writes and clears the pending observations. The assets must already be flushed (foreign key). */
+    private void writeObservations(Map<UUID, AssetIdentityObservationService.HostSignals> pending) {
+        pending.forEach(identityObservations::observeHost);
+        pending.clear();
+    }
+
+    private static AssetIdentityObservationService.HostSignals hostSignals(AwsResourceRecord record, Asset asset) {
+        return new AssetIdentityObservationService.HostSignals(
+                "aws",
+                asset.getCloudAccountId(),
+                record.privateDnsName(),
+                null,
+                null,
+                null,
+                "aws",
+                AssetIdentityObservationService.cloudInstanceId("aws", asset.getIdentifier(), asset.getCloudArn()),
+                record.macAddresses(),
+                record.ipAddresses());
     }
 
     // ── Asset upsert ─────────────────────────────────────────────────────────────────────────────

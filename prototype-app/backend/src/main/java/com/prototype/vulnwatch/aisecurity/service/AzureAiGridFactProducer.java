@@ -11,8 +11,8 @@ public class AzureAiGridFactProducer implements AiGridFactProducer {
     public List<ProducedFact> produce(FactInput input) {
         if (!"AZURE".equalsIgnoreCase(input.provider())) return List.of();
         List<ProducedFact> facts = AiGridFactProducerSupport.facts();
-        AiGridFactProducerSupport.copy(input, "provisioningState", "resource.provisioning_state_observed", facts);
-        AiGridFactProducerSupport.copy(input, "status", "resource.status_observed", facts);
+        AiGridFactProducerSupport.copyStatus(input, "provisioningState", "resource.provisioning_state_observed", facts);
+        AiGridFactProducerSupport.copyStatus(input, "status", "resource.status_observed", facts);
         copyPublicAccess(input, facts);
         AiGridFactProducerSupport.copy(input, "localAuthEnabled", "identity.local_auth_enabled_configured", facts);
         AiGridFactProducerSupport.copy(input, "diagnosticLoggingEnabled", "logging.diagnostic_enabled_configured", facts);
@@ -42,11 +42,7 @@ public class AzureAiGridFactProducer implements AiGridFactProducer {
         AiGridFactProducerSupport.copy(input, "modelVersion", "model.version_configured", facts);
         AiGridFactProducerSupport.copy(input, "versionUpgradeOption", "model.version_upgrade_option_configured", facts);
         AiGridFactProducerSupport.copy(input, "endpointHost", "mcp.server_hostname_configured", facts);
-        if ("UNKNOWN".equalsIgnoreCase(input.attributes().path("configuredAuthType").asText())) {
-            facts.add(AiGridFactProducerSupport.unknown("mcp.configured_auth_type", "configuredAuthType"));
-        } else {
-            AiGridFactProducerSupport.copy(input, "configuredAuthType", "mcp.configured_auth_type", facts);
-        }
+        AiGridFactProducerSupport.copyWord(input, "configuredAuthType", "mcp.configured_auth_type", facts);
 
         AiGridFactProducerSupport.copy(input, "toolType", "agent.tool_type_configured", facts);
         AiGridFactProducerSupport.copy(input, "traffic", "ml.endpoint_traffic_configured", facts);
@@ -89,10 +85,16 @@ public class AzureAiGridFactProducer implements AiGridFactProducer {
                 {"sensitiveAccessOutsideApprovedScope", "identity.sensitive_access_outside_approved_scope"},
                 {"canElevateAccess", "identity.can_elevate_access"},
                 {"highImpactWildcardPermission", "identity.high_impact_wildcard_permission"},
+                {"aiRuntimeRole", "identity.ai_runtime_role"},
+                {"privilegedRoleScopes", "identity.privileged_role_scopes"},
+                {"privilegedRoleScopesComplete", "identity.privileged_role_scopes_complete"},
+                {"aiResourceAssignment", "identity.assignment_on_ai_resource"},
+                {"privilegedRole", "identity.privileged_role_assigned"},
+                {"privateEndpointApproved", "network.private_endpoint_approved"},
                 {"roleAssignmentStale", "identity.role_assignment_stale"},
                 {"pimActivationRequiredMissing", "identity.pim_activation_required_missing"},
                 {"accessReviewMissingOrStale", "identity.access_review_missing_or_stale"},
-                {"dataSourceSecretAuthentication", "search.data_source_secret_authentication"},
+                {"dataSourceKeyLogin", "search.data_source_secret_authentication"},
                 {"connectionCustomerManagedKey", "search.connection_customer_managed_key"},
                 {"permissionFilteringConfigured", "search.permission_filtering_configured"},
                 {"documentAuthorizationConfigured", "search.document_authorization_configured"},

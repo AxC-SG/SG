@@ -56,13 +56,6 @@
       "controlId": "ASI06",
       "mappingType": "DIRECT",
       "rationale": "Unattributable agent activity defeats agent traceability."
-    },
-    {
-      "framework": "CSA_AICM",
-      "frameworkVersion": "1.1",
-      "controlId": "LOG-05",
-      "mappingType": "PARTIAL",
-      "rationale": "Runtime attribution completeness is a logging and monitoring control."
     }
   ],
   "parameterDefinitions": [],

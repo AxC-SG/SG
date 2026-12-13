@@ -76,6 +76,7 @@ const INVENTORY_VIEWS = new Set<InventoryViewKey>([
   'sbom',
   'bom-components',
   'bom-inventory',
+  'linked-assets',
   'ai'
 ]);
 
@@ -250,6 +251,10 @@ export function pathForAiKnowledgeData(): string {
 
 export function pathForAiInventoryOverview(): string {
   return '/inventory/ai/overview';
+}
+
+export function pathForAiEndpointTools(toolKey?: string | null): string {
+  return toolKey ? `/inventory/ai/endpoint-tools?tool=${encodeURIComponent(toolKey)}` : '/inventory/ai/endpoint-tools';
 }
 
 export function pathForAiMcpInventory(): string {

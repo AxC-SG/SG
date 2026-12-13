@@ -44,6 +44,10 @@ public record InventoryComponentResponse(
         Boolean isEol,
         Integer eolDaysRemaining,
         /** Resolved owner of the component's occurrence (Phase 0B §3.7); null unless CLOUD_BOM inventory reads are canonical. */
-        com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Summary ownership
+        com.prototype.vulnwatch.service.ownership.OwnershipReadAdapter.Summary ownership,
+        /** {@code AiSoftwareCatalog} class when the component is AI software (its home is AI Inventory); else null. */
+        String aiSoftwareClass,
+        /** Key of its "AI tools on endpoints" entry in AI Inventory, for catalogued host applications; else null. */
+        String aiEndpointToolKey
 ) {
 }

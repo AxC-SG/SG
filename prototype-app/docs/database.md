@@ -10,7 +10,7 @@ The runtime database is PostgreSQL with two independent Flyway lines, each conso
 
 ## UI 2.0 persistence boundary
 
-The frontend presentation migration introduced no schema migration or new persistence model. Theme and existing table/filter preferences remain browser state; findings, assessments, policies, connector settings and tenant administration keep their existing API and database ownership. Visual or fixture checks cannot certify that a write persisted: changed workflows require an approved disposable environment and a reload/read-back check. New screens follow [the UI development standard](<../Working Knowledge/New UI 2.0/ui-development-standard.md>); they must not add database resets, bypass tenant isolation or treat local UI drafts as saved records.
+The frontend presentation migration introduced no schema migration or new persistence model. Theme and existing table/filter preferences remain browser state; findings, assessments, policies, connector settings and tenant administration keep their existing API and database ownership. Visual or fixture checks cannot certify that a write persisted: changed workflows require an approved disposable environment and a reload/read-back check. New screens must not add database resets, bypass tenant isolation or treat local UI drafts as saved records.
 
 ## Overview
 
@@ -699,9 +699,15 @@ Analyst-visible finding records. One row per `(component, vulnerability)` pair t
 | `creation_source` | `varchar(255)` | CHECK IN (`MANUAL`, `AUTOMATIC`) |
 | `matched_by` | `varchar(255)` | NOT NULL |
 | `confidence_score` | `double precision` | |
-| `risk_score` | `double precision` | NOT NULL |
+| `risk_score` | `double precision` | NOT NULL; Risk 0–10 from the Findings Score configuration, written only by `FindingRiskService` |
+| `risk_reasons` | `jsonb` | NOT NULL, DEFAULT `[]`, CHECK array (tenant V100): matched rules `{option, operator, value, actual, points, floor}`, strongest first |
+| `risk_config_version` | `integer` | `risk_policies.findings_score_version` the stored Risk used (V100) |
+| `risk_scored_at` | `timestamptz` | When Risk last changed (V100) |
+| `risk_context_valid_until` | `timestamptz` | Earliest expiry of the AI Grid facts used; the hourly risk sweep rescores after it (V100, partial index) |
+| `sla_started_at` | `timestamptz` | Start of the remediation clock; null = `first_observed_at`; set by a recurrence (V100) |
+| `due_at_manual` | `boolean` | NOT NULL, DEFAULT false: a person set `due_at`, so rescoring keeps it (V100, backfilled from `DUE_DATE_UPDATED` events) |
 | `severity_override` | `varchar(16)` | |
-| `due_at` | `timestamptz` | |
+| `due_at` | `timestamptz` | Clock start + Risk band days × asset criticality multiplier, unless manual; kept once breached |
 | `assignee_principal_id` | `uuid` | The assignee, a workspace member (FK `platform.app_users`); tenant V96 dropped the free-text `assigned_to` |
 | `assigned_by` | `varchar(255)` | |
 | `assigned_at` | `timestamptz` | |
@@ -730,6 +736,7 @@ Added in V44 (tenant migration line). Legacy migrations V3/V4 had created equiva
 | `display_id`, `severity`, `status`, `decision_state`, `creation_source`, `match_method` | `varchar` | |
 | `vex_status` / `vex_freshness` / `vex_provider` | `varchar` | |
 | `confidence_score` / `risk_score` | `double precision` | `risk_score` NOT NULL |
+| `risk_reasons` | `jsonb` | NOT NULL, DEFAULT `[]`; copied from `findings` (tenant V100) |
 | `vulnerability_id`, `package_name`, `ecosystem` | `varchar` | |
 | `assignee_principal_id` | `uuid` | Copied from `findings` (tenant V96) |
 | `incident_id`, `asset_name`, `support_group` | `varchar` | |
@@ -757,6 +764,30 @@ Immutable audit trail for all finding state changes.
 | `created_at` | `timestamptz` | NOT NULL |
 
 Index: `idx_finding_events_finding_created`.
+
+Owner-notification events (tenant V101): `OWNER_NOTIFIED` and `OWNER_NOT_NOTIFIED` (details: `kind`, `status`, `reason`, `ownerTeamId`), actor `system:owner-notification`.
+
+---
+
+### `finding_owner_notification`
+
+Tenant V101. One owner email per new malicious-package finding, queued by the trigger `queue_malicious_owner_notification` (AFTER INSERT ON `findings`, when the vulnerability's canonical ID starts with `MAL-`). Drained by `MaliciousOwnerNotificationService`; no backfill of earlier findings. FORCE RLS with the `tenant_isolation` policy.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` | PK, DEFAULT `gen_random_uuid()` |
+| `tenant_id` | `uuid` | NOT NULL; FK → `platform.tenants(id)` |
+| `finding_id` | `uuid` | NOT NULL; FK → `findings(id)` ON DELETE CASCADE; UNIQUE with `kind` |
+| `kind` | `varchar(32)` | CHECK `MALICIOUS_PACKAGE` |
+| `status` | `varchar(16)` | `PENDING`, `PROCESSING` (leased), `SENT`, `NOT_SENT`, `FAILED`, `UNKNOWN` |
+| `outcome_reason` | `varchar(40)` | Why not sent: `FINDING_CLOSED`, `OWNER_UNOWNED`, `OWNER_CONFLICT`, `EMAIL_NOT_CONFIGURED`, `TENANT_KEY_NOT_READY`, `TEAM_HAS_NO_ADDRESS`, `PROVIDER_REJECTED`, `PROVIDER_NO_ANSWER` |
+| `owner_team_id` | `uuid` | The owner team when it was known |
+| `attempt_count` | `integer` | Provider attempts (owner waits do not count); at most 8 |
+| `visible_at` / `claim_token` / `lease_expires_at` | | Retry time and the 120-second claim lease |
+| `provider_message_id` / `last_error_code` | `varchar` | Resend message ID; last provider error |
+| `created_at` / `completed_at` | `timestamptz` | |
+
+Partial index `finding_owner_notification_due_idx (visible_at, id) WHERE status IN ('PENDING','PROCESSING')`.
 
 ---
 
@@ -792,6 +823,8 @@ Async work queue driving incremental finding recomputation. Drained every 2 seco
 | `error_message` | `text` | |
 
 Indexes: `idx_fdq_dedupe_pending` (unique partial WHERE `status = 'PENDING'`), `idx_fdq_pending_visible` (partial WHERE `status = 'PENDING'`).
+
+`RISK_RESCORE` entries (tenant V100) carry the finding id in `component_id` and dedupe key `risk:<tenant>:<finding>`; they are queued by `enqueue_risk_rescore(finding_ids, tag)` from the V100 triggers (`risk_rescore_on_asset`, `_on_finding`, `_on_owner`, `_on_team`, `_on_ai_bom_link`, `_on_ai_bom_resource`, `_on_host_fact`, `_on_scope`, `_on_exposure_path`, `_on_exposure_association`, `_on_system`; each fires only when a Risk input column changes), by a Findings Score configuration save, the manual recompute endpoint and the hourly risk sweep, and handled by `FindingRiskRescoreService`. `risk_findings_for_artifacts(artifacts)` returns the findings whose AI context comes from the given artifacts.
 
 ---
 
@@ -859,7 +892,8 @@ One row per tenant. Controls finding generation mode, SLA, auto-close, triage we
 | `auto_close_enabled` | `boolean` | NOT NULL |
 | `auto_close_after_days` | `integer` | NOT NULL |
 | `auto_close_asset_identifier` | `varchar(255)` | |
-| `findings_score_config` | `jsonb` | Custom attribute-based scoring rules |
+| `findings_score_config` | `jsonb` | Findings Score rules (points model) that set every finding's Risk; null reads as the recommended configuration (V100 reset every tenant to null) |
+| `findings_score_version` | `integer` | NOT NULL, DEFAULT 1 (tenant V100); incremented on each saved change; stale `risk_config_version` values are rescored |
 | `updated_at` | `timestamptz` | NOT NULL |
 
 ---
@@ -1134,7 +1168,7 @@ Shared infrastructure introduced for the AI-BOM → AI Grid integration (Milesto
 
 **`bom_sources`** (`V4`) — a stable logical source that outlives any individual document version. Fields: `tenant_id`, `bom_type`, `asset_id` (nullable until resolved), `supplier`, `source_reference`, `source_key` (deterministic identity for scheduled/automated callers, so a re-run replaces its own source rather than accumulating one per run; null for manual uploads), `current_bom_id`, `revision` (monotonic per source; keys Milestone 2 projection work so obsolete work can be discarded rather than reprocessed), `completeness` (`PARTIAL` default / `COMPLETE_ASSET_SOFTWARE`), `state` (`ACTIVE` / `HELD_ENTITLEMENT` / `DEFERRED` — see "AI-BOM Declared Resources" below for the latter two). Indexes on `(tenant_id, asset_id, bom_type)` and `(tenant_id, state)`.
 
-**`platform.bom_ingest_api_keys`** (platform `V9`) — credentials a pipeline uses to push BOMs. Fields: `tenant_id` (FK `platform.tenants`, cascade), `name`, `key_prefix` (unique lookup handle), `key_hash` (SHA-256 of the 256-bit secret; the secret is never stored), `scope` (check-constrained to `bom:ingest`), `created_by`, `created_at`, `expires_at`, `last_used_at`, `revoked_at`. It lives in the platform schema because the tenant must be identified from the credential before any tenant schema is reachable. A pushed document is recorded on the existing `bom_ingestion_records` columns (`source_type='API'`, `source_system` = pipeline, `source_label` = `build:<id>`, `source_reference` = correlator); see [bom-ingest-api.md](<../Working Knowledge/Archive/bom-ingest-api.md>).
+**`platform.bom_ingest_api_keys`** (platform `V9`) — credentials a pipeline uses to push BOMs. Fields: `tenant_id` (FK `platform.tenants`, cascade), `name`, `key_prefix` (unique lookup handle), `key_hash` (SHA-256 of the 256-bit secret; the secret is never stored), `scope` (check-constrained to `bom:ingest`), `created_by`, `created_at`, `expires_at`, `last_used_at`, `revoked_at`. It lives in the platform schema because the tenant must be identified from the credential before any tenant schema is reachable. A pushed document is recorded on the existing `bom_ingestion_records` columns (`source_type='API'`, `source_system` = pipeline, `source_label` = `build:<id>`, `source_reference` = correlator).
 
 **`bom_source_completeness_assertions`** — append-only record of a completeness claim: `source_id`, `bom_id` (the document version the assertion accompanied), `completeness`, `asset_scope_json`, `asserted_by`, `asserted_at`. Asserting `COMPLETE_ASSET_SOFTWARE` is what later authorizes retiring a component on replacement; every replacement must repeat the assertion rather than inheriting the previous one. Authorization-gated at the API layer, not the schema.
 
@@ -1201,9 +1235,36 @@ Investigation lifecycle for a CVE within a tenant. The lead is `lead_principal_i
 
 ---
 
+## Asset Linking Tables (tenant V98, V99)
+
+`tenant/V98__asset_linking_layer.sql`. Every table has `tenant_id` with `ENABLE` + `FORCE ROW LEVEL SECURITY` and a `tenant_isolation` policy. Source-asset references cascade when an asset is deleted; `asset_link_event` keeps plain IDs so history outlives the rows it names.
+
+| Table | Writer | Purpose |
+|---|---|---|
+| `asset_identity_observation` | `AssetIdentityObservationService` | One row per host asset (`asset_id` PK): source system, connector instance, cloud provider + instance ID, CMDB object ID, serial, BIOS UUID, FQDN, short hostname, `mac_addresses text[]`, `private_ips`/`public_ips inet[]` (each capped at 30), `observation_hash`. Serials and BIOS UUIDs are stored only after the exclusion list |
+| `canonical_asset` | `AssetLinkingService` | One row per real-world host: `display_name`, `status` (`ACTIVE`, `MERGED_INTO` with `merged_into_id`, `RETIRED`). IDs never change |
+| `canonical_asset_member` | `AssetLinkingService` | Source asset → canonical asset (`asset_id` PK), `linked_by` `RULE`/`MANUAL`. Every evaluated host has one row, singletons included |
+| `asset_link_edge` | `AssetLinkingService` | Why two members are linked: `rule` (`H1`–`H6`, `I1` image digest, `R1` repository, `MANUAL`), `matched_values jsonb`, `pinned` (true only for `MANUAL`). Pairs are stored smaller UUID first; rule edges are the spanning edges of the last evaluation |
+| `asset_link_block` | `AssetLinkingService` | Manual "never link" pairs |
+| `asset_link_review_item` | `AssetLinkingService` | `CONFLICT`, `OVERSIZE`, `SAME_SOURCE` and `SUGGESTION` (H7/H8 weak matches) items; one `OPEN` row per `item_key`; `OPEN` → `RESOLVED` (`LINK`/`KEEP_SEPARATE`) or `OBSOLETE` when the data no longer produces it |
+| `asset_link_event` | `AssetLinkingService` | Append-only audit (`asset_link_event_append_only` trigger): `CREATED`, `LINKED`, `MERGED`, `SPLIT`, `RETIRED`, `MANUAL_LINK`, `MANUAL_UNLINK`, `REVIEW_RESOLVED`, and since V99 `EXCLUSION_ADDED`, `EXCLUSION_REMOVED`, `READER_CHANGED` |
+| `asset_linking_setting` | `AssetLinkingService` | Per-tenant `auto_link_paused`; no row means not paused |
+| `asset_identity_exclusion` (V99) | `AssetLinkingService` | Tenant additions to the built-in exclusion lists: `kind` (`SERIAL`, `BIOS_UUID`, `MAC`, `HOSTNAME`, `IP`), normalized `value` (unique per kind), `reason`, `created_by`. Applied when nodes are loaded, so existing observations need no rewrite |
+| `canonical_reader_setting` (V99) | `AssetLinkingService` | Per-tenant reader switch (`INVENTORY_HOSTS`, `ASSET_COUNTS`, `FINDINGS_GROUPING`, `SLA`, `OWNERSHIP`, `TICKETS`, `CAMPAIGNS`) and `enabled`; no row means the per-source view |
+| `asset_linking_stats` (V99) | `AssetLinkingService` | One row per tenant: the last evaluation's source assets, canonical assets and `duplicate_ratio`, the baseline for the ratio-change alert |
+
+V99 also adds `asset_identity_observation_bios_idx` and lowercases Azure `ai_security_artifacts.provider_resource_id` values whose lowercase form does not already exist (A0).
+
+### AI Artifact Groups (tenant V99)
+
+| Table | Writer | Purpose |
+|---|---|---|
+| `ai_artifact_group` | `AiArtifactGroupService` | `group_kind` (`MCP_ENDPOINT`, `DECLARED_RESOURCE`, `MODEL`), `group_key` (unique per kind: `https://host[:port]`, `<kind>|<identity kind>|<value>`, `<provider>/<model>`), `display_name`, `attributes_json` (providers, auth modes, unauthenticated usages, versions, conflicts). IDs are kept across reconciles |
+| `ai_artifact_group_member` | `AiArtifactGroupService` | `member_kind` (`ARTIFACT`, `DECLARED_RESOURCE`), `member_id`, `member_role` (`MEMBER`, or `USED_BY` for agents that use a model). Cascades with its group |
+
 ## Identity and Ownership Tables (platform V16, tenant V21–V23)
 
-Ownership MVP Release 1 (PR #71). The [plan](ownership-capability-mvp-plan.md) §7 is the data-model specification and [the Phase 0A design](ownership-phase-0a-design.md) §1 and §7 record the as-built details. Every tenant table has `tenant_id` with `ENABLE` + `FORCE ROW LEVEL SECURITY` and a `tenant_isolation` policy, and cross-row references are tenant-inclusive `(tenant_id, id)` keys. Each table has one writer service in `service/ownership/`.
+Ownership MVP Release 1 (PR #71). Every tenant table has `tenant_id` with `ENABLE` + `FORCE ROW LEVEL SECURITY` and a `tenant_isolation` policy, and cross-row references are tenant-inclusive `(tenant_id, id)` keys. Each table has one writer service in `service/ownership/`.
 
 **Platform V16** (`postgres_reset/V16__tenant_data_keys_and_ownership_authority.sql`):
 
@@ -1262,9 +1323,13 @@ Historical pre-reset tenant V3 tables (retained schema; no active runtime ingest
 
 ### Platform schema tables (pre-reset provenance: `V47`–`V73`)
 
+**Rule previews (platform V36, tenant V97):** `platform.ai_grid_policy_previews` names one exact rule version and its test tenants. `ai_grid_preview_results` in each tenant holds the latest result per resource, with FORCE RLS. Previews never change distribution or findings. Platform V37 installs the preview versions as VALIDATED; V38 withdraws live rules that cannot give a right answer.
+
+**Corrected rules (platform V40):** 34 AI Grid rules were rewritten in place at version 1.0.0 so each checks what its name says. Severity, default selection and attack-path rules did not change. Six older duplicate rules and AGCF-AZR-025 are hidden, and AGCF-AWS-024 is shown. Approvals follow the new digests but no longer prove a review of the new logic; redo them before the first customer. Statuses are stored in capital letters, and a blank or "UNKNOWN" word is no answer.
+
 Governance-only — no tenant data. `platform.ai_grid_policy_distribution` (`V67` provenance; rollout stage GA/canary/paused/retired, canary tenant list, pinned version) is the sole policy-distribution control. `ai_grid_technology_versions`, `ai_grid_fact_definitions`, `ai_grid_policy_versions` (`V50`, `V51`, `V70` provenance; the immutable policy package catalog — lifecycle state, `native_kinds_json`/`scope_resolution`, `parameter_definitions_json`) and `ai_grid_correlation_versions`/`_correlation_precision_reviews` hold canonical correlation templates. Release/certification governance uses `ai_grid_answer_key_environments`/`_cases`/`_runs`/`_results`, precision-review tables, release decisions, gate evidence, and immutable release manifest items. `ai_grid_policy_candidates` is the RICE-style intake backlog for future policy authoring. The one-time AI Grid reset log/service is not present in the clean-start baseline.
 
-**Historical pre-reset platform V2 framework contract (now reset V1):** `platform.ai_grid_frameworks` and `platform.ai_grid_framework_controls` are the authoritative registry for OWASP GenAI LLM Top 10 2026, OWASP Agentic Top 10 2026, and CSA AICM 1.1 reporting. `platform.ai_grid_runtime_field_definitions` is the allowlist of typed execution/event columns that runtime predicates may reference; diagnostic/extension JSON is intentionally absent. The immutable SQL function `platform.ai_grid_policy_visible_to_tenant(available, rollout_stage, canary_ids, tenant_id)` centralizes the GA or tenant-listed CANARY/DEV visibility rule used by catalog and coverage queries.
+**Historical pre-reset platform V2 framework contract (now reset V1):** `platform.ai_grid_frameworks` and `platform.ai_grid_framework_controls` are the authoritative registry for OWASP GenAI LLM Top 10 2026 and OWASP Agentic Top 10 2026 reporting. `platform.ai_grid_registered_framework_mappings(jsonb)` (V39) limits policy mappings to registered, active frameworks on every read. `platform.ai_grid_runtime_field_definitions` is the allowlist of typed execution/event columns that runtime predicates may reference; diagnostic/extension JSON is intentionally absent. The immutable SQL function `platform.ai_grid_policy_visible_to_tenant(available, rollout_stage, canary_ids, tenant_id)` centralizes the GA or tenant-listed CANARY/DEV visibility rule used by catalog and coverage queries.
 
 **Historical pre-reset platform V3 runtime evaluation contract (deferred):** widens `ai_grid_policy_versions.evaluation_mode` to add `RUNTIME_FACTS`, `RUNTIME_SEQUENCE`, `RUNTIME_AGGREGATE`, and the bounded meta-mode `RUNTIME_COVERAGE`; widens `evaluation_subject` to add `EXECUTION`. Adds `physical_column` (boolean) to `ai_grid_runtime_field_definitions` and ~19 new `execution.*`/`event.*` field rows sourced from the tenant V3 columns above (three — `execution.version_approval_state`, `execution.version_lifecycle_state`, `event.component_approval_state` — are derived/non-physical). Inserts five new `ai_grid_resource_family_definitions` rows (`RUNTIME_EXECUTIONS`, `RUNTIME_EVENT_DECISIONS`, `RUNTIME_COMPONENT_USE`, `RUNTIME_DATA_HANDLING`, `RUNTIME_AUTONOMY_CONTROLS`) and matching `ai_grid_capability_definitions` rows (`RUNTIME_EXECUTION_METADATA`, `RUNTIME_VERSION_CORRELATION`, `RUNTIME_EVENT_DECISIONS`, `RUNTIME_ACTION_OUTCOMES`, `RUNTIME_TOOL_CORRELATION`, `RUNTIME_DATA_CLASSIFICATION`, plus four `optional=true` wave-2C capabilities — `RUNTIME_HANDOFF_EVIDENCE`, `RUNTIME_MEMORY_EVIDENCE`, `RUNTIME_PROVENANCE_EVIDENCE`, `RUNTIME_CONTAINMENT_EVIDENCE` — that stay unsupported pending an authoritative evidence source). These rows are what let an unsupported runtime evidence family report a named `NOT_ASSESSED` capability gap instead of silently passing.
 
@@ -1272,7 +1337,7 @@ Governance-only — no tenant data. `platform.ai_grid_policy_distribution` (`V67
 
 Historical pre-reset guard/version mismatches no longer describe the current catalog. Current migration files retain their guard comments; packaged heads are platform V8 / tenant V8. The required tenant floor/maximum is V8–V8. Historical runtime tables/vocabularies are retained, but runtime producers, activity facts, ingestion/readiness/receipt reads and evaluation remain excluded; retained schema is not collection permission.
 
-The last observed deployed backend predates the reset. Actual deployed histories remain unverified; fresh local V5→V6 results establish only that reset-history transition. Preserve applied files/history and rehearse a separately authorized data-preserving transition and rollback/roll-forward on a representative clone; see [release qualification](<../Working Knowledge/AWS/PHASE_3_RELEASE_QUALIFICATION.md>).
+The last observed deployed backend predates the reset. Actual deployed histories remain unverified; fresh local V5→V6 results establish only that reset-history transition. Preserve applied files/history and rehearse a separately authorized data-preserving transition and rollback/roll-forward on a representative clone.
 
 ## Supplemental Table Reference
 
@@ -1749,7 +1814,7 @@ Tables below were added after the sections above were written and are documented
 
 Current authority is stored in `app_users`, global grants/compatibility state, tenant memberships/support references and the service-account registry. JWT human role claims do not create grants. Only the four customer roles are assignable as membership roles. Explicit tenant context precedes transactions; source effects/queue intent and final ownership checks share commit boundaries.
 
-Invitation and campaign outboxes remain distinct scopes. Bounded attempts and the conservative 23-hour automatic replay cutoff preserve UNKNOWN outcomes for operator reconciliation; provider acceptance never certifies inbox delivery. Retention uses existing policies and holds; this inventory adds no period, storage allowance or deletion deadline. Destructive tenant purge and local archive file operations remain unavailable. See [delivery operations](backend.md#durable-work-scheduling-and-delivery), [cleanup matrix](<../Working Knowledge/AWS/PHASE_3_CLEANUP_MATRIX.md>) and [qualification](<../Working Knowledge/AWS/PHASE_3_RELEASE_QUALIFICATION.md>).
+Invitation and campaign outboxes remain distinct scopes. Bounded attempts and the conservative 23-hour automatic replay cutoff preserve UNKNOWN outcomes for operator reconciliation; provider acceptance never certifies inbox delivery. Retention uses existing policies and holds; this inventory adds no period, storage allowance or deletion deadline. Destructive tenant purge and local archive file operations remain unavailable. See [delivery operations](backend.md#durable-work-scheduling-and-delivery).
 
 ## Migration Conventions
 
@@ -1772,7 +1837,7 @@ There are **two independent Flyway migration lines**, never applied by the same 
 | Platform/reset | `postgres_reset/` | `public` and `platform`, plus an empty `tenant_default` schema | `public.flyway_schema_history` | Each file must open with a `-- migration-guard: platform-only` comment; `PostgresResetMigrationGuardTest` enforces this so tenant-schema DDL can't leak into the shared line by accident. |
 | Tenant | `tenant/` | Every tenant schema (`tenant_default` and each `tenant_<id>`), one Flyway run per schema | `<schema>.tenant_schema_history` | Tenant V1 is the reset baseline; this independent line owns tenant DDL and may use `${tenantId}` / `${tenantSchema}` placeholders. The platform-only guard must not be applied to tenant DDL. |
 
-Current latest: platform `V16__tenant_data_keys_and_ownership_authority.sql` and tenant `V23__ownership_projection_columns.sql`, each following its own immutable V1 baseline. The next platform migration is V17 and the next tenant migration is V24. Tenant request compatibility is V23–V23. Startup/readiness also require the retained platform work structures, the V6 waiting-state constraint, the schedule-occurrence index and the reviewed-intelligence structures; this structural check does not certify deployed migration history or rollback compatibility.
+Current latest: platform `V40__correct_ai_grid_rules.sql` and tenant `V101__malicious_owner_notification.sql`, each following its own immutable V1 baseline. The next platform migration is V41 and the next tenant migration is V102. Tenant request compatibility is V101–V101. Startup/readiness also require the retained platform work structures, the V6 waiting-state constraint, the schedule-occurrence index and the reviewed-intelligence structures; this structural check does not certify deployed migration history or rollback compatibility.
 
 **Rollout mechanics** (`TenantSchemaMigrationService.migrateAll()`, mirrored by `ProductionBootstrapCli` for the standalone production bootstrap path):
 1. Hold a Postgres advisory lock (`scout-tenant-schema-migrator` / `scout-production-bootstrap`, 30s timeout) so only one migration run proceeds at a time.
@@ -1783,7 +1848,7 @@ Current latest: platform `V16__tenant_data_keys_and_ownership_authority.sql` and
 
 **RLS enforcement is driven from the tenant line, not the platform line.** The mechanism is now baked directly into `tenant/V1__tenant_schema.sql` and runs once per tenant schema (via the rollout above): for every table in that schema it adds a `tenant_id` column if missing (backfilled to the tenant's own id, `NOT NULL` with a per-tenant default), fails loudly if it finds rows with a *conflicting* `tenant_id`, and enables `FORCE ROW LEVEL SECURITY` with a `tenant_isolation` policy pinned to `app.current_tenant_id`. `demo_requests` and `demo_invites` are explicitly exempted from the row-conflict check (`ProductionSafetyValidator.isSharedLifecycleTable`) because they hold pre-tenant-existence rows; the RLS-*coverage* check (confirming every table actually has RLS enabled) separately excludes only `demo_requests` by name — `audit_events` is not exempted from either check (it has `FORCE ROW LEVEL SECURITY` enabled like any other tenant table). This is the mechanism referenced by "RLS rollout status" in `architecture.md` — `ProductionSafetyValidator.validateRuntimeRoleCannotBypassRls()` (platform line) remains the pre-flight gate confirming the runtime DB role is non-superuser/non-BYPASSRLS before this per-tenant enforcement is allowed to run in production.
 
-**Standalone production bootstrap:** `ProductionBootstrapCli` (`com.prototype.vulnwatch.migration`) is a `main()` entry point that does **not** start Spring/JPA — it runs platform migrations, reconciles the platform-owner identity, registers/migrates the default tenant, migrates all other tenants (canary + batches of 10, drift-checked the same way), provisions/rotates the least-privilege `scout_runtime` Postgres role, verifies the full control-plane invariants (RLS coverage, role privileges, no unsafe attributes, DDL actually denied at runtime), and optionally emails a platform-owner password-setup link via Resend. The standalone ECS task invokes `/app/scripts/run-schema-migration.sh --run-once`. The runtime role grants are also available in `backend/scripts/provision-runtime-role.sql`; see [bootstrap wrapper](../backend/scripts/run-schema-migration.sh), [runtime grants](../backend/scripts/provision-runtime-role.sql) and [release qualification](<../Working Knowledge/AWS/PHASE_3_RELEASE_QUALIFICATION.md>).
+**Standalone production bootstrap:** `ProductionBootstrapCli` (`com.prototype.vulnwatch.migration`) is a `main()` entry point that does **not** start Spring/JPA — it runs platform migrations, reconciles the platform-owner identity, registers/migrates the default tenant, migrates all other tenants (canary + batches of 10, drift-checked the same way), provisions/rotates the least-privilege `scout_runtime` Postgres role, verifies the full control-plane invariants (RLS coverage, role privileges, no unsafe attributes, DDL actually denied at runtime), and optionally emails a platform-owner password-setup link via Resend. The standalone ECS task invokes `/app/scripts/run-schema-migration.sh --run-once`. The runtime role grants are also available in `backend/scripts/provision-runtime-role.sql`; see [bootstrap wrapper](../backend/scripts/run-schema-migration.sh), and [runtime grants](../backend/scripts/provision-runtime-role.sql).
 
 ---
 

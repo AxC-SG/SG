@@ -94,6 +94,7 @@ describe('BomManagementPage', () => {
     expect(within(sourceType).getByRole('group', { name: 'SBOM' })).toBeInTheDocument();
     expect(within(sourceType).getByRole('option', { name: 'Repository CBOM file scan' })).toBeInTheDocument();
     expect(within(sourceType).getByRole('option', { name: 'Repository AIBOM file scan' })).toBeInTheDocument();
+    expect(within(sourceType).getByRole('option', { name: 'Repository AI tool config scan' })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('BOM type your pipeline pushes'), { target: { value: 'CBOM' } });
     expect(screen.getByLabelText('curl snippet')).toHaveTextContent('bomType=CBOM');
 

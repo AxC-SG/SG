@@ -1,5 +1,7 @@
 package com.prototype.vulnwatch.service.cmdbingestion;
 
+import com.prototype.vulnwatch.service.assetidentity.AssetIdentityObservationService;
+
 import com.prototype.vulnwatch.domain.Asset;
 import com.prototype.vulnwatch.domain.BusinessCriticality;
 import com.prototype.vulnwatch.domain.Ci;
@@ -47,6 +49,7 @@ public class CmdbInventoryIngestionRunner {
     private final SoftwareIdentitySummaryProjectionService softwareIdentitySummaryProjectionService;
     private final EntityManager entityManager;
     private final CmdbHostInventorySupportService supportService;
+    private final AssetIdentityObservationService identityObservations;
 
     public CmdbInventoryIngestionRunner(
             HostSoftwareNormalizationService hostSoftwareNormalizationService,
@@ -58,7 +61,8 @@ public class CmdbInventoryIngestionRunner {
             AssetLifecycleService assetLifecycleService,
             SoftwareIdentitySummaryProjectionService softwareIdentitySummaryProjectionService,
             EntityManager entityManager,
-            CmdbHostInventorySupportService supportService
+            CmdbHostInventorySupportService supportService,
+            AssetIdentityObservationService identityObservations
     ) {
         this.hostSoftwareNormalizationService = hostSoftwareNormalizationService;
         this.softwareIdentityService = softwareIdentityService;
@@ -69,6 +73,7 @@ public class CmdbInventoryIngestionRunner {
         this.assetLifecycleService = assetLifecycleService;
         this.softwareIdentitySummaryProjectionService = softwareIdentitySummaryProjectionService;
         this.entityManager = entityManager;
+        this.identityObservations = identityObservations;
         this.supportService = supportService;
     }
 
@@ -94,98 +99,148 @@ public class CmdbInventoryIngestionRunner {
         Instant now = Instant.now();
         String normalizedSource = supportService.normalizeSource(sourceSystem);
         Map<String, DiscoveryModel> discoveryModelsByKey = supportService.upsertDiscoveryModels(tenant, discoveryRows);
+        List<CmdbHostInventorySupportService.ResolvedInstallRow> resolvedRows = new ArrayList<>();
+
+        Map<Asset, AssetIdentityObservationService.HostSignals> identitySignals = new java.util.IdentityHashMap<>();
+        int unmatchedDiscoveryRows = 0;
+        int ciCreated = 0;
+        int ciAliasesCreated = 0;
+
+        CiResolutionService.BatchResolutionContext resolutionContext = ciResolutionService.prepareBatchContext(
+                tenant,
+                normalizedSource,
+                installRows.stream()
+                        .map(row -> new CiResolutionService.HostLookupInput(
+                                row.get("ci_sys_id", "installed_on_sys_id", "sys_id"),
+                                supportService.extractHostName(row)
+                        ))
+                        .toList()
+        );
+
+        int resolvedHostRows = 0;
+        for (CmdbHostInventorySupportService.ImportedRow row : installRows) {
+            String hostName = supportService.extractHostName(row);
+            if (!supportService.hasText(hostName)) {
+                continue;
+            }
+
+            String discoveryKey = row.get(
+                    "discovery_model_pk",
+                    "discovery_model_primary_key",
+                    "primary_key",
+                    "discovery_model"
+            );
+            DiscoveryModel discoveryModel = supportService.hasText(discoveryKey)
+                    ? discoveryModelsByKey.get(supportService.blankToNull(discoveryKey) == null
+                            ? null
+                            : discoveryKey.trim().toLowerCase())
+                    : null;
+            if (supportService.hasText(discoveryKey) && discoveryModel == null) {
+                unmatchedDiscoveryRows++;
+            }
+
+            BusinessCriticality businessCriticality = supportService.parseBusinessCriticality(
+                    row.get("business_criticality", "criticality", "ci_criticality")
+            );
+            CiResolutionService.OwnershipDetails ownership = new CiResolutionService.OwnershipDetails(
+                    row.get("owner_email", "owner",
+                            "installed_on_owned_by_display_value", "owned_by_display_value",
+                            "installed_on_owned_by", "owned_by"),
+                    row.get("installed_on_managed_by_display_value", "managed_by_display_value",
+                            "installed_on_managed_by", "managed_by"),
+                    row.get("installed_on_department_display_value", "department_display_value",
+                            "installed_on_department", "department"),
+                    row.get("installed_on_support_group_display_value", "support_group_display_value",
+                            "installed_on_support_group", "support_group"),
+                    supportGroupSysId(row),
+                    row.get("installed_on_assigned_to_display_value", "assigned_to_display_value",
+                            "installed_on_assigned_to", "assigned_to")
+            );
+            CiResolutionService.Resolution ciResolution = ciResolutionService.resolve(
+                    resolutionContext,
+                    tenant,
+                    row.get("ci_sys_id", "installed_on_sys_id", "sys_id"),
+                    hostName,
+                    row.get("environment", "env"),
+                    ownership,
+                    businessCriticality,
+                    normalizedSource
+            );
+            Ci ci = ciResolution.ci();
+            if (ciResolution.created()) {
+                ciCreated++;
+            }
+            if (ciResolution.aliasCreated()) {
+                ciAliasesCreated++;
+            }
+            resolvedRows.add(new CmdbHostInventorySupportService.ResolvedInstallRow(row, discoveryModel, ci));
+            if (ci != null && ci.getAsset() != null) {
+                identitySignals.putIfAbsent(ci.getAsset(), hostSignals(row, hostName, normalizedSource));
+            }
+            resolvedHostRows++;
+            if (resolvedHostRows % INGEST_FLUSH_INTERVAL == 0) {
+                entityManager.flush();
+            }
+        }
+
+        entityManager.flush();
+        // Asset dedup §7.2: one identity observation per host per run, after the hosts are flushed.
+        identitySignals.forEach((asset, signals) -> identityObservations.observeHost(asset.getId(), signals));
+        identitySignals.clear();
+        entityManager.clear();
+        return ingestResolvedRows(tenant, normalizedSource, resolvedRows, installRows.size(), discoveryRows.size(),
+                unmatchedDiscoveryRows, ciCreated, ciAliasesCreated, sourceDescriptor, now);
+    }
+
+    /**
+     * Host software for hosts the caller has already matched (a patch tool's device mapped to an existing host).
+     * No CI or asset is resolved, created or updated, so the host's name, environment, ownership and criticality
+     * stay as the source that owns them set them; only software instances and inventory components are written.
+     */
+    public CmdbInventorySyncResponse ingestRowsForKnownHosts(
+            Tenant tenant,
+            String sourceSystem,
+            Map<Ci, List<Map<String, String>>> rowsByCi,
+            CmdbIngestionService.HostInventorySourceDescriptor sourceDescriptor
+    ) {
+        String normalizedSource = supportService.normalizeSource(sourceSystem);
+        List<CmdbHostInventorySupportService.ResolvedInstallRow> resolvedRows = new ArrayList<>();
+        rowsByCi.forEach((ci, rows) -> {
+            if (ci == null || ci.getId() == null || ci.getAsset() == null) return;
+            // The rows below run after the persistence context is cleared; load the host while it is attached.
+            org.hibernate.Hibernate.initialize(ci.getAsset());
+            for (CmdbHostInventorySupportService.ImportedRow row : supportService.toImportedRows(rows)) {
+                resolvedRows.add(new CmdbHostInventorySupportService.ResolvedInstallRow(row, null, ci));
+            }
+        });
+        entityManager.flush();
+        entityManager.clear();
+        return ingestResolvedRows(tenant, normalizedSource, resolvedRows, resolvedRows.size(), 0, 0, 0, 0,
+                sourceDescriptor, Instant.now());
+    }
+
+    private CmdbInventorySyncResponse ingestResolvedRows(
+            Tenant tenant,
+            String normalizedSource,
+            List<CmdbHostInventorySupportService.ResolvedInstallRow> resolvedRows,
+            int installRowCount,
+            int discoveryRowCount,
+            int unmatchedDiscoveryRows,
+            int ciCreated,
+            int ciAliasesCreated,
+            CmdbIngestionService.HostInventorySourceDescriptor sourceDescriptor,
+            Instant now
+    ) {
         Map<UUID, SbomUpload> uploadByAssetId = new HashMap<>();
         Map<UUID, Asset> changedAssetsById = new LinkedHashMap<>();
         Map<UUID, Set<String>> cpesByComponentId = new LinkedHashMap<>();
         Map<UUID, Integer> componentCountsByAssetId = new HashMap<>();
         List<InventoryComponent> touchedComponents = new ArrayList<>();
-        List<CmdbHostInventorySupportService.ResolvedInstallRow> resolvedRows = new ArrayList<>();
-
-        int unmatchedDiscoveryRows = 0;
-        int ciCreated = 0;
-        int ciAliasesCreated = 0;
         int softwareInstancesCreated = 0;
         int softwareInstancesUpdated = 0;
         int inventoryComponentsCreated = 0;
         int inventoryComponentsUpdated = 0;
-
         try {
-            CiResolutionService.BatchResolutionContext resolutionContext = ciResolutionService.prepareBatchContext(
-                    tenant,
-                    normalizedSource,
-                    installRows.stream()
-                            .map(row -> new CiResolutionService.HostLookupInput(
-                                    row.get("ci_sys_id", "installed_on_sys_id", "sys_id"),
-                                    supportService.extractHostName(row)
-                            ))
-                            .toList()
-            );
-
-            int resolvedHostRows = 0;
-            for (CmdbHostInventorySupportService.ImportedRow row : installRows) {
-                String hostName = supportService.extractHostName(row);
-                if (!supportService.hasText(hostName)) {
-                    continue;
-                }
-
-                String discoveryKey = row.get(
-                        "discovery_model_pk",
-                        "discovery_model_primary_key",
-                        "primary_key",
-                        "discovery_model"
-                );
-                DiscoveryModel discoveryModel = supportService.hasText(discoveryKey)
-                        ? discoveryModelsByKey.get(supportService.blankToNull(discoveryKey) == null
-                                ? null
-                                : discoveryKey.trim().toLowerCase())
-                        : null;
-                if (supportService.hasText(discoveryKey) && discoveryModel == null) {
-                    unmatchedDiscoveryRows++;
-                }
-
-                BusinessCriticality businessCriticality = supportService.parseBusinessCriticality(
-                        row.get("business_criticality", "criticality", "ci_criticality")
-                );
-                CiResolutionService.OwnershipDetails ownership = new CiResolutionService.OwnershipDetails(
-                        row.get("owner_email", "owner",
-                                "installed_on_owned_by_display_value", "owned_by_display_value",
-                                "installed_on_owned_by", "owned_by"),
-                        row.get("installed_on_managed_by_display_value", "managed_by_display_value",
-                                "installed_on_managed_by", "managed_by"),
-                        row.get("installed_on_department_display_value", "department_display_value",
-                                "installed_on_department", "department"),
-                        row.get("installed_on_support_group_display_value", "support_group_display_value",
-                                "installed_on_support_group", "support_group"),
-                        supportGroupSysId(row),
-                        row.get("installed_on_assigned_to_display_value", "assigned_to_display_value",
-                                "installed_on_assigned_to", "assigned_to")
-                );
-                CiResolutionService.Resolution ciResolution = ciResolutionService.resolve(
-                        resolutionContext,
-                        tenant,
-                        row.get("ci_sys_id", "installed_on_sys_id", "sys_id"),
-                        hostName,
-                        row.get("environment", "env"),
-                        ownership,
-                        businessCriticality,
-                        normalizedSource
-                );
-                Ci ci = ciResolution.ci();
-                if (ciResolution.created()) {
-                    ciCreated++;
-                }
-                if (ciResolution.aliasCreated()) {
-                    ciAliasesCreated++;
-                }
-                resolvedRows.add(new CmdbHostInventorySupportService.ResolvedInstallRow(row, discoveryModel, ci));
-                resolvedHostRows++;
-                if (resolvedHostRows % INGEST_FLUSH_INTERVAL == 0) {
-                    entityManager.flush();
-                }
-            }
-
-            entityManager.flush();
-            entityManager.clear();
             Map<UUID, Map<String, SoftwareInstance>> existingInstancesByCiId = supportService.preloadSoftwareInstances(tenant, resolvedRows);
             Map<UUID, Map<String, InventoryComponent>> existingComponentsByAssetId = supportService.preloadInventoryComponents(resolvedRows);
 
@@ -357,8 +412,8 @@ public class CmdbInventoryIngestionRunner {
             }
             return new CmdbInventorySyncResponse(
                     normalizedSource,
-                    installRows.size(),
-                    discoveryRows.size(),
+                    installRowCount,
+                    discoveryRowCount,
                     unmatchedDiscoveryRows,
                     uploadByAssetId.size(),
                     ciCreated,
@@ -421,5 +476,22 @@ public class CmdbInventoryIngestionRunner {
             if (sysId != null) return sysId;
         }
         return null;
+    }
+
+    /** Identity signals a CMDB row carries (ServiceNow dot-walked CI fields, SCCM BIOS columns, CSV columns). */
+    private AssetIdentityObservationService.HostSignals hostSignals(
+            CmdbHostInventorySupportService.ImportedRow row, String hostName, String sourceSystem) {
+        String fqdn = row.get("installed_on_fqdn", "fqdn");
+        return new AssetIdentityObservationService.HostSignals(
+                sourceSystem,
+                null,
+                fqdn != null && fqdn.contains(".") ? fqdn : hostName,
+                row.get("installed_on_serial_number", "serial_number", "serial"),
+                row.get("installed_on_bios_uuid", "bios_uuid", "smbios_guid"),
+                row.get("installed_on_object_id", "object_id"),
+                null,
+                null,
+                AssetIdentityObservationService.splitValues(row.get("installed_on_mac_address", "mac_address")),
+                AssetIdentityObservationService.splitValues(row.get("installed_on_ip_address", "ip_address")));
     }
 }
