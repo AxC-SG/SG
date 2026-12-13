@@ -35,11 +35,16 @@ public class AssetLinkingJob {
     private final AssetLinkingService linking;
     private final BackgroundTaskExecutionPolicy backgroundTasks;
     private final boolean enabled;
+    private final CanonicalReadService reads;
+    private final CanonicalCountRefresher counts;
     private final Map<UUID, LocalDate> lastSummary = new ConcurrentHashMap<>();
 
     public AssetLinkingJob(TenantService tenants, TenantWorkRunner runner, AssetLinkingService linking,
-                           BackgroundTaskExecutionPolicy backgroundTasks,
+                           BackgroundTaskExecutionPolicy backgroundTasks, CanonicalReadService reads,
+                           CanonicalCountRefresher counts,
                            @Value("${app.asset-linking.enabled:true}") boolean enabled) {
+        this.reads = reads;
+        this.counts = counts;
         this.tenants = tenants;
         this.runner = runner;
         this.linking = linking;
@@ -62,6 +67,11 @@ public class AssetLinkingJob {
 
     public AssetLinkingService.Summary runForTenant(Tenant tenant) {
         AssetLinkingService.Summary summary = runner.runScoped(tenant, () -> linking.reconcile(AssetLinkingService.SYSTEM_ACTOR));
+        if (summary != null && summary.changed()
+                && Boolean.TRUE.equals(runner.runScoped(tenant, () -> reads.isEnabled(CanonicalReadService.Reader.ASSET_COUNTS)))) {
+            // Phase 4: affected-asset counts follow the new links.
+            counts.refresh(tenant);
+        }
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         if (summary != null && !today.equals(lastSummary.put(tenant.getId(), today))) {
             LOG.info("asset_linking_summary tenant={} source_assets={} canonical_assets={} duplicate_ratio={} linked_groups={} "

@@ -196,7 +196,7 @@ public class AssetIdentityObservationService {
     }
 
     /** The provider instance ID held in a cloud host's identifier or ARN, or null. */
-    static String cloudInstanceId(String provider, String identifier, String arn) {
+    public static String cloudInstanceId(String provider, String identifier, String arn) {
         if (provider == null) return null;
         switch (provider) {
             case "aws" -> {
@@ -232,6 +232,16 @@ public class AssetIdentityObservationService {
         }
         if (value.startsWith("ci:")) return "cmdb";
         return "unknown";
+    }
+
+    /** A multi-valued source field ("a, b; c") as its values; a source that sends one value gives a one-item list. */
+    public static List<String> splitValues(String raw) {
+        if (raw == null || raw.isBlank()) return List.of();
+        List<String> out = new ArrayList<>();
+        for (String part : raw.split("[,;\\s]+")) {
+            if (!part.isBlank() && out.size() < MAX_ARRAY_VALUES * 2) out.add(part.trim());
+        }
+        return out;
     }
 
     private static List<String> cap(List<String> values) {

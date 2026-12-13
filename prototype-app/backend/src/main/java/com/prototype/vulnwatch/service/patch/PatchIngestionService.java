@@ -1,5 +1,6 @@
 package com.prototype.vulnwatch.service.patch;
 
+import com.prototype.vulnwatch.service.assetidentity.AssetIdentityObservationService;
 import com.prototype.vulnwatch.service.assetidentity.HostIdentityNormalizer;
 import com.prototype.vulnwatch.service.assetidentity.IdentityExclusions;
 
@@ -72,6 +73,7 @@ public class PatchIngestionService {
     private final FixAssetEventRepository events;
     private final KbCveResolver kbCveResolver;
     private final CmdbIngestionService hostSoftware;
+    private final AssetIdentityObservationService identityObservations;
 
     public PatchIngestionService(
             AssetRepository assets,
@@ -84,8 +86,10 @@ public class PatchIngestionService {
             FixAssetRepository fixAssets,
             FixAssetEventRepository events,
             KbCveResolver kbCveResolver,
-            CmdbIngestionService hostSoftware
+            CmdbIngestionService hostSoftware,
+            AssetIdentityObservationService identityObservations
     ) {
+        this.identityObservations = identityObservations;
         this.assets = assets;
         this.cis = cis;
         this.devices = devices;
@@ -129,6 +133,7 @@ public class PatchIngestionService {
                 warnings.add("Device " + safe(device.hostname()) + " matches more than one host; its patch state was skipped");
             }
         }
+        observeDeviceNetworks(provider, snapshot, assetByDevice);
 
         KbCveResolver.Lookup kbLookup = kbCveResolver.newLookup();
         Map<String, UUID> fixByPatch = new HashMap<>();
@@ -197,6 +202,25 @@ public class PatchIngestionService {
     }
 
     // ── Devices ──────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Asset dedup §7.2: the MAC addresses a patch tool reports (Intune) become identity signals of the matched host.
+     * Serials and hostnames already reach the observation through {@code device_identities}.
+     */
+    private void observeDeviceNetworks(PatchProviderType provider, PatchSnapshot snapshot, Map<String, UUID> assetByDevice) {
+        boolean flushed = false;
+        for (PatchSnapshot.Device device : snapshot.devices()) {
+            UUID assetId = assetByDevice.get(device.externalId());
+            if (assetId == null || device.macAddresses().isEmpty()) continue;
+            if (!flushed) {
+                devices.flush();
+                flushed = true;
+            }
+            identityObservations.observeHost(assetId, new AssetIdentityObservationService.HostSignals(
+                    "patch-" + provider.name().toLowerCase(Locale.ROOT), null, device.hostname(),
+                    device.serialNumber(), null, null, null, null, device.macAddresses(), List.of()));
+        }
+    }
 
     private Optional<UUID> resolveDevice(Tenant tenant, PatchProviderType provider, PatchSnapshot.Device device,
                                          Instant now, Counters counters) {
