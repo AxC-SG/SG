@@ -11,7 +11,9 @@ import com.prototype.vulnwatch.repo.RiskPolicyRepository;
 import java.util.UUID;
 import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -23,6 +25,7 @@ public class RiskPolicyService {
     private final InventoryComponentRepository inventoryComponentRepository;
     private final ObjectProvider<FindingDeltaQueueService> findingDeltaQueueServiceProvider;
     private final TenantSchemaExecutionService tenantSchemaExecutionService;
+    private final FindingsScoreService findingsScoreService;
     private final TransactionTemplate readTransactionTemplate;
     private final TransactionTemplate writeTransactionTemplate;
 
@@ -31,9 +34,11 @@ public class RiskPolicyService {
             InventoryComponentRepository inventoryComponentRepository,
             ObjectProvider<FindingDeltaQueueService> findingDeltaQueueServiceProvider,
             TenantSchemaExecutionService tenantSchemaExecutionService,
-            PlatformTransactionManager transactionManager
+            PlatformTransactionManager transactionManager,
+            FindingsScoreService findingsScoreService
     ) {
         this.riskPolicyRepository = riskPolicyRepository;
+        this.findingsScoreService = findingsScoreService;
         this.inventoryComponentRepository = inventoryComponentRepository;
         this.findingDeltaQueueServiceProvider = findingDeltaQueueServiceProvider;
         this.tenantSchemaExecutionService = tenantSchemaExecutionService;
@@ -52,7 +57,20 @@ public class RiskPolicyService {
         });
     }
 
+    private ObjectProvider<FindingRiskRescoreService> riskRescoreProvider;
+
+    /** Resolved lazily: the rescorer depends on scoring services that read this policy. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setRiskRescoreProvider(ObjectProvider<FindingRiskRescoreService> riskRescoreProvider) {
+        this.riskRescoreProvider = riskRescoreProvider;
+    }
+
     public RiskPolicyResponse update(Tenant tenant, RiskPolicyRequest req) {
+        try {
+            findingsScoreService.validateConfig(req.findingsScoreConfig());
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+        }
         UpdateResult updateResult = tenantSchemaExecutionService.run(tenant, () -> {
             UpdateResult result = writeTransactionTemplate.execute(status -> updateInCurrentTenantSchema(tenant, req));
             return result == null ? updateInCurrentTenantSchema(tenant, req) : result;
@@ -87,6 +105,7 @@ public class RiskPolicyService {
     private UpdateResult updateInCurrentTenantSchema(Tenant tenant, RiskPolicyRequest req) {
         RiskPolicy policy = getOrCreateInCurrentTenantSchema(tenant);
         RiskPolicy.FindingGenerationMode previousMode = policy.getFindingGenerationMode();
+        int previousScoreVersion = policy.getFindingsScoreVersion();
 
         if (req.criticalThreshold() != null) {
             policy.setCriticalThreshold(req.criticalThreshold());
@@ -153,7 +172,11 @@ public class RiskPolicyService {
             policy.setFindingGenerationMode(parseFindingGenerationMode(req.findingGenerationMode()));
         }
         if (req.findingsScoreConfig() != null) {
+            String previousConfig = policy.getFindingsScoreConfig();
             policy.setFindingsScoreConfig(req.findingsScoreConfig());
+            if (!findingsScoreService.sameConfig(previousConfig, policy.getFindingsScoreConfig())) {
+                policy.setFindingsScoreVersion(policy.getFindingsScoreVersion() + 1);
+            }
         }
         if (req.agentAutoThreshold() != null) {
             policy.setAgentAutoThreshold(Math.max(0.0, Math.min(1.0, req.agentAutoThreshold())));
@@ -167,6 +190,11 @@ public class RiskPolicyService {
 
         policy.touch();
         RiskPolicy saved = riskPolicyRepository.save(policy);
+        if (saved.getFindingsScoreVersion() != previousScoreVersion) {
+            // Same transaction as the save: every open finding is rescored under the new configuration.
+            FindingRiskRescoreService rescorer = riskRescoreProvider == null ? null : riskRescoreProvider.getIfAvailable();
+            if (rescorer != null) rescorer.enqueueAllOpen("findings-score-config");
+        }
         return new UpdateResult(saved, previousMode);
     }
 
@@ -197,7 +225,9 @@ public class RiskPolicyService {
                 policy.isAutoCloseSourceDisabledEnabled(),
                 policy.isAutoCloseDuplicateEnabled(),
                 policy.getAutoCloseRunIntervalDays(),
-                policy.getAutoCloseLastRunAt());
+                policy.getAutoCloseLastRunAt(),
+                policy.getFindingsScoreVersion(),
+                RiskPolicyPresets.DEFAULT_FINDINGS_SCORE_CONFIG_JSON);
     }
 
     private RiskPolicy.FindingGenerationMode parseFindingGenerationMode(String value) {

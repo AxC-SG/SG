@@ -42,6 +42,7 @@ import { canRunSecurityWorkflow } from '../features/auth/roles';
 import { api } from '../api/client';
 import { MaliciousBadge } from '../features/findings/MaliciousBadge';
 import { computeFindingPriorityScore, riskScoreLabel } from '../lib/riskScoring';
+import { riskSummary } from '../features/findings/riskReasons';
 
 // ─── constants ────────────────────────────────────────────────────────────────
 
@@ -953,7 +954,8 @@ export function FindingsPage() {
     if (key==='creationSource') return <span className="fpl-assigned">{row.creationSource === 'MANUAL' ? 'Manual' : 'Automatic'}</span>;
     if (key==='risk') {
       const riskScore = Number(row.riskScore);
-      return <span className="fpl-risk">{Number.isFinite(riskScore) ? riskScore.toFixed(1) : '—'}</span>;
+      if (!Number.isFinite(riskScore)) return <span className="fpl-risk">—</span>;
+      return <span className="fpl-risk" title={riskSummary(riskScore, row.riskReasons)}>{riskScore.toFixed(1)}</span>;
     }
     if (key==='priority') {
       const p = computeFindingPriorityScore(row, policyQuery.data);

@@ -16,7 +16,7 @@ import com.prototype.vulnwatch.repo.CbomRiskFindingRepository;
 import com.prototype.vulnwatch.repo.FindingRepository;
 import com.prototype.vulnwatch.repo.CbomAssessmentRunRepository;
 import com.prototype.vulnwatch.service.FindingListProjectionService;
-import com.prototype.vulnwatch.service.FindingSlaService;
+import com.prototype.vulnwatch.service.FindingRiskService;
 import com.prototype.vulnwatch.service.FindingWorkflowService;
 import com.prototype.vulnwatch.service.CanonicalSuppressionMutationService;
 import com.prototype.vulnwatch.service.RiskPolicyService;
@@ -52,7 +52,7 @@ public class CbomFindingMirrorService implements com.prototype.vulnwatch.service
     private final CbomRiskFindingRepository cbomFindings;
     private final FindingRepository findings;
     private final FindingWorkflowService workflow;
-    private final FindingSlaService sla;
+    private final FindingRiskService risks;
     private final RiskPolicyService riskPolicies;
     private final FindingListProjectionService projections;
     private final ObjectMapper objectMapper;
@@ -71,7 +71,7 @@ public class CbomFindingMirrorService implements com.prototype.vulnwatch.service
             CbomRiskFindingRepository cbomFindings,
             FindingRepository findings,
             FindingWorkflowService workflow,
-            FindingSlaService sla,
+            FindingRiskService risks,
             RiskPolicyService riskPolicies,
             FindingListProjectionService projections,
             ObjectMapper objectMapper,
@@ -80,7 +80,7 @@ public class CbomFindingMirrorService implements com.prototype.vulnwatch.service
         this.cbomFindings = cbomFindings;
         this.findings = findings;
         this.workflow = workflow;
-        this.sla = sla;
+        this.risks = risks;
         this.riskPolicies = riskPolicies;
         this.projections = projections;
         this.objectMapper = objectMapper;
@@ -165,7 +165,6 @@ public class CbomFindingMirrorService implements com.prototype.vulnwatch.service
     }
 
     private boolean openOrRefresh(Tenant tenant, CbomRiskFinding source, Finding existing, Instant now) {
-        double risk = risk(source);
         Instant observedAt = source.getLastSeenAt() == null ? now : source.getLastSeenAt();
         if (existing == null) {
             Finding finding = new Finding();
@@ -179,8 +178,7 @@ public class CbomFindingMirrorService implements com.prototype.vulnwatch.service
             finding.setMatchedBy("cbom-risk-engine");
             finding.setConfidenceScore(1.0);
             finding.setFirstObservedAt(observedAt);
-            finding.setDueAt(dueAt(tenant, observedAt, risk));
-            apply(finding, source, risk);
+            apply(tenant, finding, source, now);
             workflow.markObserved(finding, observedAt, null);
             finding = findings.saveAndFlush(finding);
             workflow.appendEvent(finding, "CREATED_BY_CBOM_EVALUATION", "cbom-risk-engine",
@@ -193,7 +191,7 @@ public class CbomFindingMirrorService implements com.prototype.vulnwatch.service
         boolean suppressionActive = existing.getStatus() == FindingStatus.SUPPRESSED
                 && (existing.getSuppressedUntil() == null || existing.getSuppressedUntil().isAfter(now));
         if (suppressionActive) {
-            apply(existing, source, risk);
+            apply(tenant, existing, source, now);
             boolean roseToCritical = !"CRITICAL".equalsIgnoreCase(previousSeverity)
                     && "CRITICAL".equalsIgnoreCase(existing.getSeverityOverride());
             if (roseToCritical) {
@@ -214,26 +212,28 @@ public class CbomFindingMirrorService implements com.prototype.vulnwatch.service
             workflow.markObserved(existing, observedAt, null);
         } else if (observedAgain && !suppressionActive) {
             workflow.reopenByObservation(existing, observedAt, null);
-            existing.setDueAt(dueAt(tenant, observedAt, risk));
+            // A recurrence restarts the remediation clock.
+            existing.setSlaStartedAt(observedAt);
+            existing.setDueAt(null);
         } else {
             return false;
         }
-        apply(existing, source, risk);
+        apply(tenant, existing, source, now);
         existing.touch();
         findings.save(existing);
         return true;
     }
 
-    private void apply(Finding finding, CbomRiskFinding source, double risk) {
+    private void apply(Tenant tenant, Finding finding, CbomRiskFinding source, Instant now) {
         CbomComponent asset = source.getComponent();
         finding.setAsset(asset.getAsset());
         finding.setTitle(source.getTitle());
         finding.setPolicyId(source.getRuleId());
         finding.setPolicyVersion(source.getRuleVersion());
         finding.setReasonCode(source.getRiskClass() == null ? null : source.getRiskClass().name());
-        finding.setRiskScore(risk);
         finding.setSeverityOverride(source.getSeverity() == null ? null : source.getSeverity().name());
         finding.setEvidence(evidence(source));
+        risks.apply(finding, riskPolicies.getOrCreate(tenant), now);
     }
 
     private boolean sameContent(Finding finding, CbomRiskFinding source) {
@@ -277,24 +277,6 @@ public class CbomFindingMirrorService implements com.prototype.vulnwatch.service
         } catch (Exception e) {
             throw new IllegalStateException("Invalid crypto finding evidence", e);
         }
-    }
-
-    private double risk(CbomRiskFinding source) {
-        if (source.getSeverity() == null) {
-            return 3.0;
-        }
-        return switch (source.getSeverity()) {
-            case CRITICAL -> 9.5;
-            case HIGH -> 8.0;
-            case MEDIUM -> 5.5;
-            case LOW -> 3.0;
-            case INFO -> 1.0;
-        };
-    }
-
-    private Instant dueAt(Tenant tenant, Instant observedAt, double risk) {
-        RiskPolicy policy = riskPolicies.getOrCreate(tenant);
-        return sla.deriveDueAt(observedAt, risk, null, policy);
     }
 
     private void refreshProjectionAfterCommit(Tenant tenant) {

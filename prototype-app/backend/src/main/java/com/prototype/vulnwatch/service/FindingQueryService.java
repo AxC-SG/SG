@@ -40,8 +40,6 @@ public class FindingQueryService {
 
     private final FindingRepository findingRepository;
     private final ObjectMapper objectMapper;
-    private final FindingsScoreService findingsScoreService;
-    private final RiskPolicyService riskPolicyService;
     private final TenantSchemaExecutionService tenantSchemaExecutionService;
     private final FindingListProjectionService findingListProjectionService;
     private final AiBomAffectedResourceSummaryService affectedResourceSummaryService;
@@ -49,16 +47,12 @@ public class FindingQueryService {
     public FindingQueryService(
             FindingRepository findingRepository,
             ObjectMapper objectMapper,
-            FindingsScoreService findingsScoreService,
-            RiskPolicyService riskPolicyService,
             TenantSchemaExecutionService tenantSchemaExecutionService,
             FindingListProjectionService findingListProjectionService,
             AiBomAffectedResourceSummaryService affectedResourceSummaryService
     ) {
         this.findingRepository = findingRepository;
         this.objectMapper = objectMapper;
-        this.findingsScoreService = findingsScoreService;
-        this.riskPolicyService = riskPolicyService;
         this.tenantSchemaExecutionService = tenantSchemaExecutionService;
         this.findingListProjectionService = findingListProjectionService;
         this.affectedResourceSummaryService = affectedResourceSummaryService;
@@ -317,8 +311,6 @@ public class FindingQueryService {
 
         boolean malicious = MaliciousAdvisories.isMalicious(vulnerability);
         AiSoftwareCatalog.AiSoftwareClass aiClass = AiSoftwareCatalog.classify(component);
-        String scoreConfig = riskPolicyService.getFindingsScoreConfig(finding.getTenant());
-        Double findingsScore = safeFindingsScore(scoreConfig, finding);
 
         return new FindingResponse(
                 finding.getId(),
@@ -366,7 +358,8 @@ public class FindingQueryService {
                         : null,
                 finding.getIncidentId(),
                 finding.getIncidentStatus(),
-                findingsScore,
+                FindingRiskReasons.parse(objectMapper, finding.getRiskReasons()),
+                finding.getRiskScoredAt(),
                 finding.getSuppressedByRuleId(),
                 finding.getSuppressedByRuleName(),
                 finding.getConsecutiveMisses(),
@@ -428,15 +421,6 @@ public class FindingQueryService {
 
     private static void putIfPresent(Map<String, String> map, String key, Object value) {
         if (value != null) map.put(key, value.toString());
-    }
-
-    private Double safeFindingsScore(String scoreConfig, Finding finding) {
-        if (finding.getIntelligenceRevision() > 0) return finding.getRiskScore();
-        try {
-            return findingsScoreService.compute(scoreConfig, finding);
-        } catch (RuntimeException ignored) {
-            return finding.getRiskScore();
-        }
     }
 
     private Map<String, Object> readEvidencePayload(String evidence) {

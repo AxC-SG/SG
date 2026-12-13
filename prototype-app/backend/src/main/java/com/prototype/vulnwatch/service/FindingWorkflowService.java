@@ -254,6 +254,7 @@ public class FindingWorkflowService {
 
         if (request.dueAt() != null) {
             finding.setDueAt(request.dueAt());
+            finding.setDueAtManual(true);
             Map<String, Object> details = new LinkedHashMap<>();
             details.put("dueAt", finding.getDueAt());
             appendEvent(
@@ -342,7 +343,10 @@ public class FindingWorkflowService {
         finding.setAssigneePrincipalId(principalId);
         finding.setAssignedBy(actor);
         finding.setAssignedAt(now);
-        if (dueAt != null) finding.setDueAt(dueAt);
+        if (dueAt != null) {
+            finding.setDueAt(dueAt);
+            finding.setDueAtManual(true);
+        }
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("previousAssigneePrincipalId", previous == null ? null : previous.toString());
         details.put("assigneePrincipalId", principalId.toString());

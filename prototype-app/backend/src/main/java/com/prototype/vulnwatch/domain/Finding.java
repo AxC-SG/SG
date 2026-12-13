@@ -137,6 +137,28 @@ public class Finding {
     @Column
     private Instant dueAt;
 
+    /** Matched Findings Score rules, written only by FindingRiskService. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "risk_reasons", columnDefinition = "jsonb", nullable = false)
+    private String riskReasons = "[]";
+
+    @Column(name = "risk_config_version")
+    private Integer riskConfigVersion;
+
+    @Column(name = "risk_scored_at")
+    private Instant riskScoredAt;
+
+    @Column(name = "risk_context_valid_until")
+    private Instant riskContextValidUntil;
+
+    /** Start of the remediation clock; null means firstObservedAt. */
+    @Column(name = "sla_started_at")
+    private Instant slaStartedAt;
+
+    /** A person set the due date; rescoring keeps it. */
+    @Column(name = "due_at_manual", nullable = false)
+    private boolean dueAtManual;
+
     @Column(name = "severity_override", length = 16)
     private String severityOverride;
 
@@ -414,6 +436,19 @@ public class Finding {
     public double getRiskScore() {
         return riskScore;
     }
+
+    public String getRiskReasons() { return riskReasons; }
+    public void setRiskReasons(String riskReasons) { this.riskReasons = riskReasons == null ? "[]" : riskReasons; }
+    public Integer getRiskConfigVersion() { return riskConfigVersion; }
+    public void setRiskConfigVersion(Integer riskConfigVersion) { this.riskConfigVersion = riskConfigVersion; }
+    public Instant getRiskScoredAt() { return riskScoredAt; }
+    public void setRiskScoredAt(Instant riskScoredAt) { this.riskScoredAt = riskScoredAt; }
+    public Instant getRiskContextValidUntil() { return riskContextValidUntil; }
+    public void setRiskContextValidUntil(Instant riskContextValidUntil) { this.riskContextValidUntil = riskContextValidUntil; }
+    public Instant getSlaStartedAt() { return slaStartedAt; }
+    public void setSlaStartedAt(Instant slaStartedAt) { this.slaStartedAt = slaStartedAt; }
+    public boolean isDueAtManual() { return dueAtManual; }
+    public void setDueAtManual(boolean dueAtManual) { this.dueAtManual = dueAtManual; }
 
     public void setRiskScore(double riskScore) {
         this.riskScore = riskScore;

@@ -62,9 +62,9 @@ public class RiskPolicyController {
     @SensitiveTenantAction("risk_policy.findings_score_recomputed")
     public Map<String, Object> recomputeFindingsScores() {
         Tenant tenant = workspaceService.getWorkspace();
-        int updated = findingsScoreRecomputeService.recomputeAll(tenant);
+        int queued = findingsScoreRecomputeService.recomputeAll(tenant);
         auditEventService.record("risk_policy.findings_score_recomputed", "risk_policy", tenant.getId().toString(), null);
-        return Map.of("updated", updated);
+        return Map.of("queued", queued);
     }
 
     @PostMapping("/auto-close/execute-now")

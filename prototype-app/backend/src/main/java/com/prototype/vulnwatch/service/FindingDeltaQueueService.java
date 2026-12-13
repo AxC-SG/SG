@@ -49,6 +49,8 @@ public class FindingDeltaQueueService {
     static final String NOISE_REDUCTION_REFRESH = "NOISE_REDUCTION_REFRESH";
     /** Crypto finding mirror delta. {@code component_id} carries the CBOM risk finding id. */
     public static final String CBOM_DELTA = "CBOM_DELTA";
+    /** Rescore one finding's Risk (component_id carries the finding id); queued by tenant V100 triggers and sweeps. */
+    public static final String RISK_RESCORE = "RISK_RESCORE";
 
     private static final int POLL_BATCH_SIZE = 100;
     private static final int SOFTWARE_BATCH_SIZE = 250;
@@ -56,6 +58,7 @@ public class FindingDeltaQueueService {
     private static final int CVE_METADATA_BATCH_SIZE = 250;
     private static final int LIFECYCLE_BATCH_SIZE = 500;
     private static final int CBOM_BATCH_SIZE = 250;
+    private static final int RISK_BATCH_SIZE = 100;
 
     private final FindingDeltaQueueEntryRepository repository;
     private final ComponentVulnerabilityStateRepository componentVulnerabilityStateRepository;
@@ -73,6 +76,7 @@ public class FindingDeltaQueueService {
     private TransactionTemplate writeTransactionTemplate;
     private TransactionTemplate enqueueTransactionTemplate;
     private org.springframework.beans.factory.ObjectProvider<CbomDeltaHandler> cbomDeltaHandler;
+    private org.springframework.beans.factory.ObjectProvider<RiskRescoreHandler> riskRescoreHandler;
 
     public FindingDeltaQueueService(
             FindingDeltaQueueEntryRepository repository,
@@ -124,6 +128,17 @@ public class FindingDeltaQueueService {
     /** Applies CBOM_DELTA entries for one tenant. Runs inside the tenant schema and batch transaction. */
     public interface CbomDeltaHandler {
         int applyCbomDeltas(UUID tenantId, Collection<UUID> cbomFindingIds);
+    }
+
+    /** Resolved lazily, like the CBOM handler: the rescorer depends on scoring and intelligence services. */
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setRiskRescoreHandler(org.springframework.beans.factory.ObjectProvider<RiskRescoreHandler> handler) {
+        this.riskRescoreHandler = handler;
+    }
+
+    /** Applies RISK_RESCORE entries for one tenant. Runs inside the tenant schema and batch transaction. */
+    public interface RiskRescoreHandler {
+        int rescore(UUID tenantId, Collection<UUID> findingIds);
     }
 
     @PostConstruct
@@ -439,6 +454,7 @@ public class FindingDeltaQueueService {
                 case LIFECYCLE_DELTA -> processLifecycleEntries(entries);
                 case NOISE_REDUCTION_REFRESH -> processNoiseReductionEntries(entries);
                 case CBOM_DELTA -> processCbomEntries(entries);
+                case RISK_RESCORE -> processRiskEntries(entries);
                 default -> entries.forEach(this::processEntryIndividually);
             }
         });
@@ -587,6 +603,34 @@ public class FindingDeltaQueueService {
                 .forEach(entry -> markDone(entry.getId(), 0));
     }
 
+    private void processRiskEntries(List<FindingDeltaQueueEntry> entries) {
+        RiskRescoreHandler handler = riskRescoreHandler == null ? null : riskRescoreHandler.getIfAvailable();
+        List<FindingDeltaQueueEntry> valid = entries.stream()
+                .filter(entry -> entry.getTenantId() != null && entry.getComponentId() != null)
+                .toList();
+        if (handler == null) {
+            markFailedOrRetry(valid, "Risk rescore handler is not available");
+        } else {
+            Map<UUID, List<FindingDeltaQueueEntry>> byTenant = valid.stream()
+                    .collect(Collectors.groupingBy(FindingDeltaQueueEntry::getTenantId, java.util.LinkedHashMap::new, Collectors.toList()));
+            byTenant.forEach((tenantId, tenantEntries) -> {
+                for (List<FindingDeltaQueueEntry> chunk : chunk(tenantEntries, RISK_BATCH_SIZE)) {
+                    try {
+                        List<UUID> ids = chunk.stream().map(FindingDeltaQueueEntry::getComponentId).distinct().toList();
+                        int changed = runInTenantSchema(tenantId, () -> handler.rescore(tenantId, ids));
+                        markDone(chunk.stream().map(FindingDeltaQueueEntry::getId).toList(), changed);
+                    } catch (RuntimeException ex) {
+                        LOG.warn("Failed processing risk rescore entries for tenant {}: {}", tenantId, ex.getMessage(), ex);
+                        markFailedOrRetry(chunk, ex.getMessage());
+                    }
+                }
+            });
+        }
+        entries.stream()
+                .filter(entry -> entry.getTenantId() == null || entry.getComponentId() == null)
+                .forEach(entry -> markDone(entry.getId(), 0));
+    }
+
     private void processNoiseReductionEntries(List<FindingDeltaQueueEntry> entries) {
         Map<UUID, List<FindingDeltaQueueEntry>> byTenant = entries.stream()
                 .filter(entry -> entry.getTenantId() != null)
@@ -625,6 +669,12 @@ public class FindingDeltaQueueService {
                 case NOISE_REDUCTION_REFRESH -> runInTenantSchema(
                         entry.getTenantId(),
                         () -> dashboardNoiseReductionProjectionService.refreshTenant(entry.getTenantId()));
+                case RISK_RESCORE -> {
+                    RiskRescoreHandler handler = riskRescoreHandler == null ? null : riskRescoreHandler.getIfAvailable();
+                    if (handler == null) throw new IllegalStateException("Risk rescore handler is not available");
+                    yield runInTenantSchema(entry.getTenantId(),
+                            () -> handler.rescore(entry.getTenantId(), List.of(entry.getComponentId())));
+                }
                 case CBOM_DELTA -> {
                     CbomDeltaHandler handler = cbomDeltaHandler == null ? null : cbomDeltaHandler.getIfAvailable();
                     if (handler == null) throw new IllegalStateException("CBOM delta handler is not available");

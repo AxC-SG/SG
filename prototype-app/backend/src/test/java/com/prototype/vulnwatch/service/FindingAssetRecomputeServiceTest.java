@@ -41,7 +41,7 @@ class FindingAssetRecomputeServiceTest {
     private RiskPolicyService riskPolicyService;
 
     @Mock
-    private FindingsScoreService findingsScoreService;
+    private FindingRiskService findingRiskService;
 
     @Mock
     private FindingWorkflowService findingWorkflowService;
@@ -57,9 +57,6 @@ class FindingAssetRecomputeServiceTest {
 
     @Mock
     private OrgCveRecordService orgCveRecordService;
-
-    @Mock
-    private FindingSlaService findingSlaService;
 
     @Mock
     private FindingCorrelationAnalysisService findingCorrelationAnalysisService;
@@ -79,13 +76,12 @@ class FindingAssetRecomputeServiceTest {
                 inventoryComponentRepository,
                 correlationCandidateService,
                 riskPolicyService,
-                findingsScoreService,
+                findingRiskService,
                 findingWorkflowService,
                 impactEvaluationService,
                 findingEvidenceService,
                 precedenceResolverService,
                 orgCveRecordService,
-                findingSlaService,
                 findingCorrelationAnalysisService,
                 findingCorrelationMutationService,
                 findingUpsertService

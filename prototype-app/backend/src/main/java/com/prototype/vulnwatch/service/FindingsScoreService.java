@@ -1,44 +1,53 @@
 package com.prototype.vulnwatch.service;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.Asset;
 import com.prototype.vulnwatch.domain.Finding;
 import com.prototype.vulnwatch.domain.InventoryComponent;
 import com.prototype.vulnwatch.domain.OrgCveRecord;
 import com.prototype.vulnwatch.domain.Vulnerability;
-import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 
 /**
- * Evaluates the tenant's findingsScoreConfig rules against a finding and returns
- * a score in the range 0–10.
+ * Evaluates the tenant's Findings Score configuration against a finding and returns its Risk (0–10) with the rules
+ * that set it.
  *
- * <p>The config is a JSON array of column rules:
+ * <p>The configuration is a JSON array of column rules:
  * <pre>
  * [
- *   {
- *     "table": "VULNERABILITY",
- *     "column": "severity",
- *     "values": [
- *       { "operator": "is", "value": "CRITICAL", "weight": 0.4 },
- *       { "operator": "is", "value": "HIGH",     "weight": 0.2 }
- *     ]
- *   },
- *   ...
+ *   { "table": "VULNERABILITY", "column": "severity",
+ *     "values": [ { "operator": "is", "value": "CRITICAL", "points": 4 },
+ *                 { "operator": "is", "value": "HIGH",     "points": 3 } ] },
+ *   { "table": "SOFTWARE", "column": "malicious",
+ *     "values": [ { "operator": "=", "value": "true", "floor": 10 } ] }
  * ]
  * </pre>
  *
- * <p>For each column rule the service takes the highest matching value weight,
- * then sums across all columns (max possible sum = 1.0) and scales to 0–10.
+ * <p>Per column the highest matching points count; columns add up; Risk = min(10, total), raised to the highest
+ * matching floor. An attribute the finding does not have matches no rule.
  */
 @Service
 public class FindingsScoreService {
+
+    /** Soft limit for the editor; a configuration with more column rules is rejected. */
+    public static final int MAX_COLUMN_RULES = 30;
+    static final Set<String> OPERATORS = Set.of(">", "<", ">=", "<=", "=", "!=", "contains", "not contains",
+            "exact match", "is", "is not");
+    private static final Set<String> NEGATIVE_OPERATORS = Set.of("!=", "not contains", "is not");
+    private static final Set<String> RULE_FIELDS = Set.of("table", "column", "values");
+    private static final Set<String> CONDITION_FIELDS = Set.of("operator", "value", "operator2", "value2", "points",
+            "floor");
 
     private final ObjectMapper objectMapper;
 
@@ -46,31 +55,152 @@ public class FindingsScoreService {
         this.objectMapper = objectMapper;
     }
 
-    public double compute(String findingsScoreConfig, Finding finding) {
+    /** Evaluates the configuration against the attributes and returns Risk with its reasons. */
+    public FindingRisk score(String findingsScoreConfig, FindingRiskAttributes attributes) {
         List<ColumnRule> rules = parseRules(findingsScoreConfig);
         if (rules == null) {
-            return 0.0;
+            return FindingRisk.NONE;
         }
-        Map<String, Object> attrs = extractAttributes(finding);
-        return applyRules(rules, attrs);
+        double total = 0.0;
+        double floor = 0.0;
+        List<FindingRisk.Reason> reasons = new ArrayList<>();
+        for (ColumnRule rule : rules) {
+            if (rule.table() == null || rule.column() == null
+                    || rule.values() == null || rule.values().isEmpty()) {
+                continue;
+            }
+            String option = rule.table() + "." + rule.column();
+            Object actual = attributes.get(option);
+            ValueCondition bestPoints = null;
+            ValueCondition bestFloor = null;
+            for (ValueCondition vc : rule.values()) {
+                if (!matches(vc, actual)) {
+                    continue;
+                }
+                if (vc.pointsOrZero() > 0 && (bestPoints == null || vc.pointsOrZero() > bestPoints.pointsOrZero())) {
+                    bestPoints = vc;
+                }
+                if (vc.floor() != null && vc.floor() > 0
+                        && (bestFloor == null || vc.floor() > bestFloor.floor())) {
+                    bestFloor = vc;
+                }
+            }
+            if (bestPoints != null) {
+                total += bestPoints.pointsOrZero();
+                reasons.add(new FindingRisk.Reason(option, bestPoints.operator(), bestPoints.value(), actual,
+                        bestPoints.pointsOrZero(), bestPoints == bestFloor ? bestFloor.floor() : null));
+            }
+            if (bestFloor != null) {
+                floor = Math.max(floor, bestFloor.floor());
+                if (bestFloor != bestPoints) {
+                    reasons.add(new FindingRisk.Reason(option, bestFloor.operator(), bestFloor.value(), actual,
+                            0.0, bestFloor.floor()));
+                }
+            }
+        }
+        reasons.sort(Comparator
+                .comparingDouble((FindingRisk.Reason r) -> r.floor() == null ? 0.0 : r.floor()).reversed()
+                .thenComparing(Comparator.comparingDouble(FindingRisk.Reason::points).reversed()));
+        double score = Math.min(10.0, Math.max(total, floor));
+        return new FindingRisk(Math.round(score * 100.0) / 100.0, reasons);
+    }
+
+    /** The attributes a finding has from its own parts (vulnerability, asset, component, kind). */
+    public FindingRiskAttributes attributes(Finding finding) {
+        return FindingRiskAttributes.builder()
+                .vulnerability(finding.getVulnerability(), finding.getSeverityOverride())
+                .asset(finding.getAsset())
+                .component(finding.getComponent())
+                .findingKind(finding.getFindingKind())
+                .build();
     }
 
     /**
-     * Compute findings score without requiring a persisted {@link Finding} object.
-     * Used during finding creation and recompute flows where the entity may not
-     * yet exist.
+     * Rejects a configuration the scorer would not apply as written: unknown options, operators or fields
+     * (including the retired fractional {@code weight}), points or floors outside 0–10, conditions that add
+     * nothing, or more than {@link #MAX_COLUMN_RULES} column rules.
      */
-    public double computeFromParts(String findingsScoreConfig,
-                                   Vulnerability vuln,
-                                   Asset asset,
-                                   InventoryComponent comp,
-                                   String severityOverride) {
-        List<ColumnRule> rules = parseRules(findingsScoreConfig);
-        if (rules == null) {
+    public void validateConfig(String findingsScoreConfig) {
+        if (findingsScoreConfig == null || findingsScoreConfig.isBlank()) {
+            return;
+        }
+        JsonNode root;
+        try {
+            root = objectMapper.readTree(findingsScoreConfig);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Findings Score configuration is not valid JSON");
+        }
+        if (!root.isArray()) {
+            throw new IllegalArgumentException("Findings Score configuration must be a list of rules");
+        }
+        if (root.size() > MAX_COLUMN_RULES) {
+            throw new IllegalArgumentException("Findings Score configuration has more than " + MAX_COLUMN_RULES
+                    + " rules");
+        }
+        for (JsonNode rule : root) {
+            requireOnlyFields(rule, RULE_FIELDS, "rule");
+            String option = rule.path("table").asText("") + "." + rule.path("column").asText("");
+            if (!FindingRiskAttributes.OPTIONS.contains(option)) {
+                throw new IllegalArgumentException("Unknown Findings Score option: " + option);
+            }
+            JsonNode values = rule.path("values");
+            if (!values.isArray() || values.isEmpty()) {
+                throw new IllegalArgumentException("Rule " + option + " needs at least one condition");
+            }
+            for (JsonNode condition : values) {
+                requireOnlyFields(condition, CONDITION_FIELDS, "condition of " + option);
+                requireOperator(condition.path("operator").asText(null), option);
+                if (!condition.path("value").isValueNode() || condition.path("value").asText().isBlank()) {
+                    throw new IllegalArgumentException("Rule " + option + " has a condition without a value");
+                }
+                if (condition.hasNonNull("operator2")) {
+                    requireOperator(condition.path("operator2").asText(), option);
+                }
+                double points = number(condition, "points", option);
+                double floor = number(condition, "floor", option);
+                if (points <= 0 && floor <= 0) {
+                    throw new IllegalArgumentException("Rule " + option + " has a condition with no points or floor");
+                }
+            }
+        }
+    }
+
+    /** Compares two configurations as JSON (stored jsonb comes back with its own spacing). */
+    public boolean sameConfig(String left, String right) {
+        if (java.util.Objects.equals(left, right)) return true;
+        try {
+            return left != null && right != null && objectMapper.readTree(left).equals(objectMapper.readTree(right));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void requireOnlyFields(JsonNode node, Set<String> allowed, String what) {
+        if (!node.isObject()) {
+            throw new IllegalArgumentException("Findings Score " + what + " must be an object");
+        }
+        node.fieldNames().forEachRemaining(name -> {
+            if (!allowed.contains(name)) {
+                throw new IllegalArgumentException("Unknown field '" + name + "' in Findings Score " + what);
+            }
+        });
+    }
+
+    private void requireOperator(String operator, String option) {
+        if (operator == null || !OPERATORS.contains(operator.trim().toLowerCase(Locale.ROOT))) {
+            throw new IllegalArgumentException("Rule " + option + " has an unknown operator: " + operator);
+        }
+    }
+
+    private double number(JsonNode condition, String field, String option) {
+        JsonNode node = condition.path(field);
+        if (node.isMissingNode() || node.isNull()) {
             return 0.0;
         }
-        Map<String, Object> attrs = extractAttributesFromParts(vuln, asset, comp, severityOverride);
-        return applyRules(rules, attrs);
+        if (!node.isNumber() || node.asDouble() < 0 || node.asDouble() > 10) {
+            throw new IllegalArgumentException("Rule " + option + " has " + field + " outside 0–10");
+        }
+        return node.asDouble();
     }
 
     private List<ColumnRule> parseRules(String findingsScoreConfig) {
@@ -89,112 +219,28 @@ public class FindingsScoreService {
         }
     }
 
-    private double applyRules(List<ColumnRule> rules, Map<String, Object> attrs) {
-        double totalWeight = 0.0;
-        for (ColumnRule rule : rules) {
-            if (rule.table() == null || rule.column() == null
-                    || rule.values() == null || rule.values().isEmpty()) {
-                continue;
-            }
-            String attrKey = rule.table() + "." + rule.column();
-            Object attrValue = attrs.get(attrKey);
-
-            double maxMatchWeight = 0.0;
-            for (ValueCondition vc : rule.values()) {
-                if (vc.operator() == null || vc.value() == null) {
-                    continue;
-                }
-                boolean firstMatches = evaluateCondition(vc.operator(), vc.value(), attrValue);
-                boolean secondMatches = (vc.operator2() == null || vc.value2() == null || vc.value2().isBlank())
-                        || evaluateCondition(vc.operator2(), vc.value2(), attrValue);
-                if (firstMatches && secondMatches) {
-                    maxMatchWeight = Math.max(maxMatchWeight, vc.weight());
-                }
-            }
-            totalWeight += maxMatchWeight;
+    private boolean matches(ValueCondition vc, Object actual) {
+        if (vc.operator() == null || vc.value() == null) {
+            return false;
         }
-        // totalWeight is in 0–1 range (user weights sum to 1); scale to 0–10
-        return Math.min(10.0, Math.max(0.0, totalWeight * 10.0));
-    }
-
-    private Map<String, Object> extractAttributes(Finding finding) {
-        return extractAttributesFromParts(
-                finding.getVulnerability(),
-                finding.getAsset(),
-                finding.getComponent(),
-                finding.getSeverityOverride()
-        );
-    }
-
-    private Map<String, Object> extractAttributesFromParts(
-            Vulnerability vuln, Asset asset, InventoryComponent comp, String severityOverride) {
-
-        String effectiveSeverity = severityOverride != null
-                ? severityOverride
-                : (vuln.getSeverity() != null ? vuln.getSeverity() : "UNKNOWN");
-
-        Integer eolDaysRemaining = comp.getEolDate() != null
-                ? (int) ChronoUnit.DAYS.between(LocalDate.now(), comp.getEolDate())
-                : null;
-
-        Map<String, Object> attrs = new LinkedHashMap<>();
-
-        // ── VULNERABILITY columns — keys match the UI column dropdown values ───
-        attrs.put("VULNERABILITY.severity", effectiveSeverity);
-        attrs.put("VULNERABILITY.cvssScore", vuln.getCvssScore());
-        attrs.put("VULNERABILITY.epssScore", vuln.getEpssScore());
-        attrs.put("VULNERABILITY.isInKev", vuln.isInKev());
-        // exploitExists: no dedicated field; treat as equivalent to KEV membership
-        attrs.put("VULNERABILITY.exploitExists", vuln.isInKev());
-        attrs.put("VULNERABILITY.attackVector", vuln.getAttackVector());
-        attrs.put("VULNERABILITY.attackComplexity", vuln.getAttackComplexity());
-        attrs.put("VULNERABILITY.privilegesRequired", vuln.getPrivilegesRequired());
-        attrs.put("VULNERABILITY.userInteraction", vuln.getUserInteraction());
-        attrs.put("VULNERABILITY.scope", vuln.getScope());
-        attrs.put("VULNERABILITY.vulnStatus", vuln.getVulnStatus());
-
-        // ── ASSET columns ──────────────────────────────────────────────────────
-        attrs.put("ASSET.businessCriticality",
-                asset.getBusinessCriticality() != null ? asset.getBusinessCriticality().name() : null);
-        attrs.put("ASSET.environment", asset.getEnvironment());
-        attrs.put("ASSET.assetType", asset.getType() != null ? asset.getType().name() : null);
-        attrs.put("ASSET.status", asset.getState() != null ? asset.getState().name() : null);
-        // ASSET.owner is the observed (CMDB) owner label, kept as EVIDENCE for score rules. It is not the resolved owner:
-        // canonical ownership lives in the ownership model, and a rule on this attribute does not follow team renames.
-        attrs.put("ASSET.owner", asset.getOwnerTeam());
-        attrs.put("ASSET.region", asset.getCloudRegion());
-        attrs.put("ASSET.cloudProvider", asset.getCloudProvider());
-
-        // ── SOFTWARE columns ───────────────────────────────────────────────────
-        attrs.put("SOFTWARE.name", comp.getPackageName());
-        attrs.put("SOFTWARE.version", comp.getVersion());
-        attrs.put("SOFTWARE.language", comp.getEcosystem());
-        attrs.put("SOFTWARE.packageType", comp.getEcosystem());
-        attrs.put("SOFTWARE.isEol", comp.getIsEol());
-        attrs.put("SOFTWARE.purl", comp.getPurl());
-        // vendor = namespace segment of purl (e.g. "oracle" from pkg:generic/oracle/database_server)
-        // falls back to ecosystem when purl has no namespace
-        String purlVendor = extractVendorFromPurl(comp.getPurl());
-        attrs.put("SOFTWARE.vendor", purlVendor != null ? purlVendor : comp.getEcosystem());
-
-        return attrs;
-    }
-
-    private String extractVendorFromPurl(String purl) {
-        if (purl == null || purl.isBlank()) return null;
-        // purl format: pkg:type/namespace/name@version
-        String withoutScheme = purl.startsWith("pkg:") ? purl.substring(4) : purl;
-        int firstSlash = withoutScheme.indexOf('/');
-        if (firstSlash < 0) return null;
-        String afterType = withoutScheme.substring(firstSlash + 1);
-        int secondSlash = afterType.indexOf('/');
-        if (secondSlash < 0) return null; // no namespace segment
-        return afterType.substring(0, secondSlash);
+        boolean first = evaluateCondition(vc.operator(), vc.value(), actual);
+        boolean second = vc.operator2() == null || vc.value2() == null || vc.value2().isBlank()
+                || evaluateCondition(vc.operator2(), vc.value2(), actual);
+        return first && second;
     }
 
     private boolean evaluateCondition(String operator, String ruleValue, Object attrValue) {
         if (attrValue == null) {
             return false;
+        }
+        if (attrValue instanceof Collection<?> items) {
+            // A list (for example FINDING.framework) matches a positive condition when any item matches,
+            // and a negative one when every item does.
+            if (items.isEmpty()) return false;
+            boolean negative = NEGATIVE_OPERATORS.contains(operator.trim().toLowerCase(Locale.ROOT));
+            return negative
+                    ? items.stream().allMatch(item -> evaluateCondition(operator, ruleValue, item))
+                    : items.stream().anyMatch(item -> evaluateCondition(operator, ruleValue, item));
         }
         String op = operator.trim().toLowerCase(Locale.ROOT);
         String attrStr = String.valueOf(attrValue).trim();
@@ -251,7 +297,7 @@ public class FindingsScoreService {
         if (conditions == null || conditions.isEmpty()) {
             return false;
         }
-        Map<String, Object> attrs = extractAttributes(finding);
+        Map<String, Object> attrs = attributes(finding).asMap();
         boolean isAnd = !"OR".equalsIgnoreCase(conditionLogic);
         for (java.util.Map<String, Object> cond : conditions) {
             String table    = (String) cond.get("table");
@@ -267,12 +313,9 @@ public class FindingsScoreService {
         return isAnd;
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record ColumnRule(String table, String column, List<ValueCondition> values) {}
 
-    /**
-     * A single value-weight condition. When {@code operator2} and {@code value2} are both
-     * non-blank the two bounds are AND-ed (range condition), e.g. {@code >= 6 AND <= 8}.
-     */
     /**
      * Evaluates suppression-rule conditions against an OrgCveRecord.
      * For SOFTWARE table conditions, packageNames is checked — the condition
@@ -294,7 +337,6 @@ public class FindingsScoreService {
         attrs.put("VULNERABILITY.cvssScore", record.getCvssScore());
         attrs.put("VULNERABILITY.epssScore", record.getEpssScore());
         attrs.put("VULNERABILITY.isInKev", record.isInKev());
-        attrs.put("VULNERABILITY.exploitExists", record.isInKev());
         if (record.getVulnerability() != null) {
             Vulnerability v = record.getVulnerability();
             attrs.put("VULNERABILITY.attackVector", v.getAttackVector());
@@ -333,9 +375,18 @@ public class FindingsScoreService {
         return isAnd;
     }
 
+    /**
+     * One condition of a column rule: points it adds, a floor it sets, or both. When {@code operator2} and
+     * {@code value2} are both non-blank the two bounds are AND-ed (range condition), e.g. {@code >= 6 AND <= 8}.
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record ValueCondition(
             String operator, String value,
             String operator2, String value2,
-            double weight
-    ) {}
+            Double points, Double floor
+    ) {
+        double pointsOrZero() {
+            return points == null ? 0.0 : points;
+        }
+    }
 }

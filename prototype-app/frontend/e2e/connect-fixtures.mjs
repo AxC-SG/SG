@@ -315,19 +315,34 @@ const scopesFor = (runId) => [
 ];
 
 // ── Configurations ──────────────────────────────────────────────────────────
+const levels = (points) => ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].map((value, index) => ({ operator: 'is', value, points: points[index] }));
+const flag = (table, column, points) => ({ table, column, values: [{ operator: '=', value: 'true', points }] });
+const RECOMMENDED_FINDINGS_SCORE_CONFIG = JSON.stringify([
+  { table: 'VULNERABILITY', column: 'severity', values: levels([4, 3, 2, 1]) },
+  { table: 'FINDING', column: 'ruleSeverity', values: levels([4, 3, 2, 1]) },
+  flag('VULNERABILITY', 'isInKev', 3),
+  { table: 'VULNERABILITY', column: 'epssScore', values: [{ operator: '>=', value: '0.5', points: 2 }, { operator: '>=', value: '0.1', points: 1 }] },
+  flag('ASSET', 'internetFacing', 2),
+  flag('AI_CONTEXT', 'onValidatedExposurePath', 2),
+  flag('AI_CONTEXT', 'secretAccess', 1.5),
+  flag('AI_CONTEXT', 'sensitiveData', 1.5),
+  flag('AI_CONTEXT', 'externalFacingAgent', 1),
+  flag('AI_CONTEXT', 'privilegedIdentity', 1),
+  flag('AI_CONTEXT', 'autonomousExecution', 0.5),
+  { table: 'ASSET', column: 'businessCriticality', values: [{ operator: 'is', value: 'CRITICAL', points: 1 }, { operator: 'is', value: 'HIGH', points: 0.5 }] },
+  flag('SOFTWARE', 'isEol', 0.5),
+  { table: 'SOFTWARE', column: 'malicious', values: [{ operator: '=', value: 'true', floor: 10 }] },
+]);
 const riskPolicy = {
   criticalThreshold: 9.0, highThreshold: 7.0, criticalSlaDays: 7, highSlaDays: 30, mediumSlaDays: 60, lowSlaDays: 120,
   assetCriticalSlaMultiplier: 0.5, assetHighSlaMultiplier: 0.75, assetMediumSlaMultiplier: 1.0, assetLowSlaMultiplier: 1.5,
   autoCloseEnabled: true, autoCloseAssetIdentifier: '', autoCloseAfterDays: 14, autoCloseRequiredConsecutiveMisses: 3,
   autoCloseNotObservedEnabled: true, autoCloseComponentRemovedEnabled: true, autoCloseAssetRetiredEnabled: true, autoCloseSourceDisabledEnabled: false,
   autoCloseDuplicateEnabled: true, autoCloseRunIntervalDays: 1, autoCloseLastRunAt: iso(-0.6), findingGenerationMode: 'AUTO',
-  findingsScoreConfig: JSON.stringify([
-    { table: 'VULNERABILITY', column: 'cvssScore', values: [{ operator: '>=', value: '9', weight: 0.25 }, { operator: '<=', value: '8', weight: 0.1 }] },
-    { table: 'VULNERABILITY', column: 'isInKev', values: [{ operator: '=', value: 'true', weight: 0.25 }] },
-    { table: 'VULNERABILITY', column: 'exploitExists', values: [{ operator: '=', value: 'true', weight: 0.15 }] },
-    { table: 'ASSET', column: 'businessCriticality', values: [{ operator: '=', value: 'high', weight: 0.2 }] },
-    { table: 'ASSET', column: 'internetFacing', values: [{ operator: '=', value: 'true', weight: 0.15 }] },
-  ]),
+  // The recommended points configuration (RiskPolicyPresets), also offered as the reset target.
+  findingsScoreConfig: RECOMMENDED_FINDINGS_SCORE_CONFIG,
+  recommendedFindingsScoreConfig: RECOMMENDED_FINDINGS_SCORE_CONFIG,
+  findingsScoreVersion: 3,
   triageExploitabilityWeight: 1.4, triageBlastRadiusWeight: 1.0, triageEolRiskWeight: 0.6, triageSlaBreachWeight: 1.2, triageMissingOwnerBoost: 0.5, triagePatchGapBoost: 0.3,
 };
 const ownershipTeams = [
@@ -584,7 +599,7 @@ export function connectFixtureFor(rawUrl, method = 'GET', body = null) {
 
   // Configurations: risk policy, ownership, suppression
   if (path === '/risk-policy') return ok(isGet ? riskPolicy : { ...riskPolicy, ...json });
-  if (path === '/risk-policy/recompute-findings-scores') return ok({ updated: 1284 });
+  if (path === '/risk-policy/recompute-findings-scores') return ok({ queued: 1284 });
   if (path === '/risk-policy/auto-close/execute-now') return ok({ updated: 17 });
   // Ownership & Directory hub: canonical coverage
   if (path === '/ownership/coverage') {

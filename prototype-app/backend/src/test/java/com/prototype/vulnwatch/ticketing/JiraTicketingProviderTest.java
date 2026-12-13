@@ -244,6 +244,26 @@ class JiraTicketingProviderTest {
     }
 
     @Test
+    void jiraBodyStatesRiskAndTheRulesThatSetIt() throws Exception {
+        givenConfig(config(true, null, "Task", null));
+        givenCreateResponse("{\"id\":\"1\",\"key\":\"SEC-1\"}");
+        Finding finding = finding();
+        when(finding.getRiskScore()).thenReturn(6.5);
+        when(finding.getRiskReasons()).thenReturn("[{\"option\":\"FINDING.ruleSeverity\",\"operator\":\"is\","
+                + "\"value\":\"HIGH\",\"actual\":\"HIGH\",\"points\":3.0,\"floor\":null},"
+                + "{\"option\":\"ASSET.internetFacing\",\"operator\":\"=\",\"value\":\"true\",\"actual\":true,"
+                + "\"points\":2.0,\"floor\":null}]");
+
+        provider.createForFinding(tenant, finding, TicketRequest.empty());
+
+        ArgumentCaptor<HttpEntity<?>> captor = captor();
+        org.mockito.Mockito.verify(outbound).exchange(anyString(), eq(HttpMethod.POST), captor.capture(),
+                eq(String.class), anyString(), any(), any());
+        String body = objectMapper.readTree(String.valueOf(captor.getValue().getBody())).path("fields").toString();
+        assertTrue(body.contains("Risk 6.5: AI rule severity HIGH +3, Internet-facing +2"), body);
+    }
+
+    @Test
     void aRoutedTeamWithNoGroupShowsNoAssignmentGroup() throws Exception {
         givenConfig(config(true, null, "Task", null));
         givenCreateResponse("{\"id\":\"1\",\"key\":\"SEC-1\"}");

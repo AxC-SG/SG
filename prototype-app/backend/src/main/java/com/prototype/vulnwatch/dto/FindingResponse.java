@@ -50,7 +50,13 @@ public record FindingResponse(
         Integer eolDaysRemaining,
         String incidentId,
         String incidentStatus,
-        Double findingsScore,
+        /**
+         * The Findings Score rules that set {@code riskScore}, strongest first, as stored with it by
+         * {@code FindingRiskService}. Empty when no rule matched or the finding has not been scored yet.
+         */
+        java.util.List<com.prototype.vulnwatch.service.FindingRisk.Reason> riskReasons,
+        /** When Risk last changed; null until the finding is first scored. */
+        Instant riskScoredAt,
         UUID suppressedByRuleId,
         String suppressedByRuleName,
         Integer consecutiveMisses,

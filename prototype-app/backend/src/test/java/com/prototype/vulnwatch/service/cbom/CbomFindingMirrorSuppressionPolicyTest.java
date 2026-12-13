@@ -19,7 +19,7 @@ import com.prototype.vulnwatch.repo.CbomRiskFindingRepository;
 import com.prototype.vulnwatch.repo.FindingRepository;
 import com.prototype.vulnwatch.service.CanonicalSuppressionMutationService;
 import com.prototype.vulnwatch.service.FindingListProjectionService;
-import com.prototype.vulnwatch.service.FindingSlaService;
+import com.prototype.vulnwatch.service.FindingRiskService;
 import com.prototype.vulnwatch.service.FindingWorkflowService;
 import com.prototype.vulnwatch.service.RiskPolicyService;
 import java.time.Duration;
@@ -39,7 +39,7 @@ class CbomFindingMirrorSuppressionPolicyTest {
     @Mock CbomRiskFindingRepository cbomFindings;
     @Mock FindingRepository findings;
     @Mock FindingWorkflowService workflow;
-    @Mock FindingSlaService sla;
+    @Mock FindingRiskService sla;
     @Mock RiskPolicyService policies;
     @Mock FindingListProjectionService projections;
     @Mock CanonicalSuppressionMutationService mutations;

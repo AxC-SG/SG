@@ -7,6 +7,7 @@ import com.prototype.vulnwatch.client.http.OutboundFailureDecision;
 import com.prototype.vulnwatch.client.http.OutboundHttpClient;
 import com.prototype.vulnwatch.client.http.OutboundPolicyFactory;
 import com.prototype.vulnwatch.domain.Finding;
+import com.prototype.vulnwatch.service.FindingRiskReasons;
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.service.JiraTicketingConfigService;
 import com.prototype.vulnwatch.service.JiraTicketingConfigService.JiraRuntimeConfig;
@@ -488,6 +489,8 @@ public class JiraTicketingProvider implements TicketingProvider {
         StringBuilder text = new StringBuilder();
         text.append("Scout finding ").append(finding.getDisplayId()).append('\n');
         text.append("Severity: ").append(severity).append('\n');
+        text.append(FindingRiskReasons.summary(finding.getRiskScore(),
+                FindingRiskReasons.parse(objectMapper, finding.getRiskReasons()))).append('\n');
         if (finding.getPolicyId() != null) {
             text.append("Policy: ").append(finding.getPolicyId()).append('\n');
         }

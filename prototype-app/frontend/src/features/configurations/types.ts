@@ -22,6 +22,10 @@ export type RiskPolicy = {
   autoCloseLastRunAt?: string;
   findingGenerationMode: 'AUTO' | 'MANUAL';
   findingsScoreConfig?: string;
+  /** Version of the Findings Score configuration; each saved change increments it. */
+  findingsScoreVersion?: number;
+  /** The recommended Findings Score configuration, for "Reset to recommended". */
+  recommendedFindingsScoreConfig?: string;
   // Triage urgency signal weights — control how findings/CVEs are ranked
   // before investigation starts. All weights 0–2; 0 = disabled, 2 = highest influence.
   triageExploitabilityWeight: number;

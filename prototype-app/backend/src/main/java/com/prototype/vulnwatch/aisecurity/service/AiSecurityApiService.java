@@ -1058,6 +1058,7 @@ public class AiSecurityApiService {
                            f.status, f.title, f.evidence::text evidence_json,
                            f.first_observed_at, f.last_observed_at, f.closed_at resolved_at,
                            f.closed_reason, f.exception_type, f.suppression_reason, f.suppressed_until,
+                           f.risk_score, f.risk_reasons::text risk_reasons_json, f.due_at,
                            coalesce(review.disposition, 'UNREVIEWED') as disposition
                       from findings f
                       """ + FINDING_CONTEXT + FINDING_PATHS + """
@@ -1751,6 +1752,7 @@ public class AiSecurityApiService {
                        f.status, f.title, f.evidence::text evidence_json,
                        f.first_observed_at, f.last_observed_at, f.closed_at resolved_at,
                        f.closed_reason, f.exception_type, f.suppression_reason, f.suppressed_until,
+                           f.risk_score, f.risk_reasons::text risk_reasons_json, f.due_at,
                        coalesce(review.disposition, 'UNREVIEWED') as disposition
                   from findings f
                   """ + FINDING_CONTEXT + FINDING_PATHS + """
@@ -1863,7 +1865,10 @@ public class AiSecurityApiService {
                 instant(rs, "last_observed_at"),
                 instant(rs, "resolved_at"),
                 rs.getString("closed_reason"),rs.getString("finding_kind"),readPathSummaries(rs.getString("path_summaries")),
-                rs.getString("exception_type"), rs.getString("suppression_reason"), instant(rs, "suppressed_until"));
+                rs.getString("exception_type"), rs.getString("suppression_reason"), instant(rs, "suppressed_until"),
+                rs.getDouble("risk_score"),
+                com.prototype.vulnwatch.service.FindingRiskReasons.parse(objectMapper, rs.getString("risk_reasons_json")),
+                instant(rs, "due_at"));
     }
 
     private RunResponse run(SyncRun run) {
@@ -2048,7 +2053,9 @@ public class AiSecurityApiService {
             String reviewDisposition, Instant firstObservedAt, Instant lastObservedAt, Instant resolvedAt
             , String closedReason, String findingKind, List<ExposurePathSummary> exposurePaths,
             /** DEFERRED, FALSE_POSITIVE or ACCEPTED_RISK on a SUPPRESSED finding; null otherwise or on a row with no stored type. */
-            String exceptionType, String suppressionReason, Instant suppressedUntil
+            String exceptionType, String suppressionReason, Instant suppressedUntil,
+            /** Risk (0–10) from the tenant's Findings Score configuration, the rules that set it, and its deadline. */
+            double riskScore, List<com.prototype.vulnwatch.service.FindingRisk.Reason> riskReasons, Instant dueAt
     ) {
     }
 

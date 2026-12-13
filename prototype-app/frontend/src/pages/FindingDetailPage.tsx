@@ -25,6 +25,7 @@ import type { CveDetail } from '../features/cve-workbench/types';
 import type { HostAssetSummary } from '../features/inventory/api-types';
 import { useRiskPolicyQuery } from '../features/cve-workbench/queries';
 import { computeFindingPriorityScore, riskScoreLabel } from '../lib/riskScoring';
+import { RiskReasonsList } from '../features/findings/RiskReasonsList';
 import { useActor } from '../features/auth/context';
 import { findingOwnershipStatus } from '../features/ownership/resolvedOwnership';
 import { ApplicationPrincipalPicker } from '../features/ownership/ApplicationPrincipalPicker';
@@ -860,6 +861,15 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                 <KVRow label="Created By">
                   {currentFinding.creationSource === 'MANUAL' ? 'Manual' : 'Automatic'}
                 </KVRow>
+                <KVRow label="Risk">
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+                    <span className={`risk-score-badge risk-score-badge--${riskScoreLabel(currentFinding.riskScore).toLowerCase()}`}
+                      style={{ alignSelf: 'flex-start' }}>
+                      {currentFinding.riskScore.toFixed(1)}
+                    </span>
+                    <RiskReasonsList reasons={currentFinding.riskReasons} />
+                  </div>
+                </KVRow>
                 {(() => {
                   const p = computeFindingPriorityScore(currentFinding, policyQuery.data);
                   const cls = `risk-score-badge risk-score-badge--${riskScoreLabel(p.score).toLowerCase()}`;
@@ -1093,7 +1103,6 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                   <KVRow label="Severity">
                     <span className={`severity-pill severity-${currentFinding.severity.toLowerCase()}`}>{currentFinding.severity}</span>
                   </KVRow>
-                  <KVRow label="Risk Score">{currentFinding.riskScore.toFixed(1)}</KVRow>
                   {typeof evidencePayload.assessmentRunId === 'string' && (
                     <KVRow label="Assessment"><span className="mono">{evidencePayload.assessmentRunId}</span></KVRow>
                   )}
@@ -1112,7 +1121,8 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
               </Panel>
             ) : (<>
             {currentFinding.malicious ? (
-              <MaliciousPackagePanel finding={currentFinding} canAttest={canMutateFinding} onClosed={setCurrentFinding} />
+              <MaliciousPackagePanel finding={currentFinding} canAttest={canMutateFinding} onClosed={setCurrentFinding}
+                onTicketCreated={() => void api.getFinding(currentFinding.id).then(setCurrentFinding)} />
             ) : (
               <FixContextPanel cveId={currentFinding.vulnerabilityId} assetId={hostAssetId} />
             )}
@@ -1132,10 +1142,6 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                 <KVRow label="Severity">
                   <span className={`severity-pill severity-${currentFinding.severity.toLowerCase()}`}>{currentFinding.severity}</span>
                 </KVRow>
-                <KVRow label="Risk Score">{currentFinding.riskScore.toFixed(1)}</KVRow>
-                {currentFinding.findingsScore != null && (
-                  <KVRow label="Findings Score">{currentFinding.findingsScore.toFixed(1)}</KVRow>
-                )}
                 {cveDetail?.summary.cvssScore != null && (
                   <KVRow label="Vulnerability Score (v3)">{cveDetail.summary.cvssScore.toFixed(1)}</KVRow>
                 )}

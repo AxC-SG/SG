@@ -6,6 +6,7 @@ import com.prototype.vulnwatch.domain.RiskPolicy;
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.domain.Vulnerability;
 import com.prototype.vulnwatch.repo.FindingRepository;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -20,8 +21,8 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Bulk-recomputes risk scores for all open findings of a tenant using the current
- * {@code findings_score_config} rules as the sole source of the risk score (0–10).
+ * Rescoring entry points outside the queue worker: the manual recompute trigger (queues every open finding) and the
+ * intelligence publication refresh, which rescores through {@link FindingRiskService} with approved intelligence.
  */
 @Service
 public class FindingsScoreRecomputeService {
@@ -30,8 +31,8 @@ public class FindingsScoreRecomputeService {
 
     private final FindingRepository findingRepository;
     private final RiskPolicyService riskPolicyService;
-    private final FindingsScoreService findingsScoreService;
-    private final FindingSlaService findingSlaService;
+    private final FindingRiskService findingRiskService;
+    private final FindingRiskRescoreService rescorer;
     private final TenantSchemaExecutionService tenantSchemaExecutionService;
     private final TransactionTemplate writeTransactionTemplate;
     private TenantApprovedIntelligenceService approvedIntelligence;
@@ -49,15 +50,15 @@ public class FindingsScoreRecomputeService {
     public FindingsScoreRecomputeService(
             FindingRepository findingRepository,
             RiskPolicyService riskPolicyService,
-            FindingsScoreService findingsScoreService,
-            FindingSlaService findingSlaService,
+            FindingRiskService findingRiskService,
+            FindingRiskRescoreService rescorer,
             TenantSchemaExecutionService tenantSchemaExecutionService,
             PlatformTransactionManager transactionManager
     ) {
         this.findingRepository = findingRepository;
         this.riskPolicyService = riskPolicyService;
-        this.findingsScoreService = findingsScoreService;
-        this.findingSlaService = findingSlaService;
+        this.findingRiskService = findingRiskService;
+        this.rescorer = rescorer;
         this.tenantSchemaExecutionService = tenantSchemaExecutionService;
         this.writeTransactionTemplate = new TransactionTemplate(transactionManager);
         this.writeTransactionTemplate.setReadOnly(false);
@@ -65,21 +66,18 @@ public class FindingsScoreRecomputeService {
     }
 
     /**
-     * Recomputes risk scores for all OPEN findings of the given tenant.
+     * Manual trigger: queues every open or suppressed finding of the tenant for rescoring (the queue worker applies
+     * the current configuration). A configuration save queues the same work on its own.
      *
-     * @return number of findings updated
+     * @return number of findings queued
      */
     public int recomputeAll(Tenant tenant) {
-        RiskPolicy policy = riskPolicyService.getOrCreate(tenant);
-        String scoreConfig = policy.getFindingsScoreConfig();
-        int updated = tenantSchemaExecutionService.run(tenant, () -> {
-            Integer recomputed = writeTransactionTemplate.execute(
-                    status -> recomputeAllInCurrentTenantSchema(policy, scoreConfig)
-            );
-            return recomputed == null ? 0 : recomputed;
+        int queued = tenantSchemaExecutionService.run(tenant, () -> {
+            Integer count = writeTransactionTemplate.execute(status -> rescorer.enqueueAllOpen("manual-recompute"));
+            return count == null ? 0 : count;
         });
-        LOG.info("FindingsScoreRecompute tenant={} updated={}", tenant.getName(), updated);
-        return updated;
+        LOG.info("FindingsScoreRecompute tenant={} queued={}", tenant.getName(), queued);
+        return queued;
     }
 
     /** Refreshes ranking metadata without applying finding observation or closure rules. */
@@ -91,17 +89,15 @@ public class FindingsScoreRecomputeService {
             RiskPolicy policy = riskPolicyService.getOrCreate(tenant);
             var enabledSources = sourceSettings.enabledSourcesForCorrelation(tenant);
             Map<UUID, Vulnerability> effectiveById = new HashMap<>();
+            Instant now = Instant.now();
             for (Finding finding : findings) {
                 var vulnerability = finding.getVulnerability();
                 var effective = effectiveById.computeIfAbsent(vulnerability.getId(),
                         ignored -> approvedIntelligence.resolve(vulnerability, enabledSources));
-                double score = findingsScoreService.computeFromParts(policy.getFindingsScoreConfig(), effective,
-                        finding.getAsset(), finding.getComponent(), finding.getSeverityOverride());
-                var dueAt = findingSlaService.deriveDueAt(finding.getFirstObservedAt(), score, finding.getAsset(), policy);
-                if (Double.compare(finding.getRiskScore(), score) != 0 || !Objects.equals(finding.getDueAt(), dueAt)
+                FindingRiskService.Evaluation risk = findingRiskService.evaluate(finding, effective, policy, now);
+                if (findingRiskService.changes(finding, risk)
                         || !Objects.equals(finding.getIntelligenceEpss(), effective.getEpssScore())) {
-                    finding.setRiskScore(score);
-                    finding.setDueAt(dueAt);
+                    findingRiskService.write(finding, risk, now);
                     finding.setIntelligenceEpss(effective.getEpssScore());
                     evaluationFence.stamp(finding);
                     finding.touch();
@@ -110,33 +106,4 @@ public class FindingsScoreRecomputeService {
         }
     }
 
-    private int recomputeAllInCurrentTenantSchema(RiskPolicy policy, String scoreConfig) {
-        List<Finding> openFindings = findingRepository.findByStatusOrderByUpdatedAtDesc(FindingStatus.OPEN);
-        List<Finding> toSave = new ArrayList<>();
-        for (Finding finding : openFindings) {
-            if (finding.getVulnerability() == null
-                    || finding.getAsset() == null
-                    || finding.getComponent() == null) {
-                continue;
-            }
-
-            double newRiskScore = findingsScoreService.computeFromParts(
-                    scoreConfig,
-                    finding.getVulnerability(),
-                    finding.getAsset(),
-                    finding.getComponent(),
-                    finding.getSeverityOverride());
-
-            finding.setRiskScore(newRiskScore);
-            finding.setDueAt(findingSlaService.deriveDueAt(
-                    finding.getFirstObservedAt(), newRiskScore, finding.getAsset(), policy));
-            finding.touch();
-            toSave.add(finding);
-        }
-
-        if (!toSave.isEmpty()) {
-            findingRepository.saveAll(toSave);
-        }
-        return toSave.size();
-    }
 }
