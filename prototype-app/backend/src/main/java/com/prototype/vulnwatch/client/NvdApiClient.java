@@ -21,6 +21,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -30,6 +31,8 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 @Component
 public class NvdApiClient {
+
+    private static final Pattern CVE_ID = Pattern.compile("CVE-\\d{4}-\\d{4,7}");
 
     public record NvdRecord(
             String cveId,
@@ -177,8 +180,13 @@ public class NvdApiClient {
 
     /** Fetch a single CVE by ID directly from NVD API (no date-range restriction). */
     public NvdRecord fetchSingleCve(String cveId) {
+        String normalized = cveId == null ? "" : cveId.trim().toUpperCase(Locale.ROOT);
+        // The ID comes from a request path and is placed in the NVD query: only a well-formed CVE ID may reach it.
+        if (!CVE_ID.matcher(normalized).matches()) {
+            throw new IllegalArgumentException("Invalid CVE ID");
+        }
         String uri = UriComponentsBuilder.fromUriString(baseUrl)
-                .queryParam("cveId", cveId.trim().toUpperCase(Locale.ROOT))
+                .queryParam("cveId", normalized)
                 .build().toUriString();
         String body = fetchRaw(uri, null);
         NvdPage page = parsePage(body);

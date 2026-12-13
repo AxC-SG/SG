@@ -48,6 +48,24 @@ class NvdApiClientTest {
         client.init();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"CVE-2024-1234&cpeName=x", "CVE-2024-1234#frag", "../cves", "CVE-24-1", " "})
+    void fetchSingleCve_rejectsMalformedIdsBeforeAnyRequest(String cveId) {
+        assertThrows(IllegalArgumentException.class, () -> client.fetchSingleCve(cveId));
+        server.verify();
+    }
+
+    @Test
+    void fetchSingleCve_queriesNormalizedId() {
+        server.expect(requestTo("https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=CVE-2024-12345"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"resultsPerPage\":0,\"startIndex\":0,\"totalResults\":0,\"vulnerabilities\":[]}",
+                        MediaType.APPLICATION_JSON));
+
+        client.fetchSingleCve(" cve-2024-12345 ");
+        server.verify();
+    }
+
     @Test
     void hasApiKey_acceptsFullSyncUiOverrideWhenBackendConfigIsBlank() {
         assertTrue(client.hasApiKey("ui-provided-token"));
