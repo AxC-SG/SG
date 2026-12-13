@@ -118,13 +118,10 @@ public class AzureAiManagementClient {
         collectRequestedChild(credential, requested, resources.get("AZURE_AI_ACCOUNTS"),
                 "raiPolicies", "AZURE_RAI_POLICIES", resources, failures);
         if (previewAgentsEnabled && requested.contains("AZURE_FOUNDRY_AGENT_ROUTES")) {
+            // Applications remains a supported optional legacy route source. The nested
+            // agentdeployments ARM type is not registered for this provider, so do not call it.
             collectChildren(credential, resources.get("AZURE_FOUNDRY_PROJECTS"), "applications",
                     "AZURE_FOUNDRY_AGENT_APPLICATIONS", resources, failures);
-            collectChildren(credential, resources.get("AZURE_FOUNDRY_AGENT_APPLICATIONS"), "agentdeployments",
-                    "AZURE_FOUNDRY_AGENT_DEPLOYMENTS", resources, failures);
-            if (failures.containsKey("AZURE_FOUNDRY_AGENT_APPLICATIONS")) {
-                failures.putIfAbsent("AZURE_FOUNDRY_AGENT_DEPLOYMENTS", failures.get("AZURE_FOUNDRY_AGENT_APPLICATIONS"));
-            }
         }
         if (previewAgentsEnabled && requested.stream().anyMatch(family -> family.startsWith("AZURE_FOUNDRY_AGENT"))) {
             collectFoundryAgents(credential, resources.get("AZURE_FOUNDRY_PROJECTS"), resources, failures, tenant);
@@ -239,19 +236,21 @@ public class AzureAiManagementClient {
             String endpoint = foundryProjectEndpoint(project);
             if (endpoint == null) continue;
             try {
-                for (JsonNode agent : foundryList(credential, endpoint + "/agents?api-version=v1")) {
+                for (JsonNode agent : foundryList(credential, endpoint + "/agents?api-version=v1",
+                        "AgentEndpoints=V1Preview")) {
                     AzureResource agentResource = foundryAgentResource(agent, project, tenant);
                     resources.get("AZURE_FOUNDRY_AGENTS").add(agentResource);
                     AzureResource route = agent.path("agent_endpoint").isObject()
                             ? foundryRouteResource(agent, agentResource)
                             : legacyFoundryRouteResource(agentResource, resources.get("AZURE_FOUNDRY_AGENT_APPLICATIONS"),
-                                    resources.get("AZURE_FOUNDRY_AGENT_DEPLOYMENTS"), failures);
+                                    null, failures);
                     resources.get("AZURE_FOUNDRY_AGENT_ROUTES").add(route);
                     String name = text(agent.path("name"));
                     if (name == null) continue;
                     try {
                         for (JsonNode version : foundryList(credential,
-                                endpoint + "/agents/" + encode(name) + "/versions?api-version=v1")) {
+                                endpoint + "/agents/" + encode(name) + "/versions?api-version=v1",
+                                "AgentEndpoints=V1Preview")) {
                             resources.get("AZURE_FOUNDRY_AGENT_VERSIONS").add(
                                     foundryVersionResource(version, agentResource, tenant));
                         }
@@ -358,6 +357,10 @@ public class AzureAiManagementClient {
     }
 
     private List<JsonNode> foundryList(TokenCredential credential, String url) {
+        return foundryList(credential, url, null);
+    }
+
+    private List<JsonNode> foundryList(TokenCredential credential, String url, String featureHeader) {
         List<JsonNode> values = new ArrayList<>();
         Set<String> visited = new LinkedHashSet<>();
         String next = url;
@@ -366,7 +369,7 @@ public class AzureAiManagementClient {
                 throw new AzureApiException(new AzureApiFailure(
                         "PAGE_BUDGET_EXCEEDED", "Azure Foundry pagination limit was exceeded", false, 0));
             }
-            JsonNode response = get(credential, next);
+            JsonNode response = get(credential, next, featureHeader);
             JsonNode data = response.path("data");
             if (data.isArray()) data.forEach(values::add);
             else throw new AzureApiException(new AzureApiFailure("INVALID_PROVIDER_RESPONSE",
@@ -458,7 +461,10 @@ public class AzureAiManagementClient {
     AzureResource legacyFoundryRouteResource(AzureResource agent, List<AzureResource> applications,
                                              List<AzureResource> deployments, Map<String, AzureApiFailure> failures) {
         Set<String> gaps = new java.util.TreeSet<>();
-        for (String family : List.of("AZURE_FOUNDRY_AGENT_APPLICATIONS", "AZURE_FOUNDRY_AGENT_DEPLOYMENTS")) {
+        if (deployments == null && !failures.containsKey("AZURE_FOUNDRY_AGENT_APPLICATIONS")) {
+            gaps.add("UNSUPPORTED_API"); // ARM agentdeployments is not registered for this provider.
+        }
+        for (String family : List.of("AZURE_FOUNDRY_AGENT_APPLICATIONS")) {
             AzureApiFailure failure = failures.get(family);
             if (failure != null) gaps.add(failure.statusCode() == 403 ? "PERMISSION_DENIED"
                     : failure.code().contains("BUDGET") ? "BUDGET_EXHAUSTED"
@@ -779,18 +785,24 @@ public class AzureAiManagementClient {
     }
 
     private JsonNode get(TokenCredential credential, String url) {
+        return get(credential, url, null);
+    }
+
+    private JsonNode get(TokenCredential credential, String url, String foundryFeatureHeader) {
         URI uri = URI.create(url);
         validateAllowedUri(uri);
         AzureApiException terminal = null;
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             HttpHeaders responseHeaders = HttpHeaders.of(Map.of(), (name, value) -> true);
             try {
-                HttpRequest request = HttpRequest.newBuilder(uri)
+                HttpRequest.Builder requestBuilder = HttpRequest.newBuilder(uri)
                         .timeout(Duration.ofSeconds(30))
                         .header("Authorization", "Bearer " + bearerToken(credential, uri.getHost()))
-                        .header("Accept", "application/json")
-                        .GET()
-                        .build();
+                        .header("Accept", "application/json");
+                if (foundryFeatureHeader != null) {
+                    requestBuilder.header("Foundry-Features", foundryFeatureHeader);
+                }
+                HttpRequest request = requestBuilder.GET().build();
                 providerCalls.increment();
                 var response = http.sendString(request, MAX_BODY_CHARS);
                 responseHeaders = response.headers();
@@ -859,27 +871,32 @@ public class AzureAiManagementClient {
         }
     }
 
-    private AzureApiFailure failure(int status, String body) {
+    AzureApiFailure failure(int status, String body) {
         String providerCode = null;
         try {
-            providerCode = text(objectMapper.readTree(body).path("error").path("code"));
+            String candidate = text(objectMapper.readTree(body).path("error").path("code"));
+            if (candidate != null && candidate.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,79}")) {
+                providerCode = candidate;
+            }
         } catch (Exception ignored) {
             // The sanitized status-based code remains authoritative.
         }
+        String detail = " (HTTP " + status
+                + (providerCode == null ? "" : "; provider code " + providerCode) + ")";
         if (status == 401) {
-            return new AzureApiFailure("AZURE_AUTHENTICATION_FAILED", "Azure authentication failed", false, status);
+            return new AzureApiFailure("AZURE_AUTHENTICATION_FAILED", "Azure authentication failed" + detail, false, status);
         }
         if (status == 403) {
-            return new AzureApiFailure("ACCESS_DENIED", "Azure permission is missing", false, status);
+            return new AzureApiFailure("ACCESS_DENIED", "Azure permission is missing" + detail, false, status);
         }
         if (status == 404 && "MissingSubscriptionRegistration".equalsIgnoreCase(providerCode)) {
             return new AzureApiFailure(
-                    "RESOURCE_PROVIDER_NOT_REGISTERED", "Azure resource provider is not registered", false, status);
+                    "RESOURCE_PROVIDER_NOT_REGISTERED", "Azure resource provider is not registered" + detail, false, status);
         }
         if (status == 429) {
-            return new AzureApiFailure("THROTTLED", "Azure temporarily throttled discovery", true, status);
+            return new AzureApiFailure("THROTTLED", "Azure temporarily throttled discovery" + detail, true, status);
         }
-        return new AzureApiFailure("PROVIDER_UNAVAILABLE", "Azure API request failed", status >= 500, status);
+        return new AzureApiFailure("PROVIDER_UNAVAILABLE", "Azure API request failed" + detail, status >= 500, status);
     }
 
     private AzureResource resource(JsonNode node, String subscriptionId) {

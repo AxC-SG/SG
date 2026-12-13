@@ -37,11 +37,11 @@ family_permissions:
     actions: [Microsoft.CognitiveServices/accounts/projects/read]
     data_actions: [Microsoft.CognitiveServices/accounts/AIServices/agents/read]
   AZURE_FOUNDRY_AGENT_APPLICATIONS:
-    api_version: "2026-07-01"
+    api_version: "2026-07-15-preview"
     role: Reader
     actions: [Microsoft.CognitiveServices/accounts/projects/applications/read]
   AZURE_FOUNDRY_AGENT_DEPLOYMENTS:
-    api_version: "2026-07-01"
+    api_version: "2026-07-15-preview"
     role: Reader
     actions: [Microsoft.CognitiveServices/accounts/projects/applications/agentdeployments/read]
   AZURE_FOUNDRY_AGENT_VERSIONS:

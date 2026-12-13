@@ -48,13 +48,18 @@ class FoundryDeploymentCollectionTest {
         });
         return client;
     }
-    @Test void readsLegacyApplicationsAndDeploymentsWithoutInvokingOrPublishing() throws Exception {
+    @Test void readsLegacyApplicationsAndLeavesRouteUnknownWithoutUnsupportedDeploymentsApi() throws Exception {
         var result = client(200).discover(credential,"sub",Set.of("AZURE_FOUNDRY_AGENT_ROUTES"),true);
         assertEquals(1,result.resources().get("AZURE_FOUNDRY_AGENTS").size());
-        assertEquals("READY",result.resources().get("AZURE_FOUNDRY_AGENT_ROUTES").get(0).properties().path("status").asText());
+        assertEquals("UNKNOWN",result.resources().get("AZURE_FOUNDRY_AGENT_ROUTES").get(0).properties().path("status").asText());
+        assertEquals("UNSUPPORTED_API",result.resources().get("AZURE_FOUNDRY_AGENT_ROUTES").get(0).properties().path("deploymentEvidenceReason").asText());
         assertTrue(requests.stream().allMatch(r -> r.method().equals("GET")));
-        assertTrue(requests.stream().anyMatch(r -> r.uri().getPath().endsWith("/applications") && r.uri().getQuery().equals("api-version=2026-07-01")));
-        assertTrue(requests.stream().anyMatch(r -> r.uri().getPath().endsWith("/agentdeployments")));
+        assertTrue(requests.stream().anyMatch(r -> r.uri().getPath().endsWith("/applications") && r.uri().getQuery().equals("api-version=2026-07-15-preview")));
+        assertTrue(requests.stream().filter(r -> r.uri().getPath().endsWith("/agents")
+                        || r.uri().getPath().endsWith("/versions"))
+                .allMatch(r -> r.headers().firstValue("Foundry-Features")
+                        .orElse("").equals("AgentEndpoints=V1Preview")));
+        assertFalse(requests.stream().anyMatch(r -> r.uri().getPath().endsWith("/agentdeployments")));
     }
     @Test void legacyPermissionFailureKeepsAgentsAndProducesAnExplicitGap() throws Exception {
         var result = client(403).discover(credential,"sub",Set.of("AZURE_FOUNDRY_AGENT_ROUTES"),true);

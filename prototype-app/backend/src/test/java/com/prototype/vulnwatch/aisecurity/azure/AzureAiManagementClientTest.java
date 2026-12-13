@@ -1,6 +1,7 @@
 package com.prototype.vulnwatch.aisecurity.azure;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -114,6 +115,22 @@ class AzureAiManagementClientTest {
         assertThrows(AzureAiManagementClient.AzureApiException.class,
                 () -> client.nextFoundryPageUrl(
                         "https://pilot.services.ai.azure.com/api/projects/demo/agents?api-version=v1", page));
+    }
+
+    @Test
+    void exposesOnlySanitizedStatusAndProviderCodeForProviderFailures() {
+        var failure = client.failure(400,
+                "{\"error\":{\"code\":\"InvalidRequest\",\"message\":\"secret=do-not-leak\"}}");
+
+        assertEquals("PROVIDER_UNAVAILABLE", failure.code());
+        assertEquals(400, failure.statusCode());
+        assertFalse(failure.retryable());
+        assertTrue(failure.message().contains("HTTP 400"));
+        assertTrue(failure.message().contains("InvalidRequest"));
+        assertFalse(failure.message().contains("do-not-leak"));
+
+        var unsafeCode = client.failure(400, "{\"error\":{\"code\":\"bad code\"}}");
+        assertFalse(unsafeCode.message().contains("bad code"));
     }
 
     @Test
