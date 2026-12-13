@@ -53,7 +53,11 @@ public class ServiceNowCmdbConfigService {
             "installed_on.department",
             "installed_on.support_group",
             "installed_on.serial_number",
-            "installed_on.object_id"
+            "installed_on.object_id",
+            // Asset dedup §7.2: network identity for rules H5-H8
+            "installed_on.fqdn",
+            "installed_on.ip_address",
+            "installed_on.mac_address"
     );
 
     public static final String DEFAULT_DISCOVERY_FIELDS = String.join(",",

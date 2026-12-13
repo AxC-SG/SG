@@ -176,7 +176,8 @@ class AwsResourceIngestionServiceTest {
         var ssm = mock(SsmClient.class);
         var credentials = mock(AwsCredentialsProvider.class);
         var service = spy(new AwsResourceIngestionService(assets, mock(CiRepository.class), cmdb, new ObjectMapper(),
-                mock(EntityManager.class), schemas, executor, new TransactionTemplate(manager)));
+                mock(EntityManager.class), schemas, executor, new TransactionTemplate(manager),
+                mock(com.prototype.vulnwatch.service.assetidentity.AssetIdentityObservationService.class)));
         doReturn(ssm).when(service).openSsm("us-east-1", credentials);
         return new SsmFixture(service, ssm, credentials, assets, cmdb);
     }
@@ -218,7 +219,8 @@ class AwsResourceIngestionServiceTest {
                 mock(EntityManager.class),
                 tenantSchemaExecutionService,
                 Runnable::run,
-                mock(TransactionTemplate.class)
+                mock(TransactionTemplate.class),
+                mock(com.prototype.vulnwatch.service.assetidentity.AssetIdentityObservationService.class)
         );
     }
 

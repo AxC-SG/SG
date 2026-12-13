@@ -15,7 +15,7 @@ function detail(overrides: Partial<CanonicalAssetDetail> = {}): CanonicalAssetDe
     summary: {
       id: 'canonical-1', assetType: 'HOST', displayName: 'walrus-server', status: 'ACTIVE', memberCount: 2,
       sources: ['aws', 'servicenow'], inCmdb: true, inCloud: true, inPatchTool: false, gaps: ['MISSING_PATCH_TOOL'],
-      createdAt: null, updatedAt: null
+      createdAt: null, updatedAt: null, primaryAssetId: 'asset-ec2'
     },
     mergedIntoId: null,
     attributes: { state: 'ACTIVE', environment: 'prod', businessCriticality: 'HIGH', cloudProvider: 'aws' },

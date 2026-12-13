@@ -76,6 +76,7 @@ const INVENTORY_VIEWS = new Set<InventoryViewKey>([
   'sbom',
   'bom-components',
   'bom-inventory',
+  'linked-assets',
   'ai'
 ]);
 

@@ -1331,6 +1331,29 @@ class AiSecurityObservationPostgresIntegrationTest {
         });
     }
 
+    /** Asset dedup §17.2 A0: ARM returns one resource with different casing; it stays one artifact. */
+    @Test
+    void azureResourceObservedWithTwoCasingsIsOneArtifact() {
+        Tenant tenant = provision("Azure Casing Co", "azure-casing-co");
+        UUID connectorId = azureConnector(tenant);
+        String upper = "/subscriptions/SUB/resourceGroups/RG/providers/Microsoft.CognitiveServices/accounts/AI/raiPolicies/Production";
+        for (String id : List.of(upper, upper.toLowerCase(java.util.Locale.ROOT))) {
+            UUID runId = syncRunFacade.start(tenant).getId();
+            ArtifactObservation policy = new ArtifactObservation(id, "AI_GUARDRAIL", "AZURE_RAI_POLICIES", "production", Map.of());
+            observationService.ingest(tenant, new ObservationEnvelopeV1(
+                    AiSecurityObservationService.CONTRACT_VERSION, runId, connectorId, tenant.getId(), "AZURE",
+                    "azure-test-tenant", "sub", "eastus", "AZURE_RAI_POLICIES", "AZURE:sub:eastus:AZURE_RAI_POLICIES", 0, 1,
+                    runId + ":casing:0", "casing-" + id.hashCode(), Instant.now(), ScopeStatus.COMPLETE,
+                    List.of(policy), List.of(), List.of()));
+        }
+        tenantExecution.run(tenant, () -> {
+            assertEquals(List.of(upper.toLowerCase(java.util.Locale.ROOT)), jdbc.queryForList("""
+                    select provider_resource_id from ai_security_artifacts where provider = 'AZURE' and native_kind = 'AZURE_RAI_POLICIES'
+                    """, Map.of(), String.class));
+            return null;
+        });
+    }
+
     @Test
     void azureRaiPolicySliceProducesFailPassAndNoDecisionWithoutOverclaiming() {
         Tenant tenant = provision("Azure RAI Answer Key", "azure-rai-answer-key");

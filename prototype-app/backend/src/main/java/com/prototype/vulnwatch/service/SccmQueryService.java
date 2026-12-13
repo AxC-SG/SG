@@ -57,11 +57,19 @@ public class SccmQueryService {
                 CONVERT(VARCHAR(10), sw.InstallDate0, 23) AS install_date,
                 sw.ProductID0                             AS version_evidence,
                 bios.SerialNumber0                        AS serial_number,
-                sys.SMBIOS_GUID0                          AS bios_uuid
+                sys.SMBIOS_GUID0                          AS bios_uuid,
+                macs.value                                AS mac_address,
+                ips.value                                 AS ip_address
             FROM v_R_System sys
             INNER JOIN v_GS_INSTALLED_SOFTWARE sw ON sys.ResourceID = sw.ResourceID
             OUTER APPLY (SELECT TOP 1 b.SerialNumber0 FROM v_GS_PC_BIOS b
                           WHERE b.ResourceID = sys.ResourceID ORDER BY b.SerialNumber0) bios
+            OUTER APPLY (SELECT STUFF((SELECT TOP 30 ',' + m.MAC_Addresses0 FROM v_RA_System_MACAddresses m
+                          WHERE m.ResourceID = sys.ResourceID ORDER BY m.MAC_Addresses0
+                          FOR XML PATH('')), 1, 1, '') AS value) macs
+            OUTER APPLY (SELECT STUFF((SELECT TOP 30 ',' + i.IP_Addresses0 FROM v_RA_System_IPAddresses i
+                          WHERE i.ResourceID = sys.ResourceID ORDER BY i.IP_Addresses0
+                          FOR XML PATH('')), 1, 1, '') AS value) ips
             WHERE sys.Active0 = 1
               AND sys.Obsolete0 = 0
               AND sw.DisplayName0 IS NOT NULL

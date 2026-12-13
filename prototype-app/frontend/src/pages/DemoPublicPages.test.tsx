@@ -8,6 +8,7 @@ import { createTestQueryClient, renderWithProviders } from '../test/test-utils';
 import {
   AnnouncementsIndexPage,
   BlogIndexPage,
+  CbomPqcReadinessBlogPage,
   DemoInvitePage,
   DemoLandingPage,
   DemoRequestPage,
@@ -270,6 +271,28 @@ describe('Demo public pages', () => {
     expect(screen.getByText(/Scoutgrid tells you what it means for you/i)).toBeInTheDocument();
     expect(screen.queryByText(/Scout[G]rid/)).not.toBeInTheDocument();
     expect(screen.queryByText(/^Scout$/)).not.toBeInTheDocument();
+  });
+
+  it('lists the post-quantum readiness post and links to the article', () => {
+    renderWithProviders(<BlogIndexPage />, { route: '/demo/blog' });
+
+    expect(screen.getByText('December 11, 2026')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Post-quantum readiness starts with a list/i }))
+      .toHaveAttribute('href', '/demo/blog/post-quantum-readiness-starts-with-a-list');
+  });
+
+  it('publishes the post-quantum readiness article with its leadership table and takeaways', () => {
+    renderWithProviders(<CbomPqcReadinessBlogPage />, { route: '/demo/blog/post-quantum-readiness-starts-with-a-list' });
+
+    expect(screen.getByRole('heading', { level: 1, name: /Post-quantum readiness starts with a list/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /All blogs/i })).toHaveAttribute('href', '/demo/blog');
+    expect(screen.getByRole('heading', { name: 'How Scoutgrid turns a CBOM into a program' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /7\. Agility when the guidance moves/ })).toBeInTheDocument();
+    const table = within(screen.getByRole('region', { name: 'What leadership is really asking' }));
+    expect(table.getAllByRole('row')).toHaveLength(7);
+    expect(table.getByRole('rowheader', { name: 'Who owns each fix?' })).toBeInTheDocument();
+    expect(screen.getByText('Key takeaways')).toBeInTheDocument();
+    expect(screen.queryByText(/Scout[G]rid/)).not.toBeInTheDocument();
   });
 
   it('submits a demo request with customer details', async () => {

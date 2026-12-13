@@ -1201,7 +1201,7 @@ Investigation lifecycle for a CVE within a tenant. The lead is `lead_principal_i
 
 ---
 
-## Asset Linking Tables (tenant V98)
+## Asset Linking Tables (tenant V98, V99)
 
 `tenant/V98__asset_linking_layer.sql`. Every table has `tenant_id` with `ENABLE` + `FORCE ROW LEVEL SECURITY` and a `tenant_isolation` policy. Source-asset references cascade when an asset is deleted; `asset_link_event` keeps plain IDs so history outlives the rows it names.
 
@@ -1210,11 +1210,23 @@ Investigation lifecycle for a CVE within a tenant. The lead is `lead_principal_i
 | `asset_identity_observation` | `AssetIdentityObservationService` | One row per host asset (`asset_id` PK): source system, connector instance, cloud provider + instance ID, CMDB object ID, serial, BIOS UUID, FQDN, short hostname, `mac_addresses text[]`, `private_ips`/`public_ips inet[]` (each capped at 30), `observation_hash`. Serials and BIOS UUIDs are stored only after the exclusion list |
 | `canonical_asset` | `AssetLinkingService` | One row per real-world host: `display_name`, `status` (`ACTIVE`, `MERGED_INTO` with `merged_into_id`, `RETIRED`). IDs never change |
 | `canonical_asset_member` | `AssetLinkingService` | Source asset → canonical asset (`asset_id` PK), `linked_by` `RULE`/`MANUAL`. Every evaluated host has one row, singletons included |
-| `asset_link_edge` | `AssetLinkingService` | Why two members are linked: `rule` (`H1`, `H2`, `H3`, `MANUAL`), `matched_values jsonb`, `pinned` (true only for `MANUAL`). Pairs are stored smaller UUID first; rule edges are the spanning edges of the last evaluation |
+| `asset_link_edge` | `AssetLinkingService` | Why two members are linked: `rule` (`H1`–`H6`, `I1` image digest, `R1` repository, `MANUAL`), `matched_values jsonb`, `pinned` (true only for `MANUAL`). Pairs are stored smaller UUID first; rule edges are the spanning edges of the last evaluation |
 | `asset_link_block` | `AssetLinkingService` | Manual "never link" pairs |
-| `asset_link_review_item` | `AssetLinkingService` | `CONFLICT`, `OVERSIZE`, `SAME_SOURCE` (and later `SUGGESTION`) items; one `OPEN` row per `item_key`; `OPEN` → `RESOLVED` (`LINK`/`KEEP_SEPARATE`) or `OBSOLETE` when the data no longer produces it |
-| `asset_link_event` | `AssetLinkingService` | Append-only audit (`asset_link_event_append_only` trigger): `CREATED`, `LINKED`, `MERGED`, `SPLIT`, `RETIRED`, `MANUAL_LINK`, `MANUAL_UNLINK`, `REVIEW_RESOLVED` |
+| `asset_link_review_item` | `AssetLinkingService` | `CONFLICT`, `OVERSIZE`, `SAME_SOURCE` and `SUGGESTION` (H7/H8 weak matches) items; one `OPEN` row per `item_key`; `OPEN` → `RESOLVED` (`LINK`/`KEEP_SEPARATE`) or `OBSOLETE` when the data no longer produces it |
+| `asset_link_event` | `AssetLinkingService` | Append-only audit (`asset_link_event_append_only` trigger): `CREATED`, `LINKED`, `MERGED`, `SPLIT`, `RETIRED`, `MANUAL_LINK`, `MANUAL_UNLINK`, `REVIEW_RESOLVED`, and since V99 `EXCLUSION_ADDED`, `EXCLUSION_REMOVED`, `READER_CHANGED` |
 | `asset_linking_setting` | `AssetLinkingService` | Per-tenant `auto_link_paused`; no row means not paused |
+| `asset_identity_exclusion` (V99) | `AssetLinkingService` | Tenant additions to the built-in exclusion lists: `kind` (`SERIAL`, `BIOS_UUID`, `MAC`, `HOSTNAME`, `IP`), normalized `value` (unique per kind), `reason`, `created_by`. Applied when nodes are loaded, so existing observations need no rewrite |
+| `canonical_reader_setting` (V99) | `AssetLinkingService` | Per-tenant reader switch (`INVENTORY_HOSTS`, `ASSET_COUNTS`, `FINDINGS_GROUPING`, `SLA`, `OWNERSHIP`, `TICKETS`, `CAMPAIGNS`) and `enabled`; no row means the per-source view |
+| `asset_linking_stats` (V99) | `AssetLinkingService` | One row per tenant: the last evaluation's source assets, canonical assets and `duplicate_ratio`, the baseline for the ratio-change alert |
+
+V99 also adds `asset_identity_observation_bios_idx` and lowercases Azure `ai_security_artifacts.provider_resource_id` values whose lowercase form does not already exist (A0).
+
+### AI Artifact Groups (tenant V99)
+
+| Table | Writer | Purpose |
+|---|---|---|
+| `ai_artifact_group` | `AiArtifactGroupService` | `group_kind` (`MCP_ENDPOINT`, `DECLARED_RESOURCE`, `MODEL`), `group_key` (unique per kind: `https://host[:port]`, `<kind>|<identity kind>|<value>`, `<provider>/<model>`), `display_name`, `attributes_json` (providers, auth modes, unauthenticated usages, versions, conflicts). IDs are kept across reconciles |
+| `ai_artifact_group_member` | `AiArtifactGroupService` | `member_kind` (`ARTIFACT`, `DECLARED_RESOURCE`), `member_id`, `member_role` (`MEMBER`, or `USED_BY` for agents that use a model). Cascades with its group |
 
 ## Identity and Ownership Tables (platform V16, tenant V21–V23)
 

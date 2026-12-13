@@ -438,18 +438,17 @@ public class CmdbInventoryIngestionRunner {
     /** Identity signals a CMDB row carries (ServiceNow dot-walked CI fields, SCCM BIOS columns, CSV columns). */
     private AssetIdentityObservationService.HostSignals hostSignals(
             CmdbHostInventorySupportService.ImportedRow row, String hostName, String sourceSystem) {
-        String ip = row.get("installed_on_ip_address", "ip_address");
-        String mac = row.get("installed_on_mac_address", "mac_address");
+        String fqdn = row.get("installed_on_fqdn", "fqdn");
         return new AssetIdentityObservationService.HostSignals(
                 sourceSystem,
                 null,
-                hostName,
+                fqdn != null && fqdn.contains(".") ? fqdn : hostName,
                 row.get("installed_on_serial_number", "serial_number", "serial"),
                 row.get("installed_on_bios_uuid", "bios_uuid", "smbios_guid"),
                 row.get("installed_on_object_id", "object_id"),
                 null,
                 null,
-                mac == null ? List.of() : List.of(mac),
-                ip == null ? List.of() : List.of(ip));
+                AssetIdentityObservationService.splitValues(row.get("installed_on_mac_address", "mac_address")),
+                AssetIdentityObservationService.splitValues(row.get("installed_on_ip_address", "ip_address")));
     }
 }
