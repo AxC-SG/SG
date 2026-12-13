@@ -41,14 +41,17 @@ public class OperationalDashboardController {
     private final OperationalQualityReadService operationalQualityReadService;
     private final PlatformTenantAttentionService platformTenantAttentionService;
     private final PerformanceScorecardService performanceScorecardService;
+    private final com.prototype.vulnwatch.service.EcosystemMatchRateService ecosystemMatchRates;
 
     public OperationalDashboardController(
             OperationalDashboardService operationalDashboardService,
             WorkspaceService workspaceService,
             OperationalQualityReadService operationalQualityReadService,
             PlatformTenantAttentionService platformTenantAttentionService,
-            PerformanceScorecardService performanceScorecardService
+            PerformanceScorecardService performanceScorecardService,
+            com.prototype.vulnwatch.service.EcosystemMatchRateService ecosystemMatchRates
     ) {
+        this.ecosystemMatchRates = ecosystemMatchRates;
         this.operationalDashboardService = operationalDashboardService;
         this.workspaceService = workspaceService;
         this.operationalQualityReadService = operationalQualityReadService;
@@ -79,6 +82,15 @@ public class OperationalDashboardController {
     @GetMapping("/correlation-effectiveness")
     public OperationalSectionResponse<OperationalCorrelationEffectivenessResponse> getCorrelationEffectiveness() {
         return operationalDashboardService.getCorrelationEffectiveness();
+    }
+
+    /**
+     * Package advisory match rate per ecosystem, summed over active tenants (counts only; platform owners, through the
+     * {@code /api/operations/**} rule).
+     */
+    @GetMapping("/ecosystem-match-rates")
+    public com.prototype.vulnwatch.dto.EcosystemMatchRateResponse getEcosystemMatchRates() {
+        return ecosystemMatchRates.measure();
     }
 
     @GetMapping("/noise-lifecycle")
