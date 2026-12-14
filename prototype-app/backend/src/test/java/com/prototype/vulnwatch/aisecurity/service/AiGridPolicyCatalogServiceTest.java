@@ -184,6 +184,43 @@ class AiGridPolicyCatalogServiceTest {
                 "test-actor"));
     }
 
+    @Test
+    void capabilitiesByNativeKindMustMatchTheRulesKindsAndCapabilities() {
+        when(jdbc.queryForObject(anyString(), any(Map.class), org.mockito.ArgumentMatchers.eq(Integer.class)))
+                .thenReturn(1);
+        String kinds = "[\"AWS_BEDROCK_GUARDRAIL\",\"AZURE_AI_ACCOUNTS\"]";
+        String capabilities = "[\"BEDROCK_GUARDRAILS\",\"AI_ACCOUNTS\"]";
+
+        for (String byKind : java.util.List.of(
+                "{\"AWS_BEDROCK_GUARDRAIL\":[\"BEDROCK_GUARDRAILS\"]}",
+                "{\"AWS_BEDROCK_GUARDRAIL\":[\"BEDROCK_GUARDRAILS\"],\"AZURE_AI_ACCOUNTS\":[\"BEDROCK_AGENTS\"]}",
+                "{\"AWS_BEDROCK_GUARDRAIL\":[\"BEDROCK_GUARDRAILS\"],\"AWS_BEDROCK_AGENT\":[\"BEDROCK_GUARDRAILS\"],\"AZURE_AI_ACCOUNTS\":[\"AI_ACCOUNTS\"]}",
+                "{\"AWS_BEDROCK_GUARDRAIL\":[],\"AZURE_AI_ACCOUNTS\":[\"AI_ACCOUNTS\"]}")) {
+            ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                    () -> service.importDraft(multiProviderCommand(kinds, capabilities, byKind), "test-actor"));
+            org.junit.jupiter.api.Assertions.assertTrue(error.getReason().contains("capabilitiesByNativeKind"), byKind);
+        }
+
+        ResponseStatusException later = assertThrows(ResponseStatusException.class, () -> service.importDraft(
+                multiProviderCommand(kinds, capabilities,
+                        "{\"AWS_BEDROCK_GUARDRAIL\":[\"BEDROCK_GUARDRAILS\"],\"AZURE_AI_ACCOUNTS\":[\"AI_ACCOUNTS\"]}"),
+                "test-actor"));
+        org.junit.jupiter.api.Assertions.assertFalse(later.getReason().contains("capabilitiesByNativeKind"),
+                "A complete map passes this check; the test command fails later on its unknown resource family");
+    }
+
+    private AiGridPolicyCatalogService.PolicyPackageCommand multiProviderCommand(String kinds, String capabilities, String byKind) {
+        String predicate = "{\"fact\":\"test.fact\",\"exists\":true}";
+        return new AiGridPolicyCatalogService.PolicyPackageCommand(
+                "TEST-CATALOG-002", "1.0.0", "Multi-provider test", "Check per-kind capabilities.", "LOW",
+                "POSTURE_FINDING", "REQUIRED", "[\"AI_GUARDRAIL\",\"OTHER_AI_ARTIFACT\"]", kinds, "[\"UNRECOGNIZED_FAMILY\"]",
+                "[{\"factKey\":\"test.fact\"}]", predicate, "TEST_REASON", "Use a registered family.",
+                "[{\"framework\":\"OWASP_GENAI_LLM_TOP_10\",\"frameworkVersion\":\"2026\",\"controlId\":\"LLM01\",\"mappingType\":\"DIRECT\",\"rationale\":\"Test mapping.\"}]",
+                "test://catalog", null, "[]", capabilities, "[]", "TEST-OBJECTIVE", "MULTI_CLOUD", "ARTIFACT_FACTS",
+                "{\"mode\":\"ARTIFACT_FACTS\",\"artifactFacts\":{\"predicate\":" + predicate + ",\"capabilitiesByNativeKind\":" + byKind + "}}",
+                "[\"E0\"]", "[]", null, "TEST_RELEASE", "TEST_WAVE", null);
+    }
+
     private AiGridPolicyCatalogService.PolicyPackageCommand command() {
         return command("TEST_RELEASE", "[\"AI_ARTIFACT\"]", "[]", "[{\"factKey\":\"test.fact\"}]");
     }

@@ -216,39 +216,10 @@ class AiGridProvenRulesPostgresIntegrationTest {
     @Test
     void gatewayAndVectorStoreRulesNeverGuess() {
         Tenant tenant = provision("Gateway Rules Co", "gateway-rules-co");
-        values(tenant, "AGCF-AWS-031", "AWS_AGENTCORE_GATEWAY", "inboundAuthType",
-                Map.of("NONE", "FAIL", "AWS_IAM", "PASS", "CUSTOM_JWT", "PASS", "UNKNOWN", "UNKNOWN", "NEW_TYPE", "UNKNOWN"));
-        values(tenant, "AGCF-AWS-032", "AWS_AGENTCORE_GATEWAY_TARGET", "outboundAuthType",
-                Map.of("NONE", "FAIL", "OAUTH", "PASS", "API_KEY", "PASS", "GATEWAY_IAM_ROLE", "PASS", "UNKNOWN", "UNKNOWN"));
+        // The gateway login rules are now AGCF-MCP-001 and AGCF-AGT-001 (platform V41); their values are checked in
+        // AiGridCorrectedRulesPostgresIntegrationTest.
         check(tenant, "AGCF-AWS-048", "arn:aws:aoss:us-east-1:123456789012:collection/c", "DATA_STORE",
                 "AWS_OPENSEARCH_SERVERLESS_COLLECTION", "vectorStorePublicNetworkAccess", true, Map.of());
-    }
-
-    private void values(Tenant tenant, String rule, String kind, String setting, Map<String, Object> expected) {
-        UUID preview = previews.start(rule, new AiGridRulePreviewService.StartCommand("2.0.0", List.of(tenant.getId()),
-                "values"), "platform-owner").id();
-        try {
-            expected.forEach((value, decision) -> {
-                scanGateway(tenant, new ArtifactObservation("gateway-" + kind, "MCP_GATEWAY", kind, "subject", Map.of(setting, value)));
-                assertEquals(decision, result(tenant, preview), rule + " " + value);
-            });
-            scanGateway(tenant, new ArtifactObservation("gateway-" + kind, "MCP_GATEWAY", kind, "subject", Map.of()));
-            assertEquals("UNKNOWN", result(tenant, preview), rule + " missing");
-        } finally {
-            previews.end(preview, "platform-owner");
-        }
-    }
-
-    private void scanGateway(Tenant tenant, ArtifactObservation artifact) {
-        UUID connector = connectors.save(tenant, new AiSecurityAwsConnectorService.ConnectorConfigRequest("123456789012",
-                "arn:aws:iam::123456789012:role/NoScanPilotReadOnly", null, List.of("us-east-1"), true)).id();
-        UUID run = runs.start(tenant).getId();
-        List<String> families = List.of("AWS_AGENTCORE_GATEWAYS", "AWS_AGENTCORE_GATEWAY_TARGETS");
-        capabilities.registerRun(tenant, run, "AWS", connector, "123456789012", List.of("us-east-1"), families);
-        ingest(tenant, connector, run, families.get(0), Instant.now(), List.of(artifact), List.of());
-        ingest(tenant, connector, run, families.get(1), Instant.now(), List.of(), List.of());
-        capabilities.finalizeRun(tenant, run);
-        tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, CHECKED));
     }
 
     @Test
@@ -377,7 +348,7 @@ class AiGridProvenRulesPostgresIntegrationTest {
         assertEquals("AUTO_CLOSED", findingStatus(tenant, finding));
         assertEquals("RESOLVED", findingStatus(tenant, resolved), "Closed history must not change");
         var problems = healthChecks.problems(tenant);
-        assertEquals(List.of("AGCF-AWS-018"), problems.stream().map(problem -> problem.policyId()).toList());
+        assertEquals(List.of("AGCF-SVC-001"), problems.stream().map(problem -> problem.policyId()).toList());
         assertEquals("Broken KB", problems.get(0).resourceName());
 
         scanFamily(tenant, "BEDROCK_KNOWLEDGE_BASES", new ArtifactObservation(KB, "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE",
@@ -390,7 +361,7 @@ class AiGridProvenRulesPostgresIntegrationTest {
                 insert into findings (id, display_id, tenant_id, finding_kind, fingerprint, workflow_class, policy_id, policy_version, status,
                     decision_state, creation_source, matched_by, confidence_score, risk_score, severity_override,
                     first_observed_at, last_observed_at, created_at, updated_at)
-                values (:id, :display, :tenant, 'AI_POSTURE', :fingerprint, 'POSTURE_FINDING', 'AGCF-AWS-018', '1.0.0', :status,
+                values (:id, :display, :tenant, 'AI_POSTURE', :fingerprint, 'POSTURE_FINDING', 'AGCF-SVC-001', '1.0.0', :status,
                     'AFFECTED', 'AI_SECURITY', 'ai-grid-policy', 1, 8, 'HIGH', now(), now(), now(), now())
                 """, Map.of("id", id, "tenant", tenant.getId(), "display", "H-" + id.toString().substring(0, 8),
                 "fingerprint", "health-" + id, "status", status)));

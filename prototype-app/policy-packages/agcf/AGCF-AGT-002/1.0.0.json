@@ -1,0 +1,74 @@
+{
+  "policyId": "AGCF-AGT-002",
+  "version": "1.0.0",
+  "name": "AI agent tool can be called without a login",
+  "description": "A Lambda function that an agent's action group calls has a function URL that accepts calls without IAM authentication. Covers Bedrock agent action-group Lambda functions; the finding lists the agents that use the function.",
+  "securityIntent": "Keep the tools AI agents use from being called by anyone.",
+  "remediationIntent": "Require AWS_IAM authentication on the function URL, or remove the URL. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "PUBLISHED",
+  "releaseStatus": "GENERAL_AVAILABILITY",
+  "controlObjectiveId": "AGCF-OBJ-AGT-002",
+  "provider": "AWS",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "compute.lambda_url_auth_type_configured",
+        "eq": "NONE"
+      },
+      "listAgents": true,
+      "passRequires": {
+        "fact": "compute.lambda_url_auth_type_configured",
+        "in": [
+          "ABSENT",
+          "AWS_IAM"
+        ]
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "REQUIRED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "SUPPORTING_RESOURCE"
+  ],
+  "nativeKinds": [
+    "AWS_LAMBDA_FUNCTION"
+  ],
+  "requiredCapabilities": [
+    "LAMBDA_URLS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "compute.lambda_url_auth_type_configured",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM06",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-AGT-002/1.0.0.json",
+  "trueMeans": "The function URL needs no login.",
+  "falseMeans": "The function has no URL, or its URL requires IAM authentication."
+}

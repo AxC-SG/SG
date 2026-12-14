@@ -74,7 +74,7 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
         }
         fixtures.add(new Fixture("018", "AZURE_FOUNDRY_AGENTS", "AI_AGENT", "AZURE_FOUNDRY_AGENTS", "modelDeployment", "gpt-x", "gpt-ok",
                 Map.of(), Map.of("approvedModelDeployments", "gpt-ok")));
-        fixtures.add(new Fixture("019", "AZURE_FOUNDRY_AGENTS", "MCP_SERVER", "AZURE_FOUNDRY_MCP_SERVER", "foundryAuthAuthoritative", false, true, Map.of(), Map.of()));
+        // AGCF-AZR-019 and its 2.0.0 became AGCF-AGT-001 (platform V41), checked in AiGridCorrectedRulesPostgresIntegrationTest.
         for (String bot : List.of("027", "028")) fixtures.add(new Fixture(bot, "AZURE_BOT_SERVICES", "AI_AGENT", "AZURE_BOT_SERVICES",
                 "botManagedIdentityConfigured", false, true, Map.of(), Map.of()));
         fixtures.add(new Fixture("030", "AZURE_RBAC_GLOBAL", OTHER, "AZURE_IDENTITY", "privilegedRoleScopes", List.of("/subscriptions/s"),
@@ -174,8 +174,8 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
                 Map.of("raiFilterEvidenceComplete", false), Instant.now(), ScopeStatus.COMPLETE);
         Map<String, Boolean> states = api.latestAssessmentStates(tenant).stream().collect(java.util.stream.Collectors.toMap(
                 state -> state.policyId(), state -> state.noMatchingResource()));
-        assertEquals(true, states.get("AGCF-AZR-003"));
-        assertEquals(false, states.getOrDefault("AGCF-AZR-010", false));
+        assertEquals(true, states.get("AGCF-SVC-002"));
+        assertEquals(false, states.getOrDefault("AGCF-GRD-004", false));
         assertEquals(false, states.keySet().stream().anyMatch(id -> id.startsWith("AGCF-AWS")));
     }
 

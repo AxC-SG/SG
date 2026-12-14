@@ -339,14 +339,16 @@ public class AiGridAssessmentService {
                     "OUT_OF_SCOPE", List.of(), Map.of());
             return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
         }
+        List<String> artifactCapabilities = capabilitiesFor(policy.requiredCapabilities(), policy.evaluationDefinition(),
+                artifact.nativeKind());
         List<String> capabilityGaps = capabilities.gaps(capabilityIndex, artifact.provider(), artifact.accountId(),
-                artifact.region(), policy.requiredCapabilities(),evaluationAsOf);
+                artifact.region(), artifactCapabilities, evaluationAsOf);
         if (!capabilityGaps.isEmpty()) {
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
                     policy, artifact, selection, "APPLICABLE", "CAPABILITY_UNAVAILABLE", "NO_DECISION",
                     "CAPABILITY_UNAVAILABLE", capabilityGaps, Map.of());
             if (live) upsertGap(tenant, runId, artifact.id(), policy.id(), "CAPABILITY_UNAVAILABLE", capabilityGaps,
-                    capabilities.remediation(policy.requiredCapabilities()));
+                    capabilities.remediation(artifactCapabilities));
             return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
         }
         List<String> requiredScopes = new ArrayList<>(policy.requiredFamilies());
@@ -685,6 +687,22 @@ public class AiGridAssessmentService {
                         "decisionFingerprint", decisionFingerprint));
         return new AiGridFindingService.AssessmentResult(persisted, runId, policy.id(), policy.version(), policy.name(),
                 policy.severity(), selection, decision, reason, artifact.id(), findingFingerprint, evidence);
+    }
+
+    /**
+     * The capabilities one resource needs. A rule that covers several providers names, per resource kind, the
+     * capabilities that collect that kind ({@code artifactFacts.capabilitiesByNativeKind}); a resource is then not
+     * held back by another provider's or another kind's connector. Other rules need all their capabilities.
+     */
+    static List<String> capabilitiesFor(List<String> required, JsonNode evaluationDefinition, String nativeKind) {
+        JsonNode byKind = evaluationDefinition == null ? null
+                : evaluationDefinition.path("artifactFacts").path("capabilitiesByNativeKind");
+        if (byKind == null || !byKind.isObject()) return required;
+        JsonNode values = byKind.path(nativeKind == null ? "" : nativeKind);
+        if (!values.isArray() || values.isEmpty()) return required;
+        List<String> result = new ArrayList<>();
+        values.forEach(value -> result.add(value.asText()));
+        return List.copyOf(result);
     }
 
     static boolean isRuntimeMode(String evaluationMode) {

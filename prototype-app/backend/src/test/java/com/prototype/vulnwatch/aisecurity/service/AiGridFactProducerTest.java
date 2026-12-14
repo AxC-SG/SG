@@ -136,4 +136,36 @@ class AiGridFactProducerTest {
         assertEquals("ServicePrincipal", facts.get("identity.principal_type_configured").value().asText());
         assertTrue(facts.get("resource.required_tags_present_configured").value().asBoolean());
     }
+
+    @Test
+    void bothProvidersReportTheSharedFactsUnderOneName() throws Exception {
+        assertEquals("FAILED", fact(true, input("AWS", "{\"status\":\"Failed\"}"), "resource.state_observed").value().asText());
+        assertEquals("CANCELED", fact(false, input("AZURE", "{\"provisioningState\":\"Canceled\",\"status\":\"Running\"}"),
+                "resource.state_observed").value().asText(), "Azure state is the provisioning state, not the service status");
+        assertTrue(fact(false, input("AZURE", "{\"localAuthEnabled\":true}"), "identity.key_auth_enabled_configured").value().asBoolean());
+        assertFalse(fact(false, input("AZURE", "{\"mlLocalAuthEnabled\":false}"), "identity.key_auth_enabled_configured").value().asBoolean());
+        assertTrue(fact(false, input("AZURE", "{\"searchLocalAuthEnabled\":true}"), "identity.key_auth_enabled_configured").value().asBoolean());
+        assertFalse(fact(true, input("AWS", "{\"invocationLoggingEnabled\":false}"), "logging.model_activity_enabled_configured").value().asBoolean());
+        assertTrue(fact(false, input("AZURE", "{\"diagnosticLoggingEnabled\":true}"), "logging.model_activity_enabled_configured").value().asBoolean());
+        assertEquals(0, fact(false, input("AZURE", "{\"raiFilterCount\":0}"), "guardrail.content_filter_count_configured").value().asInt());
+        var deployment = input("AZURE", "{\"modelPublisher\":\"OpenAI\",\"modelName\":\"gpt-4o\"}");
+        assertEquals("OpenAI", fact(false, deployment, "model.provider_name_observed").value().asText());
+        assertEquals("gpt-4o", fact(false, deployment, "model.identifier_observed").value().asText());
+        assertFalse(fact(false, input("AZURE", "{\"foundryAuthAuthoritative\":false}"), "mcp.outbound_auth_configured").value().asBoolean());
+    }
+
+    @Test
+    void aGatewayTargetLoginIsStatedOnlyForAKnownType() throws Exception {
+        assertFalse(fact(true, input("AWS", "{\"outboundAuthType\":\"NONE\"}"), "mcp.outbound_auth_configured").value().asBoolean());
+        for (String type : new String[] {"GATEWAY_IAM_ROLE", "OAUTH", "API_KEY"}) {
+            assertTrue(fact(true, input("AWS", "{\"outboundAuthType\":\"" + type + "\"}"), "mcp.outbound_auth_configured").value().asBoolean());
+        }
+        assertEquals("UNKNOWN", fact(true, input("AWS", "{\"outboundAuthType\":\"UNKNOWN\"}"), "mcp.outbound_auth_configured").state());
+        assertFalse(new AwsAiGridFactProducer().produce(input("AWS", "{\"outboundAuthType\":\"NEW_TYPE\"}")).stream()
+                .anyMatch(value -> "mcp.outbound_auth_configured".equals(value.factKey())), "A new type is no answer");
+    }
+
+    private AiGridFactProducer.FactInput input(String provider, String attributes) throws Exception {
+        return new AiGridFactProducer.FactInput(provider, "F", "T", "K", mapper.readTree(attributes), null, null, Instant.now());
+    }
 }

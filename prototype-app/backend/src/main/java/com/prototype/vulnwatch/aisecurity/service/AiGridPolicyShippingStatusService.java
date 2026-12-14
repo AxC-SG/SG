@@ -46,7 +46,7 @@ public class AiGridPolicyShippingStatusService {
                     "digest", entry.getValue())) == 1).count();
             long pending = count("select count(*) from platform.ai_grid_policy_rollout_tasks where status in ('PENDING','PROCESSING','WAITING_FOR_SNAPSHOT','FAILED')", Map.of());
             List<String> blockers = new java.util.ArrayList<>();
-            if (expected != 159) blockers.add("Expected 159 bundled policies but found " + expected);
+            if (expected != 152) blockers.add("Expected 152 bundled policies but found " + expected);
             if (installed != expected) blockers.add("Bundled catalog is not fully installed");
             if (digestMatched != expected) blockers.add("One or more bundled package digests are missing or invalid");
             return new ShippingStatus(expected, installed, published, distributed, digestMatched, pending, List.copyOf(blockers));

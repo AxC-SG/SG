@@ -314,6 +314,26 @@ public class AiGridPolicyCatalogService {
         Set<String> values = new HashSet<>();
         for (JsonNode tier : tiers) if (!tier.isTextual() || !Set.of("E0", "E1", "E2").contains(tier.asText()) || !values.add(tier.asText())) bad("Invalid base evidence tier");
     }
+    /** Every covered resource kind names its own capabilities, each one a capability the rule requires. */
+    private void validateCapabilitiesByNativeKind(PolicyPackageCommand command, JsonNode byKind) {
+        if (byKind.isMissingNode()) return;
+        if (!byKind.isObject() || byKind.isEmpty()) bad("capabilitiesByNativeKind must name at least one resource kind");
+        Set<String> kinds = new HashSet<>();
+        tree(emptyArray(command.nativeKindsJson()), "nativeKindsJson").forEach(kind -> kinds.add(kind.asText()));
+        Set<String> required = new HashSet<>();
+        tree(defaultArray(command.requiredCapabilitiesJson()), "requiredCapabilitiesJson").forEach(value -> required.add(value.asText()));
+        Set<String> mapped = new HashSet<>();
+        byKind.fields().forEachRemaining(entry -> {
+            if (!kinds.contains(entry.getKey())) bad("capabilitiesByNativeKind names a resource kind the rule does not cover");
+            if (!entry.getValue().isArray() || entry.getValue().isEmpty()) bad("capabilitiesByNativeKind needs capabilities for each kind");
+            entry.getValue().forEach(value -> {
+                if (!required.contains(value.asText())) bad("capabilitiesByNativeKind names a capability the rule does not require");
+            });
+            mapped.add(entry.getKey());
+        });
+        if (!mapped.equals(kinds)) bad("capabilitiesByNativeKind must cover every resource kind of the rule");
+    }
+
     private void validateEvaluationDefinition(PolicyPackageCommand command, JsonNode definition, JsonNode predicate) {
         if (!definition.isObject() || !command.evaluationMode().equals(definition.path("mode").asText())) bad("Evaluation mode does not match definition");
         List<String> payloads = List.of("artifactFacts", "directRelationship", "correlationPath",
@@ -321,7 +341,11 @@ public class AiGridPolicyCatalogService {
                 .filter(name -> definition.path(name).isObject()).toList();
         if (payloads.size() != 1) bad("Evaluation definition must contain exactly one payload");
         switch (command.evaluationMode()) {
-            case "ARTIFACT_FACTS" -> { JsonNode definedPredicate = definition.path("artifactFacts").path("predicate"); if (!definedPredicate.isObject() || !definedPredicate.equals(predicate)) bad("Artifact-fact definition must match predicateJson"); }
+            case "ARTIFACT_FACTS" -> {
+                JsonNode definedPredicate = definition.path("artifactFacts").path("predicate");
+                if (!definedPredicate.isObject() || !definedPredicate.equals(predicate)) bad("Artifact-fact definition must match predicateJson");
+                validateCapabilitiesByNativeKind(command, definition.path("artifactFacts").path("capabilitiesByNativeKind"));
+            }
             case "DIRECT_RELATIONSHIP" -> {
                 JsonNode direct = definition.path("directRelationship"); JsonNode source = direct.path("sourcePredicate"); JsonNode target = direct.path("targetPredicate"); JsonNode edges = direct.path("edgeConstraints");
                 if (!source.isObject() || !target.isObject() || !edges.isArray() || edges.isEmpty() || !Set.of("ONE_OR_MORE", "ANY").contains(direct.path("targetCardinality").asText())) bad("Invalid direct relationship definition");

@@ -81,7 +81,7 @@ class AiGridPolicyPortfolioPostgresIntegrationTest {
                             or not platform.ai_grid_approved_decision_matches(d.policy_id, d.pinned_version,
                                 d.approved_package_digest, d.release_decision_id))
                     """, Map.of(), Integer.class));
-            assertEquals(159, new AiGridPolicyShippingStatusService(jdbc, new ObjectMapper()).status().digestMatchedPolicies());
+            assertEquals(152, new AiGridPolicyShippingStatusService(jdbc, new ObjectMapper()).status().digestMatchedPolicies());
             var withoutEpoch = service.frameworkCoverage(tenant, "OWASP_GENAI_LLM_TOP_10", "2026", null);
             assertEquals(java.util.List.of("NO_COVERAGE_EPOCH"), withoutEpoch.blockers());
             assertTrue(withoutEpoch.controls().stream().filter(control -> control.mappedPolicies() > 0)

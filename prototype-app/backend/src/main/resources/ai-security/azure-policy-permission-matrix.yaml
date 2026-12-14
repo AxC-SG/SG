@@ -149,20 +149,7 @@ family_permissions:
     role: Purview Data Reader (granted within Purview's own collection permissions, not ARM RBAC)
     actions: [Microsoft.Purview/accounts/read]
 policies:
-  - id: AZURE_RAI_POLICY_NON_BLOCKING_FILTER
-    version: 1.0.0
-    artifacts: [AI_GUARDRAIL]
-    facts: [contentFilters.enabled, contentFilters.blocking]
-    families: [AZURE_RAI_POLICIES]
-    api: Azure Resource Manager
-    api_version: "2024-10-01"
-    actions: [Microsoft.CognitiveServices/accounts/raiPolicies/read]
-    role: Reader
-    scopes: [REGIONAL]
-    applicability: A user-managed or system-managed RAI policy exposes an explicit content-filter list.
-    connector_test: List RAI policies and read only filter configuration; never prompts or completions.
-
-  - id: AZURE_AI_UNRESTRICTED_PUBLIC_ACCESS
+  - id: AGCF-SVC-006
     version: 1.0.0
     artifacts: [AZURE_AI_ACCOUNT, AZURE_ML_WORKSPACE, AZURE_SEARCH_SERVICE]
     facts: [publicNetworkAccess, networkAcls.defaultAction, privateEndpointConnections]
@@ -178,33 +165,7 @@ policies:
     applicability: Public network configuration is exposed by the resource provider.
     connector_test: Read each selected provider resource and its network properties.
 
-  - id: AZURE_AI_LOCAL_AUTH_ENABLED
-    version: 1.0.0
-    artifacts: [AZURE_AI_ACCOUNT]
-    facts: [disableLocalAuth]
-    families: [AZURE_AI_ACCOUNTS]
-    api: Azure Resource Manager
-    api_version: "2024-10-01"
-    actions: [Microsoft.CognitiveServices/accounts/read]
-    role: Reader
-    scopes: [REGIONAL]
-    applicability: Account kind supports Microsoft Entra authentication.
-    connector_test: Read disableLocalAuth without invoking listKeys.
-
-  - id: AZURE_AI_DIAGNOSTIC_LOGGING_DISABLED
-    version: 1.0.0
-    artifacts: [AZURE_AI_ACCOUNT, AZURE_ML_WORKSPACE, AZURE_SEARCH_SERVICE]
-    facts: [diagnosticSettings.logs, diagnosticSettings.destination]
-    families: [AZURE_AI_ACCOUNTS, AZURE_DIAGNOSTIC_SETTINGS]
-    api: Azure Monitor Diagnostic Settings
-    api_version: "2021-05-01-preview"
-    actions: [Microsoft.Insights/diagnosticSettings/read]
-    role: Monitoring Reader
-    scopes: [REGIONAL]
-    applicability: The provider exposes resource logs.
-    connector_test: List diagnostic settings for one resource in every enabled family.
-
-  - id: AZURE_FOUNDRY_AGENT_CODE_INTERPRETER_ENABLED
+  - id: AGCF-AGT-007
     version: 1.0.0
     artifacts: [AI_AGENT]
     facts: [tools.type]
@@ -217,50 +178,7 @@ policies:
     applicability: Foundry agent preview discovery is enabled and supported.
     connector_test: List agents and tool definitions without reading conversations or content.
 
-  - id: AZURE_ML_ENDPOINT_LOCAL_AUTH_ENABLED
-    version: 1.0.0
-    artifacts: [AZURE_ML_ENDPOINT]
-    facts: [authMode]
-    families: [AZURE_ML_ENDPOINTS]
-    api: Azure Machine Learning Resource Manager
-    api_version: "2024-10-01"
-    actions: [Microsoft.MachineLearningServices/workspaces/onlineEndpoints/read]
-    role: Reader
-    scopes: [REGIONAL]
-    applicability: Online endpoint is active.
-    connector_test: List online endpoints and read authMode.
-
-  - id: AZURE_SEARCH_LOCAL_ADMIN_AUTH_ENABLED
-    version: 1.0.0
-    artifacts: [AZURE_SEARCH_SERVICE]
-    facts: [disableLocalAuth, authOptions]
-    families: [AZURE_SEARCH_SERVICES]
-    api: Azure Resource Manager
-    api_version: "2024-03-01-preview"
-    actions: [Microsoft.Search/searchServices/read]
-    role: Reader
-    scopes: [REGIONAL]
-    applicability: Search service configuration exposes local authentication state.
-    connector_test: Read service authentication settings without listing keys.
-
-  - id: AZURE_SEARCH_DATA_SOURCE_NON_IDENTITY_AUTH
-    version: 1.0.0
-    artifacts: [AZURE_SEARCH_DATA_SOURCE]
-    facts: [authenticationType]
-    families: [AZURE_SEARCH_DATA_SOURCES]
-    api: Azure AI Search data plane
-    api_version: "2024-07-01"
-    actions:
-      - Microsoft.Search/searchServices/indexes/read
-      - Microsoft.Search/searchServices/indexers/read
-      - Microsoft.Search/searchServices/dataSources/read
-      - Microsoft.Search/searchServices/skillsets/read
-    role: No built-in pilot role; certified definition-only custom role required.
-    scopes: [REGIONAL]
-    applicability: Search data-plane custom role has passed the A0 certification.
-    connector_test: Prove definitions can be listed and keys, documents, writes, runs, and resets are denied.
-
-  - id: AZURE_BOT_PASSWORD_AUTH_WITHOUT_MANAGED_IDENTITY
+  - id: AGCF-AGT-006
     version: 1.0.0
     artifacts: [AI_AGENT]
     facts: [msaAppType, identity.type, localAuthEnabled]

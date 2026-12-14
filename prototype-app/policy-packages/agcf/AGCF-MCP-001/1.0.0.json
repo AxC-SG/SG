@@ -1,0 +1,71 @@
+{
+  "policyId": "AGCF-MCP-001",
+  "version": "1.0.0",
+  "name": "MCP gateway accepts calls without a login",
+  "description": "The gateway's login type is NONE. Covers AgentCore gateways.",
+  "securityIntent": "Prevent the risk condition described by AGCF-MCP-001.",
+  "remediationIntent": "Set the gateway's authorizer to AWS IAM or custom JWT. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "PUBLISHED",
+  "releaseStatus": "GENERAL_AVAILABILITY",
+  "controlObjectiveId": "AGCF-OBJ-MCP-001",
+  "provider": "AWS",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "mcp.inbound_auth_type",
+        "eq": "NONE"
+      },
+      "passRequires": {
+        "fact": "mcp.inbound_auth_type",
+        "in": [
+          "AWS_IAM",
+          "CUSTOM_JWT"
+        ]
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "REQUIRED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [],
+  "nativeKinds": [
+    "AWS_AGENTCORE_GATEWAY"
+  ],
+  "requiredCapabilities": [
+    "AGENTCORE_GATEWAYS_TARGETS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "mcp.inbound_auth_type",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM03",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "packageSourceRef": "policy-packages/agcf/AGCF-MCP-001/1.0.0.json",
+  "trueMeans": "The gateway's login type is NONE.",
+  "falseMeans": "The gateway uses AWS IAM or a JWT login. Any other or unread login type is unknown.",
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null
+}

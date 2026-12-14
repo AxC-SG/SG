@@ -228,10 +228,18 @@ public class AiGridCoverageService {
                         union all
                         select c.*, 'FRAMEWORK', framework.key
                           from ai_grid_current_expected_candidates c
-                          cross join lateral jsonb_each(
-                              case when jsonb_typeof(c.framework_mappings_json) = 'object'
-                                   then c.framework_mappings_json else '{}'::jsonb end
-                          ) framework
+                          -- AGCF packages list mappings as an array of {framework, controlId, ...}; older rules
+                          -- used an object keyed by framework.
+                          cross join lateral (
+                              select key from jsonb_each(
+                                  case when jsonb_typeof(c.framework_mappings_json) = 'object'
+                                       then c.framework_mappings_json else '{}'::jsonb end)
+                              union
+                              select mapping->>'framework' from jsonb_array_elements(
+                                  case when jsonb_typeof(c.framework_mappings_json) = 'array'
+                                       then c.framework_mappings_json else '[]'::jsonb end) mapping
+                               where mapping->>'framework' is not null
+                          ) framework(key)
                          where c.epoch_id = :epochId
                     )
                     select dimension, value, count(*) expected,

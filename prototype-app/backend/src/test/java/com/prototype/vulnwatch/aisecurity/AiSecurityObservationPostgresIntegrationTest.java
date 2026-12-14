@@ -89,13 +89,12 @@ class AiSecurityObservationPostgresIntegrationTest {
     @MockitoBean private IngestionJobWorkerService ingestionJobWorkerService;
     @MockitoBean private FindingDeltaQueueService findingDeltaQueueService;
 
-    /** Platform V40 hides these older rules; this test uses them only as examples of how the engine works. */
+    /** Loads three test-only example rules (copies of legacy rules platform V41 deleted) to exercise the engine. */
     @org.junit.jupiter.api.BeforeEach
-    void showExampleRules() {
-        com.prototype.vulnwatch.service.TenantContext.runAsPlatform(() -> jdbc.update("update platform.ai_grid_policy_distribution d"
-                + " set available=true, rollout_stage='GENERAL_AVAILABILITY', pinned_version=v.version from platform.ai_grid_policy_versions v"
-                + " where v.policy_id=d.policy_id and v.lifecycle='PUBLISHED' and not d.available and d.policy_id in"
-                + " ('AWS_BEDROCK_WEAK_GUARDRAIL','AZURE_RAI_POLICY_NON_BLOCKING_FILTER')", Map.of()));
+    void loadExampleRules() throws java.io.IOException {
+        String sql = new String(getClass().getResourceAsStream("/ai-grid/example-legacy-rules.sql").readAllBytes(),
+                java.nio.charset.StandardCharsets.UTF_8);
+        com.prototype.vulnwatch.service.TenantContext.runAsPlatform(() -> jdbc.getJdbcOperations().execute(sql));
     }
 
     @Test
@@ -387,7 +386,7 @@ class AiSecurityObservationPostgresIntegrationTest {
     void aPreviewRunsBesideTheLiveRuleWithoutFindingsOrDistributionChanges() {
         Tenant tested = provision("Preview Tested Co", "preview-tested-co");
         Tenant other = provision("Preview Other Co", "preview-other-co");
-        String policyId = "AWS_BEDROCK_WEAK_GUARDRAIL";
+        String policyId = "EXAMPLE_WEAK_GUARDRAIL";
         seedPreviewVersion(policyId, "99.0.0", "{\"fact\":\"model.foundation_identifier_configured\",\"eq\":\"preview-fails\"}");
         String distributionBefore = distribution(policyId);
 
@@ -427,7 +426,7 @@ class AiSecurityObservationPostgresIntegrationTest {
     @Test
     void previewRefusesPublishedUnknownAndSecondVersions() {
         Tenant tenant = provision("Preview Guard Co", "preview-guard-co");
-        String policyId = "AWS_BEDROCK_WILDCARD_AGENT_ROLE";
+        String policyId = "EXAMPLE_WILDCARD_AGENT_ROLE";
         String predicate = "{\"fact\":\"model.foundation_identifier_configured\",\"eq\":\"x\"}";
         seedPreviewVersion(policyId, "99.0.0", predicate);
         seedPreviewVersion(policyId, "99.0.1", predicate);
@@ -750,7 +749,7 @@ class AiSecurityObservationPostgresIntegrationTest {
 
         var readiness = aiGridApiService.policyReadiness(tenant);
         var wildcard = readiness.stream()
-                .filter(item -> "AWS_BEDROCK_WILDCARD_AGENT_ROLE".equals(item.policyId()))
+                .filter(item -> "EXAMPLE_WILDCARD_AGENT_ROLE".equals(item.policyId()))
                 .findFirst().orElseThrow();
         assertEquals("BLOCKED", wildcard.readiness());
         assertTrue(wildcard.missingEvidenceJson().contains("IAM_GLOBAL"));
@@ -824,7 +823,7 @@ class AiSecurityObservationPostgresIntegrationTest {
                     Map.of("runId", runId), String.class), "missing approval is coverage uncertainty, never a passing control");
             assertEquals("FAIL", jdbc.queryForObject("""
                     select decision from ai_grid_assessments
-                     where run_id = :runId and policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
+                     where run_id = :runId and policy_id = 'EXAMPLE_WEAK_GUARDRAIL'
                     """, Map.of("runId", runId), String.class));
             assertEquals(1, jdbc.queryForObject("select count(*) from ai_grid_systems", Map.of(), Integer.class));
             jdbc.update("""
@@ -838,24 +837,24 @@ class AiSecurityObservationPostgresIntegrationTest {
                     """
                     select count(*) from findings
                      where finding_kind = 'AI_POSTURE' and status = 'OPEN'
-                       and policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
+                       and policy_id = 'EXAMPLE_WEAK_GUARDRAIL'
                     """,
                     Map.of(), Integer.class));
             assertTrue(jdbc.queryForObject("""
                     select due_at is not null from findings
                      where finding_kind = 'AI_POSTURE'
-                       and policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
+                       and policy_id = 'EXAMPLE_WEAK_GUARDRAIL'
                     """, Map.of(), Boolean.class));
             assertEquals(1, jdbc.queryForObject("""
                     select count(*) from finding_events event
                       join findings finding on finding.id = event.finding_id
                      where event.event_type = 'CREATED_BY_AI_ASSESSMENT'
-                       and finding.policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
+                       and finding.policy_id = 'EXAMPLE_WEAK_GUARDRAIL'
                     """, Map.of(), Integer.class));
             assertEquals(1, jdbc.queryForObject("""
                     select count(*) from finding_subjects subject
                       join findings finding on finding.id = subject.finding_id
-                     where finding.policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
+                     where finding.policy_id = 'EXAMPLE_WEAK_GUARDRAIL'
                     """, Map.of(), Integer.class));
             assertEquals(2, jdbc.queryForObject("""
                     select completed_scope_count from ai_grid_run_metrics where run_id = :runId
@@ -954,11 +953,11 @@ class AiSecurityObservationPostgresIntegrationTest {
             return Map.of(
                     "finding", jdbc.queryForObject("""
                             select fingerprint from ai_grid_assessments
-                             where run_id = :runId and policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
+                             where run_id = :runId and policy_id = 'EXAMPLE_WEAK_GUARDRAIL'
                             """, Map.of("runId", runId), String.class),
                     "decision", jdbc.queryForObject("""
                             select decision_fingerprint from ai_grid_assessments
-                             where run_id = :runId and policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
+                             where run_id = :runId and policy_id = 'EXAMPLE_WEAK_GUARDRAIL'
                             """, Map.of("runId", runId), String.class));
         });
 
@@ -966,7 +965,7 @@ class AiSecurityObservationPostgresIntegrationTest {
                 """
                 select id from findings
                  where finding_kind = 'AI_POSTURE'
-                   and policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
+                   and policy_id = 'EXAMPLE_WEAK_GUARDRAIL'
                 """, Map.of(), UUID.class));
         aiSecurityApiService.review(tenant, reviewedFindingId,
                 com.prototype.vulnwatch.aisecurity.model.AiSecurityContracts.ReviewDisposition.FALSE_POSITIVE,
@@ -993,7 +992,7 @@ class AiSecurityObservationPostgresIntegrationTest {
                        parameter_definitions_json, native_kinds_json, scope_resolution,
                        'integration-test-coverage-omission-digest', null
                   from platform.ai_grid_policy_versions
-                 where policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL' and version = '2.0.0'
+                 where policy_id = 'EXAMPLE_WEAK_GUARDRAIL' and version = '2.0.0'
                 on conflict do nothing
                 """, Map.of());
         jdbc.update("""
@@ -1084,7 +1083,7 @@ class AiSecurityObservationPostgresIntegrationTest {
                            evaluation_as_of = (select max(observed_at) from ai_grid_snapshot_manifests
                                                 where run_id = :runId) as stable_as_of
                       from ai_grid_assessments
-                     where run_id = :runId and policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
+                     where run_id = :runId and policy_id = 'EXAMPLE_WEAK_GUARDRAIL'
                     """, Map.of("runId", runId));
             assertEquals(originalFingerprints.get("finding"), replayed.get("fingerprint"));
             assertEquals("FAIL", replayed.get("decision"),
@@ -1096,7 +1095,7 @@ class AiSecurityObservationPostgresIntegrationTest {
         tenantExecution.run(tenant, () -> {
             assertEquals(agedDecisionFingerprint, jdbc.queryForObject("""
                     select decision_fingerprint from ai_grid_assessments
-                     where run_id = :runId and policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
+                     where run_id = :runId and policy_id = 'EXAMPLE_WEAK_GUARDRAIL'
                     """, Map.of("runId", runId), String.class),
                     "identical stored policy and fact material must reproduce the decision-content hash");
             return null;
@@ -1111,7 +1110,7 @@ class AiSecurityObservationPostgresIntegrationTest {
                 """
                 select id from findings
                  where finding_kind = 'AI_POSTURE'
-                   and policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
+                   and policy_id = 'EXAMPLE_WEAK_GUARDRAIL'
                 """,
                 Map.of(), UUID.class));
         tenantExecution.run(tenant, () -> findingWorkflowService.updateWorkflow(findingId,
@@ -1162,7 +1161,7 @@ class AiSecurityObservationPostgresIntegrationTest {
         tenantExecution.run(tenant, () -> {
             assertEquals("FAIL", jdbc.queryForObject("""
                     select decision from ai_grid_assessments
-                     where run_id = :runId and policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
+                     where run_id = :runId and policy_id = 'EXAMPLE_WEAK_GUARDRAIL'
                     """, Map.of("runId", incompleteRun), String.class));
             assertEquals("OPEN", jdbc.queryForObject(
                     "select status from findings where id = :id", Map.of("id", findingId), String.class));
@@ -1177,7 +1176,7 @@ class AiSecurityObservationPostgresIntegrationTest {
             jdbc.update("""
                     update platform.ai_grid_policy_versions
                        set required_facts_json = jsonb_set(required_facts_json, '{0,minConfidence}', '0.9'::jsonb)
-                     where policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL' and version = '2.0.0'
+                     where policy_id = 'EXAMPLE_WEAK_GUARDRAIL' and version = '2.0.0'
                     """, Map.of());
             tenantExecution.run(tenant, () -> {
                 jdbc.update("update ai_grid_facts set confidence = 0.5 where run_id = :runId",
@@ -1185,7 +1184,7 @@ class AiSecurityObservationPostgresIntegrationTest {
                 assertEquals(0.9, jdbc.queryForObject("""
                         select (required_facts_json->0->>'minConfidence')::double precision
                           from platform.ai_grid_policy_versions
-                         where policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL' and version = '2.0.0'
+                         where policy_id = 'EXAMPLE_WEAK_GUARDRAIL' and version = '2.0.0'
                         """, Map.of(), Double.class));
                 assertEquals(0, jdbc.queryForObject("""
                         select count(*) from ai_grid_facts
@@ -1201,26 +1200,26 @@ class AiSecurityObservationPostgresIntegrationTest {
                         """, Map.of("runId", incompleteRun), Boolean.class));
                 assertEquals(1, jdbc.queryForObject("""
                         select count(*) from platform.ai_grid_policy_versions
-                         where policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL' and lifecycle = 'PUBLISHED'
+                         where policy_id = 'EXAMPLE_WEAK_GUARDRAIL' and lifecycle = 'PUBLISHED'
                         """, Map.of(), Integer.class));
                 jdbc.update("update ai_grid_assessments set evaluated_at = '2000-01-01' where run_id = :runId",
                         Map.of("runId", incompleteRun));
                 return null;
             });
-            aiGridApiService.executeSelectedPolicies(tenant, java.util.Set.of("AWS_BEDROCK_WEAK_GUARDRAIL"));
+            aiGridApiService.executeSelectedPolicies(tenant, java.util.Set.of("EXAMPLE_WEAK_GUARDRAIL"));
             tenantExecution.run(tenant, () -> {
                 assertTrue(jdbc.queryForObject("""
                         select evaluated_at > '2000-01-02' from ai_grid_assessments
-                         where run_id = :runId and policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
+                         where run_id = :runId and policy_id = 'EXAMPLE_WEAK_GUARDRAIL'
                         """, Map.of("runId", incompleteRun), Boolean.class),
                         "current reassessment must use the latest complete source head");
                 assertEquals("NO_DECISION", jdbc.queryForObject("""
                         select decision from ai_grid_assessments
-                         where run_id = :runId and policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
+                         where run_id = :runId and policy_id = 'EXAMPLE_WEAK_GUARDRAIL'
                         """, Map.of("runId", incompleteRun), String.class));
                 assertEquals("LOW_CONFIDENCE", jdbc.queryForObject("""
                         select evidence_readiness from ai_grid_assessments
-                         where run_id = :runId and policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
+                         where run_id = :runId and policy_id = 'EXAMPLE_WEAK_GUARDRAIL'
                         """, Map.of("runId", incompleteRun), String.class));
                 assertEquals("OPEN", jdbc.queryForObject(
                         "select status from findings where id = :id", Map.of("id", findingId), String.class));
@@ -1230,7 +1229,7 @@ class AiSecurityObservationPostgresIntegrationTest {
             jdbc.update("""
                     update platform.ai_grid_policy_versions
                        set required_facts_json = required_facts_json #- '{0,minConfidence}'
-                     where policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL' and version = '2.0.0'
+                     where policy_id = 'EXAMPLE_WEAK_GUARDRAIL' and version = '2.0.0'
                     """, Map.of());
         }
 
@@ -1239,9 +1238,9 @@ class AiSecurityObservationPostgresIntegrationTest {
         jdbc.update("""
                 update platform.ai_grid_policy_distribution
                    set default_selection = 'ENABLED', updated_at = now()
-                 where policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
+                 where policy_id = 'EXAMPLE_WEAK_GUARDRAIL'
                 """, Map.of());
-        aiGridApiService.updateSelection(tenant, "AWS_BEDROCK_WEAK_GUARDRAIL", "DISABLED",
+        aiGridApiService.updateSelection(tenant, "EXAMPLE_WEAK_GUARDRAIL", "DISABLED",
                 "integration-reviewer", "Validate governance downgrade lifecycle");
         aiGridApiService.replay(tenant, recurrenceRun);
         tenantExecution.run(tenant, () -> {
@@ -1323,7 +1322,7 @@ class AiSecurityObservationPostgresIntegrationTest {
                     """
                     select count(*) from findings
                      where finding_kind = 'AI_POSTURE'
-                       and policy_id = 'AWS_BEDROCK_WEAK_GUARDRAIL'
+                       and policy_id = 'EXAMPLE_WEAK_GUARDRAIL'
                     """,
                     Map.of(), Integer.class));
             assertTrue(count("ai_grid_outbox") > baseline.get("outbox"));
@@ -1369,7 +1368,7 @@ class AiSecurityObservationPostgresIntegrationTest {
                     """
                     select count(*) from findings
                      where finding_kind = 'AI_POSTURE' and status = 'OPEN'
-                       and policy_id = 'AZURE_RAI_POLICY_NON_BLOCKING_FILTER'
+                       and policy_id = 'EXAMPLE_RAI_NON_BLOCKING_FILTER'
                     """,
                     Map.of(), Integer.class));
             return null;
@@ -1385,7 +1384,7 @@ class AiSecurityObservationPostgresIntegrationTest {
                     """
                     select count(*) from findings
                      where finding_kind = 'AI_POSTURE' and status = 'OPEN'
-                       and policy_id = 'AZURE_RAI_POLICY_NON_BLOCKING_FILTER'
+                       and policy_id = 'EXAMPLE_RAI_NON_BLOCKING_FILTER'
                     """,
                     Map.of(), Integer.class));
             return null;
@@ -1399,7 +1398,7 @@ class AiSecurityObservationPostgresIntegrationTest {
             assertEquals("NO_DECISION", raiDecision(incompleteRun));
             assertEquals("MISSING_FACTS", jdbc.queryForObject("""
                     select evidence_readiness from ai_grid_assessments
-                     where run_id = :runId and policy_id = 'AZURE_RAI_POLICY_NON_BLOCKING_FILTER'
+                     where run_id = :runId and policy_id = 'EXAMPLE_RAI_NON_BLOCKING_FILTER'
                     """, Map.of("runId", incompleteRun), String.class));
             return null;
         });
@@ -1457,7 +1456,7 @@ class AiSecurityObservationPostgresIntegrationTest {
     private String raiDecision(UUID runId) {
         return jdbc.queryForObject("""
                 select decision from ai_grid_assessments
-                 where run_id = :runId and policy_id = 'AZURE_RAI_POLICY_NON_BLOCKING_FILTER'
+                 where run_id = :runId and policy_id = 'EXAMPLE_RAI_NON_BLOCKING_FILTER'
                 """, Map.of("runId", runId), String.class);
     }
 
@@ -1527,7 +1526,7 @@ class AiSecurityObservationPostgresIntegrationTest {
                 select decision
                   from ai_grid_assessments
                  where run_id = :runId
-                   and policy_id = 'AWS_BEDROCK_WILDCARD_AGENT_ROLE'
+                   and policy_id = 'EXAMPLE_WILDCARD_AGENT_ROLE'
                 """, Map.of("runId", runId), String.class));
     }
 

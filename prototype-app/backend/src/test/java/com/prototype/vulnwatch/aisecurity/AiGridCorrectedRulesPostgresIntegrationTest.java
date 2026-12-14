@@ -65,34 +65,42 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
         String models = "BEDROCK_DEPLOYABLE_MODELS";
         String gateway = "AWS_AGENTCORE_GATEWAYS";
         for (Fixture fixture : List.of(
-                new Fixture("AWS-001", "BEDROCK_AGENTS", "AI_AGENT", "AWS_BEDROCK_AGENT", "guardrailAttached", false, true, null),
-                new Fixture("AWS-002", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "minimumStrength", "MEDIUM", "HIGH", "EXTREME"),
-                new Fixture("AWS-003", "BEDROCK_AGENTS", "AI_AGENT", "AWS_BEDROCK_AGENT", "status", "FAILED", "DELETING", "NEW_STATE"),
+                new Fixture("AGT-003", "BEDROCK_AGENTS", "AI_AGENT", "AWS_BEDROCK_AGENT", "guardrailAttached", false, true, null),
+                new Fixture("GRD-003", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "minimumStrength", "MEDIUM", "HIGH", "EXTREME"),
+                new Fixture("SVC-001", "BEDROCK_AGENTS", "AI_AGENT", "AWS_BEDROCK_AGENT", "status", "FAILED", "DELETING", "NEW_STATE"),
                 new Fixture("AWS-004", "BEDROCK_AGENTS", "AI_AGENT", "AWS_BEDROCK_AGENT", "executionRoleArn", "", "arn:aws:iam::1:role/r", null),
-                new Fixture("AWS-010", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "status", "FAILED", "READY", "NEW_STATE"),
-                new Fixture("AWS-011", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "kmsKeyArn", "", "arn:aws:kms:k", null),
+                new Fixture("GRD-001", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "status", "FAILED", "READY", "NEW_STATE"),
+                new Fixture("DAT-001", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "kmsKeyArn", "", "arn:aws:kms:k", null),
                 new Fixture("AWS-014", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "contextualGroundingFilterCount", 0, 1, null),
                 new Fixture("AWS-015", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "deniedTopicCount", 0, 1, null),
-                new Fixture("AWS-018", "BEDROCK_KNOWLEDGE_BASES", "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE", "status", "UPDATE_UNSUCCESSFUL", "ACTIVE", "NEW_STATE"),
-                new Fixture("AWS-019", "BEDROCK_DATA_SOURCES", "DATA_SOURCE", "AWS_BEDROCK_DATA_SOURCE", "status", "FAILED", "AVAILABLE", "NEW_STATE"),
+                new Fixture("SVC-001", "BEDROCK_KNOWLEDGE_BASES", "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE", "status", "UPDATE_UNSUCCESSFUL", "ACTIVE", "NEW_STATE"),
+                new Fixture("SVC-001", "BEDROCK_DATA_SOURCES", "DATA_SOURCE", "AWS_BEDROCK_DATA_SOURCE", "status", "FAILED", "AVAILABLE", "NEW_STATE"),
                 new Fixture("AWS-020", "BEDROCK_KNOWLEDGE_BASES", "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE", "dataSourceCount", 0, 1, null),
                 new Fixture("AWS-024", "S3_EXPOSURE", "DATA_STORE", "AWS_S3_BUCKET", "effectivePublicAccess", true, false, null),
-                new Fixture("AWS-025", models, "AI_MODEL", "AWS_BEDROCK_CUSTOM_MODEL", "modelKmsKeyArn", "", "arn:aws:kms:k", null),
-                new Fixture("AWS-026", models, "AI_MODEL", "AWS_BEDROCK_IMPORTED_MODEL", "modelKmsKeyArn", "", "arn:aws:kms:k", null),
-                new Fixture("AWS-027", models, "AI_MODEL", "AWS_BEDROCK_MODEL", "modelLifecycleStatus", "LEGACY", "ACTIVE", "NEW_STATE"),
-                new Fixture("AWS-028", models, "AI_MODEL", "AWS_BEDROCK_MODEL", "modelIdentifier", "bad.model", "good.model", ""),
-                new Fixture("AWS-028", models, "AI_MODEL", "AWS_BEDROCK_MODEL", "providerName", "Other", "Amazon", ""),
-                new Fixture("AWS-029", models, "AI_MODEL", "AWS_BEDROCK_CUSTOM_MODEL", "status", "Failed", "Active", "NewState"),
-                new Fixture("AWS-029", "BEDROCK_MODEL_CUSTOMIZATION_JOBS", OTHER, "AWS_BEDROCK_MODEL_CUSTOMIZATION_JOB", "status", "Failed", "Stopped", "NewState"),
-                new Fixture("AWS-030", models, "AI_MODEL", "AWS_BEDROCK_PROVISIONED_MODEL", "status", "Failed", "InService", "NewState"),
-                new Fixture("AWS-031", gateway, "MCP_GATEWAY", "AWS_AGENTCORE_GATEWAY", "inboundAuthType", "NONE", "AWS_IAM", "UNKNOWN"),
-                new Fixture("AWS-032", "AWS_AGENTCORE_GATEWAY_TARGETS", "MCP_TARGET", "AWS_AGENTCORE_GATEWAY_TARGET", "outboundAuthType", "NONE", "OAUTH", "UNKNOWN"),
-                new Fixture("AWS-033", "AWS_AGENTCORE_GATEWAY_TARGETS", "MCP_TARGET", "AWS_AGENTCORE_GATEWAY_TARGET", "status", "SYNCHRONIZE_UNSUCCESSFUL", "READY", "NEW_STATE"),
-                new Fixture("AWS-036", "SAGEMAKER_ENDPOINTS", OTHER, "AWS_SAGEMAKER_ENDPOINT", "status", "Failed", "InService", "NewState"),
-                new Fixture("AWS-036", "SAGEMAKER_MODEL_REGISTRY", "AI_MODEL", "AWS_SAGEMAKER_MODEL_PACKAGE", "status", "Failed", "Completed", "NewState"),
-                new Fixture("AWS-036", "SAGEMAKER_SPACES", OTHER, "AWS_SAGEMAKER_SPACE", "status", "Update_Failed", "InService", "NewState"),
-                new Fixture("AWS-038", "BEDROCK_FLOWS", OTHER, "AWS_BEDROCK_FLOW", "status", "Failed", "NotPrepared", "NewState"),
-                new Fixture("AWS-012", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "contentFilterCount", 0, 1, null),
+                new Fixture("DAT-001", models, "AI_MODEL", "AWS_BEDROCK_CUSTOM_MODEL", "modelKmsKeyArn", "", "arn:aws:kms:k", null),
+                new Fixture("DAT-001", models, "AI_MODEL", "AWS_BEDROCK_IMPORTED_MODEL", "modelKmsKeyArn", "", "arn:aws:kms:k", null),
+                new Fixture("MDL-002", models, "AI_MODEL", "AWS_BEDROCK_MODEL", "modelLifecycleStatus", "LEGACY", "ACTIVE", "NEW_STATE"),
+                new Fixture("MDL-001", models, "AI_MODEL", "AWS_BEDROCK_MODEL", "modelIdentifier", "bad.model", "good.model", ""),
+                new Fixture("MDL-001", models, "AI_MODEL", "AWS_BEDROCK_MODEL", "providerName", "Other", "Amazon", ""),
+                new Fixture("SVC-001", models, "AI_MODEL", "AWS_BEDROCK_CUSTOM_MODEL", "status", "Failed", "Active", "NewState"),
+                new Fixture("SVC-001", "BEDROCK_MODEL_CUSTOMIZATION_JOBS", OTHER, "AWS_BEDROCK_MODEL_CUSTOMIZATION_JOB", "status", "Failed", "Stopped", "NewState"),
+                new Fixture("SVC-001", models, "AI_MODEL", "AWS_BEDROCK_PROVISIONED_MODEL", "status", "Failed", "InService", "NewState"),
+                new Fixture("MCP-001", gateway, "MCP_GATEWAY", "AWS_AGENTCORE_GATEWAY", "inboundAuthType", "NONE", "AWS_IAM", "UNKNOWN"),
+                new Fixture("AGT-001", "AWS_AGENTCORE_GATEWAY_TARGETS", "MCP_TARGET", "AWS_AGENTCORE_GATEWAY_TARGET", "outboundAuthType", "NONE", "OAUTH", "UNKNOWN"),
+                new Fixture("SVC-001", "AWS_AGENTCORE_GATEWAY_TARGETS", "MCP_TARGET", "AWS_AGENTCORE_GATEWAY_TARGET", "status", "SYNCHRONIZE_UNSUCCESSFUL", "READY", "NEW_STATE"),
+                new Fixture("SVC-001", "SAGEMAKER_ENDPOINTS", OTHER, "AWS_SAGEMAKER_ENDPOINT", "status", "Failed", "InService", "NewState"),
+                new Fixture("SVC-001", "SAGEMAKER_MODEL_REGISTRY", "AI_MODEL", "AWS_SAGEMAKER_MODEL_PACKAGE", "status", "Failed", "Completed", "NewState"),
+                new Fixture("SVC-001", "SAGEMAKER_SPACES", OTHER, "AWS_SAGEMAKER_SPACE", "status", "Update_Failed", "InService", "NewState"),
+                new Fixture("SVC-001", "BEDROCK_FLOWS", OTHER, "AWS_BEDROCK_FLOW", "status", "Failed", "NotPrepared", "NewState"),
+                new Fixture("GRD-002", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "contentFilterCount", 0, 1, null),
+                new Fixture("MCP-001", gateway, "MCP_GATEWAY", "AWS_AGENTCORE_GATEWAY", "inboundAuthType", "NONE", "CUSTOM_JWT", "NEW_TYPE"),
+                new Fixture("AGT-001", "AWS_AGENTCORE_GATEWAY_TARGETS", "MCP_TARGET", "AWS_AGENTCORE_GATEWAY_TARGET", "outboundAuthType", "NONE", "API_KEY", "NEW_TYPE"),
+                new Fixture("AGT-001", "AWS_AGENTCORE_GATEWAY_TARGETS", "MCP_TARGET", "AWS_AGENTCORE_GATEWAY_TARGET", "outboundAuthType", "NONE", "GATEWAY_IAM_ROLE", null),
+                new Fixture("AGT-002", "LAMBDA_URLS", "SUPPORTING_RESOURCE", "AWS_LAMBDA_FUNCTION", "functionUrlAuthType", "NONE", "AWS_IAM", "NEW_TYPE"),
+                new Fixture("AGT-002", "LAMBDA_URLS", "SUPPORTING_RESOURCE", "AWS_LAMBDA_FUNCTION", "functionUrlAuthType", "NONE", "ABSENT", null),
+                new Fixture("SVC-003", "BEDROCK_INVOCATION_LOGGING", "ACCOUNT_CONFIGURATION", "AWS_BEDROCK_INVOCATION_LOGGING", "invocationLoggingEnabled", false, true, null),
+                new Fixture("AGT-005", "IAM_GLOBAL", "SUPPORTING_RESOURCE", "AWS_IAM_ROLE", "iamWildcardActions", true, false, null),
+                new Fixture("AGT-008", "BEDROCK_AGENTS", "AI_AGENT", "AWS_BEDROCK_AGENT", "status", "NOT_PREPARED", "PREPARED", "NEW_STATE"),
                 new Fixture("AWS-017", "S3_EXPOSURE", "DATA_STORE", "AWS_S3_BUCKET", "effectivePublicAccess", true, false, null)))
             check(tenant, fixture);
     }
@@ -102,29 +110,44 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
         Tenant tenant = provision("Corrected Azure Co", "corrected-azure-co");
         String accounts = "AZURE_AI_ACCOUNTS";
         for (Fixture fixture : List.of(
-                new Fixture("AZR-003", accounts, OTHER, accounts, "localAuthEnabled", true, false, null),
-                new Fixture("AZR-004", accounts, OTHER, accounts, "customerManagedKey", false, true, null),
-                new Fixture("AZR-005", accounts, OTHER, accounts, "diagnosticLoggingEnabled", false, true, null),
-                new Fixture("AZR-006", "AZURE_DIAGNOSTIC_SETTINGS", OTHER, "AZURE_DIAGNOSTIC_SETTINGS", "hasDestination", false, true, null),
-                new Fixture("AZR-007", accounts, OTHER, accounts, "provisioningState", "Failed", "Succeeded", "NewState"),
-                new Fixture("AZR-007", "AZURE_SEARCH_SERVICES", OTHER, "AZURE_SEARCH_SERVICES", "provisioningState", "failed", "succeeded", "newState"),
-                new Fixture("AZR-008", accounts, OTHER, accounts, "tags", Map.of("env", "x"), Map.of("Owner", "team"), null),
-                new Fixture("AZR-008", "AZURE_SEARCH_SERVICES", OTHER, "AZURE_SEARCH_SERVICES", "tags", Map.of("env", "x"), Map.of("owner", "team"), null),
-                new Fixture("AZR-010", "AZURE_RAI_POLICIES", "AI_GUARDRAIL", "AZURE_RAI_POLICIES", "raiNonBlockingFilterObserved", true, false, null),
-                new Fixture("AZR-011", "AZURE_RAI_POLICIES", "AI_GUARDRAIL", "AZURE_RAI_POLICIES", "raiFilterCount", 0, 2, null),
-                new Fixture("AZR-019", "AZURE_FOUNDRY_AGENTS", "MCP_SERVER", "AZURE_FOUNDRY_MCP_SERVER", "foundryAuthAuthoritative", false, true, null)))
+                new Fixture("SVC-002", accounts, OTHER, accounts, "localAuthEnabled", true, false, null),
+                new Fixture("DAT-001", accounts, OTHER, accounts, "customerManagedKey", false, true, null),
+                new Fixture("SVC-003", accounts, OTHER, accounts, "diagnosticLoggingEnabled", false, true, null),
+                new Fixture("SVC-004", "AZURE_DIAGNOSTIC_SETTINGS", OTHER, "AZURE_DIAGNOSTIC_SETTINGS", "hasDestination", false, true, null),
+                new Fixture("SVC-001", accounts, OTHER, accounts, "provisioningState", "Failed", "Succeeded", "NewState"),
+                new Fixture("SVC-001", "AZURE_SEARCH_SERVICES", OTHER, "AZURE_SEARCH_SERVICES", "provisioningState", "failed", "succeeded", "newState"),
+                new Fixture("SVC-005", accounts, OTHER, accounts, "tags", Map.of("env", "x"), Map.of("Owner", "team"), null),
+                new Fixture("SVC-005", "AZURE_SEARCH_SERVICES", OTHER, "AZURE_SEARCH_SERVICES", "tags", Map.of("env", "x"), Map.of("owner", "team"), null),
+                new Fixture("GRD-004", "AZURE_RAI_POLICIES", "AI_GUARDRAIL", "AZURE_RAI_POLICIES", "raiNonBlockingFilterObserved", true, false, null),
+                new Fixture("GRD-002", "AZURE_RAI_POLICIES", "AI_GUARDRAIL", "AZURE_RAI_POLICIES", "raiFilterCount", 0, 2, null),
+                new Fixture("AGT-001", "AZURE_FOUNDRY_AGENTS", "MCP_SERVER", "AZURE_FOUNDRY_MCP_SERVER", "foundryAuthAuthoritative", false, true, null),
+                new Fixture("SVC-002", "AZURE_ML_ENDPOINTS", OTHER, "AZURE_ML_ENDPOINTS", "mlLocalAuthEnabled", true, false, null),
+                new Fixture("SVC-006", accounts, OTHER, accounts, "effectivePublicNetworkExposure", true, false, null),
+                new Fixture("SVC-007", accounts, OTHER, accounts, "privateEndpointApproved", false, true, null),
+                new Fixture("AGT-006", "AZURE_BOT_SERVICES", "AI_AGENT", "AZURE_BOT_SERVICES", "botManagedIdentityConfigured", false, true, null),
+                new Fixture("AGT-007", "AZURE_FOUNDRY_AGENTS", "AI_AGENT", "AZURE_FOUNDRY_AGENTS", "codeInterpreterEnabled", true, false, null),
+                new Fixture("SVC-002", "AZURE_SEARCH_SERVICES", OTHER, "AZURE_SEARCH_SERVICES", "searchLocalAuthEnabled", true, false, null),
+                new Fixture("MDL-001", "AZURE_FOUNDRY_DEPLOYMENTS", "AI_MODEL", "AZURE_FOUNDRY_DEPLOYMENTS", "modelName", "bad.model", "good.model", ""),
+                new Fixture("MDL-001", "AZURE_FOUNDRY_DEPLOYMENTS", "AI_MODEL", "AZURE_FOUNDRY_DEPLOYMENTS", "modelPublisher", "Other", "Microsoft", "")))
             check(tenant, fixture);
     }
 
     private void check(Tenant tenant, Fixture f) {
         String name = f.rule() + " " + f.kind() + " " + f.setting();
         Map<String, Object> base = switch (f.rule()) {
-            case "AWS-028" -> "providerName".equals(f.setting()) ? Map.of("modelIdentifier", "good.model") : Map.of("providerName", "Amazon");
-            case "AZR-010" -> Map.of("raiFilterEvidenceComplete", true);
+            case "MDL-001" -> switch (f.setting()) {
+                case "providerName" -> Map.of("modelIdentifier", "good.model");
+                case "modelIdentifier" -> Map.of("providerName", "Amazon");
+                case "modelPublisher" -> Map.of("modelName", "good.model");
+                default -> Map.of("modelPublisher", "Microsoft");
+            };
+            case "GRD-004" -> Map.of("raiFilterEvidenceComplete", true);
+            case "AGT-005" -> Map.of("iamEvidenceAvailable", true);
+            case "SVC-007" -> Map.of("effectivePublicNetworkExposure", false);
             default -> Map.of();
         };
         select(tenant, f.rule());
-        if ("AWS-028".equals(f.rule())) {
+        if ("MDL-001".equals(f.rule())) {
             assertEquals("UNKNOWN", run(tenant, f, with(base, f.setting(), f.good()), Instant.now(), ScopeStatus.COMPLETE), name + " no list");
             parameter(tenant, f.rule(), "approvedModels", "[\"good.model\"]");
         }
@@ -139,17 +162,17 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
         if ("AZURE_SEARCH_SERVICES".equals(f.kind())) return;
         run(tenant, f, with(base, f.setting(), f.good()), Instant.now(), ScopeStatus.COMPLETE);
         assertEquals("UNKNOWN", run(tenant, f, with(base, f.setting(), null), Instant.now(), ScopeStatus.PARTIAL), name + " denied");
-        if ("AWS-028".equals(f.rule())) parameter(tenant, f.rule(), "approvedModels", "[]");
+        if ("MDL-001".equals(f.rule())) parameter(tenant, f.rule(), "approvedModels", "[]");
     }
 
     @Test
     void aGuardrailWithNoFiltersIsReportedOnceAndYourMinimumIsUsed() {
         Tenant tenant = provision("Corrected Guardrail Co", "corrected-guardrail-co");
-        Fixture weak = new Fixture("AWS-002", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "minimumStrength", null, null, null);
+        Fixture weak = new Fixture("GRD-003", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "minimumStrength", null, null, null);
         assertEquals("NOT_APPLICABLE", run(tenant, weak, Map.of("minimumStrength", "NONE", "contentFilterCount", 0), Instant.now(), ScopeStatus.COMPLETE));
-        assertEquals("FAIL", latest(tenant, "AWS-012", weak.kind()));
+        assertEquals("FAIL", latest(tenant, "GRD-002", weak.kind()));
         assertEquals("FAIL", run(tenant, weak, Map.of("minimumStrength", "MEDIUM", "contentFilterCount", 1), Instant.now(), ScopeStatus.COMPLETE));
-        parameter(tenant, "AWS-002", "minimumGuardrailStrength", "\"MEDIUM\"");
+        parameter(tenant, "GRD-003", "minimumGuardrailStrength", "\"MEDIUM\"");
         assertEquals("PASS", run(tenant, weak, Map.of("minimumStrength", "MEDIUM", "contentFilterCount", 1), Instant.now(), ScopeStatus.COMPLETE));
     }
 
@@ -157,22 +180,22 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
     void oneFaultMakesOneFindingForEachReplacedPair() {
         Tenant tenant = provision("Corrected Pairs Co", "corrected-pairs-co");
         Map<Fixture, Map<String, Object>> faults = Map.of(
-                new Fixture("AWS-001", "BEDROCK_AGENTS", "AI_AGENT", "AWS_BEDROCK_AGENT", "", null, null, null), Map.of("guardrailAttached", false),
-                new Fixture("AWS-002", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "", null, null, null),
+                new Fixture("AGT-003", "BEDROCK_AGENTS", "AI_AGENT", "AWS_BEDROCK_AGENT", "", null, null, null), Map.of("guardrailAttached", false),
+                new Fixture("GRD-003", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "", null, null, null),
                 Map.of("minimumStrength", "LOW", "contentFilterCount", 2),
                 new Fixture("AWS-017", "S3_EXPOSURE", "DATA_STORE", "AWS_S3_BUCKET", "", null, null, null), Map.of("effectivePublicAccess", true),
-                new Fixture("AZR-003", "AZURE_AI_ACCOUNTS", OTHER, "AZURE_AI_ACCOUNTS", "", null, null, null),
+                new Fixture("SVC-002", "AZURE_AI_ACCOUNTS", OTHER, "AZURE_AI_ACCOUNTS", "", null, null, null),
                 Map.of("localAuthEnabled", true, "diagnosticLoggingEnabled", true, "tags", Map.of("owner", "t")),
-                new Fixture("AZR-010", "AZURE_RAI_POLICIES", "AI_GUARDRAIL", "AZURE_RAI_POLICIES", "", null, null, null),
+                new Fixture("GRD-004", "AZURE_RAI_POLICIES", "AI_GUARDRAIL", "AZURE_RAI_POLICIES", "", null, null, null),
                 Map.of("raiFilterEvidenceComplete", true, "raiNonBlockingFilterObserved", true, "raiFilterCount", 1));
         faults.forEach((f, settings) -> {
             run(tenant, f, settings, Instant.now(), ScopeStatus.COMPLETE);
             assertEquals(List.of("AGCF-" + f.rule()), open(tenant, f.kind()), f.rule());
         });
-        Fixture account = new Fixture("AZR-005", "AZURE_AI_ACCOUNTS", OTHER, "AZURE_AI_ACCOUNTS", "", null, null, null);
+        Fixture account = new Fixture("SVC-003", "AZURE_AI_ACCOUNTS", OTHER, "AZURE_AI_ACCOUNTS", "", null, null, null);
         run(tenant, account, Map.of("localAuthEnabled", false, "diagnosticLoggingEnabled", false, "customerManagedKey", true,
                 "tags", Map.of("owner", "t")), Instant.now(), ScopeStatus.COMPLETE);
-        assertEquals(List.of("AGCF-AZR-005"), open(tenant, account.kind()));
+        assertEquals(List.of("AGCF-SVC-003"), open(tenant, account.kind()));
     }
 
     private List<String> open(Tenant tenant, String kind) {
@@ -183,7 +206,8 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
     }
 
     private String run(Tenant tenant, Fixture f, Map<String, Object> settings, Instant observedAt, ScopeStatus status) {
-        boolean aws = f.rule().startsWith("AWS");
+        // A provider-neutral rule covers both providers, so the resource kind decides which one is scanned.
+        boolean aws = f.kind().startsWith("AWS_");
         String provider = aws ? "AWS" : "AZURE";
         String account = aws ? "123456789012" : "sub";
         String region = aws ? "us-east-1" : "eastus";
@@ -196,10 +220,13 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
         capabilities.registerRun(tenant, run, provider, connector, account, List.of(region), List.copyOf(families));
         for (String family : families) {
             boolean subject = family.equals(f.family());
-            String scope = provider + ":" + account + ":" + region + ":" + family;
+            // Collectors scan IAM, Azure RBAC and Azure bots as one global scope, not per region.
+            String scopeRegion = aws ? ("IAM_GLOBAL".equals(family) ? "GLOBAL" : region)
+                    : family.endsWith("_GLOBAL") || family.startsWith("AZURE_BOT") ? "GLOBAL" : region;
+            String scope = provider + ":" + account + ":" + scopeRegion + ":" + family;
             String pii = "AWS_S3_BUCKET".equals(f.kind()) ? ("AWS-024".equals(f.rule()) ? "SCANNED_PII_FOUND" : "SCANNED_CLEAN") : null;
             observations.ingest(tenant, new ObservationEnvelopeV1(AiSecurityObservationService.CONTRACT_VERSION, run, connector,
-                    tenant.getId(), provider, aws ? account : "azure-test-tenant", account, region, family, scope, 0, 1,
+                    tenant.getId(), provider, aws ? account : "azure-test-tenant", account, scopeRegion, family, scope, 0, 1,
                     run + ":" + scope + ":0", family + run, observedAt, subject ? status : ScopeStatus.COMPLETE,
                     !subject ? List.of() : List.of(pii == null
                             ? new ArtifactObservation("one-" + f.kind(), f.type(), f.kind(), "subject", settings)

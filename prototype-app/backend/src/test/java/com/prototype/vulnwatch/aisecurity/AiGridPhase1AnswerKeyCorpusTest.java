@@ -43,18 +43,18 @@ class AiGridPhase1AnswerKeyCorpusTest {
 
     @Test
     void corpusIsCompleteAtSeventySixPoliciesTimesSixScenarios() {
-        assertEquals(76, corpus.path("policyCount").asInt());
+        assertEquals(69, corpus.path("policyCount").asInt());
         assertEquals(6, corpus.path("casesPerPolicy").asInt());
-        assertEquals(456, corpus.path("caseCount").asInt());
-        assertEquals(456, corpus.path("cases").size(), "declared caseCount must equal the actual number of cases");
-        assertEquals(76, corpus.path("policies").size());
+        assertEquals(414, corpus.path("caseCount").asInt());
+        assertEquals(414, corpus.path("cases").size(), "declared caseCount must equal the actual number of cases");
+        assertEquals(69, corpus.path("policies").size());
 
         Map<String, Set<String>> scenariosByPolicy = new HashMap<>();
         for (JsonNode c : corpus.path("cases")) {
             scenariosByPolicy.computeIfAbsent(c.path("policyId").asText(), ignored -> new HashSet<>())
                     .add(c.path("scenario").asText());
         }
-        assertEquals(76, scenariosByPolicy.size(), "every policy must appear in the corpus");
+        assertEquals(69, scenariosByPolicy.size(), "every policy must appear in the corpus");
         scenariosByPolicy.forEach((policyId, scenarios) ->
                 assertEquals(SCENARIOS, scenarios, policyId + " must carry the full scenario matrix exactly once each"));
     }
@@ -108,6 +108,6 @@ class AiGridPhase1AnswerKeyCorpusTest {
         }
         List<String> providers = List.of("AWS", "AZURE", "MULTI_CLOUD");
         long known = corpus.path("policies").findValuesAsText("provider").stream().filter(providers::contains).count();
-        assertEquals(76, known, "every policy entry must declare a known provider");
+        assertEquals(69, known, "every policy entry must declare a known provider");
     }
 }
