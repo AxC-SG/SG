@@ -50,7 +50,7 @@ public final class AiSecurityFieldContract {
             "aiRuntimeRole", "crossAccountSensitiveAccess", "unapprovedPrivilegedRoleAccess", "crossAccountTrust", "iamEvidenceAvailable", "iamNotAction", "iamNotResource", "iamPassRole",
             "iamWildcardActions", "iamWildcardResources", "identityType", "inboundAuthType", "inferenceTypesSupported",
             "ingestionConfigurationPresent", "inputModalities", "instanceType", "instructSupported",
-            "invocationLoggingEnabled", "invocationState", "jobName", "jobType", "kind", "kmsKeyArn", "lambdaArn", "lambdaUrlAuthType",
+            "invocationLoggingEnabled", "invocationState", "jobName", "jobType", "channelName", "kind", "kmsKeyArn", "lambdaArn", "lambdaUrlAuthType",
             "lastSynchronizedAt", "localAuthEnabled", "location", "managed", "managedIdentityAssigned",
             "minimumStrength", "mlLocalAuthEnabled", "model", "modelArn", "modelDeployment", "modelFormat",
             "modelIdentifier", "modelKmsKeyArn", "modelLifecycleStatus", "modelName", "modelPublisher", "modelType", "modelVersion",

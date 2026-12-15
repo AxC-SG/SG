@@ -5,7 +5,7 @@
   "description": "A role of the identity allows it to assign roles or raise its own access. Covers Azure AI identities.",
   "trueMeans": "A role of the identity allows it to assign roles or raise its own access.",
   "falseMeans": "No role allows this. Conditions and unread roles are unknown.",
-  "securityIntent": "Prevent the risk condition described by AGCF-AGT-016.",
+  "securityIntent": "Stop an AI identity from granting access to itself or others, which would turn one compromised agent into control over everything that role can reach.",
   "remediationIntent": "Replace the role with one that cannot assign roles. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

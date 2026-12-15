@@ -73,8 +73,6 @@ jobs:
         run: sh prototype-app/backend/scripts/test-run-schema-migration-env.sh
       - name: Shellcheck schema migrator scripts
         run: shellcheck prototype-app/backend/scripts/run-schema-migration.sh prototype-app/backend/scripts/test-run-schema-migration-env.sh
-      - name: Validate legacy example policy packages
-        run: node prototype-app/scripts/validate-policy-packages.mjs
       - name: Validate governed AI Grid Phase 1 catalog
         run: node prototype-app/scripts/compile-ai-grid-phase1.mjs
       - name: Validate AI Grid Phase 1 permission contracts

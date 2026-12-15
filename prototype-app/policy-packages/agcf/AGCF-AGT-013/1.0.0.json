@@ -5,7 +5,7 @@
   "description": "The role can pass or assume every role, or a named role that is an administrator. Covers the IAM roles of AWS AI runtimes.",
   "trueMeans": "The role can pass or assume every role, or a named role that is an administrator.",
   "falseMeans": "It can use no role, or only named roles that were read and are not administrators. A condition or an unread role makes the result unknown.",
-  "securityIntent": "Prevent the risk condition described by AGCF-AGT-013.",
+  "securityIntent": "Stop an AI identity from gaining more power than it was given by passing or assuming a stronger role.",
   "remediationIntent": "Limit iam:PassRole and sts:AssumeRole to the exact low-privilege roles the agent needs. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

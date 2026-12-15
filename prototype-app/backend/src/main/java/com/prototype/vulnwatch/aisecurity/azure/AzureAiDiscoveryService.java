@@ -921,6 +921,11 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
                         || identityType != null && !"None".equalsIgnoreCase(identityType));
             }
         }
+        if ("AZURE_BOT_CHANNELS".equals(family)) {
+            // The channel type is the channelName discriminator (for example DirectLineChannel). The resource's kind
+            // describes the bot, not the channel, so it is never used instead; an unread name is left out.
+            values.put("channelName", text(resource.properties().path("channelName")));
+        }
         if ("AZURE_DIAGNOSTIC_SETTINGS".equals(family)) {
             boolean logsEnabled = false;
             JsonNode logs = resource.properties().path("logs");

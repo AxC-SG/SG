@@ -5,7 +5,7 @@
   "description": "Network isolation is off for the model. Covers SageMaker models.",
   "trueMeans": "Network isolation is off for the model.",
   "falseMeans": "Network isolation is on for the model.",
-  "securityIntent": "Prevent the risk condition described by AGCF-MDL-004.",
+  "securityIntent": "Stop a model container from sending data out or fetching code while it runs.",
   "remediationIntent": "Create the model again with network isolation on, and update its endpoints. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

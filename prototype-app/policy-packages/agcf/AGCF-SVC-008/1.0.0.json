@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "name": "AI compute uses a machine type you did not approve",
   "description": "The machine type is not on your approved list. Nothing is decided until the list is set. Covers SageMaker notebook instances and Azure ML online deployments.",
-  "securityIntent": "Prevent the risk condition described by AGCF-SVC-008.",
+  "securityIntent": "Keep AI compute on machine types you approved for cost, capacity and isolation.",
   "remediationIntent": "Change the machine type to an approved one, or add it to your list after review. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

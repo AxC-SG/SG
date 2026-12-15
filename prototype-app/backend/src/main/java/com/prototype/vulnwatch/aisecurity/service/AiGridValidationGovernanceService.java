@@ -512,9 +512,19 @@ public class AiGridValidationGovernanceService {
     }
 
     public PolicyApproval approvePolicy(String policyId, String tenantTestNote, String actor) {
+        return approvePolicy(policyId, null, tenantTestNote, actor);
+    }
+
+    /**
+     * Approves one exact version. Without a version the policy must have exactly one current version. A PUBLISHED
+     * version passes the same gates; its approval is recorded as a reviewed release decision and nothing else changes
+     * (lifecycle, distribution, pins and tenant selections stay as they are).
+     */
+    public PolicyApproval approvePolicy(String policyId, String requestedVersion, String tenantTestNote, String actor) {
         if (AiRuntimeScope.runtimePolicy(policyId, null)) AiRuntimeScope.requireInScope();
         return TenantContext.runAsPlatform(() -> transactions.execute(status -> {
-            String version = singleCurrentVersion(policyId);
+            String version = requestedVersion == null || requestedVersion.isBlank()
+                    ? singleCurrentVersion(policyId) : requestedVersion.trim();
             PolicyCandidate candidate = policyCandidate(policyId, version);
             String digest = digest(candidate.digestMaterial());
             AnswerKeyGate answerKey = answerKeyGate(policyId, version, digest);
@@ -530,18 +540,25 @@ public class AiGridValidationGovernanceService {
                         String.join("; ", blockers), actor, digest);
                 return new PolicyApproval(decisionId, policyId, version, digest, false, String.join("; ", blockers));
             }
-            if (!List.of("VALIDATED", "APPROVED").contains(candidate.lifecycle())) {
-                String reason = "Policy lifecycle must be VALIDATED or APPROVED";
+            boolean published = "PUBLISHED".equals(candidate.lifecycle());
+            if (!published && !List.of("VALIDATED", "APPROVED").contains(candidate.lifecycle())) {
+                String reason = "Policy lifecycle must be VALIDATED, APPROVED or PUBLISHED";
                 insertReleaseDecision(decisionId, policyId, version, "BLOCKED", answerKey, precision, reason, actor, digest);
                 return new PolicyApproval(decisionId, policyId, version, digest, false, reason);
             }
             String packageDigest = candidate.packageDigest() == null ? digest : candidate.packageDigest();
+            String approvalReason = "Answer-key and precision release gates passed"
+                        + (tenantTestNote == null || tenantTestNote.isBlank() ? "" : "; Tenant test result: " + tenantTestNote.trim());
+            if (published) {
+                // A live version keeps its lifecycle, digest and distribution; the reviewed decision is the only write.
+                insertReleaseDecision(decisionId, policyId, version, "APPROVED", answerKey, precision,
+                        "Reviewed approval of the published version: " + approvalReason, actor, packageDigest);
+                return new PolicyApproval(decisionId, policyId, version, digest, true, approvalReason);
+            }
             if (candidate.packageDigest() == null) {
                 jdbc.update("update platform.ai_grid_policy_versions set package_digest=:digest where policy_id=:policyId and version=:version",
                         Map.of("digest", packageDigest, "policyId", policyId, "version", version));
             }
-            String approvalReason = "Answer-key and precision release gates passed"
-                        + (tenantTestNote == null || tenantTestNote.isBlank() ? "" : "; Tenant test result: " + tenantTestNote.trim());
             insertReleaseDecision(decisionId, policyId, version, "APPROVED", answerKey, precision,
                     approvalReason, actor, packageDigest);
             jdbc.update("""

@@ -264,7 +264,11 @@ public class AiGridPolicyCatalogService {
                    p.version,p.name,p.severity,p.lifecycle,p.control_objective_id,p.provider,p.evaluation_mode,
                    p.artifact_types_json::text,p.native_kinds_json::text,
                    p.base_evidence_tiers_json::text,p.conditional_capabilities_json::text,platform.ai_grid_registered_framework_mappings(p.framework_mappings_json)::text as framework_mappings_json,
-                   p.release_family,p.release_wave
+                   p.release_family,p.release_wave,
+                   exists(select 1 from platform.ai_grid_policy_release_decisions r
+                           where r.policy_id=p.policy_id and r.policy_version=p.version and r.decision='APPROVED'
+                             and r.revoked_at is null and r.answer_key_run_id is not null
+                             and r.approved_package_digest=p.package_digest) reviewed_approval
               from platform.ai_grid_policy_distribution d join lateral (
                   select * from platform.ai_grid_policy_versions p where p.policy_id=d.policy_id
                   order by p.published_at desc nulls last,p.version desc limit 1) p on true
@@ -273,7 +277,7 @@ public class AiGridPolicyCatalogService {
                and (cast(:lifecycle as text) is null or p.lifecycle = cast(:lifecycle as text))
              order by p.provider,p.policy_id
             """, new MapSqlParameterSource().addValue("releaseFamily", family).addValue("lifecycle", lifecycleFilter),
-                (rs, n) -> new Distribution(rs.getString(1),rs.getBoolean(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getTimestamp(8).toInstant(),rs.getString(9),rs.getObject(10, UUID.class),rs.getString(11),rs.getString(12),rs.getString(13),rs.getString(14),rs.getString(15),rs.getString(16),rs.getString(17),rs.getString(18),rs.getString(19),rs.getString(20),rs.getString(21),rs.getString(22),rs.getString(23),rs.getString(24))));
+                (rs, n) -> new Distribution(rs.getString(1),rs.getBoolean(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getTimestamp(8).toInstant(),rs.getString(9),rs.getObject(10, UUID.class),rs.getString(11),rs.getString(12),rs.getString(13),rs.getString(14),rs.getString(15),rs.getString(16),rs.getString(17),rs.getString(18),rs.getString(19),rs.getString(20),rs.getString(21),rs.getString(22),rs.getString(23),rs.getString(24),rs.getBoolean(25))));
     }
 
     public PolicyDetail detail(String policyId, String version) { return TenantContext.runAsPlatform(() -> {
@@ -743,6 +747,6 @@ public class AiGridPolicyCatalogService {
     }
     public record PolicyVersion(String policyId, String version, String lifecycle, String packageDigest, String packageSourceRef) {}
     public record DistributionCommand(boolean available, String defaultSelection, String rolloutStage, List<String> canaryTenantIds, String pinnedVersion) {}
-    public record Distribution(String policyId, boolean available, String defaultSelection, String rolloutStage, String canaryTenantIdsJson, String pinnedVersion, String updatedBy, java.time.Instant updatedAt, String approvedPackageDigest, UUID releaseDecisionId, String version, String name, String severity, String lifecycle, String controlObjectiveId, String provider, String evaluationMode, String artifactTypesJson, String nativeKindsJson, String baseEvidenceTiersJson, String conditionalCapabilitiesJson, String frameworkMappingsJson, String releaseFamily, String releaseWave) {}
+    public record Distribution(String policyId, boolean available, String defaultSelection, String rolloutStage, String canaryTenantIdsJson, String pinnedVersion, String updatedBy, java.time.Instant updatedAt, String approvedPackageDigest, UUID releaseDecisionId, String version, String name, String severity, String lifecycle, String controlObjectiveId, String provider, String evaluationMode, String artifactTypesJson, String nativeKindsJson, String baseEvidenceTiersJson, String conditionalCapabilitiesJson, String frameworkMappingsJson, String releaseFamily, String releaseWave, boolean reviewedApproval) {}
     public record PolicyDetail(String policyId, String version, String name, String description, String severity, String lifecycle, String workflowClass, String defaultSelection, String controlObjectiveId, String objectiveName, String securityIntent, String remediationIntent, String provider, String evaluationMode, JsonNode evaluationDefinition, JsonNode baseEvidenceTiers, JsonNode conditionalCapabilities, JsonNode requiredCapabilities, JsonNode requiredRelationships, JsonNode requiredResourceFamilies, JsonNode nativeKinds, JsonNode requiredFacts, JsonNode frameworkMappings, JsonNode certificationParameterProfile, String packageDigest, String packageSourceRef, String releaseFamily, String releaseWave, String governanceOwner, String governanceStatus, boolean tenantConfigurable, String governanceNotes, String approvedBy, java.time.Instant approvedAt, java.time.Instant publishedAt, String evaluationSubject, JsonNode relationshipTypes, String applicabilityNotes) {}
 }

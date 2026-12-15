@@ -19,10 +19,13 @@ import org.springframework.stereotype.Service;
 public class AiGridCapabilityService {
     private static final List<String> DECISIVE = List.of("COMPLETE");
     /**
-     * Collected once for the subscription. RBAC_ASSIGNMENTS and BOT_CONFIGURATION are still registered by region on
-     * purpose: registering them here would turn on live rules that give wrong answers.
+     * Collected once for the subscription: the collector reports these families under the GLOBAL region, so a
+     * capability registered per region would never complete. BOT_CONFIGURATION is global because Azure Bot resources
+     * are; its only rule is AGCF-AGT-010 (the older bot rules that would have answered wrongly were deleted by V41/V42).
+     * RBAC_ASSIGNMENTS stays regional on purpose.
      */
-    private static final Set<String> AZURE_GLOBAL_CAPABILITIES = Set.of("AZURE_EFFECTIVE_ACCESS", "AZURE_SEARCH_MCP_SECURITY");
+    private static final Set<String> AZURE_GLOBAL_CAPABILITIES = Set.of("AZURE_EFFECTIVE_ACCESS", "AZURE_SEARCH_MCP_SECURITY",
+            "BOT_CONFIGURATION");
     private static final Set<String> AWS_GLOBAL_FAMILIES = Set.of("IAM_GLOBAL");
     private final NamedParameterJdbcTemplate jdbc;
     private final TenantSchemaExecutionService tenantExecution;

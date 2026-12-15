@@ -5,7 +5,7 @@
   "description": "The deletion setting is not on the approved list. Covers Bedrock knowledge base data sources.",
   "trueMeans": "The deletion setting is not on the approved list.",
   "falseMeans": "The deletion setting is on the approved list. Without an approved list the result is unknown.",
-  "securityIntent": "Prevent the risk condition described by AGCF-DAT-008.",
+  "securityIntent": "Make data deleted at the source leave the knowledge base the way you decided, so agents do not keep retrieving content that was removed.",
   "remediationIntent": "Change the data source's deletion setting, or approve it. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

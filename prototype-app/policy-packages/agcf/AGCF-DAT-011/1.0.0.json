@@ -5,7 +5,7 @@
   "description": "The search service has no identity and the data source names none, so only a key or password can work. Covers Azure AI Search data sources.",
   "trueMeans": "The search service has no identity and the data source names none, so only a key or password can work.",
   "falseMeans": "The data source names an identity. Azure hides other logins, so everything else is unknown.",
-  "securityIntent": "Prevent the risk condition described by AGCF-DAT-011.",
+  "securityIntent": "Connect search data sources with a managed identity, not a stored key or password that can leak and does not expire.",
   "remediationIntent": "Give the search service a managed identity and use it for the data source. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

@@ -140,6 +140,14 @@ class AzureRuleSettingsTest {
     }
 
     @Test
+    void botChannelTypeComesOnlyFromTheChannelName() throws Exception {
+        assertEquals("SlackChannel", attributes("AZURE_BOT_CHANNELS",
+                resource("bot/channels/SlackChannel", "{\"channelName\":\"SlackChannel\"}", "{}"), RoleEvidence.NONE).get("channelName"));
+        // The bot's kind is not a channel type, so a channel whose name was not returned has none.
+        assertNull(attributes("AZURE_BOT_CHANNELS", resource("bot/channels/x", "{}", "{}"), RoleEvidence.NONE).get("channelName"));
+    }
+
+    @Test
     void botIdentityAndToolLogin() throws Exception {
         assertEquals(false, attributes("AZURE_BOT_SERVICES", resource("b", "{\"msaAppType\":\"SingleTenant\",\"msaAppMSIResourceId\":\"\"}", "{}"), RoleEvidence.NONE)
                 .get("botManagedIdentityConfigured"));

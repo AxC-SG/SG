@@ -5,7 +5,7 @@
   "description": "The kind of tool is not on your list. Covers Foundry agent tools.",
   "trueMeans": "The kind of tool is not on your list.",
   "falseMeans": "The kind of tool is on your list. No list or no named kind is unknown.",
-  "securityIntent": "Prevent the risk condition described by AGCF-AGT-014.",
+  "securityIntent": "Limit agents to kinds of tool you reviewed, because each tool lets the model act outside the conversation.",
   "remediationIntent": "Remove the tool, or add its kind to your list. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

@@ -78,10 +78,8 @@ public class AzureAiGridFactProducer implements AiGridFactProducer {
         AiGridFactProducerSupport.copy(input, "principalType", "identity.principal_type_configured", facts);
         AiGridFactProducerSupport.copy(input, "conditionVersion", "identity.assignment_condition_version_configured", facts);
         if ("AZURE_BOT_CHANNELS".equals(input.resourceFamily())) {
-            AiGridFactProducerSupport.copy(input, "channelName", "bot.channel_type_configured", facts);
-            if (!input.attributes().hasNonNull("channelName")) {
-                AiGridFactProducerSupport.copy(input, "kind", "bot.channel_type_configured", facts);
-            }
+            // Only the channel's own name says its type; a blank name is no answer.
+            AiGridFactProducerSupport.copyWord(input, "channelName", "bot.channel_type_configured", facts);
         }
         if (input.attributes().path("tags").isObject()) {
             boolean hasOwner = false;

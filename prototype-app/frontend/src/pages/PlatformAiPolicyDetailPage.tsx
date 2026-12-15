@@ -5,7 +5,7 @@ import { api } from '../api/client';
 import { AsyncSection } from '../components/AsyncSection';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { usePageHeader } from '../app/pageHeaderState';
-import type { AiGridPlatformPolicyDetail, AiGridPolicyDistribution } from '../features/ai-security/types';
+import type { AiGridPlatformPolicyDetail, AiGridPolicyDistribution, AiGridPolicyReleaseReadiness } from '../features/ai-security/types';
 import { formatLabel, severityClassName } from '../features/cve-workbench/formatting';
 
 function labels(value?: unknown): string {
@@ -55,6 +55,33 @@ function Overview({ policy, detail, onGovernance }: { policy: AiGridPolicyDistri
   );
 }
 
+const READINESS_BLOCKERS: Record<string, string> = {
+  FRESH_PASSING_ANSWER_KEY_REQUIRED: 'No fresh, certified, passing answer-key run for this exact package digest.',
+  PASSING_PRECISION_REVIEW_REQUIRED: 'No passing precision review for this exact package digest.',
+  POLICY_LIFECYCLE_NOT_RELEASABLE: 'This lifecycle cannot be approved.',
+};
+
+/** Read-only view of the evidence the approval gate checks; the evidence itself is recorded through the validation API. */
+function ReleaseEvidence({ readiness }: { readiness: ReturnType<typeof useQuery<AiGridPolicyReleaseReadiness>> }) {
+  return (
+    <div className="cvd2-panel"><div className="cvd2-panel-hdr">Release evidence</div>
+      {readiness.isPending ? <p className="panel-caption" role="status">Loading release evidence…</p>
+        : readiness.isError || !readiness.data ? <p className="notice error">Release evidence could not be loaded.</p>
+        : (
+          <>
+            <div className="cvd-tech-attrs">
+              <div className="cvd-tech-attr"><span className="cvd-tech-attr-label">Answer-key run</span><span className="cvd-tech-attr-value mono">{readiness.data.answerKeyRunId ?? 'Missing'}</span></div>
+              <div className="cvd-tech-attr"><span className="cvd-tech-attr-label">Precision review</span><span className="cvd-tech-attr-value mono">{readiness.data.precisionReviewId ?? (readiness.data.blockers.includes('PASSING_PRECISION_REVIEW_REQUIRED') ? 'Missing' : 'Not required')}</span></div>
+              <div className="cvd-tech-attr"><span className="cvd-tech-attr-label">Latest decision</span><span className="cvd-tech-attr-value">{readiness.data.latestDecision ?? 'None'}</span></div>
+            </div>
+            {readiness.data.ready ? <p className="panel-caption">The approval gates have passed for this version.</p>
+              : <ul className="panel-caption">{readiness.data.blockers.map((blocker) => <li key={blocker}>{READINESS_BLOCKERS[blocker] ?? blocker}</li>)}</ul>}
+          </>
+        )}
+    </div>
+  );
+}
+
 export function PlatformAiPolicyDetailPage({ policyId }: { policyId: string }) {
   const navigate = useNavigate(); const client = useQueryClient();
   const [tab, setTab] = React.useState<'overview' | 'governance'>('overview'); const [note, setNote] = React.useState(''); const [reason, setReason] = React.useState(''); const [cohort, setCohort] = React.useState<string[]>([]); const [actionMessage, setActionMessage] = React.useState<string | null>(null); const [confirmPublishAll, setConfirmPublishAll] = React.useState(false);
@@ -63,10 +90,11 @@ export function PlatformAiPolicyDetailPage({ policyId }: { policyId: string }) {
   usePageHeader(policy ? { title: policy.name } : null);
   const detail = useQuery({ queryKey: ['platform-ai-grid-policy-detail', policyId, policy?.version], queryFn: () => api.getPlatformAiGridPolicyDetail(policyId, policy!.version), enabled: Boolean(policy) });
   const tenants = useQuery({ queryKey: ['platform-ai-grid-active-tenants'], queryFn: api.listTenants });
-  const refresh = () => { void client.invalidateQueries({ queryKey: ['platform-ai-grid-policies'] }); void client.invalidateQueries({ queryKey: ['platform-ai-grid-policy-detail', policyId] }); };
+  const readiness = useQuery({ queryKey: ['platform-ai-grid-policy-readiness', policyId], queryFn: () => api.getPlatformAiGridPolicyReleaseReadiness(policyId), enabled: Boolean(policy) && tab === 'governance' });
+  const refresh = () => { void client.invalidateQueries({ queryKey: ['platform-ai-grid-policies'] }); void client.invalidateQueries({ queryKey: ['platform-ai-grid-policy-detail', policyId] }); void client.invalidateQueries({ queryKey: ['platform-ai-grid-policy-readiness', policyId] }); };
   const onSuccess = (message: string) => { setActionMessage(message); refresh(); };
   const onError = (error: Error) => setActionMessage(`Action failed: ${error.message}`);
-  const approve = useMutation({ mutationFn: () => api.approvePlatformAiGridPolicy(policyId, note.trim()), onSuccess: (result) => onSuccess(result.approved ? 'Policy approved successfully.' : `Approval blocked: ${result.reason ?? 'release gates have not passed.'}`), onError });
+  const approve = useMutation({ mutationFn: () => api.approvePlatformAiGridPolicy(policyId, note.trim(), policy?.version), onSuccess: (result) => onSuccess(result.approved ? 'Policy approved successfully.' : `Approval blocked: ${result.reason ?? 'release gates have not passed.'}`), onError });
   const devDeploy = useMutation({ mutationFn: () => api.deployPlatformAiGridPolicyToDev(policyId, cohort, note.trim()), onSuccess: () => onSuccess('Policy deployed to the selected dev/test tenants.'), onError });
   const publish = useMutation({ mutationFn: (publishAll: boolean) => api.publishPlatformAiGridPolicy(policyId, publishAll ? [] : cohort, publishAll), onSuccess: () => { setConfirmPublishAll(false); onSuccess('Policy publication started.'); }, onError: (error: Error) => { setConfirmPublishAll(false); onError(error); } });
   const deprecate = useMutation({ mutationFn: () => api.deprecatePlatformAiGridPolicy(policyId, reason.trim()), onSuccess: () => onSuccess('Policy deprecated successfully.'), onError });
@@ -76,7 +104,15 @@ export function PlatformAiPolicyDetailPage({ policyId }: { policyId: string }) {
   const activeTenants = (tenants.data ?? []).filter((tenant) => tenant.status === 'ACTIVE');
   const busy = approve.isPending || devDeploy.isPending || publish.isPending || deprecate.isPending;
   // Each disabled lifecycle action states the condition it is waiting for, derived from its own disabled rule.
-  const approveHint = policy.lifecycle !== 'VALIDATED' ? `Approval is available while the policy is VALIDATED (now ${policy.lifecycle}).` : !note.trim() ? 'Add an evidence note to approve.' : null;
+  // A published rule whose approval came from a migration, not the release gates, can be approved in place:
+  // it stays live and its distribution is unchanged.
+  const reviewPublished = policy.lifecycle === 'PUBLISHED' && !policy.reviewedApproval;
+  const canApprove = policy.lifecycle === 'VALIDATED' || reviewPublished;
+  const approveHint = policy.lifecycle === 'PUBLISHED' && policy.reviewedApproval ? 'This published version already has a reviewed approval.'
+    : !canApprove ? `Approval is available while the policy is VALIDATED, or PUBLISHED without a reviewed approval (now ${policy.lifecycle}).`
+    : !note.trim() ? 'Add an evidence note to approve.'
+    : reviewPublished ? 'This published version has no reviewed approval. Approving it needs a passing answer-key run and precision review for this version; it stays live and its distribution does not change.'
+    : null;
   const deployHint = policy.lifecycle !== 'VALIDATED' ? `Dev/test deployment is available while the policy is VALIDATED (now ${policy.lifecycle}).` : !cohort.length || !note.trim() ? 'Choose at least one canary tenant and add an evidence note to deploy to dev/test.' : null;
   const publishHint = policy.lifecycle !== 'APPROVED' ? `Publishing is available once the policy is APPROVED (now ${policy.lifecycle}).` : !cohort.length ? 'Choose canary tenants to publish a canary, or publish to all active tenants.' : null;
   const deprecateHint = policy.lifecycle === 'DEPRECATED' ? 'This policy is already deprecated.' : !reason.trim() ? 'Add a deprecation reason to deprecate.' : null;
@@ -87,7 +123,7 @@ export function PlatformAiPolicyDetailPage({ policyId }: { policyId: string }) {
       {tab === 'overview' ? <Overview policy={policy} detail={detail.data} onGovernance={() => setTab('governance')} /> : (
         <div className="cvd2-tab-content"><div className="cvd2-overview-body"><div className="cvd2-overview-main">
           <div className="cvd2-panel"><div className="cvd2-panel-hdr">Governance actions</div><p className="panel-caption">Platform owners control approval, rollout lifecycle, and tenant publication. Tenant findings and artifact results are intentionally not shown here.</p>{actionMessage ? <p className={`notice ${actionMessage.startsWith('Action failed') || actionMessage.startsWith('Approval blocked') ? 'error' : 'success'}`} role="status">{actionMessage}</p> : null}
-            <label>Approval evidence / decision note<textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="Describe the review evidence supporting approval or rollout" /></label><div className="button-row"><button type="button" className="btn btn-primary" disabled={approve.isPending || policy.lifecycle !== 'VALIDATED' || !note.trim()} onClick={() => approve.mutate()}>{approve.isPending ? 'Approving…' : 'Approve policy'}</button></div>{approveHint ? <p className="panel-caption">{approveHint}</p> : null}
+            <label>Approval evidence / decision note<textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="Describe the review evidence supporting approval or rollout" /></label><div className="button-row"><button type="button" className="btn btn-primary" disabled={approve.isPending || !canApprove || !note.trim()} onClick={() => approve.mutate()}>{approve.isPending ? 'Approving…' : 'Approve policy'}</button></div>{approveHint ? <p className="panel-caption">{approveHint}</p> : null}
             <label>Canary tenants<select multiple value={cohort} onChange={(event) => setCohort(Array.from(event.target.selectedOptions, (option) => option.value))} disabled={!activeTenants.length}>{activeTenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.name ?? tenant.id}</option>)}</select></label>
             <p className="panel-caption">{tenants.isPending ? 'Loading active tenants…' : tenants.isError ? 'Active tenants could not be loaded, so no canary cohort can be chosen.' : !activeTenants.length ? 'No active tenants are available for a canary cohort.' : `${cohort.length} of ${activeTenants.length} active tenant${activeTenants.length === 1 ? '' : 's'} selected.`}</p>
             {tenants.isError ? <div className="button-row"><button type="button" className="btn btn-secondary btn-sm" onClick={() => void tenants.refetch()} disabled={tenants.isFetching}>{tenants.isFetching ? 'Retrying…' : 'Retry tenants'}</button></div> : null}
@@ -95,7 +131,7 @@ export function PlatformAiPolicyDetailPage({ policyId }: { policyId: string }) {
             {deployHint ? <p className="panel-caption">{deployHint}</p> : null}{publishHint ? <p className="panel-caption">{publishHint}</p> : null}
             <label>Deprecation reason<input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Why this policy is being retired" /></label><div className="button-row"><button type="button" className="btn btn-secondary" disabled={deprecate.isPending || policy.lifecycle === 'DEPRECATED' || !reason.trim()} onClick={() => deprecate.mutate()}>{deprecate.isPending ? 'Deprecating…' : 'Deprecate policy'}</button></div>{deprecateHint ? <p className="panel-caption">{deprecateHint}</p> : null}
             {busy ? <p className="panel-caption" role="status">Working…</p> : null}
-          </div><div className="cvd2-panel"><div className="cvd2-panel-hdr">Governance boundary</div><p>This page manages the platform-owned catalog definition and rollout state. Tenant administrators manage only the tenant configuration exposed by the published policy.</p></div>
+          </div><ReleaseEvidence readiness={readiness} /><div className="cvd2-panel"><div className="cvd2-panel-hdr">Governance boundary</div><p>This page manages the platform-owned catalog definition and rollout state. Tenant administrators manage only the tenant configuration exposed by the published policy.</p></div>
         </div></div></div>
       )}
       <ConfirmDialog

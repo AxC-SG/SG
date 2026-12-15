@@ -5,7 +5,7 @@
   "description": "The identity holds an owner-like role on a place that is not on your list or below it. Covers Azure AI identities.",
   "trueMeans": "The identity holds an owner-like role on a place that is not on your list or below it.",
   "falseMeans": "Every owner-like role is on an approved place. No list, conditions or unread roles are unknown.",
-  "securityIntent": "Prevent the risk condition described by AGCF-AGT-015.",
+  "securityIntent": "Keep the powerful roles of AI identities to the places you approved, so a misled agent cannot change resources anywhere else.",
   "remediationIntent": "Remove the role or give it only on the AI resource. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

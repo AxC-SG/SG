@@ -526,6 +526,29 @@ A separate platform-owner-only track gates what AI Grid content ever reaches ten
 - **Release certification** (`AiGridR1CertificationService`, `AiGridR2CertificationService`) — combines platform-computed evidence with externally attested operational gates into an immutable release manifest (`ai_grid_release_manifest_items`, update/delete blocked by a database trigger).
 - **Portfolio** (`AiGridPolicyPortfolioService`) — reads the registered OWASP GenAI LLM Top 10 2026 and OWASP Agentic Top 10 2026 control sets; computes tenant breadth/effective coverage for current or retained historical epochs; and maintains a RICE-scored intake backlog. Package grouping uses `release_family`, not an `AGCF-` naming convention. A mapping counts as effective only when its policy is distributed to the tenant, REQUIRED/ENABLED, applicable, and decision-ready; PREVIEW is visible but excluded from effective coverage.
 - **Tenant policy configuration** — AI Grid owns selections, scopes, artifact overrides, and parameters; assessment reads only these governed records.
+- **Reviewed approval of a live rule** — `approvePolicy` accepts a PUBLISHED version through the same gates as a VALIDATED one: a fresh, certified, passing answer-key run for the exact package digest, a passing precision review where required (phase-1 rules and HIGH/CRITICAL), and an approver who is not the author. It records an APPROVED release decision with `answer_key_run_id` and `precision_review_id`, and nothing else: lifecycle, digest, distribution, pins and tenant selections stay as they are. The request may name the version (`version` in the approve body); the Governance tab sends the version it shows, so a live 1.0.0 with a 2.0.0 preview can be approved. The tab enables "Approve policy" for a PUBLISHED rule with no reviewed approval and shows a read-only **Release evidence** panel (answer-key run, precision review, latest decision, what is missing).
+- **Release blockers** (`AiGridPolicyShippingStatusService`) — release stays blocked while an available rule's live version has no reviewed approval (an unrevoked APPROVED decision for that version and digest that names an answer-key run; migration-written approvals name none), or while it has placeholder control text (the generated "Detects when … using only declared evidence.", "Prevent the risk condition described by …" or "Correct the provider configuration or relationship and reassess …") or no owner.
+
+#### Operator checklist: approving a rule
+
+Approvals are made by a platform owner who did not author the rule. Never write approvals in migrations or seed scripts. For each rule:
+
+1. **Answer key.** The phase-1 corpus (`ai-grid/certification/agcf-phase-1-answer-key-corpus.json`, six cases per rule: secure, insecure, missing evidence, stale evidence, capability failure, proxy versus verified) is bootstrapped as DRAFT environments (`POST /api/platform/ai-grid/validation/releases/phase-1/certification-corpus/bootstrap`), certified by the security reviewer (`…/certification-corpus/certify`), then run against an answer-key tenant scan and recorded with `POST /api/platform/ai-grid/validation/answer-keys/{environmentId}/runs`. The run must be bound to real platform assessments and match the rule's current digest.
+2. **Precision review.** `POST /api/platform/ai-grid/validation/precision-reviews` for the exact version, add samples bound to real assessments, two independent labels per sample (adjudicate disagreements), a bias assessment, then finalize. It must pass the Wilson lower bound.
+3. **Approve.** Governance tab → Approve policy, with an evidence note. Check the Release evidence panel first; a blocked approval is recorded with its reasons.
+4. **Dev/test** (VALIDATED rules only). Deploy to dev/test tenants and record the result in the approval note.
+5. **Canary.** Publish canary to named tenants (APPROVED rules); review findings and coverage gaps.
+6. **Publish all.** Publish to all active tenants once the canary is clean.
+
+A live rule (already PUBLISHED) needs only steps 1–3; it stays live throughout. Recording answer-key runs and precision samples and labels is API-only today; the Governance tab shows the result but cannot start them.
+
+Answer-key coverage: the corpus has six cases for every rule in the phase-1 manifest (the 41 live rules, the 21 other paused rules and the 7 V43 rules). The ten 2.0.0 previews of live rules (AGCF-AGT-003, -AGT-004, -AGT-005, -AGT-008, -MCP-002, -SVC-001, -SVC-002, -SVC-005, -SVC-006, -SVC-007) are not in the manifest and have no cases.
+
+#### Control text
+
+Platform V44 replaced the placeholder "why it matters" text (security intent) of the 20 paused rules that had it (AGCF-AGT-011 to -016, -DAT-005 to -012, -GRD-010, -MDL-004, -SVC-008 to -011) with real text; their descriptions and fixes were already real. The text is part of each package, so each got a new digest (compiled by `scripts/compile-ai-grid-phase1.mjs`, corpus digests updated); no approval was involved.
+
+Not changed: 26 live rules still carry placeholder text, so release stays blocked on them. A live package is approved by its digest, and the database refuses a new digest on a PUBLISHED version without an approval for it; changing the digest of a phase-1 version also pauses that rule's distribution (`invalidate_ai_grid_phase_1_preview_on_digest_change`), so the 2.0.0 previews of live rules (four of which have placeholder text) were not edited either. Their text needs a new reviewed version.
 
 ### Phase 1 Coverage Expansion Status
 
@@ -561,6 +584,10 @@ AGCF-AWS-044 (no S3 default encryption) is folded into AGCF-DAT-014: S3 has encr
 **New AWS permissions.** Two collector scopes report whether a permission the customer must grant was given: `S3_ENCRYPTION` (`s3:GetEncryptionConfiguration`, capability `AWS_S3_ENCRYPTION`) and `AWS_VECTOR_STORE_ACCESS` (`aoss:ListAccessPolicies`, `aoss:GetAccessPolicy`, capability `AWS_VECTOR_STORE_ACCESS`). They carry no resources; the settings ride on the S3 bucket and collection resources. When AWS refuses the read the scope is UNAUTHORIZED, the rule's result is `NO_DECISION`/`CAPABILITY_UNAVAILABLE` (shown as not assessed) and the coverage gap names the permission to add; it never passes or fails and never closes a finding. Both actions are in the read-only policy template (`scout-ai-inventory-readonly-v2.json`), the permission matrix and the preflight probes.
 
 **Not rebuilt.** AGCF-AZR-069 (Foundry MCP private endpoint): an MCP server's own endpoint is not an Azure resource the collector reads, and the live AGCF-SVC-007 already judges the Foundry account's private endpoints.
+
+**Leftover tenant rows (tenant V103).** Tenant V103 deletes the selections, parameters, scopes, per-resource overrides and stored assessments of the 174 rules V41 and V42 deleted or renamed (the same named list as tenant V102). An assessment a finding still points to is kept as that finding's evidence; selection history is kept.
+
+**AGCF-AGT-010 (bot channels).** The rule never decided: Azure Bot resources are collected once per subscription (region GLOBAL), but the `BOT_CONFIGURATION` capability was registered per region, so it never completed. It is now registered once for the subscription (`AiGridCapabilityService`). The collector also records the channel type from `properties.channelName` (for example `DirectLineChannel`); the fact no longer falls back to the resource's `kind`, which describes the bot, not the channel. A channel whose name was not returned decides nothing. The default approved list is `DirectLineChannel`, so a bot with the default Web Chat channel fails until the tenant approves `WebChatChannel`.
 
 ### Missing connector evidence
 

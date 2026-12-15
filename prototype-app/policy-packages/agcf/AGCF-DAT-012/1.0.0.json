@@ -5,7 +5,7 @@
   "description": "Public access is on and the firewall allows every network. Covers Azure Storage accounts that AI resources use.",
   "trueMeans": "Public access is on and the firewall allows every network.",
   "falseMeans": "Public access is off, or the firewall blocks networks by default. Settings that were not returned are unknown.",
-  "securityIntent": "Prevent the risk condition described by AGCF-DAT-012.",
+  "securityIntent": "Accept traffic to AI data stores only from networks you chose, so stored data is not reachable from anywhere on the internet.",
   "remediationIntent": "Set the storage firewall to deny by default. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

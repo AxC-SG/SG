@@ -5,7 +5,7 @@
   "description": "The domain has no VPC. Covers SageMaker domains.",
   "trueMeans": "The domain has no VPC.",
   "falseMeans": "The domain has a VPC. The rule does not check whether that VPC also allows direct internet access.",
-  "securityIntent": "Prevent the risk condition described by AGCF-SVC-009.",
+  "securityIntent": "Keep AI workspaces inside a private network, so their notebooks and jobs are not reachable through public endpoints.",
   "remediationIntent": "Create the domain in a VPC. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

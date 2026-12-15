@@ -5,7 +5,7 @@
   "description": "The guardrail has no personal-data filters, and an agent that uses it reaches confirmed sensitive data. Covers Bedrock guardrails.",
   "trueMeans": "The guardrail has no personal-data filters, and an agent that uses it reaches confirmed sensitive data.",
   "falseMeans": "The guardrail has at least one personal-data filter. If no agent using it reaches sensitive data, the rule does not apply. Unchecked data is unknown.",
-  "securityIntent": "Prevent the risk condition described by AGCF-GRD-010.",
+  "securityIntent": "Stop agents that reach sensitive data from returning personal data in their answers.",
   "remediationIntent": "Add personal-data filters to the guardrail, publish a new version and use it in the agent. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

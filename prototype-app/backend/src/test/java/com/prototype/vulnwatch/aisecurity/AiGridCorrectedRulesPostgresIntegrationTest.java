@@ -125,6 +125,8 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
                 new Fixture("SVC-006", accounts, OTHER, accounts, "effectivePublicNetworkExposure", true, false, null),
                 new Fixture("SVC-007", accounts, OTHER, accounts, "privateEndpointApproved", false, true, null),
                 new Fixture("AGT-006", "AZURE_BOT_SERVICES", "AI_AGENT", "AZURE_BOT_SERVICES", "botManagedIdentityConfigured", false, true, null),
+                // Bot channels are scanned once for the subscription; their capability must be too, or AGT-010 never decides.
+                new Fixture("AGT-010", "AZURE_BOT_CHANNELS", OTHER, "AZURE_BOT_CHANNELS", "channelName", "SlackChannel", "DirectLineChannel", null),
                 new Fixture("AGT-007", "AZURE_FOUNDRY_AGENTS", "AI_AGENT", "AZURE_FOUNDRY_AGENTS", "codeInterpreterEnabled", true, false, null),
                 new Fixture("SVC-002", "AZURE_SEARCH_SERVICES", OTHER, "AZURE_SEARCH_SERVICES", "searchLocalAuthEnabled", true, false, null),
                 new Fixture("MDL-001", "AZURE_FOUNDRY_DEPLOYMENTS", "AI_MODEL", "AZURE_FOUNDRY_DEPLOYMENTS", "modelName", "bad.model", "good.model", ""),

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "name": "AI data store does not block public access",
   "description": "The store's settings do not stop it from being made public: one of the four S3 public-access blocks is off for both the bucket and the account, or the Azure Storage account allows public blob access. When the store is already public, AGCF-DAT-002 or AGCF-DAT-004 reports it instead. Covers S3 buckets and Azure Storage accounts that AI resources use.",
-  "securityIntent": "Prevent the risk condition described by AGCF-DAT-006.",
+  "securityIntent": "Make sure one setting change cannot make an AI data store public, so training and retrieval data stay private.",
   "remediationIntent": "Turn on all four S3 public-access blocks, or turn off public blob access on the Storage account. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

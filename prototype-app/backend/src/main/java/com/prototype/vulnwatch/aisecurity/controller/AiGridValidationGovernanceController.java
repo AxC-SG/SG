@@ -163,7 +163,8 @@ public class AiGridValidationGovernanceController {
 
     @PostMapping("/policies/{policyId}/approve")
     public PolicyApproval approve(@PathVariable String policyId, @RequestBody(required = false) ApprovalCommand command) {
-        return governance.approvePolicy(policyId, command == null ? null : command.tenantTestNote(), actor());
+        return governance.approvePolicy(policyId, command == null ? null : command.version(),
+                command == null ? null : command.tenantTestNote(), actor());
     }
 
     @PostMapping("/policies/{policyId}/dev-deploy")
@@ -223,6 +224,6 @@ public class AiGridValidationGovernanceController {
 
     public record BiasCommand(boolean passed, String rationale) {}
     public record RevokeCommand(String reason) {}
-    public record ApprovalCommand(String tenantTestNote) {}
+    public record ApprovalCommand(String tenantTestNote, String version) {}
     public record DevDeployCommand(List<UUID> targetTenantIds, String testNote) {}
 }
