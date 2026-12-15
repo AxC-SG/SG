@@ -46,7 +46,7 @@ public class AiGridPolicyShippingStatusService {
                     "digest", entry.getValue())) == 1).count();
             long pending = count("select count(*) from platform.ai_grid_policy_rollout_tasks where status in ('PENDING','PROCESSING','WAITING_FOR_SNAPSHOT','FAILED')", Map.of());
             List<String> blockers = new java.util.ArrayList<>();
-            if (expected != 62) blockers.add("Expected 62 bundled policies but found " + expected);
+            if (expected != 69) blockers.add("Expected 69 bundled policies but found " + expected);
             if (installed != expected) blockers.add("Bundled catalog is not fully installed");
             if (digestMatched != expected) blockers.add("One or more bundled package digests are missing or invalid");
             // An approval that names no answer-key run and no precision review was written by a migration or a

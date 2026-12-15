@@ -338,6 +338,42 @@
       "packageSourceRef": "policy-packages/agcf/AGCF-DAT-012/1.0.0.json"
     },
     {
+      "policyId": "AGCF-DAT-013",
+      "version": "1.0.0",
+      "digest": "2daca9054d3b5c7b7eeb073920791ec92f8090fa8756834734e494d461562d90",
+      "provider": "MULTI_CLOUD",
+      "controlObjectiveId": "AGCF-OBJ-DAT-013",
+      "evaluationMode": "ARTIFACT_FACTS",
+      "defaultSelection": "ENABLED",
+      "releaseFamily": "AGCF_PHASE_1",
+      "wave": "PHASE_1",
+      "packageSourceRef": "policy-packages/agcf/AGCF-DAT-013/1.0.0.json"
+    },
+    {
+      "policyId": "AGCF-DAT-014",
+      "version": "1.0.0",
+      "digest": "6b579882a8d795843ff45078508ba043c8b0b9ff797b49e611651585b5ee80b5",
+      "provider": "MULTI_CLOUD",
+      "controlObjectiveId": "AGCF-OBJ-DAT-014",
+      "evaluationMode": "ARTIFACT_FACTS",
+      "defaultSelection": "DISABLED",
+      "releaseFamily": "AGCF_PHASE_1",
+      "wave": "PHASE_1",
+      "packageSourceRef": "policy-packages/agcf/AGCF-DAT-014/1.0.0.json"
+    },
+    {
+      "policyId": "AGCF-DAT-015",
+      "version": "1.0.0",
+      "digest": "8832b4e9e5ae95c78b35ba883d6998f3e8f75a3139e3ecc3b55e66948e1a6149",
+      "provider": "AWS",
+      "controlObjectiveId": "AGCF-OBJ-DAT-015",
+      "evaluationMode": "ARTIFACT_FACTS",
+      "defaultSelection": "ENABLED",
+      "releaseFamily": "AGCF_PHASE_1",
+      "wave": "PHASE_1",
+      "packageSourceRef": "policy-packages/agcf/AGCF-DAT-015/1.0.0.json"
+    },
+    {
       "policyId": "AGCF-GRD-001",
       "version": "1.0.0",
       "digest": "b86c737d389249fab8e391767ba555658a57db3ff87a4dc972789f95eca77b3d",
@@ -530,6 +566,18 @@
       "packageSourceRef": "policy-packages/agcf/AGCF-MDL-004/1.0.0.json"
     },
     {
+      "policyId": "AGCF-MDL-005",
+      "version": "1.0.0",
+      "digest": "b830e7c726f661eacd711eb8ddb9db566a50509fe7f9c9479e284e0013f84c89",
+      "provider": "AWS",
+      "controlObjectiveId": "AGCF-OBJ-MDL-005",
+      "evaluationMode": "ARTIFACT_FACTS",
+      "defaultSelection": "DISABLED",
+      "releaseFamily": "AGCF_PHASE_1",
+      "wave": "PHASE_1",
+      "packageSourceRef": "policy-packages/agcf/AGCF-MDL-005/1.0.0.json"
+    },
+    {
       "policyId": "AGCF-SVC-001",
       "version": "1.0.0",
       "digest": "d454f189350558ffe40d53228e315a8356bc043be1db0d968461ba2c95d82f63",
@@ -672,6 +720,42 @@
       "releaseFamily": "AGCF_PHASE_1",
       "wave": "PHASE_1",
       "packageSourceRef": "policy-packages/agcf/AGCF-SVC-012/1.0.0.json"
+    },
+    {
+      "policyId": "AGCF-SVC-013",
+      "version": "1.0.0",
+      "digest": "e00e1b32ccb7ff0d4ec67433aef55b00fc029dc1df387c9f212539630560c3b8",
+      "provider": "AZURE",
+      "controlObjectiveId": "AGCF-OBJ-SVC-013",
+      "evaluationMode": "ARTIFACT_FACTS",
+      "defaultSelection": "ENABLED",
+      "releaseFamily": "AGCF_PHASE_1",
+      "wave": "PHASE_1",
+      "packageSourceRef": "policy-packages/agcf/AGCF-SVC-013/1.0.0.json"
+    },
+    {
+      "policyId": "AGCF-SVC-014",
+      "version": "1.0.0",
+      "digest": "e1d05fcc0e24eb62d847bc62f13c8d88a4a55e92abd3f828370fce8b8b21be4e",
+      "provider": "AZURE",
+      "controlObjectiveId": "AGCF-OBJ-SVC-014",
+      "evaluationMode": "ARTIFACT_FACTS",
+      "defaultSelection": "ENABLED",
+      "releaseFamily": "AGCF_PHASE_1",
+      "wave": "PHASE_1",
+      "packageSourceRef": "policy-packages/agcf/AGCF-SVC-014/1.0.0.json"
+    },
+    {
+      "policyId": "AGCF-SVC-015",
+      "version": "1.0.0",
+      "digest": "1828e738a91f949cb95b4c338722be65ac05eaf89778171d612132fa400fc9ca",
+      "provider": "AZURE",
+      "controlObjectiveId": "AGCF-OBJ-SVC-015",
+      "evaluationMode": "ARTIFACT_FACTS",
+      "defaultSelection": "DISABLED",
+      "releaseFamily": "AGCF_PHASE_1",
+      "wave": "PHASE_1",
+      "packageSourceRef": "policy-packages/agcf/AGCF-SVC-015/1.0.0.json"
     },
     {
       "policyId": "AGCF-XSP-001",

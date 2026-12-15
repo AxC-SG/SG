@@ -236,6 +236,23 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
     }
 
 
+    /** The platform V43 hardening rules are paused: a normal scan of a failing resource neither assesses nor opens a finding. */
+    @Test
+    void pausedHardeningRulesNeverRunLive() {
+        Tenant tenant = provision("Paused Hardening Co", "paused-hardening-co");
+        run(tenant, new Fixture("DAT-013", "S3_EXPOSURE", "DATA_STORE", "AWS_S3_BUCKET", "", null, null, null),
+                Map.of("s3TlsEnforced", false, "s3CustomerManagedKeyConfigured", false), Instant.now(), ScopeStatus.COMPLETE);
+        run(tenant, new Fixture("SVC-013", "AZURE_ML_WORKSPACES", OTHER, "AZURE_ML_WORKSPACES", "", null, null, null),
+                Map.of("azureMlManagedNetworkEnabled", false), Instant.now(), ScopeStatus.COMPLETE);
+        Map<String, Object> ids = Map.of("ids", List.of("AGCF-DAT-013", "AGCF-DAT-014", "AGCF-DAT-015", "AGCF-MDL-005",
+                "AGCF-SVC-013", "AGCF-SVC-014", "AGCF-SVC-015"));
+        tenantExecution.run(tenant, () -> {
+            assertEquals(0, jdbc.queryForObject("select count(*) from ai_grid_assessments where policy_id in (:ids)", ids, Integer.class));
+            assertEquals(0, jdbc.queryForObject("select count(*) from findings where policy_id in (:ids)", ids, Integer.class));
+            return null;
+        });
+    }
+
     private List<String> open(Tenant tenant, String kind) {
         return tenantExecution.run(tenant, () -> jdbc.queryForList("""
                 select f.policy_id from findings f join finding_subjects s on s.finding_id=f.id
@@ -277,10 +294,12 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
     }
 
     private String latest(Tenant tenant, String rule, String kind) {
-        String decision = tenantExecution.run(tenant, () -> jdbc.queryForObject("""
+        List<String> decisions = tenantExecution.run(tenant, () -> jdbc.queryForList("""
                 select r.decision from ai_grid_assessments r join ai_security_artifacts a on a.id=r.subject_id
                  where r.policy_id=:rule and a.native_kind=:kind order by r.evaluated_at desc, r.evaluation_as_of desc limit 1
                 """, Map.of("rule", "AGCF-" + rule, "kind", kind), String.class));
+        // A rule that did not run (for example a paused one) has no decision.
+        String decision = decisions.isEmpty() ? "NOT_RUN" : decisions.get(0);
         return "NO_DECISION".equals(decision) ? "UNKNOWN" : decision;
     }
 

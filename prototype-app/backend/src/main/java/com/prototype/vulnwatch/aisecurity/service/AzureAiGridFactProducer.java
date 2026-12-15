@@ -168,6 +168,10 @@ public class AzureAiGridFactProducer implements AiGridFactProducer {
         AiGridFactProducerSupport.copy(input, "foundryAuthAuthoritative", "mcp.outbound_auth_configured", facts);
         // Provider-neutral wildcard permissions (AGCF-AGT-005); AWS reports wildcard IAM actions.
         AiGridFactProducerSupport.copy(input, "highImpactWildcardPermission", "identity.wildcard_permission_observed", facts);
+        // Provider-neutral store settings (AGCF-DAT-013, AGCF-DAT-014); AWS reports them for S3 and vector stores.
+        AiGridFactProducerSupport.copy(input, "storageSecureTransferTlsBaseline", "data.store_encrypted_transport_enforced", facts);
+        AiGridFactProducerSupport.copy(input, "storageCustomerManagedKey", "data.store_customer_managed_key_configured", facts);
+        AiGridFactProducerSupport.copy(input, "encryptionCustomerManagedKey", "data.store_customer_managed_key_configured", facts);
         // Provider-neutral store setting (AGCF-DAT-006); AWS reports an incomplete S3 public-access block.
         AiGridFactProducerSupport.copy(input, "storagePublicBlobAccess", "data.public_access_allowed_configured", facts);
         return List.copyOf(facts);

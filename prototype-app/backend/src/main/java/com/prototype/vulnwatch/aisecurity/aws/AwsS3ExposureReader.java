@@ -14,15 +14,19 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import software.amazon.awssdk.awscore.exception.AwsServiceException;
 import software.amazon.awssdk.services.s3.S3Client;
+import com.prototype.vulnwatch.aisecurity.model.AiSecurityContracts.ScopeStatus;
 import software.amazon.awssdk.services.s3.model.GetBucketAclRequest;
+import software.amazon.awssdk.services.s3.model.GetBucketEncryptionRequest;
 import software.amazon.awssdk.services.s3.model.GetBucketPolicyRequest;
 import software.amazon.awssdk.services.s3.model.GetBucketPolicyStatusRequest;
 import software.amazon.awssdk.services.s3.model.GetPublicAccessBlockRequest;
 import software.amazon.awssdk.services.s3control.S3ControlClient;
 
 /**
- * Reads one bucket's public-access settings. A setting that cannot be read is left out, never recorded as
- * safe, so rules that need it report UNKNOWN. Policy bodies are read in memory and never stored.
+ * Reads one bucket's public-access, transport and encryption settings. A setting that cannot be read is left out,
+ * never recorded as safe, so rules that need it report UNKNOWN. Policy bodies are read in memory and never stored.
+ * Default encryption needs its own permission, so whether it was readable is reported for the whole scan
+ * ({@link #encryptionStatus()}), and a tenant that has not granted it sees "permission needed".
  */
 final class AwsS3ExposureReader {
     static final String POLICY_STATUS = "s3:GetBucketPolicyStatus";
@@ -30,6 +34,8 @@ final class AwsS3ExposureReader {
     static final String ACL = "s3:GetBucketAcl";
     static final String BUCKET_BLOCK = "s3:GetBucketPublicAccessBlock";
     static final String ACCOUNT_BLOCK = "s3:GetAccountPublicAccessBlock";
+    static final String ENCRYPTION = "s3:GetEncryptionConfiguration";
+    private static final Pattern OBJECT_RESOURCE = Pattern.compile("arn:[a-z-]+:s3:::(.+)");
     private static final Set<String> PUBLIC_GROUPS = Set.of(
             "http://acs.amazonaws.com/groups/global/AllUsers",
             "http://acs.amazonaws.com/groups/global/AuthenticatedUsers");
@@ -44,6 +50,8 @@ final class AwsS3ExposureReader {
     private Block accountBlock;
     private boolean accountBlockDenied;
     private boolean accountBlockRead;
+    private boolean encryptionDenied;
+    private boolean encryptionFailed;
 
     AwsS3ExposureReader(S3Client s3, S3ControlClient control, String accountId, ObjectMapper mapper) {
         this.s3 = s3;
@@ -77,9 +85,12 @@ final class AwsS3ExposureReader {
                 }, Block.OFF));
         // The connector can read only its own account's setting, not another bucket owner's.
         Block account = accountId.equals(owner) ? accountBlock(unread) : null;
-        External external = attempt(POLICY, unread, () -> orWhenMissing("NoSuchBucketPolicy",
-                () -> externalAccounts(s3.getBucketPolicy(GetBucketPolicyRequest.builder().bucket(bucket).build())
-                        .policy(), owner), new External(Set.of(), true)));
+        // No bucket policy names no other account and does not refuse unencrypted connections.
+        Policy policy = attempt(POLICY, unread, () -> orWhenMissing("NoSuchBucketPolicy",
+                () -> policy(s3.getBucketPolicy(GetBucketPolicyRequest.builder().bucket(bucket).build()).policy(),
+                        owner, bucket), new Policy(new External(Set.of(), true), false)));
+        External external = policy == null ? null : policy.external();
+        Encryption encryption = encryption(bucket, unread);
 
         Map<String, Object> attributes = new LinkedHashMap<>();
         put(attributes, "public", policyPublic);
@@ -89,6 +100,11 @@ final class AwsS3ExposureReader {
         put(attributes, "effectivePublicAccess", or(
                 and(policyPublic, not(either(bucketBlock, account, Block::restrictBuckets))),
                 and(aclPublic, not(either(bucketBlock, account, Block::ignoreAcls)))));
+        put(attributes, "s3TlsEnforced", policy == null ? null : policy.tlsEnforced());
+        if (encryption != null) {
+            attributes.put("s3DefaultEncryptionConfigured", encryption.configured());
+            attributes.put("s3CustomerManagedKeyConfigured", encryption.customerManagedKey());
+        }
         if (external != null) {
             attributes.put("externalAccountIds", List.copyOf(external.accounts()));
             // An access list names another owner by an ID that is not an account number, so it cannot be listed.
@@ -114,14 +130,103 @@ final class AwsS3ExposureReader {
         return accountBlock;
     }
 
-    /** Lists other accounts that an Allow statement names. Complete is false when someone else may be allowed too. */
-    private External externalAccounts(String policy, String owner) {
+    /**
+     * COMPLETE when every bucket's default encryption was read, UNAUTHORIZED when AWS refused any of those reads
+     * (the customer has not granted s3:GetEncryptionConfiguration), ERROR when a read failed for another reason.
+     */
+    ScopeStatus encryptionStatus() {
+        return encryptionDenied ? ScopeStatus.UNAUTHORIZED : encryptionFailed ? ScopeStatus.ERROR : ScopeStatus.COMPLETE;
+    }
+
+    /**
+     * Default encryption. A key of your own is an aws:kms (or aws:kms:dsse) rule that names a key other than the AWS
+     * managed aws/s3 key. A bucket with no rule is reported as unencrypted, although S3 has encrypted new objects with
+     * its own key since January 2023.
+     */
+    private Encryption encryption(String bucket, Set<String> unread) {
+        try {
+            return orWhenMissing("ServerSideEncryptionConfigurationNotFoundError", () -> {
+                var rules = s3.getBucketEncryption(GetBucketEncryptionRequest.builder().bucket(bucket).build())
+                        .serverSideEncryptionConfiguration().rules();
+                boolean configured = false;
+                boolean ownKey = false;
+                for (var rule : rules) {
+                    var defaults = rule.applyServerSideEncryptionByDefault();
+                    if (defaults == null || defaults.sseAlgorithmAsString() == null) continue;
+                    configured = true;
+                    String key = defaults.kmsMasterKeyID();
+                    ownKey |= defaults.sseAlgorithmAsString().startsWith("aws:kms") && key != null && !key.isBlank()
+                            && !key.endsWith("alias/aws/s3");
+                }
+                return new Encryption(configured, ownKey);
+            }, new Encryption(false, false));
+        } catch (AiGridProviderCallCounter.ProviderCallBudgetExceededException ex) {
+            throw ex;
+        } catch (AwsServiceException ex) {
+            unread.add(ENCRYPTION);
+            String code = ex.awsErrorDetails() == null ? "" : ex.awsErrorDetails().errorCode();
+            if (ex.statusCode() == 403 || "AccessDenied".equalsIgnoreCase(code)) encryptionDenied = true;
+            else encryptionFailed = true;
+            return null;
+        } catch (RuntimeException ex) {
+            unread.add(ENCRYPTION);
+            encryptionFailed = true;
+            return null;
+        }
+    }
+
+    private Policy policy(String body, String owner, String bucket) {
         JsonNode statements;
         try {
-            statements = mapper.readTree(policy).path("Statement");
+            statements = mapper.readTree(body).path("Statement");
         } catch (Exception ex) {
             throw new IllegalStateException("Unable to resolve S3 policy evidence", ex);
         }
+        return new Policy(externalAccounts(statements, owner), refusesInsecureTransport(statements, bucket));
+    }
+
+    /**
+     * True when a statement denies everyone every S3 action on the bucket's objects over a connection that is not
+     * encrypted (the documented aws:SecureTransport=false pattern). A narrower statement is not counted.
+     */
+    static boolean refusesInsecureTransport(JsonNode statements, String bucket) {
+        for (JsonNode statement : each(statements)) {
+            if (!"Deny".equalsIgnoreCase(statement.path("Effect").asText())) continue;
+            JsonNode principal = statement.path("Principal");
+            boolean everyone = "*".equals(principal.asText()) || principal.isObject()
+                    && textValues(principal.path("AWS")).contains("*");
+            boolean allActions = textValues(statement.path("Action")).stream()
+                    .anyMatch(action -> "*".equals(action) || "s3:*".equalsIgnoreCase(action));
+            boolean objects = textValues(statement.path("Resource")).stream().anyMatch(resource -> {
+                if ("*".equals(resource)) return true;
+                Matcher match = OBJECT_RESOURCE.matcher(resource);
+                if (!match.matches()) return false;
+                String target = match.group(1);
+                return "*".equals(target) || (bucket + "/*").equals(target) || (bucket + "*").equals(target);
+            });
+            boolean insecure = false;
+            for (String operator : List.of("Bool", "BoolIfExists")) {
+                var fields = statement.path("Condition").path(operator).fields();
+                while (fields.hasNext()) {
+                    var entry = fields.next();
+                    if ("aws:SecureTransport".equalsIgnoreCase(entry.getKey())) {
+                        insecure |= textValues(entry.getValue()).stream().anyMatch("false"::equalsIgnoreCase);
+                    }
+                }
+            }
+            if (everyone && allActions && objects && insecure) return true;
+        }
+        return false;
+    }
+
+    private static List<String> textValues(JsonNode node) {
+        List<String> values = new ArrayList<>();
+        for (JsonNode value : each(node)) if (value.isValueNode()) values.add(value.asText());
+        return values;
+    }
+
+    /** Lists other accounts that an Allow statement names. Complete is false when someone else may be allowed too. */
+    private External externalAccounts(JsonNode statements, String owner) {
         Set<String> accounts = new TreeSet<>();
         boolean complete = !statements.isMissingNode();
         for (JsonNode statement : each(statements)) {
@@ -211,6 +316,10 @@ final class AwsS3ExposureReader {
     private record Acl(boolean publicGrant, boolean otherOwner) { }
 
     private record External(Set<String> accounts, boolean complete) { }
+
+    private record Policy(External external, boolean tlsEnforced) { }
+
+    private record Encryption(boolean configured, boolean customerManagedKey) { }
 
     private record Block(boolean blockAcls, boolean ignoreAcls, boolean blockPolicy, boolean restrictBuckets) {
         private static final Block OFF = new Block(false, false, false, false);

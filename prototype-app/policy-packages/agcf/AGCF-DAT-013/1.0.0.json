@@ -1,0 +1,77 @@
+{
+  "policyId": "AGCF-DAT-013",
+  "version": "1.0.0",
+  "name": "AI data store accepts unencrypted connections",
+  "description": "The store does not refuse connections that are not encrypted: the S3 bucket policy has no statement that denies everyone every S3 action on the bucket's objects when aws:SecureTransport is false, or the Azure Storage account allows plain HTTP or a TLS version older than 1.2. Covers S3 buckets and Azure Storage accounts that AI resources use; the finding lists the agents that use the store.",
+  "trueMeans": "The store accepts unencrypted connections, or TLS older than 1.2.",
+  "falseMeans": "The store requires encrypted connections (HTTPS with TLS 1.2 or later). A setting that was not read is unknown.",
+  "securityIntent": "Keep the documents and records that AI resources read from a store off the network in clear text. A connection that is not encrypted lets anyone on the network path read what an agent retrieves, or change it before the agent uses it.",
+  "remediationIntent": "S3: add a bucket policy statement that denies s3:* to every principal on the bucket and its objects when aws:SecureTransport is false. Azure Storage: turn on Secure transfer required and set the minimum TLS version to 1.2. Scan again.",
+  "owner": "AI Grid Security Research",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-DAT-013",
+  "provider": "MULTI_CLOUD",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "data.store_encrypted_transport_enforced",
+        "eq": false
+      },
+      "listAgents": true,
+      "capabilitiesByNativeKind": {
+        "AWS_S3_BUCKET": [
+          "AWS_LINKED_DATA_STORES"
+        ],
+        "AZURE_STORAGE_ACCOUNTS": [
+          "AZURE_LINKED_DATA_STORES"
+        ]
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "ENABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "DATA_STORE"
+  ],
+  "nativeKinds": [
+    "AWS_S3_BUCKET",
+    "AZURE_STORAGE_ACCOUNTS"
+  ],
+  "requiredCapabilities": [
+    "AWS_LINKED_DATA_STORES",
+    "AZURE_LINKED_DATA_STORES"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "data.store_encrypted_transport_enforced",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM02",
+      "mappingType": "SUPPORTING",
+      "rationale": "An unencrypted connection to a store an AI resource reads can disclose what it retrieves; transport encryption is one supporting control."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-DAT-013/1.0.0.json"
+}

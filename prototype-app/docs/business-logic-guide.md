@@ -540,9 +540,31 @@ The infrastructure slice is implemented, but governed content review remains del
 
 Program 1 exit also requires tenant schema rollout completion for Wave A tenants. This is separate from the Program 2 entry gate below.
 
+### Hardening checks (platform V43)
+
+Platform V43 rebuilds ten of the rules V42 deleted as seven paused rules on resource kinds the collectors create. Each is a VALIDATED 1.0.0 package owned by AI Grid Security Research: unavailable, unpinned and with no release decision, so it can be previewed (`AiGridRulePreviewService`) but runs for no tenant until a platform owner approves it through governance. A setting that was not read is stored as null (Azure) or left out (AWS), gives no fact, and the rule decides nothing; a missing setting never passes and never closes a finding.
+
+| Rule | Provider | Replaces | Fails when | Fact |
+|---|---|---|---|---|
+| AGCF-DAT-013 | MULTI_CLOUD | AGCF-AWS-047, AGCF-AZR-050 | The S3 bucket policy has no statement denying everyone `s3:*` on the objects when `aws:SecureTransport` is false, or the Azure Storage account allows HTTP or TLS older than 1.2 | `data.store_encrypted_transport_enforced` |
+| AGCF-DAT-014 | MULTI_CLOUD | AGCF-AWS-044, AGCF-AWS-045, AGCF-AWS-049, AGCF-AZR-046, AGCF-AZR-051 | S3 default encryption names no customer-managed KMS key (no key, or `aws/s3`), the OpenSearch Serverless encryption policy uses an AWS owned key, the Storage account's `encryption.keySource` is `Microsoft.Storage`, or the Search service does not enforce customer-managed keys (`encryptionWithCmk` not Enabled, or NonCompliant) | `data.store_customer_managed_key_configured` |
+| AGCF-DAT-015 | AWS | AGCF-AWS-050 | An OpenSearch Serverless data access policy covering the collection or its indexes grants another account, a wildcard, or a principal whose account cannot be read | `data.vector_store_principal_boundary_configured` |
+| AGCF-MDL-005 | AWS | AGCF-AWS-066 | A SageMaker domain, notebook instance or endpoint configuration has no `KmsKeyId` (serverless variants and instance types with local NVMe storage, which cannot take a key, are not judged) | `model.sagemaker_storage_customer_managed_key` |
+| AGCF-SVC-013 | AZURE | AGCF-AZR-064 | The Azure ML workspace's `managedNetwork.isolationMode` is Disabled | `model.azure_ml_managed_network_enabled` |
+| AGCF-SVC-014 | AZURE | AGCF-AZR-065 | An online deployment can reach the internet: its workspace allows internet outbound, or, in a workspace without a managed network, `egressPublicNetworkAccess` is Enabled (approved-outbound-only workspaces pass; Kubernetes deployments are unknown) | `model.azure_ml_outbound_egress_restricted` |
+| AGCF-SVC-015 | AZURE | AGCF-AZR-047 | The Search service has no approved shared private link (`sharedPrivateLinkResources`) | `search.outbound_shared_private_link_configured` |
+
+AGCF-AWS-044 (no S3 default encryption) is folded into AGCF-DAT-014: S3 has encrypted every new object since January 2023, so only the key is in question; the collector still records `s3DefaultEncryptionConfigured`. The S3 and Azure Storage settings are read only for stores AI resources use (a knowledge-base data source, a Foundry, ML or Search link); OpenSearch Serverless collections only when a Bedrock knowledge base names them.
+
+**Collectors.** `AwsS3ExposureReader` parses the bucket policy it already reads for the TLS deny and calls `GetBucketEncryption`; `AwsVectorStoreReader` also reads OpenSearch Serverless encryption policies (same permission as network policies) and data access policies; the SageMaker collector records `KmsKeyId` from `DescribeDomain`, `DescribeNotebookInstance` and `DescribeEndpointConfig`. The Azure collector reads `supportsHttpsTrafficOnly`, `minimumTlsVersion` and `encryption.keySource` (Storage), `encryptionWithCmk` and `sharedPrivateLinkResources` (Search, both in the service properties already fetched), `managedNetwork.isolationMode` (ML workspace) and `egressPublicNetworkAccess` (ML deployment, with its workspace found through endpoint and workspace parent IDs). No new Azure permission is needed (Reader covers these properties).
+
+**New AWS permissions.** Two collector scopes report whether a permission the customer must grant was given: `S3_ENCRYPTION` (`s3:GetEncryptionConfiguration`, capability `AWS_S3_ENCRYPTION`) and `AWS_VECTOR_STORE_ACCESS` (`aoss:ListAccessPolicies`, `aoss:GetAccessPolicy`, capability `AWS_VECTOR_STORE_ACCESS`). They carry no resources; the settings ride on the S3 bucket and collection resources. When AWS refuses the read the scope is UNAUTHORIZED, the rule's result is `NO_DECISION`/`CAPABILITY_UNAVAILABLE` (shown as not assessed) and the coverage gap names the permission to add; it never passes or fails and never closes a finding. Both actions are in the read-only policy template (`scout-ai-inventory-readonly-v2.json`), the permission matrix and the preflight probes.
+
+**Not rebuilt.** AGCF-AZR-069 (Foundry MCP private endpoint): an MCP server's own endpoint is not an Azure resource the collector reads, and the live AGCF-SVC-007 already judges the Foundry account's private endpoints.
+
 ### Missing connector evidence
 
-Platform V42 deleted 65 rules that no collector could feed, so the catalog no longer suggests coverage it cannot give. They are listed here so the checks can be rebuilt once a connector reports the evidence. Most judged `AWS_AI_LINKED_RESOURCE` or `AZURE_AI_LINKED_RESOURCE`, a resource kind no collector creates; a rebuilt rule should judge the resource kind the collector already reports (an S3 bucket, a Storage account, an IAM role) instead. For every fact below except those of AGCF-AZR-025 and the XSP rules, `AwsAiGridFactProducer` or `AzureAiGridFactProducer` already maps an attribute to the fact (for example `sagemakerStorageCustomerManagedKey` to `model.sagemaker_storage_customer_managed_key` and `azureMlManagedNetworkEnabled` to `model.azure_ml_managed_network_enabled`), but no collector sets that attribute; the collector is the missing part.
+Platform V42 deleted 65 rules that no collector could feed, so the catalog no longer suggests coverage it cannot give. Those still not rebuilt are listed here so the checks can be rebuilt once a connector reports the evidence (platform V43 rebuilt the storage, vector-store, SageMaker storage-key, Azure ML network and Search key and private-link checks; see Hardening checks above). Most judged `AWS_AI_LINKED_RESOURCE` or `AZURE_AI_LINKED_RESOURCE`, a resource kind no collector creates; a rebuilt rule should judge the resource kind the collector already reports (an S3 bucket, a Storage account, an IAM role) instead. For every fact below except those of AGCF-AZR-025 and the XSP rules, `AwsAiGridFactProducer` or `AzureAiGridFactProducer` already maps an attribute to the fact (for example `sagemakerStorageCustomerManagedKey` to `model.sagemaker_storage_customer_managed_key` and `azureMlManagedNetworkEnabled` to `model.azure_ml_managed_network_enabled`), but no collector sets that attribute; the collector is the missing part.
 
 **Identity and effective access (CIEM).** The connector would compute effective permissions (policy evaluation across identity, resource, boundary, SCP and RBAC deny/conditions), not read policy documents.
 
@@ -557,23 +579,6 @@ Platform V42 deleted 65 rules that no collector could feed, so the catalog no lo
 | AGCF-AZR-039 | Required access review is missing or stale | `identity.access_review_missing_or_stale` |
 | AGCF-AZR-073 | Effective privileged RBAC reach outside the approved AI scope | `identity.effective_privileged_scope` |
 | AGCF-AZR-074 | Effective role constraints (deny assignments, conditions, approved principals) | `identity.effective_role_constraints` |
-
-**Storage hardening.** The S3 reader (`AwsS3ExposureReader`) and Azure `storageSettings` would also read encryption and transport settings.
-
-| Rule | What it checked | Fact it needs |
-|---|---|---|
-| AGCF-AWS-044 | S3 bucket used by AI has no default encryption | `data.s3_default_encryption_configured` |
-| AGCF-AWS-045 | S3 bucket used by AI has no required customer-managed key | `data.s3_customer_managed_key_configured` |
-| AGCF-AWS-047 | S3 bucket used by AI does not enforce TLS | `data.s3_tls_enforced` |
-| AGCF-AZR-050 | Storage used by AI fails secure transfer or minimum TLS | `data.storage_secure_transfer_tls_baseline` |
-| AGCF-AZR-051 | Storage used by AI has no customer-managed key | `data.storage_customer_managed_key` |
-
-**Vector stores.** `AwsVectorStoreReader` reads only the OpenSearch Serverless network policy.
-
-| Rule | What it checked | Fact it needs |
-|---|---|---|
-| AGCF-AWS-049 | Vector store has no required encryption | `data.vector_store_encryption_configured` |
-| AGCF-AWS-050 | Vector store access policy has no approved tenant or principal boundary | `data.vector_store_principal_boundary_configured` |
 
 **Cost and quota.** A connector would read AWS Budgets, Service Quotas and CloudWatch alarms, or Azure Cost Management budgets, quota alerts and metrics. Runtime usage metrics are outside the current static scope.
 
@@ -612,16 +617,13 @@ Platform V42 deleted 65 rules that no collector could feed, so the catalog no lo
 | AGCF-AWS-064 | MCP endpoint fails the TLS baseline | `mcp.endpoint_tls_baseline_pass` |
 | AGCF-AZR-066 | Bot endpoint is public without strong authentication | `mcp.bot_public_without_strong_auth` |
 | AGCF-AZR-068 | Bot endpoint fails the TLS baseline | `mcp.bot_tls_baseline_pass` |
-| AGCF-AZR-069 | Foundry MCP has no required private endpoint | `mcp.foundry_private_endpoint_configured` |
+| AGCF-AZR-069 | Foundry MCP has no required private endpoint (not rebuilt in V43: no Azure resource carries an MCP server's endpoint; live AGCF-SVC-007 judges the Foundry account) | `mcp.foundry_private_endpoint_configured` |
 
-**SageMaker and Azure ML.** The SageMaker collector reads models and notebooks but not storage keys or images; the Azure collector does not read workspace network isolation or deployment egress.
+**SageMaker and Azure ML.** The SageMaker collector does not read image integrity or vulnerability results.
 
 | Rule | What it checked | Fact it needs |
 |---|---|---|
-| AGCF-AWS-066 | SageMaker storage has no required customer-managed key | `model.sagemaker_storage_customer_managed_key` |
 | AGCF-AWS-068 | SageMaker image integrity or vulnerability baseline fails | `model.sagemaker_image_baseline_pass` |
-| AGCF-AZR-064 | Azure ML workspace has no managed network | `model.azure_ml_managed_network_enabled` |
-| AGCF-AZR-065 | Azure ML deployment has unrestricted outbound traffic | `model.azure_ml_outbound_egress_restricted` |
 | AGCF-AZR-025 | Azure ML job or pipeline ended in a failed state | `resource.status_observed` on `AZURE_ML_JOBS` / `AZURE_ML_PIPELINES`; the rule named no resource kind, and discovery removes both families from every scan (`AzureAiDiscoveryService`, `AiSecurityAzureConnectorService`) |
 
 **Azure AI Search authorization.** The Search collector reads services and data sources from the control plane; these need index definitions and connection settings.
@@ -633,8 +635,6 @@ Platform V42 deleted 65 rules that no collector could feed, so the catalog no lo
 | AGCF-AZR-043 | Search index has no document-level authorization | `search.document_authorization_configured` |
 | AGCF-AZR-044 | Search index has no tenant partitioning | `search.tenant_partitioning_configured` |
 | AGCF-AZR-045 | Search retrieval mode is outside the approved baseline | `search.retrieval_mode_approved` |
-| AGCF-AZR-046 | Search service or object has no required customer-managed key | `search.encryption_customer_managed_key` |
-| AGCF-AZR-047 | Search has no outbound shared private link | `search.outbound_shared_private_link_configured` |
 
 **Authoritative exposure and sensitivity (DSPM, ASM).** These needed a classification or exposure decision from an external tool, beyond the S3 and Azure settings the collectors read.
 

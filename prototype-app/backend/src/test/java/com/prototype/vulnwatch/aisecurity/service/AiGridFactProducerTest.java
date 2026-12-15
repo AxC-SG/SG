@@ -28,6 +28,28 @@ class AiGridFactProducerTest {
     }
 
     @Test
+    void storeSettingsAreAlsoReportedUnderTheirProviderNeutralNames() throws Exception {
+        String[][] cases = {
+                {"AWS", "AWS_S3_BUCKET", "{\"s3TlsEnforced\":false,\"s3CustomerManagedKeyConfigured\":true}"},
+                {"AWS", "AWS_OPENSEARCH_SERVERLESS_COLLECTION", "{\"vectorStoreEncryptionConfigured\":true}"},
+                {"AZURE", "AZURE_STORAGE_ACCOUNTS", "{\"storageSecureTransferTlsBaseline\":false,\"storageCustomerManagedKey\":true}"},
+                {"AZURE", "AZURE_SEARCH_SERVICES", "{\"encryptionCustomerManagedKey\":true}"}};
+        for (String[] item : cases) {
+            boolean aws = "AWS".equals(item[0]);
+            var input = new AiGridFactProducer.FactInput(item[0], "F", "DATA_STORE", item[1], mapper.readTree(item[2]), null, null, Instant.now());
+            assertEquals(true, fact(aws, input, "data.store_customer_managed_key_configured").value().asBoolean(), item[1]);
+            if (item[2].contains("Tls")) {
+                assertFalse(fact(aws, input, "data.store_encrypted_transport_enforced").value().asBoolean(), item[1]);
+            }
+        }
+        // A setting that was not read gives no fact, so the rule cannot decide.
+        var unread = new AiGridFactProducer.FactInput("AZURE", "F", "DATA_STORE", "AZURE_STORAGE_ACCOUNTS",
+                mapper.readTree("{\"storageSecureTransferTlsBaseline\":null}"), null, null, Instant.now());
+        assertTrue(new AzureAiGridFactProducer().produce(unread).stream()
+                .noneMatch(fact -> fact.factKey().startsWith("data.store_")));
+    }
+
+    @Test
     void anUnreadRoleNeverReusesPermissionsStoredEarlier() throws Exception {
         for (boolean available : new boolean[] {true, false}) {
             var input = new AiGridFactProducer.FactInput("AWS", "SAGEMAKER_COMPUTE", "SUPPORTING_RESOURCE", "AWS_IAM_ROLE",

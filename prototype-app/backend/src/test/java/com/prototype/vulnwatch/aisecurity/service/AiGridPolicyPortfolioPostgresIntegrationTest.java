@@ -82,7 +82,7 @@ class AiGridPolicyPortfolioPostgresIntegrationTest {
                                 d.approved_package_digest, d.release_decision_id))
                     """, Map.of(), Integer.class));
             var shipping = new AiGridPolicyShippingStatusService(jdbc, new ObjectMapper()).status();
-            assertEquals(62, shipping.digestMatchedPolicies());
+            assertEquals(69, shipping.digestMatchedPolicies());
             // Every live approval so far came from a migration or the package compiler, so release stays blocked.
             assertEquals(java.util.List.of("41 available rules have an approval with no answer-key run or precision review"),
                     shipping.blockers());

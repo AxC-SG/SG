@@ -67,6 +67,12 @@ public final class AiSecurityFieldContract {
             "promptLength", "promptType", "roleArn", "routedVersions", "runtimeId", "sagemakerNetworkIsolationEnabled", "sagemakerRootAccessEnabled", "scaleType", "scopeKey", "searchLocalAuthEnabled", "sensitivity", "sensitiveRegexCount", "signature", "source", "state", "trustConditionsPresent", "type",
             "sourceType", "stableMembershipObserved", "stableRuntimeArnObserved", "status", "storeType", "tags", "toolType", "traffic", "routesTraffic", "updatedAt", "version",
             "versionUpgradeOption", "vpcId", "vectorStorePublicNetworkAccess", "aclSupport",
+            // Store and ML hardening settings (platform V43 rules): booleans only, no policy bodies.
+            "s3TlsEnforced", "s3DefaultEncryptionConfigured", "s3CustomerManagedKeyConfigured",
+            "vectorStoreEncryptionConfigured", "vectorStorePrincipalBoundaryConfigured",
+            "sagemakerStorageCustomerManagedKey", "storageSecureTransferTlsBaseline", "storageCustomerManagedKey",
+            "encryptionCustomerManagedKey", "outboundSharedPrivateLinkConfigured", "azureMlManagedNetworkEnabled",
+            "azureMlOutboundEgressRestricted",
             // Standard SBOM/CycloneDX component metadata surfaced on an AI-BOM's declared
             // resources (AiBomDeclaredResourceService). Not secrets: these are the same
             // package-coordinate fields already returned by the BOM APIs, just carried onto a
