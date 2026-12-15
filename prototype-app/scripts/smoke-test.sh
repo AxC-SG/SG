@@ -31,11 +31,11 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
           "$BASE_URL/api/platform/ai-grid/policies?releaseFamily=AGCF_PHASE_1" \
           >/tmp/vulnwatch-ai-grid-phase1-catalog.json
         api_count="$(grep -o '"policyId":"AGCF-' /tmp/vulnwatch-ai-grid-phase1-catalog.json | wc -l | tr -d ' ')"
-        if [ "$manifest_count" -ne 76 ] || [ "$api_count" -ne "$manifest_count" ]; then
-          echo "AI Grid Phase 1 catalog mismatch: manifest=$manifest_count api=$api_count expected=76" >&2
+        if [ "$manifest_count" -ne 62 ] || [ "$api_count" -ne "$manifest_count" ]; then
+          echo "AI Grid Phase 1 catalog mismatch: manifest=$manifest_count api=$api_count expected=62" >&2
           exit 1
         fi
-        for anchor in AGCF-AWS-001 AGCF-AZR-001 AGCF-XSP-001; do
+        for anchor in AGCF-AGT-003 AGCF-SVC-006 AGCF-XSP-001; do
           grep -q "\"policyId\":\"$anchor\"" /tmp/vulnwatch-ai-grid-phase1-catalog.json
         done
         echo "AI Grid Phase 1 catalog smoke check passed ($api_count policies)"

@@ -75,14 +75,16 @@ class AiGridValidationGovernancePostgresIntegrationTest {
                     default_selection, artifact_types_json, required_capabilities_json,
                     required_relationships_json, required_resource_families_json, required_facts_json,
                     predicate_json, reason_code, remediation, framework_mappings_json,
-                    native_kinds_json, scope_resolution, package_digest)
+                    native_kinds_json, scope_resolution, package_digest, provider, evaluation_mode, evaluation_definition_json)
                 values ('GOVERNANCE_TEST_POLICY', '1.0.0', 'Governance test policy',
                     'Only publish after validation governance passes.', 'HIGH', 'VALIDATED',
-                    'POSTURE_FINDING', 'PREVIEW', '["AI_AGENT"]', '[]', '[]', '["BEDROCK_AGENTS"]',
+                    'POSTURE_FINDING', 'PREVIEW', '["AI_AGENT"]', '[]', '[]', '[]',
                     '[{"factKey":"bedrock.agent.guardrail_attached_configured","valueType":"BOOLEAN","evidenceClasses":["CONFIGURATION"],"maxAgeSeconds":86400}]',
                     '{"fact":"bedrock.agent.guardrail_attached_configured","eq":false}',
-                    'GOVERNANCE_TEST_REASON', 'Attach a guardrail.', '{"OWASP_LLM_TOP_10":["LLM01"]}',
-                    '["AWS_BEDROCK_AGENT"]', 'STATIC', 'governance-test-package-material-digest')
+                    'GOVERNANCE_TEST_REASON', 'Attach a guardrail.',
+                    '[{"framework":"OWASP_GENAI_LLM_TOP_10","frameworkVersion":"2026","controlId":"LLM01","mappingType":"PARTIAL","rationale":"Test mapping."}]',
+                    '["AWS_BEDROCK_AGENT"]', 'STATIC', 'governance-test-package-material-digest', 'AWS', 'ARTIFACT_FACTS',
+                    '{"mode":"ARTIFACT_FACTS","artifactFacts":{"predicate":{"fact":"bedrock.agent.guardrail_attached_configured","eq":false}}}')
                 on conflict do nothing
                 """, Map.of()));
         TenantContext.runAsPlatform(() -> jdbc.update("""
@@ -97,11 +99,12 @@ class AiGridValidationGovernancePostgresIntegrationTest {
                     default_selection, artifact_types_json, required_capabilities_json,
                     required_relationships_json, required_resource_families_json, required_facts_json,
                     predicate_json, reason_code, remediation, framework_mappings_json,
-                    native_kinds_json, scope_resolution)
+                    native_kinds_json, scope_resolution, provider, evaluation_mode, evaluation_definition_json)
                 values ('GOVERNANCE_DEPRECATION_POLICY', '1.0.0', 'Deprecation test policy',
                     'Tests idempotent policy retirement.', 'LOW', 'VALIDATED', 'POSTURE_FINDING',
                     'DISABLED', '[]', '[]', '[]', '[]', '[]', '{"always":false}',
-                    'GOVERNANCE_DEPRECATION_REASON', 'Retire it.', '[]', '[]', 'STATIC')
+                    'GOVERNANCE_DEPRECATION_REASON', 'Retire it.', '[]', '[]', 'STATIC', 'AWS', 'ARTIFACT_FACTS',
+                    '{"mode":"ARTIFACT_FACTS","artifactFacts":{"predicate":{"always":false}}}')
                 on conflict do nothing
                 """, Map.of()));
         TenantContext.runAsPlatform(() -> jdbc.update("""
@@ -110,14 +113,14 @@ class AiGridValidationGovernancePostgresIntegrationTest {
                     default_selection, artifact_types_json, required_capabilities_json,
                     required_relationships_json, required_resource_families_json, required_facts_json,
                     predicate_json, reason_code, remediation, framework_mappings_json,
-                    native_kinds_json, scope_resolution, release_family, package_digest)
+                    native_kinds_json, scope_resolution, release_family, package_digest, provider, evaluation_mode, evaluation_definition_json)
                 select 'GOVERNANCE_PHASE1_LOW_POLICY', version, 'Phase 1 low governance test policy',
                     description, 'LOW', 'VALIDATED', workflow_class, default_selection,
                     artifact_types_json, required_capabilities_json, required_relationships_json,
                     required_resource_families_json, required_facts_json, predicate_json,
                     'GOVERNANCE_PHASE1_LOW_REASON', remediation, framework_mappings_json,
                     native_kinds_json, scope_resolution, 'AGCF_PHASE_1',
-                    'phase-1-low-policy-material-digest'
+                    'phase-1-low-policy-material-digest', provider, evaluation_mode, evaluation_definition_json
                   from platform.ai_grid_policy_versions
                  where policy_id = 'GOVERNANCE_TEST_POLICY' and version = '1.0.0'
                 on conflict do nothing
@@ -128,13 +131,13 @@ class AiGridValidationGovernancePostgresIntegrationTest {
                     default_selection, artifact_types_json, required_capabilities_json,
                     required_relationships_json, required_resource_families_json, required_facts_json,
                     predicate_json, reason_code, remediation, framework_mappings_json,
-                    native_kinds_json, scope_resolution)
+                    native_kinds_json, scope_resolution, provider, evaluation_mode, evaluation_definition_json)
                 select 'GOVERNANCE_UNDERPOWERED_POLICY', version, 'Underpowered governance test policy',
                     description, severity, lifecycle, workflow_class, default_selection,
                     artifact_types_json, required_capabilities_json, required_relationships_json,
                     required_resource_families_json, required_facts_json, predicate_json,
                     'GOVERNANCE_UNDERPOWERED_REASON', remediation, framework_mappings_json,
-                    native_kinds_json, scope_resolution
+                    native_kinds_json, scope_resolution, provider, evaluation_mode, evaluation_definition_json
                   from platform.ai_grid_policy_versions
                  where policy_id = 'GOVERNANCE_TEST_POLICY' and version = '1.0.0'
                 on conflict do nothing
@@ -170,13 +173,13 @@ class AiGridValidationGovernancePostgresIntegrationTest {
                     default_selection, artifact_types_json, required_capabilities_json,
                     required_relationships_json, required_resource_families_json, required_facts_json,
                     predicate_json, reason_code, remediation, framework_mappings_json,
-                    native_kinds_json, scope_resolution, package_digest)
+                    native_kinds_json, scope_resolution, package_digest, provider, evaluation_mode, evaluation_definition_json)
                 select :policyId, version, 'Publish-all governance test policy', description,
                        severity, 'VALIDATED', workflow_class, default_selection, artifact_types_json,
                        required_capabilities_json, required_relationships_json, required_resource_families_json,
                        required_facts_json, predicate_json, 'GOVERNANCE_PUBLISH_ALL_REASON', remediation,
                        framework_mappings_json, native_kinds_json, scope_resolution,
-                       'governance-publish-all-package-digest'
+                       'governance-publish-all-package-digest', provider, evaluation_mode, evaluation_definition_json
                   from platform.ai_grid_policy_versions
                  where policy_id = 'GOVERNANCE_TEST_POLICY' and version = '1.0.0'
                 on conflict do nothing
@@ -223,12 +226,12 @@ class AiGridValidationGovernancePostgresIntegrationTest {
                     default_selection, artifact_types_json, required_capabilities_json,
                     required_relationships_json, required_resource_families_json, required_facts_json,
                     predicate_json, reason_code, remediation, framework_mappings_json,
-                    native_kinds_json, scope_resolution, package_digest)
+                    native_kinds_json, scope_resolution, package_digest, provider, evaluation_mode, evaluation_definition_json)
                 select 'GOVERNANCE_BYPASS_POLICY', version, 'Bypass test policy', description, 'HIGH', 'VALIDATED',
                     workflow_class, default_selection, artifact_types_json, required_capabilities_json,
                     required_relationships_json, required_resource_families_json, required_facts_json,
                     predicate_json, 'GOVERNANCE_BYPASS_REASON', remediation, framework_mappings_json,
-                    native_kinds_json, scope_resolution, 'bypass-policy-material-digest'
+                    native_kinds_json, scope_resolution, 'bypass-policy-material-digest', provider, evaluation_mode, evaluation_definition_json
                   from platform.ai_grid_policy_versions
                  where policy_id = 'GOVERNANCE_TEST_POLICY' and version = '1.0.0'
                 on conflict do nothing

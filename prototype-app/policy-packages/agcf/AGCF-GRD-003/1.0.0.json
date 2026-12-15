@@ -1,0 +1,119 @@
+{
+  "policyId": "AGCF-GRD-003",
+  "version": "1.0.0",
+  "name": "AI guardrail filters are weaker than your minimum",
+  "description": "The weakest content filter in the guardrail is below your minimum strength. The guardrail may not be attached to an agent. Covers Bedrock guardrails.",
+  "securityIntent": "Prevent the risk condition described by AGCF-GRD-003.",
+  "remediationIntent": "Open the guardrail in the Bedrock console and raise the input and output strength of each content filter to your minimum or higher. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "PUBLISHED",
+  "releaseStatus": "GENERAL_AVAILABILITY",
+  "controlObjectiveId": "AGCF-OBJ-GRD-003",
+  "provider": "AWS",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "all": [
+          {
+            "fact": "bedrock.guardrail.minimum_strength_configured",
+            "in": [
+              "NONE",
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ]
+          },
+          {
+            "fact": "bedrock.guardrail.minimum_strength_configured",
+            "strength_lt": {
+              "parameter": "minimumGuardrailStrength"
+            }
+          }
+        ]
+      },
+      "passRequires": {
+        "fact": "bedrock.guardrail.minimum_strength_configured",
+        "in": [
+          "LOW",
+          "MEDIUM",
+          "HIGH"
+        ]
+      },
+      "coveredBy": [
+        {
+          "policyId": "AGCF-GRD-002",
+          "when": {
+            "fact": "guardrail.content_filter_count_configured",
+            "count_eq": 0
+          },
+          "requiredFacts": [
+            {
+              "factKey": "guardrail.content_filter_count_configured",
+              "valueType": "NUMBER",
+              "evidenceClasses": [
+                "CONFIGURATION"
+              ],
+              "maxAgeSeconds": 86400
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "baseEvidenceTiers": [
+    "E0"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "REQUIRED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "AI_GUARDRAIL"
+  ],
+  "nativeKinds": [
+    "AWS_BEDROCK_GUARDRAIL"
+  ],
+  "requiredCapabilities": [
+    "BEDROCK_GUARDRAILS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "bedrock.guardrail.minimum_strength_configured",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM01",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "packageSourceRef": "policy-packages/agcf/AGCF-GRD-003/1.0.0.json",
+  "trueMeans": "The weakest filter strength is below your minimum. A filter that is turned off counts as NONE.",
+  "falseMeans": "Every filter is at or above your minimum. The prompt-attack filter is judged on input only.",
+  "parameterDefinitions": [
+    {
+      "key": "minimumGuardrailStrength",
+      "type": "ENUM",
+      "options": [
+        "LOW",
+        "MEDIUM",
+        "HIGH"
+      ],
+      "defaultValue": "HIGH"
+    }
+  ],
+  "certificationParameterProfile": null
+}

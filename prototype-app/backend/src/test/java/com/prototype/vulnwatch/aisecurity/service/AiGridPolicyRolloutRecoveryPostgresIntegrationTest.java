@@ -53,9 +53,10 @@ class AiGridPolicyRolloutRecoveryPostgresIntegrationTest {
                 insert into platform.ai_grid_policy_versions
                   (policy_id,version,name,description,severity,lifecycle,workflow_class,default_selection,
                    artifact_types_json,required_resource_families_json,required_facts_json,predicate_json,
-                   reason_code,remediation,package_digest)
+                   reason_code,remediation,package_digest,provider,evaluation_mode,evaluation_definition_json,release_family)
                 values (?,'1.0.0','Closure policy','Controlled static fixture','LOW','VALIDATED',
-                        'POSTURE_FINDING','ENABLED','[]','[]','[]','{"always":false}','CLOSURE','Review',?)
+                        'POSTURE_FINDING','ENABLED','[]','[]','[]','{"always":false}','CLOSURE','Review',?,'AWS','ARTIFACT_FACTS',
+                        '{"mode":"ARTIFACT_FACTS","artifactFacts":{"predicate":{"always":false}}}','AGCF_PHASE_1')
                 """, policyId, digest);
         jdbc.update("""
                 insert into platform.ai_grid_policy_release_decisions

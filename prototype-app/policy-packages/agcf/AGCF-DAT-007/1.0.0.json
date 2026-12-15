@@ -1,0 +1,107 @@
+{
+  "policyId": "AGCF-DAT-007",
+  "version": "1.0.0",
+  "name": "AI knowledge base reads from a source type you did not approve",
+  "description": "The source type is not on the approved list. Covers Bedrock knowledge base data sources.",
+  "trueMeans": "The source type is not on the approved list.",
+  "falseMeans": "The source type is on the approved list. Without an approved list the result is unknown.",
+  "securityIntent": "Prevent the risk condition described by AGCF-DAT-007.",
+  "remediationIntent": "Remove the data source, or approve its type. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-DAT-007",
+  "provider": "AWS",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "all": [
+          {
+            "fact": "data.source_type",
+            "neq": "UNKNOWN"
+          },
+          {
+            "fact": "data.source_type",
+            "neq": ""
+          },
+          {
+            "fact": "data.source_type",
+            "not_in_list": {
+              "parameter": "approvedSourceTypes"
+            }
+          }
+        ]
+      },
+      "requiredParameters": [
+        "approvedSourceTypes"
+      ],
+      "passRequires": {
+        "not": {
+          "fact": "data.source_type",
+          "in": [
+            "UNKNOWN",
+            ""
+          ]
+        }
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "DISABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "DATA_SOURCE"
+  ],
+  "nativeKinds": [
+    "AWS_BEDROCK_DATA_SOURCE"
+  ],
+  "requiredCapabilities": [
+    "BEDROCK_KNOWLEDGE_BASES"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "data.source_type",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM04",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM05",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [
+    {
+      "key": "approvedSourceTypes",
+      "label": "Approved source types",
+      "type": "STRING_LIST",
+      "defaultValue": [],
+      "helpText": "For example S3 or CONFLUENCE, separated by commas."
+    }
+  ],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-DAT-007/1.0.0.json"
+}

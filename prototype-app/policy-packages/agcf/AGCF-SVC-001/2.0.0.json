@@ -1,0 +1,187 @@
+{
+  "policyId": "AGCF-SVC-001",
+  "version": "2.0.0",
+  "name": "AI resource has failed",
+  "description": "The provider reports the resource as failed, out of service, or unable to update, delete or synchronize; for Azure, setup failed or was canceled. Covers Bedrock agents, knowledge bases, data sources, flows and models, AgentCore gateway targets, SageMaker endpoints, model packages and spaces, and Azure AI accounts, ML workspaces and AI Search services. Shown as a health check, not a security finding.",
+  "securityIntent": "Show AI resources that are not working, so their controls are not assumed to be in force.",
+  "remediationIntent": "Check the resource in the provider console, fix or recreate it, and scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-SVC-001",
+  "provider": "MULTI_CLOUD",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "resource.state_observed",
+        "in": [
+          "FAILED",
+          "CANCELED",
+          "UPDATE_UNSUCCESSFUL",
+          "DELETE_UNSUCCESSFUL",
+          "SYNCHRONIZE_UNSUCCESSFUL",
+          "OUTOFSERVICE",
+          "UPDATEROLLBACKFAILED",
+          "UPDATE_FAILED",
+          "DELETE_FAILED"
+        ]
+      },
+      "passRequires": {
+        "fact": "resource.state_observed",
+        "in": [
+          "CREATING",
+          "PREPARING",
+          "PREPARED",
+          "NOT_PREPARED",
+          "DELETING",
+          "VERSIONING",
+          "UPDATING",
+          "ACTIVE",
+          "AVAILABLE",
+          "INPROGRESS",
+          "COMPLETED",
+          "STOPPING",
+          "STOPPED",
+          "INSERVICE",
+          "READY",
+          "SYNCHRONIZING",
+          "CREATE_PENDING_AUTH",
+          "UPDATE_PENDING_AUTH",
+          "SYNCHRONIZE_PENDING_AUTH",
+          "SYSTEMUPDATING",
+          "ROLLINGBACK",
+          "PENDING",
+          "NOTPREPARED",
+          "SUCCEEDED",
+          "ACCEPTED",
+          "PROVISIONING",
+          "MOVING",
+          "RESOLVINGDNS",
+          "SOFTDELETED"
+        ]
+      },
+      "capabilitiesByNativeKind": {
+        "AWS_BEDROCK_AGENT": [
+          "BEDROCK_AGENTS"
+        ],
+        "AWS_BEDROCK_KNOWLEDGE_BASE": [
+          "BEDROCK_KNOWLEDGE_BASES"
+        ],
+        "AWS_BEDROCK_DATA_SOURCE": [
+          "BEDROCK_KNOWLEDGE_BASES"
+        ],
+        "AWS_BEDROCK_FLOW": [
+          "BEDROCK_PROMPTS_TOOLS"
+        ],
+        "AWS_BEDROCK_CUSTOM_MODEL": [
+          "BEDROCK_MODELS_JOBS"
+        ],
+        "AWS_BEDROCK_MODEL_CUSTOMIZATION_JOB": [
+          "BEDROCK_MODELS_JOBS"
+        ],
+        "AWS_BEDROCK_PROVISIONED_MODEL": [
+          "BEDROCK_MODELS_JOBS"
+        ],
+        "AWS_AGENTCORE_GATEWAY_TARGET": [
+          "AGENTCORE_GATEWAYS_TARGETS"
+        ],
+        "AWS_SAGEMAKER_ENDPOINT": [
+          "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS"
+        ],
+        "AWS_SAGEMAKER_MODEL_PACKAGE": [
+          "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS"
+        ],
+        "AWS_SAGEMAKER_SPACE": [
+          "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS"
+        ],
+        "AZURE_AI_ACCOUNTS": [
+          "AI_ACCOUNTS"
+        ],
+        "AZURE_ML_WORKSPACES": [
+          "ML_WORKSPACES_ENDPOINTS"
+        ],
+        "AZURE_SEARCH_SERVICES": [
+          "SEARCH_CONTROL_PLANE"
+        ]
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "ENABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [],
+  "nativeKinds": [
+    "AWS_BEDROCK_AGENT",
+    "AWS_BEDROCK_KNOWLEDGE_BASE",
+    "AWS_BEDROCK_DATA_SOURCE",
+    "AWS_BEDROCK_FLOW",
+    "AWS_BEDROCK_CUSTOM_MODEL",
+    "AWS_BEDROCK_MODEL_CUSTOMIZATION_JOB",
+    "AWS_BEDROCK_PROVISIONED_MODEL",
+    "AWS_AGENTCORE_GATEWAY_TARGET",
+    "AWS_SAGEMAKER_ENDPOINT",
+    "AWS_SAGEMAKER_MODEL_PACKAGE",
+    "AWS_SAGEMAKER_SPACE",
+    "AZURE_AI_ACCOUNTS",
+    "AZURE_ML_WORKSPACES",
+    "AZURE_SEARCH_SERVICES"
+  ],
+  "requiredCapabilities": [
+    "AGENTCORE_GATEWAYS_TARGETS",
+    "AI_ACCOUNTS",
+    "BEDROCK_AGENTS",
+    "BEDROCK_KNOWLEDGE_BASES",
+    "BEDROCK_MODELS_JOBS",
+    "BEDROCK_PROMPTS_TOOLS",
+    "ML_WORKSPACES_ENDPOINTS",
+    "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS",
+    "SEARCH_CONTROL_PLANE"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "resource.state_observed",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM04",
+      "mappingType": "SUPPORTING",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM06",
+      "mappingType": "SUPPORTING",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM09",
+      "mappingType": "SUPPORTING",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-SVC-001/2.0.0.json",
+  "trueMeans": "The provider reports a failed state.",
+  "falseMeans": "The provider reports a working state."
+}

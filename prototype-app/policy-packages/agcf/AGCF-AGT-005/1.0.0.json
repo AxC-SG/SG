@@ -1,0 +1,67 @@
+{
+  "policyId": "AGCF-AGT-005",
+  "version": "1.0.0",
+  "name": "AI agent role has overly broad permissions",
+  "description": "A policy of the role an agent or other AI runtime uses allows every action, or every action of one service. Covers the IAM roles of Bedrock agents and other AWS AI runtimes; the finding lists the agents that use the role.",
+  "securityIntent": "Give AI agents only the permissions they need.",
+  "remediationIntent": "Replace wildcard actions with the actions and resources the agent needs. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "PUBLISHED",
+  "releaseStatus": "GENERAL_AVAILABILITY",
+  "controlObjectiveId": "AGCF-OBJ-AGT-005",
+  "provider": "AWS",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "identity.wildcard_permission_observed",
+        "eq": true
+      },
+      "listAgents": true
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "ENABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "SUPPORTING_RESOURCE"
+  ],
+  "nativeKinds": [
+    "AWS_IAM_ROLE"
+  ],
+  "requiredCapabilities": [
+    "IAM_ROLE_POLICIES"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "identity.wildcard_permission_observed",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM03",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-AGT-005/1.0.0.json",
+  "trueMeans": "A role policy allows wildcard actions.",
+  "falseMeans": "No role policy allows wildcard actions."
+}

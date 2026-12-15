@@ -34,7 +34,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
-/** Runs the shipped Azure 2.0.0 rules. Missing, old or denied data must never pass. */
+/** Previews the paused Azure rules and the 2.0.0 previews of live rules. Missing, old or denied data must never pass. */
 @PostgresIntegrationTest
 @TestPropertySource(properties = "spring.main.allow-circular-references=true")
 class AiGridAzureProvenRulesPostgresIntegrationTest {
@@ -68,38 +68,41 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
         Tenant tenant = provision("Azure Rules Co", "azure-rules-co");
         Map<String, Object> ai = Map.of("aiRuntimeRole", true);
         List<Fixture> fixtures = new ArrayList<>();
-        for (String[] kind : List.of(new String[] {"AZURE_AI_ACCOUNTS"}, new String[] {"AZURE_ML_WORKSPACES"}, new String[] {"AZURE_SEARCH_SERVICES"})) {
-            fixtures.add(new Fixture("001", kind[0], OTHER, kind[0], "effectivePublicNetworkExposure", true, false, Map.of(), Map.of()));
-            fixtures.add(new Fixture("002", kind[0], OTHER, kind[0], "privateEndpointApproved", false, true, Map.of(), Map.of()));
-        }
-        fixtures.add(new Fixture("018", "AZURE_FOUNDRY_AGENTS", "AI_AGENT", "AZURE_FOUNDRY_AGENTS", "modelDeployment", "gpt-x", "gpt-ok",
-                Map.of(), Map.of("approvedModelDeployments", "gpt-ok")));
-        fixtures.add(new Fixture("019", "AZURE_FOUNDRY_AGENTS", "MCP_SERVER", "AZURE_FOUNDRY_MCP_SERVER", "foundryAuthAuthoritative", false, true, Map.of(), Map.of()));
-        for (String bot : List.of("027", "028")) fixtures.add(new Fixture(bot, "AZURE_BOT_SERVICES", "AI_AGENT", "AZURE_BOT_SERVICES",
-                "botManagedIdentityConfigured", false, true, Map.of(), Map.of()));
-        fixtures.add(new Fixture("030", "AZURE_RBAC_GLOBAL", OTHER, "AZURE_IDENTITY", "privilegedRoleScopes", List.of("/subscriptions/s"),
+        // The live rules that the paused duplicates matched are checked in AiGridCorrectedRulesPostgresIntegrationTest.
+        fixtures.add(new Fixture("AGT-015", "AZURE_RBAC_GLOBAL", OTHER, "AZURE_IDENTITY", "privilegedRoleScopes", List.of("/subscriptions/s"),
                 List.of("/subscriptions/s/resourcegroups/ai/providers/x"), Map.of("aiRuntimeRole", true, "privilegedRoleScopesComplete", true),
                 Map.of("approvedAiResourceScopes", "/subscriptions/S/resourceGroups/ai/")));
-        fixtures.add(new Fixture("031", "AZURE_RBAC_GLOBAL", OTHER, "AZURE_RBAC_GLOBAL", "privilegedRole", true, false,
+        fixtures.add(new Fixture("SVC-011", "AZURE_RBAC_GLOBAL", OTHER, "AZURE_RBAC_GLOBAL", "privilegedRole", true, false,
                 Map.of("aiResourceAssignment", true, "principalType", "User"), Map.of("approvedPrincipalTypes", "ServicePrincipal")));
-        fixtures.add(new Fixture("035", "AZURE_RBAC_GLOBAL", OTHER, "AZURE_IDENTITY", "canElevateAccess", true, false, ai, Map.of()));
-        fixtures.add(new Fixture("036", "AZURE_RBAC_GLOBAL", OTHER, "AZURE_IDENTITY", "highImpactWildcardPermission", true, false, ai, Map.of()));
-        fixtures.add(new Fixture("040", "AZURE_SEARCH_DATA_SOURCES", "DATA_SOURCE", "AZURE_SEARCH_DATA_SOURCES", "dataSourceKeyLogin", true, false, Map.of(), Map.of()));
-        fixtures.add(new Fixture("048", "AZURE_STORAGE_ACCOUNTS", "DATA_STORE", "AZURE_STORAGE_ACCOUNTS", "storagePublicBlobAccess", true, false, Map.of(), Map.of()));
-        fixtures.add(new Fixture("049", "AZURE_STORAGE_ACCOUNTS", "DATA_STORE", "AZURE_STORAGE_ACCOUNTS", "storageSharedKeyAccess", true, false, Map.of(), Map.of()));
-        fixtures.add(new Fixture("052", "AZURE_STORAGE_ACCOUNTS", "DATA_STORE", "AZURE_STORAGE_ACCOUNTS", "storagePrivateNetworkBoundary", false, true, Map.of(), Map.of()));
-        fixtures.add(new Fixture("009", "AZURE_AI_ACCOUNTS", OTHER, "AZURE_AI_ACCOUNTS", "tags", Map.of("environment", "prod"),
-                Map.of("environment", "prod", "criticality", "high"), Map.of(), Map.of()));
-        fixtures.add(new Fixture("012", "AZURE_FOUNDRY_DEPLOYMENTS", "AI_MODEL", "AZURE_FOUNDRY_DEPLOYMENTS", "raiPolicyName", "", "strict", Map.of(), Map.of()));
-        fixtures.add(new Fixture("017", "AZURE_FOUNDRY_AGENTS", "AI_AGENT", "AZURE_FOUNDRY_AGENTS", "codeInterpreterEnabled", true, false, Map.of(), Map.of()));
-        fixtures.add(new Fixture("021", "AZURE_FOUNDRY_AGENT_TOOLS", "AI_TOOL", "AZURE_FOUNDRY_AGENT_TOOLS", "toolType", "mcp", "function",
+        fixtures.add(new Fixture("AGT-016", "AZURE_RBAC_GLOBAL", OTHER, "AZURE_IDENTITY", "canElevateAccess", true, false, ai, Map.of()));
+        fixtures.add(new Fixture("DAT-011", "AZURE_SEARCH_DATA_SOURCES", "DATA_SOURCE", "AZURE_SEARCH_DATA_SOURCES", "dataSourceKeyLogin", true, false, Map.of(), Map.of()));
+        fixtures.add(new Fixture("DAT-006", "AZURE_STORAGE_ACCOUNTS", "DATA_STORE", "AZURE_STORAGE_ACCOUNTS", "storagePublicBlobAccess", true, false, Map.of(), Map.of()));
+        fixtures.add(new Fixture("DAT-012", "AZURE_STORAGE_ACCOUNTS", "DATA_STORE", "AZURE_STORAGE_ACCOUNTS", "storagePrivateNetworkBoundary", false, true, Map.of(), Map.of()));
+        fixtures.add(new Fixture("AGT-014", "AZURE_FOUNDRY_AGENT_TOOLS", "AI_TOOL", "AZURE_FOUNDRY_AGENT_TOOLS", "toolType", "mcp", "function",
                 Map.of(), Map.of("approvedToolTypes", "function")));
-        fixtures.add(new Fixture("022", "AZURE_ML_ENDPOINTS", OTHER, "AZURE_ML_ENDPOINTS", "mlLocalAuthEnabled", true, false, Map.of(), Map.of()));
-        fixtures.add(new Fixture("024", "AZURE_ML_DEPLOYMENTS", OTHER, "AZURE_ML_DEPLOYMENTS", "instanceType", "big", "small",
-                Map.of("model", "m1"), Map.of("approvedComputeTypes", "small", "approvedModelReferences", "m1")));
-        fixtures.add(new Fixture("024", "AZURE_ML_DEPLOYMENTS", OTHER, "AZURE_ML_DEPLOYMENTS", "model", "m2", "m1",
-                Map.of("instanceType", "small"), Map.of("approvedComputeTypes", "small", "approvedModelReferences", "m1")));
-        fixtures.add(new Fixture("026", "AZURE_SEARCH_SERVICES", OTHER, "AZURE_SEARCH_SERVICES", "searchLocalAuthEnabled", true, false, Map.of(), Map.of()));
+        fixtures.add(new Fixture("SVC-008", "AZURE_ML_DEPLOYMENTS", OTHER, "AZURE_ML_DEPLOYMENTS", "instanceType", "big", "small",
+                Map.of(), Map.of("approvedComputeTypes", "small")));
+        fixtures.add(new Fixture("SVC-012", "AZURE_ML_ENDPOINTS", OTHER, "AZURE_ML_ENDPOINTS", "routesTraffic", false, true,
+                Map.of("provisioningState", "Succeeded"), Map.of()));
+        // 2.0.0 previews of live rules: the folded Azure checks.
+        fixtures.add(new Fixture("AGT-003@2.0.0", "AZURE_FOUNDRY_DEPLOYMENTS", "AI_MODEL", "AZURE_FOUNDRY_DEPLOYMENTS", "raiPolicyName", "", "strict", Map.of(), Map.of()));
+        fixtures.add(new Fixture("AGT-004@2.0.0", "AZURE_FOUNDRY_AGENTS", "AI_AGENT", "AZURE_FOUNDRY_AGENTS", "modelDeployment", "gpt-bad", "gpt-ok",
+                Map.of(), Map.of("approvedAgentModels", "gpt-ok")));
+        fixtures.add(new Fixture("AGT-005@2.0.0", "AZURE_RBAC_GLOBAL", OTHER, "AZURE_IDENTITY", "highImpactWildcardPermission", true, false, ai, Map.of()));
+        fixtures.add(new Fixture("SVC-002@2.0.0", "AZURE_STORAGE_ACCOUNTS", "DATA_STORE", "AZURE_STORAGE_ACCOUNTS", "storageSharedKeyAccess", true, false, Map.of(), Map.of()));
+        fixtures.add(new Fixture("SVC-005@2.0.0", "AZURE_AI_ACCOUNTS", OTHER, "AZURE_AI_ACCOUNTS", "tags", Map.of("owner", "t", "environment", "prod"),
+                Map.of("owner", "t", "environment", "prod", "criticality", "high"), Map.of(), Map.of()));
+        fixtures.add(new Fixture("MCP-002@2.0.0", "AZURE_FOUNDRY_AGENTS", "MCP_SERVER", "AZURE_FOUNDRY_MCP_SERVER", "endpointHost", "bad.example", "good.example",
+                Map.of(), Map.of("approvedMcpTargetSubtypes", "MCP", "approvedMcpServerHosts", "good.example")));
+        // Each kind is gated by the capability that collects it, so a denied ML workspace or Search read never passes.
+        for (String kind : List.of("AZURE_ML_WORKSPACES", "AZURE_SEARCH_SERVICES")) {
+            fixtures.add(new Fixture("SVC-001@2.0.0", kind, OTHER, kind, "provisioningState", "Failed", "Succeeded", Map.of(), Map.of()));
+            fixtures.add(new Fixture("SVC-006@2.0.0", kind, OTHER, kind, "effectivePublicNetworkExposure", true, false, Map.of(), Map.of()));
+            fixtures.add(new Fixture("SVC-007@2.0.0", kind, OTHER, kind, "privateEndpointApproved", false, true,
+                    Map.of("effectivePublicNetworkExposure", false), Map.of()));
+            fixtures.add(new Fixture("SVC-005@2.0.0", kind, OTHER, kind, "tags", Map.of("owner", "t"),
+                    Map.of("owner", "t", "environment", "prod", "criticality", "high"), Map.of(), Map.of()));
+        }
         for (Fixture fixture : fixtures) check(tenant, fixture);
     }
 
@@ -113,8 +116,6 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
             assertEquals("PASS", run(tenant, preview, f, good, Instant.now(), ScopeStatus.COMPLETE), name);
             assertEquals("UNKNOWN", run(tenant, preview, f, f.base(), Instant.now(), ScopeStatus.COMPLETE), name + " missing");
             assertEquals("UNKNOWN", run(tenant, preview, f, good, Instant.now().minusSeconds(172_800), ScopeStatus.COMPLETE), name + " old");
-            // ML workspaces and search services keep their last reading for 24 hours, like every rule without its own permission.
-            if (Set.of("AZURE_ML_WORKSPACES", "AZURE_SEARCH_SERVICES").contains(f.kind()) && !"026".equals(f.rule())) return;
             // Denied: the scan sees the resource but not its setting. A pass from an earlier scan must not survive.
             run(tenant, preview, f, good, Instant.now(), ScopeStatus.COMPLETE);
             assertEquals("UNKNOWN", run(tenant, preview, f, with(f.base(), f.setting(), null), Instant.now(), ScopeStatus.PARTIAL), name + " denied");
@@ -134,33 +135,29 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
     void oneFaultIsReportedByOneRule() {
         Tenant tenant = provision("Azure One Fault Co", "azure-one-fault-co");
         Map<String, UUID> ids = new HashMap<>();
-        for (String rule : List.of("001", "002", "027", "028", "030", "035", "036")) ids.put(rule, start(tenant, rule,
-                "030".equals(rule) ? Map.of("approvedAiResourceScopes", "/subscriptions/s/resourcegroups/ai") : Map.of()));
+        for (String rule : List.of("AGT-015", "AGT-016", "AGT-005@2.0.0")) ids.put(rule, start(tenant, rule,
+                "AGT-015".equals(rule) ? Map.of("approvedAiResourceScopes", "/subscriptions/s/resourcegroups/ai") : Map.of()));
         try {
-            Fixture account = new Fixture("", "AZURE_AI_ACCOUNTS", OTHER, "AZURE_AI_ACCOUNTS", "", null, null, Map.of(), Map.of());
-            scan(tenant, account, Map.of("effectivePublicNetworkExposure", true, "privateEndpointApproved", false), Instant.now(), ScopeStatus.COMPLETE);
-            assertEquals("FAIL", decision(tenant, ids.get("001")));
-            assertEquals("NOT_APPLICABLE", decision(tenant, ids.get("002")));
-
             Fixture identity = new Fixture("", "AZURE_RBAC_GLOBAL", OTHER, "AZURE_IDENTITY", "", null, null, Map.of(), Map.of());
             Map<String, Object> owner = Map.of("aiRuntimeRole", true, "canElevateAccess", true, "highImpactWildcardPermission", true,
                     "privilegedRoleScopes", List.of("/subscriptions/s"), "privilegedRoleScopesComplete", true);
             scan(tenant, identity, owner, Instant.now(), ScopeStatus.COMPLETE);
-            assertEquals("FAIL", decision(tenant, ids.get("035")));
-            assertEquals("NOT_APPLICABLE", decision(tenant, ids.get("036")));
-            assertEquals("NOT_APPLICABLE", decision(tenant, ids.get("030")));
+            assertEquals("FAIL", decision(tenant, ids.get("AGT-016")));
+            assertEquals("NOT_APPLICABLE", decision(tenant, ids.get("AGT-015")));
+            // The wildcard preview leaves the identity to the rule about raising access, as AGCF-AZR-036 did.
+            assertEquals("NOT_APPLICABLE", decision(tenant, ids.get("AGT-005@2.0.0")));
             // An identity that no AI resource runs as is outside these rules.
             Map<String, Object> other = new HashMap<>(owner);
             other.remove("aiRuntimeRole");
             scan(tenant, identity, other, Instant.now(), ScopeStatus.COMPLETE);
-            for (String rule : List.of("030", "035", "036")) assertEquals("NOT_APPLICABLE", decision(tenant, ids.get(rule)));
+            for (String rule : List.of("AGT-015", "AGT-016", "AGT-005@2.0.0")) assertEquals("NOT_APPLICABLE", decision(tenant, ids.get(rule)));
             // One unapproved place fails even when the list is incomplete; approved ones alone do not pass it.
             scan(tenant, identity, Map.of("aiRuntimeRole", true, "privilegedRoleScopes", List.of("/subscriptions/s/resourcegroups/ai-two"),
                     "privilegedRoleScopesComplete", false), Instant.now(), ScopeStatus.COMPLETE);
-            assertEquals("FAIL", decision(tenant, ids.get("030")));
+            assertEquals("FAIL", decision(tenant, ids.get("AGT-015")));
             scan(tenant, identity, Map.of("aiRuntimeRole", true, "privilegedRoleScopes", List.of("/subscriptions/s/resourcegroups/ai"),
                     "privilegedRoleScopesComplete", false), Instant.now(), ScopeStatus.COMPLETE);
-            assertEquals("UNKNOWN", decision(tenant, ids.get("030")));
+            assertEquals("UNKNOWN", decision(tenant, ids.get("AGT-015")));
         } finally {
             ids.values().forEach(id -> previews.end(id, "platform-owner"));
         }
@@ -174,13 +171,15 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
                 Map.of("raiFilterEvidenceComplete", false), Instant.now(), ScopeStatus.COMPLETE);
         Map<String, Boolean> states = api.latestAssessmentStates(tenant).stream().collect(java.util.stream.Collectors.toMap(
                 state -> state.policyId(), state -> state.noMatchingResource()));
-        assertEquals(true, states.get("AGCF-AZR-003"));
-        assertEquals(false, states.getOrDefault("AGCF-AZR-010", false));
-        assertEquals(false, states.keySet().stream().anyMatch(id -> id.startsWith("AGCF-AWS")));
+        assertEquals(true, states.get("AGCF-SVC-002"));
+        assertEquals(false, states.getOrDefault("AGCF-GRD-004", false));
+        assertEquals(false, states.keySet().stream().anyMatch(id -> Set.of("AGCF-AGT-009", "AGCF-GRD-005", "AGCF-DAT-002").contains(id)),
+                "AWS rules make no claim about an Azure scan");
     }
 
     private UUID start(Tenant tenant, String rule, Map<String, Object> list) {
-        return previews.start("AGCF-AZR-" + rule, new AiGridRulePreviewService.StartCommand("2.0.0", List.of(tenant.getId()),
+        String[] id = (rule.contains("@") ? rule : rule + "@1.0.0").split("@");
+        return previews.start("AGCF-" + id[0], new AiGridRulePreviewService.StartCommand(id[1], List.of(tenant.getId()),
                 "azure", list), "platform-owner").id();
     }
 
@@ -194,7 +193,6 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
         UUID connector = connector(tenant);
         boolean global = f.family().startsWith("AZURE_RBAC") || f.family().startsWith("AZURE_BOT");
         String region = global ? "GLOBAL" : "eastus";
-        // Rules 001 and 002 always need the AI account permission, whichever resource they judge.
         boolean account = "AZURE_AI_ACCOUNTS".equals(f.family());
         capabilities.registerRun(tenant, run, "AZURE", connector, "sub", List.of("eastus"),
                 account ? List.of(f.family()) : List.of("AZURE_AI_ACCOUNTS", f.family()));
@@ -208,9 +206,9 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
                 f.family() + run, observedAt, status,
                 List.of(new ArtifactObservation("one-" + f.kind(), f.type(), f.kind(), "subject", settings)), List.of(), List.of()));
         capabilities.finalizeRun(tenant, run);
-        Set<String> rules = Set.of("001", "002", "018", "019", "027", "028", "030", "031", "035", "036", "040", "048", "049", "052",
-                "009", "012", "017", "021", "022", "024", "026")
-                .stream().map(rule -> "AGCF-AZR-" + rule).collect(java.util.stream.Collectors.toSet());
+        Set<String> rules = Set.of("AGT-003", "AGT-004", "AGT-005", "AGT-014", "AGT-015", "AGT-016", "DAT-006", "DAT-011", "DAT-012",
+                        "MCP-002", "SVC-001", "SVC-002", "SVC-005", "SVC-006", "SVC-007", "SVC-008", "SVC-011", "SVC-012")
+                .stream().map(rule -> "AGCF-" + rule).collect(java.util.stream.Collectors.toSet());
         tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, rules));
     }
 

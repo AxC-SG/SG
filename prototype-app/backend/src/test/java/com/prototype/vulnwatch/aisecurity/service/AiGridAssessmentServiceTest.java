@@ -5,7 +5,6 @@ import static org.mockito.Mockito.mock;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.aisecurity.policy.AiGridPredicateEngine;
-import com.prototype.vulnwatch.aisecurity.policy.AiSecurityResourceFamilyCatalogue;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -17,7 +16,7 @@ class AiGridAssessmentServiceTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final AiGridAssessmentService service = new AiGridAssessmentService(
             mock(NamedParameterJdbcTemplate.class), mapper, new AiGridPredicateEngine(),
-            new AiSecurityResourceFamilyCatalogue(), mock(AiGridFindingService.class),
+            mock(AiGridFindingService.class),
             mock(AiGridSnapshotService.class), mock(AiGridCapabilityService.class),
             mock(AiGridGraphEvidenceResolver.class));
 
@@ -70,5 +69,22 @@ class AiGridAssessmentServiceTest {
         assertEquals("NO_DECISION", unavailable.decision());
         assertEquals("PASS", pass.decision());
         assertEquals("FAIL", fail.decision());
+    }
+
+    @Test
+    void aMultiProviderRuleNeedsOnlyTheCapabilitiesOfTheResourceKind() throws Exception {
+        List<String> required = List.of("BEDROCK_GUARDRAILS", "BEDROCK_MODELS_JOBS", "AI_ACCOUNTS");
+        var definition = mapper.readTree("""
+                {"mode":"ARTIFACT_FACTS","artifactFacts":{"predicate":{"fact":"x","eq":false},
+                 "capabilitiesByNativeKind":{"AWS_BEDROCK_GUARDRAIL":["BEDROCK_GUARDRAILS"],"AZURE_AI_ACCOUNTS":["AI_ACCOUNTS"]}}}
+                """);
+
+        assertEquals(List.of("BEDROCK_GUARDRAILS"), AiGridAssessmentService.capabilitiesFor(required, definition, "AWS_BEDROCK_GUARDRAIL"));
+        assertEquals(List.of("AI_ACCOUNTS"), AiGridAssessmentService.capabilitiesFor(required, definition, "AZURE_AI_ACCOUNTS"));
+        assertEquals(required, AiGridAssessmentService.capabilitiesFor(required, definition, "AWS_BEDROCK_AGENT"),
+                "A kind the map does not name needs every capability");
+        assertEquals(required, AiGridAssessmentService.capabilitiesFor(required,
+                mapper.readTree("{\"mode\":\"ARTIFACT_FACTS\",\"artifactFacts\":{}}"), "AWS_BEDROCK_GUARDRAIL"),
+                "A rule without a map needs every capability");
     }
 }

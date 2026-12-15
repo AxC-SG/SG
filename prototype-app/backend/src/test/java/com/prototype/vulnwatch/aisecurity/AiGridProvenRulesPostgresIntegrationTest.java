@@ -27,7 +27,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,7 +36,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
-/** Runs the shipped 2.0.0 rules. One problem must make one finding, and unread data must never pass. */
+/** Previews the paused rules and runs the live S3 rules. One problem must make one finding, and unread data must never pass. */
 @PostgresIntegrationTest
 @TestPropertySource(properties = "spring.main.allow-circular-references=true")
 class AiGridProvenRulesPostgresIntegrationTest {
@@ -46,11 +45,14 @@ class AiGridProvenRulesPostgresIntegrationTest {
     private static final String BUCKET = "arn:aws:s3:::rule-bucket";
     private static final String KB = "arn:aws:bedrock:us-east-1:123456789012:knowledge-base/kb";
     /** Only these rules are run, so the test stays quick. */
-    private static final java.util.Set<String> CHECKED = java.util.stream.Stream.of("005", "006", "008", "009", "013", "017",
-            "018", "021", "022", "023", "024", "031", "032", "034", "035", "037", "040", "041", "043", "046", "048", "065",
-            "067").map(number -> "AGCF-AWS-" + number).collect(java.util.stream.Collectors.toSet());
-    private static final List<String> RULES = List.of("AGCF-AWS-017", "AGCF-AWS-023", "AGCF-AWS-024",
-            "AGCF-AWS-043", "AGCF-AWS-046");
+    private static final java.util.Set<String> CHECKED = java.util.Set.of("AGCF-AGT-003", "AGCF-AGT-004", "AGCF-MCP-002",
+            "AGCF-AGT-011", "AGCF-AGT-012", "AGCF-AGT-013",
+            "AGCF-DAT-002", "AGCF-DAT-004", "AGCF-DAT-005", "AGCF-DAT-006", "AGCF-DAT-007", "AGCF-DAT-008", "AGCF-DAT-009",
+            "AGCF-DAT-010", "AGCF-GRD-010", "AGCF-MDL-004", "AGCF-SVC-001", "AGCF-SVC-008", "AGCF-SVC-009", "AGCF-SVC-010");
+    /** In the order the results are checked. DAT-002 and DAT-004 are live; the others are previewed. */
+    private static final List<String> RULES = List.of("AGCF-DAT-002", "AGCF-DAT-005", "AGCF-DAT-004",
+            "AGCF-DAT-006", "AGCF-DAT-009");
+    private static final java.util.Set<String> LIVE = java.util.Set.of("AGCF-DAT-002", "AGCF-DAT-004");
 
     @DynamicPropertySource
     static void registerDatabaseProperties(DynamicPropertyRegistry registry) {
@@ -74,15 +76,17 @@ class AiGridProvenRulesPostgresIntegrationTest {
     @Test
     void previewGivesOneAnswerForEachBucketProblem() {
         Tenant tenant = provision("S3 Preview Co", "s3-preview-co");
-        Map<String, UUID> ids = new TreeMap<>();
+        Map<String, UUID> ids = new java.util.LinkedHashMap<>();
         for (String rule : RULES) {
-            Map<String, Object> settings = "AGCF-AWS-046".equals(rule)
+            if (LIVE.contains(rule)) continue;
+            Map<String, Object> settings = "AGCF-DAT-009".equals(rule)
                     ? Map.of("approvedAccounts", "444455556666, 777788889999") : Map.of();
-            ids.put(rule, previews.start(rule, new AiGridRulePreviewService.StartCommand("2.0.0",
+            ids.put(rule, previews.start(rule, new AiGridRulePreviewService.StartCommand("1.0.0",
                     List.of(tenant.getId()), "s3 rules", settings), "platform-owner").id());
         }
         try {
-            // Order: 017, 023, 024, 043, 046. "SKIP" means another rule reports the problem.
+            // Order: DAT-002 (public), DAT-005 (not checked), DAT-004 (public and sensitive), DAT-006 (not blocked),
+            // DAT-009 (unapproved account). "SKIP" means another rule reports the problem.
             scan(tenant, bucket(false, false, List.of(), true), "SCANNED_CLEAN", true);
             assertResults(tenant, ids, "PASS", "PASS", "PASS", "PASS", "PASS");
 
@@ -115,14 +119,15 @@ class AiGridProvenRulesPostgresIntegrationTest {
 
             // Macie collection is off, so "not scanned" is our choice and not the customer's problem.
             scan(tenant, bucket(true, true, List.of(), true), "NOT_SCANNED", false);
-            assertEquals("UNKNOWN", result(tenant, ids.get("AGCF-AWS-023")));
+            assertEquals("UNKNOWN", result(tenant, ids.get("AGCF-DAT-005")));
 
             // Old evidence must not pass.
             scan(tenant, bucket(false, false, List.of(), true), "SCANNED_CLEAN", true, Instant.now().minusSeconds(172_800));
-            assertTrue(RULES.stream().noneMatch(rule -> "PASS".equals(result(tenant, ids.get(rule)))));
+            assertTrue(RULES.stream().noneMatch(rule -> "PASS".equals(answer(tenant, ids, rule))));
 
+            // A preview never opens a finding.
             tenantExecution.run(tenant, () -> assertEquals(0, jdbc.queryForObject(
-                    "select count(*) from findings where policy_version='2.0.0' and policy_id in ('AGCF-AWS-023','AGCF-AWS-024','AGCF-AWS-043','AGCF-AWS-046')",
+                    "select count(*) from findings where policy_id in ('AGCF-DAT-005','AGCF-DAT-006','AGCF-DAT-009')",
                     Map.of(), Integer.class)));
         } finally {
             ids.values().forEach(id -> previews.end(id, "platform-owner"));
@@ -132,7 +137,7 @@ class AiGridProvenRulesPostgresIntegrationTest {
     @Test
     void anApprovedAccountListIsRequired() {
         Tenant tenant = provision("S3 No List Co", "s3-no-list-co");
-        UUID id = previews.start("AGCF-AWS-046", new AiGridRulePreviewService.StartCommand("2.0.0",
+        UUID id = previews.start("AGCF-DAT-009", new AiGridRulePreviewService.StartCommand("1.0.0",
                 List.of(tenant.getId()), "no list"), "platform-owner").id();
         try {
             scan(tenant, bucket(false, false, List.of("444455556666"), true), "SCANNED_CLEAN", true);
@@ -149,40 +154,40 @@ class AiGridProvenRulesPostgresIntegrationTest {
         Tenant tenant = provision("S3 Live Co", "s3-live-co");
         Map<String, Object> open = bucket(true, true, List.of(), true);
         scan(tenant, open, "SCANNED_CLEAN", true);
-        // Version 1.0.0 is live and reports the bucket too.
-        assertEquals(List.of("OPEN:AWS_S3_BUCKET"), findings(tenant, "AGCF-AWS-017"));
+        assertEquals(List.of("OPEN:AWS_S3_BUCKET"), findings(tenant, "AGCF-DAT-002"));
 
         List<Map<String, Object>> saved = TenantContext.runAsPlatform(() -> jdbc.queryForList(
                 "select policy_id,row_to_json(d)::text saved from platform.ai_grid_policy_distribution d"
-                        + " where policy_id in ('AGCF-AWS-017','AGCF-AWS-024','AGCF-AWS-043')", Map.of()));
+                        + " where policy_id in ('AGCF-DAT-006')", Map.of()));
         try {
-            release(tenant, "AGCF-AWS-017", "AGCF-AWS-024", "AGCF-AWS-043");
+            // The paused "does not block public access" rule runs too, and leaves the public bucket to DAT-002.
+            release(tenant, "AGCF-DAT-006");
             scan(tenant, open, "SCANNED_CLEAN", true);
-            assertEquals(List.of("OPEN:AWS_S3_BUCKET"), findings(tenant, "AGCF-AWS-017"));
-            assertEquals(List.of(), findings(tenant, "AGCF-AWS-043"));
+            assertEquals(List.of("OPEN:AWS_S3_BUCKET"), findings(tenant, "AGCF-DAT-002"));
+            assertEquals(List.of(), findings(tenant, "AGCF-DAT-006"));
             String evidence = tenantExecution.run(tenant, () -> jdbc.queryForObject(
-                    "select evidence::text from findings where policy_id='AGCF-AWS-017' and status='OPEN'", Map.of(), String.class));
+                    "select evidence::text from findings where policy_id='AGCF-DAT-002' and status='OPEN'", Map.of(), String.class));
             assertTrue(evidence.contains("First agent") && evidence.contains("Second agent"), evidence);
 
-            // Sensitive data is confirmed: 024 takes over and 017 is closed as a duplicate, not as fixed.
+            // Sensitive data is confirmed: DAT-004 takes over and DAT-002 is closed as a duplicate, not as fixed.
             scan(tenant, open, "SCANNED_PII_FOUND", true);
-            assertEquals(List.of("OPEN:AWS_S3_BUCKET"), findings(tenant, "AGCF-AWS-024"));
-            assertEquals(List.of("AUTO_CLOSED:AWS_S3_BUCKET"), findings(tenant, "AGCF-AWS-017"));
-            assertEquals("AUTO_DUPLICATE", closedReason(tenant, "AGCF-AWS-017", "AWS_S3_BUCKET"));
+            assertEquals(List.of("OPEN:AWS_S3_BUCKET"), findings(tenant, "AGCF-DAT-004"));
+            assertEquals(List.of("AUTO_CLOSED:AWS_S3_BUCKET"), findings(tenant, "AGCF-DAT-002"));
+            assertEquals("AUTO_DUPLICATE", closedReason(tenant, "AGCF-DAT-002", "AWS_S3_BUCKET"));
 
-            // The tenant turns 024 off, so 017 must report the public bucket again.
+            // The tenant turns DAT-004 off, so DAT-002 must report the public bucket again.
             tenantExecution.run(tenant, () -> jdbc.update("""
                     insert into ai_grid_policy_selections (tenant_id,policy_id,selection,configuration_source,updated_by)
-                    values (:tenant,'AGCF-AWS-024','DISABLED','TENANT_OVERRIDE','test')
+                    values (:tenant,'AGCF-DAT-004','DISABLED','TENANT_OVERRIDE','test')
                     on conflict (policy_id) do update set selection='DISABLED', configuration_source='TENANT_OVERRIDE'
                     """, Map.of("tenant", tenant.getId())));
             scan(tenant, open, "SCANNED_PII_FOUND", true);
-            assertTrue(findings(tenant, "AGCF-AWS-017").contains("OPEN:AWS_S3_BUCKET"));
-            assertEquals(List.of("AUTO_CLOSED:AWS_S3_BUCKET"), findings(tenant, "AGCF-AWS-024"));
+            assertTrue(findings(tenant, "AGCF-DAT-002").contains("OPEN:AWS_S3_BUCKET"));
+            assertEquals(List.of("AUTO_CLOSED:AWS_S3_BUCKET"), findings(tenant, "AGCF-DAT-004"));
 
             // The bucket is fixed.
             scan(tenant, bucket(false, false, List.of(), true), "SCANNED_PII_FOUND", true);
-            assertTrue(findings(tenant, "AGCF-AWS-017").contains("RESOLVED:AWS_S3_BUCKET"));
+            assertTrue(findings(tenant, "AGCF-DAT-002").contains("RESOLVED:AWS_S3_BUCKET"));
         } finally {
             TenantContext.runAsPlatform(() -> {
                 for (Map<String, Object> row : saved) jdbc.update("""
@@ -205,56 +210,27 @@ class AiGridProvenRulesPostgresIntegrationTest {
         String role = "arn:aws:iam::123456789012:role/agent";
         String model = "arn:aws:sagemaker:us-east-1:123456789012:model/m";
         String notebook = "arn:aws:sagemaker:us-east-1:123456789012:notebook-instance/n";
-        check(tenant, "AGCF-AWS-040", role, "SUPPORTING_RESOURCE", "AWS_IAM_ROLE", "crossAccountSensitiveAccess", true,
+        check(tenant, "AGCF-AGT-012", role, "SUPPORTING_RESOURCE", "AWS_IAM_ROLE", "crossAccountSensitiveAccess", true,
                 Map.of("aiRuntimeRole", true, "iamEvidenceAvailable", true));
-        check(tenant, "AGCF-AWS-041", role, "SUPPORTING_RESOURCE", "AWS_IAM_ROLE", "unapprovedPrivilegedRoleAccess", true,
+        check(tenant, "AGCF-AGT-013", role, "SUPPORTING_RESOURCE", "AWS_IAM_ROLE", "unapprovedPrivilegedRoleAccess", true,
                 Map.of("aiRuntimeRole", true, "iamEvidenceAvailable", true));
-        check(tenant, "AGCF-AWS-065", model, "AI_MODEL", "AWS_SAGEMAKER_MODEL", "sagemakerNetworkIsolationEnabled", false, Map.of());
-        check(tenant, "AGCF-AWS-067", notebook, "AI_COMPONENT", "AWS_SAGEMAKER_NOTEBOOK_INSTANCE", "sagemakerRootAccessEnabled", true, Map.of());
+        check(tenant, "AGCF-MDL-004", model, "AI_MODEL", "AWS_SAGEMAKER_MODEL", "sagemakerNetworkIsolationEnabled", false, Map.of());
+        check(tenant, "AGCF-SVC-010", notebook, "AI_COMPONENT", "AWS_SAGEMAKER_NOTEBOOK_INSTANCE", "sagemakerRootAccessEnabled", true, Map.of());
     }
 
     @Test
     void gatewayAndVectorStoreRulesNeverGuess() {
         Tenant tenant = provision("Gateway Rules Co", "gateway-rules-co");
-        values(tenant, "AGCF-AWS-031", "AWS_AGENTCORE_GATEWAY", "inboundAuthType",
-                Map.of("NONE", "FAIL", "AWS_IAM", "PASS", "CUSTOM_JWT", "PASS", "UNKNOWN", "UNKNOWN", "NEW_TYPE", "UNKNOWN"));
-        values(tenant, "AGCF-AWS-032", "AWS_AGENTCORE_GATEWAY_TARGET", "outboundAuthType",
-                Map.of("NONE", "FAIL", "OAUTH", "PASS", "API_KEY", "PASS", "GATEWAY_IAM_ROLE", "PASS", "UNKNOWN", "UNKNOWN"));
-        check(tenant, "AGCF-AWS-048", "arn:aws:aoss:us-east-1:123456789012:collection/c", "DATA_STORE",
+        // The gateway login rules are now AGCF-MCP-001 and AGCF-AGT-001 (platform V41); their values are checked in
+        // AiGridCorrectedRulesPostgresIntegrationTest.
+        check(tenant, "AGCF-DAT-010", "arn:aws:aoss:us-east-1:123456789012:collection/c", "DATA_STORE",
                 "AWS_OPENSEARCH_SERVERLESS_COLLECTION", "vectorStorePublicNetworkAccess", true, Map.of());
-    }
-
-    private void values(Tenant tenant, String rule, String kind, String setting, Map<String, Object> expected) {
-        UUID preview = previews.start(rule, new AiGridRulePreviewService.StartCommand("2.0.0", List.of(tenant.getId()),
-                "values"), "platform-owner").id();
-        try {
-            expected.forEach((value, decision) -> {
-                scanGateway(tenant, new ArtifactObservation("gateway-" + kind, "MCP_GATEWAY", kind, "subject", Map.of(setting, value)));
-                assertEquals(decision, result(tenant, preview), rule + " " + value);
-            });
-            scanGateway(tenant, new ArtifactObservation("gateway-" + kind, "MCP_GATEWAY", kind, "subject", Map.of()));
-            assertEquals("UNKNOWN", result(tenant, preview), rule + " missing");
-        } finally {
-            previews.end(preview, "platform-owner");
-        }
-    }
-
-    private void scanGateway(Tenant tenant, ArtifactObservation artifact) {
-        UUID connector = connectors.save(tenant, new AiSecurityAwsConnectorService.ConnectorConfigRequest("123456789012",
-                "arn:aws:iam::123456789012:role/NoScanPilotReadOnly", null, List.of("us-east-1"), true)).id();
-        UUID run = runs.start(tenant).getId();
-        List<String> families = List.of("AWS_AGENTCORE_GATEWAYS", "AWS_AGENTCORE_GATEWAY_TARGETS");
-        capabilities.registerRun(tenant, run, "AWS", connector, "123456789012", List.of("us-east-1"), families);
-        ingest(tenant, connector, run, families.get(0), Instant.now(), List.of(artifact), List.of());
-        ingest(tenant, connector, run, families.get(1), Instant.now(), List.of(), List.of());
-        capabilities.finalizeRun(tenant, run);
-        tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, CHECKED));
     }
 
     @Test
     void personalDataGuardrailMattersOnlyWhenTheAgentReachesSensitiveData() {
         Tenant tenant = provision("Guardrail Rule Co", "guardrail-rule-co");
-        UUID preview = previews.start("AGCF-AWS-013", new AiGridRulePreviewService.StartCommand("2.0.0",
+        UUID preview = previews.start("AGCF-GRD-010", new AiGridRulePreviewService.StartCommand("1.0.0",
                 List.of(tenant.getId()), "guardrail"), "platform-owner").id();
         try {
             for (String[] expected : List.of(new String[] {"SCANNED_PII_FOUND", "FAIL"}, new String[] {"SCANNED_CLEAN", "NOT_APPLICABLE"},
@@ -296,44 +272,44 @@ class AiGridProvenRulesPostgresIntegrationTest {
     @Test
     void correctedRulesJudgeTheResourceTheScannerCreates() {
         Tenant tenant = provision("Corrected Rules Co", "corrected-rules-co");
-        corrected(tenant, "AGCF-AWS-005", "IAM_GLOBAL", "SUPPORTING_RESOURCE", "AWS_IAM_ROLE", "iamWildcardActions",
-                Map.of(), Map.of(true, "FAIL", false, "PASS"));
-        corrected(tenant, "AGCF-AWS-006", "LAMBDA_URLS", "SUPPORTING_RESOURCE", "AWS_LAMBDA_FUNCTION", "functionUrlAuthType",
-                Map.of(), Map.of("NONE", "FAIL", "AWS_IAM", "PASS", "ABSENT", "PASS", "NEW", "UNKNOWN"));
-        corrected(tenant, "AGCF-AWS-008", "LAMBDA_URLS", "SUPPORTING_RESOURCE", "AWS_LAMBDA_FUNCTION", "lambdaArn",
-                Map.of("approvedLambdaTargets", "arn:Good, arn:Other"), Map.of("arn:Good", "PASS", "arn:good", "FAIL", "", "UNKNOWN"));
-        corrected(tenant, "AGCF-AWS-009", "BEDROCK_INVOCATION_LOGGING", "ACCOUNT_CONFIGURATION", "AWS_BEDROCK_INVOCATION_LOGGING",
-                "invocationLoggingEnabled", Map.of(), Map.of(false, "FAIL", true, "PASS"));
-        corrected(tenant, "AGCF-AWS-021", "BEDROCK_KNOWLEDGE_BASES", "DATA_SOURCE", "AWS_BEDROCK_DATA_SOURCE", "sourceType",
-                Map.of("approvedSourceTypes", "S3"), Map.of("S3", "PASS", "WEB", "FAIL", "UNKNOWN", "UNKNOWN"));
-        corrected(tenant, "AGCF-AWS-022", "BEDROCK_KNOWLEDGE_BASES", "DATA_SOURCE", "AWS_BEDROCK_DATA_SOURCE", "deletionPolicy",
-                Map.of("approvedDeletionPolicies", "DELETE"), Map.of("DELETE", "PASS", "RETAIN", "FAIL"));
-        corrected(tenant, "AGCF-AWS-034", "AWS_AGENTCORE_GATEWAY_TARGETS", "MCP_TARGET", "AWS_AGENTCORE_GATEWAY_TARGET",
+        // The live rules these once duplicated (AGT-002, AGT-005, SVC-003, MCP-002) are checked in
+        // AiGridCorrectedRulesPostgresIntegrationTest.
+        // 2.0.0 previews of live rules: the merged AWS checks.
+        corrected(tenant, "AGCF-AGT-003@2.0.0", "BEDROCK_AGENTS", "AI_AGENT", "AWS_BEDROCK_AGENT", "guardrailAttached",
+                Map.of(), Map.of(false, "FAIL", true, "PASS"));
+        corrected(tenant, "AGCF-AGT-004@2.0.0", "BEDROCK_AGENTS", "AI_AGENT", "AWS_BEDROCK_AGENT", "foundationModel",
+                Map.of("approvedAgentModels", "good.model"), Map.of("good.model", "PASS", "bad.model", "FAIL", "", "UNKNOWN"));
+        corrected(tenant, "AGCF-MCP-002@2.0.0", "AWS_AGENTCORE_GATEWAY_TARGETS", "MCP_TARGET", "AWS_AGENTCORE_GATEWAY_TARGET",
                 "configurationSubtype", Map.of("approvedMcpTargetSubtypes", "MCP", "approvedMcpServerHosts", "good.example"),
                 Map.of("MCP", "PASS", "LAMBDA", "FAIL", "UNKNOWN", "UNKNOWN"));
-        corrected(tenant, "AGCF-AWS-034", "AWS_AGENTCORE_GATEWAY_TARGETS", "MCP_SERVER", "AWS_AGENTCORE_MCP_SERVER",
+        corrected(tenant, "AGCF-MCP-002@2.0.0", "AWS_AGENTCORE_GATEWAY_TARGETS", "MCP_SERVER", "AWS_AGENTCORE_MCP_SERVER",
                 "endpointHost", Map.of("approvedMcpTargetSubtypes", "MCP", "approvedMcpServerHosts", "good.example"),
                 Map.of("good.example", "PASS", "bad.example", "FAIL"));
-        corrected(tenant, "AGCF-AWS-035", "SAGEMAKER_DOMAINS", "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_DOMAIN", "vpcId",
+        corrected(tenant, "AGCF-AGT-011", "LAMBDA_URLS", "SUPPORTING_RESOURCE", "AWS_LAMBDA_FUNCTION", "lambdaArn",
+                Map.of("approvedLambdaTargets", "arn:Good, arn:Other"), Map.of("arn:Good", "PASS", "arn:good", "FAIL", "", "UNKNOWN"));
+        corrected(tenant, "AGCF-DAT-007", "BEDROCK_KNOWLEDGE_BASES", "DATA_SOURCE", "AWS_BEDROCK_DATA_SOURCE", "sourceType",
+                Map.of("approvedSourceTypes", "S3"), Map.of("S3", "PASS", "WEB", "FAIL", "UNKNOWN", "UNKNOWN"));
+        corrected(tenant, "AGCF-DAT-008", "BEDROCK_KNOWLEDGE_BASES", "DATA_SOURCE", "AWS_BEDROCK_DATA_SOURCE", "deletionPolicy",
+                Map.of("approvedDeletionPolicies", "DELETE"), Map.of("DELETE", "PASS", "RETAIN", "FAIL"));
+        corrected(tenant, "AGCF-SVC-009", "SAGEMAKER_DOMAINS", "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_DOMAIN", "vpcId",
                 Map.of(), Map.of("", "FAIL", "vpc-1", "PASS"));
-        corrected(tenant, "AGCF-AWS-037", "SAGEMAKER_COMPUTE", "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_NOTEBOOK_INSTANCE", "instanceType",
+        corrected(tenant, "AGCF-SVC-008", "SAGEMAKER_COMPUTE", "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_NOTEBOOK_INSTANCE", "instanceType",
                 Map.of("approvedComputeTypes", "ml.t3.medium"), Map.of("ml.t3.medium", "PASS", "ml.p5.48xlarge", "FAIL"));
     }
 
     private void corrected(Tenant tenant, String rule, String family, String type, String kind, String setting,
                            Map<String, Object> list, Map<Object, String> expected) {
         for (boolean configured : list.isEmpty() ? new boolean[] {true} : new boolean[] {true, false}) {
-            UUID preview = previews.start(rule, new AiGridRulePreviewService.StartCommand("2.0.0", List.of(tenant.getId()),
+            String[] id = (rule.contains("@") ? rule : rule + "@1.0.0").split("@");
+            UUID preview = previews.start(id[0], new AiGridRulePreviewService.StartCommand(id[1], List.of(tenant.getId()),
                     "corrected", configured ? list : Map.of()), "platform-owner").id();
             try {
                 expected.forEach((value, decision) -> {
                     scanFamily(tenant, family, new ArtifactObservation("one-" + kind, type, kind, "subject", Map.of(setting, value)));
                     assertEquals(configured ? decision : "UNKNOWN", resultOf(tenant, preview, kind), rule + " " + value);
                 });
-                if (!"AWS_AGENTCORE_MCP_SERVER".equals(kind)) {
-                    scanFamily(tenant, family, new ArtifactObservation("one-" + kind, type, kind, "subject", Map.of()));
-                    assertEquals("UNKNOWN", resultOf(tenant, preview, kind), rule + " missing");
-                }
+                scanFamily(tenant, family, new ArtifactObservation("one-" + kind, type, kind, "subject", Map.of()));
+                assertEquals("UNKNOWN", resultOf(tenant, preview, kind), rule + " missing");
             } finally {
                 previews.end(preview, "platform-owner");
             }
@@ -377,7 +353,7 @@ class AiGridProvenRulesPostgresIntegrationTest {
         assertEquals("AUTO_CLOSED", findingStatus(tenant, finding));
         assertEquals("RESOLVED", findingStatus(tenant, resolved), "Closed history must not change");
         var problems = healthChecks.problems(tenant);
-        assertEquals(List.of("AGCF-AWS-018"), problems.stream().map(problem -> problem.policyId()).toList());
+        assertEquals(List.of("AGCF-SVC-001"), problems.stream().map(problem -> problem.policyId()).toList());
         assertEquals("Broken KB", problems.get(0).resourceName());
 
         scanFamily(tenant, "BEDROCK_KNOWLEDGE_BASES", new ArtifactObservation(KB, "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE",
@@ -390,7 +366,7 @@ class AiGridProvenRulesPostgresIntegrationTest {
                 insert into findings (id, display_id, tenant_id, finding_kind, fingerprint, workflow_class, policy_id, policy_version, status,
                     decision_state, creation_source, matched_by, confidence_score, risk_score, severity_override,
                     first_observed_at, last_observed_at, created_at, updated_at)
-                values (:id, :display, :tenant, 'AI_POSTURE', :fingerprint, 'POSTURE_FINDING', 'AGCF-AWS-018', '1.0.0', :status,
+                values (:id, :display, :tenant, 'AI_POSTURE', :fingerprint, 'POSTURE_FINDING', 'AGCF-SVC-001', '1.0.0', :status,
                     'AFFECTED', 'AI_SECURITY', 'ai-grid-policy', 1, 8, 'HIGH', now(), now(), now(), now())
                 """, Map.of("id", id, "tenant", tenant.getId(), "display", "H-" + id.toString().substring(0, 8),
                 "fingerprint", "health-" + id, "status", status)));
@@ -402,7 +378,7 @@ class AiGridProvenRulesPostgresIntegrationTest {
 
     private void check(Tenant tenant, String rule, String id, String type, String kind, String setting, boolean bad,
                        Map<String, Object> base) {
-        UUID preview = previews.start(rule, new AiGridRulePreviewService.StartCommand("2.0.0", List.of(tenant.getId()),
+        UUID preview = previews.start(rule, new AiGridRulePreviewService.StartCommand("1.0.0", List.of(tenant.getId()),
                 "check"), "platform-owner").id();
         try {
             Map<String, Object> failing = new java.util.HashMap<>(base);
@@ -434,10 +410,15 @@ class AiGridProvenRulesPostgresIntegrationTest {
         UUID connector = connectors.save(tenant, new AiSecurityAwsConnectorService.ConnectorConfigRequest("123456789012",
                 "arn:aws:iam::123456789012:role/NoScanPilotReadOnly", null, List.of("us-east-1"), true)).id();
         UUID run = runs.start(tenant).getId();
-        boolean vector = "AWS_OPENSEARCH_SERVERLESS_COLLECTION".equals(artifact.nativeKind());
-        String family = vector ? "AWS_VECTOR_STORES" : "SAGEMAKER_COMPUTE";
+        String family = switch (artifact.nativeKind()) {
+            case "AWS_OPENSEARCH_SERVERLESS_COLLECTION" -> "AWS_VECTOR_STORES";
+            case "AWS_IAM_ROLE" -> "IAM_GLOBAL";
+            case "AWS_SAGEMAKER_MODEL" -> "SAGEMAKER_MODELS";
+            default -> "SAGEMAKER_COMPUTE";
+        };
         capabilities.registerRun(tenant, run, "AWS", connector, "123456789012", List.of("us-east-1"), List.of(family));
-        ingest(tenant, connector, run, family, observedAt, List.of(artifact), List.of());
+        // The scanner reads IAM as one global scope, not per region.
+        ingest(tenant, connector, run, family, "IAM_GLOBAL".equals(family) ? "GLOBAL" : "us-east-1", observedAt, List.of(artifact), List.of());
         capabilities.finalizeRun(tenant, run);
         tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, CHECKED));
     }
@@ -445,7 +426,7 @@ class AiGridProvenRulesPostgresIntegrationTest {
     private void release(Tenant tenant, String... rules) {
         TenantContext.runAsPlatform(() -> {
             jdbc.update("update platform.ai_grid_policy_distribution set available=true, rollout_stage='DEV', canary_tenant_ids_json=cast(:tenants as jsonb),"
-                    + " default_selection='REQUIRED', pinned_version='2.0.0', approved_package_digest=null,"
+                    + " default_selection='REQUIRED', pinned_version='1.0.0', approved_package_digest=null,"
                     + " release_decision_id=null where policy_id in (:ids)",
                     Map.of("ids", List.of(rules), "tenants", "[\"" + tenant.getId() + "\"]"));
             return null;
@@ -503,21 +484,39 @@ class AiGridProvenRulesPostgresIntegrationTest {
 
     private void ingest(Tenant tenant, UUID connector, UUID run, String family, Instant observedAt,
                         List<ArtifactObservation> artifacts, List<RelationshipObservation> relationships) {
-        String scope = "AWS:123456789012:us-east-1:" + family;
+        ingest(tenant, connector, run, family, "us-east-1", observedAt, artifacts, relationships);
+    }
+
+    private void ingest(Tenant tenant, UUID connector, UUID run, String family, String region, Instant observedAt,
+                        List<ArtifactObservation> artifacts, List<RelationshipObservation> relationships) {
+        String scope = "AWS:123456789012:" + region + ":" + family;
         observations.ingest(tenant, new ObservationEnvelopeV1(AiSecurityObservationService.CONTRACT_VERSION, run, connector,
-                tenant.getId(), "AWS", "123456789012", "us-east-1", family, scope, 0, 1, run + ":" + scope + ":0",
+                tenant.getId(), "AWS", "123456789012", region, family, scope, 0, 1, run + ":" + scope + ":0",
                 family + run, observedAt, ScopeStatus.COMPLETE, artifacts, relationships, List.of()));
     }
 
     private void assertResults(Tenant tenant, Map<String, UUID> ids, String... expected) {
-        assertEquals(List.of(expected), ids.values().stream().map(id -> result(tenant, id)).toList());
+        assertEquals(List.of(expected), RULES.stream().map(rule -> answer(tenant, ids, rule)).toList());
+    }
+
+    /** A previewed rule's result, or a live rule's latest decision for the bucket. */
+    private String answer(Tenant tenant, Map<String, UUID> ids, String rule) {
+        if (!LIVE.contains(rule)) return result(tenant, ids.get(rule));
+        return tenantExecution.run(tenant, () -> jdbc.queryForObject("""
+                select r.decision||'|'||r.reason_code from ai_grid_assessments r join ai_security_artifacts a on a.id=r.subject_id
+                 where r.policy_id=:rule and a.native_kind='AWS_S3_BUCKET' order by r.evaluated_at desc, r.evaluation_as_of desc limit 1
+                """, Map.of("rule", rule), (rs, row) -> word(rs.getString(1))));
+    }
+
+    private static String word(String decision) {
+        return decision.startsWith("NOT_APPLICABLE|REPORTED_BY_") ? "SKIP"
+                : decision.startsWith("NO_DECISION|") ? "UNKNOWN" : decision.split("\\|")[0];
     }
 
     private String result(Tenant tenant, UUID previewId) {
         return tenantExecution.run(tenant, () -> jdbc.queryForObject(
                 "select decision||'|'||reason_code from ai_grid_preview_results where preview_id=:id", Map.of("id", previewId),
-                (rs, row) -> rs.getString(1).startsWith("NOT_APPLICABLE|REPORTED_BY_") ? "SKIP"
-                        : rs.getString(1).startsWith("NO_DECISION|") ? "UNKNOWN" : rs.getString(1).split("\\|")[0]));
+                (rs, row) -> word(rs.getString(1))));
     }
 
     private List<String> findings(Tenant tenant, String policyId) {

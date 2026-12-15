@@ -1,0 +1,108 @@
+{
+  "policyId": "AGCF-SVC-011",
+  "version": "1.0.0",
+  "name": "AI resource gives a powerful role to a kind of account you did not approve",
+  "description": "An account kind that is not on your list holds an owner-like role directly on an AI resource. Covers Azure role assignments on AI resources.",
+  "trueMeans": "An account kind that is not on your list holds an owner-like role directly on an AI resource.",
+  "falseMeans": "The role is not owner-like, or the account kind is on your list. An unread role is unknown.",
+  "securityIntent": "Prevent the risk condition described by AGCF-SVC-011.",
+  "remediationIntent": "Remove the role or give it to an approved kind of account. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-SVC-011",
+  "provider": "AZURE",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "all": [
+          {
+            "fact": "identity.privileged_role_assigned",
+            "eq": true
+          },
+          {
+            "fact": "identity.principal_type_configured",
+            "not_in_list": {
+              "parameter": "approvedPrincipalTypes"
+            }
+          }
+        ]
+      },
+      "requiredParameters": [
+        "approvedPrincipalTypes"
+      ],
+      "onlyWithFact": "identity.assignment_on_ai_resource",
+      "passRequires": {
+        "any": [
+          {
+            "fact": "identity.privileged_role_assigned",
+            "eq": false
+          },
+          {
+            "fact": "identity.principal_type_configured",
+            "non_empty": true
+          }
+        ]
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "DISABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "OTHER_AI_ARTIFACT"
+  ],
+  "nativeKinds": [
+    "AZURE_RBAC_GLOBAL"
+  ],
+  "requiredCapabilities": [
+    "AZURE_EFFECTIVE_ACCESS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "identity.privileged_role_assigned",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    },
+    {
+      "factKey": "identity.principal_type_configured",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM03",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [
+    {
+      "key": "approvedPrincipalTypes",
+      "label": "Approved account kinds",
+      "type": "STRING_LIST",
+      "defaultValue": [],
+      "helpText": "Azure account kinds, separated by commas: User, Group, ServicePrincipal."
+    }
+  ],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-SVC-011/1.0.0.json"
+}

@@ -43,8 +43,8 @@ class AiSecurityPolicyConfigurationPostgresIntegrationTest {
     private static final LocalPostgresTestDatabase.DatabaseConfig DATABASE =
             LocalPostgresTestDatabase.provision("ai_security_policy_configuration");
 
-    private static final String WILDCARD_POLICY = "AWS_BEDROCK_WILDCARD_AGENT_ROLE";
-    private static final String GUARDRAIL_POLICY = "AWS_BEDROCK_WEAK_GUARDRAIL";
+    private static final String WILDCARD_POLICY = "EXAMPLE_WILDCARD_AGENT_ROLE";
+    private static final String GUARDRAIL_POLICY = "EXAMPLE_WEAK_GUARDRAIL";
 
     @DynamicPropertySource
     static void registerDatabaseProperties(DynamicPropertyRegistry registry) {
@@ -63,20 +63,19 @@ class AiSecurityPolicyConfigurationPostgresIntegrationTest {
     @MockitoBean private IngestionJobWorkerService ingestionJobWorkerService;
     @MockitoBean private FindingDeltaQueueService findingDeltaQueueService;
 
-    /** Platform V40 hides these older rules; this test uses them only as examples of how the engine works. */
+    /** Loads three test-only example AGCF rules to exercise the engine. */
     @org.junit.jupiter.api.BeforeEach
-    void showExampleRules() {
-        com.prototype.vulnwatch.service.TenantContext.runAsPlatform(() -> jdbc.update("update platform.ai_grid_policy_distribution d"
-                + " set available=true, rollout_stage='GENERAL_AVAILABILITY', pinned_version=v.version from platform.ai_grid_policy_versions v"
-                + " where v.policy_id=d.policy_id and v.lifecycle='PUBLISHED' and not d.available and d.policy_id in"
-                + " ('AWS_BEDROCK_WEAK_GUARDRAIL','AZURE_RAI_POLICY_NON_BLOCKING_FILTER')", Map.of()));
+    void loadExampleRules() throws java.io.IOException {
+        String sql = new String(getClass().getResourceAsStream("/ai-grid/example-rules.sql").readAllBytes(),
+                java.nio.charset.StandardCharsets.UTF_8);
+        com.prototype.vulnwatch.service.TenantContext.runAsPlatform(() -> jdbc.getJdbcOperations().execute(sql));
     }
 
     @Test
     void excludingAnArtifactSuppressesItsOpenFindingAndReincludingReopensIt() {
         Tenant tenant = provision("Scope Exceptions Co", "scope-exceptions-co");
         assertEquals(WILDCARD_POLICY, apiService.policy(tenant, WILDCARD_POLICY).id(),
-                "legacy posture policies with a null evaluation mode remain visible in the catalog");
+                "the example posture rule is visible in the tenant catalog");
         UUID connectorId = connector(tenant);
         UUID runId = syncRunFacade.start(tenant).getId();
 

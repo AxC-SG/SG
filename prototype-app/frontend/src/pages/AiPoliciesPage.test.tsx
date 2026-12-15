@@ -79,15 +79,14 @@ describe('AiPoliciesPage', () => {
       { framework: 'OWASP_GENAI_LLM_TOP_10', frameworkVersion: '2026', controlId: 'LLM02' },
       { framework: 'OWASP_GENAI_LLM_TOP_10', frameworkVersion: '2026', controlId: 'LLM03' },
       { framework: 'OWASP_AGENTIC_TOP_10', frameworkVersion: '2026', controlId: 'ASI01' },
-    ]) }), buildPolicy({ policyId: 'LEGACY', name: 'Legacy', frameworkMappingsJson: '{"OWASP_LLM_TOP_10": ["LLM06"]}' }), buildPolicy({ policyId: 'NONE', name: 'Unmapped' })]);
+    ]) }), buildPolicy({ policyId: 'NONE', name: 'Unmapped' })]);
     renderPoliciesPage();
 
     expect(await screen.findByRole('img', { name: 'OWASP GenAI LLM Top 10 2026: LLM02, LLM03' }))
       .toHaveAttribute('title', 'OWASP GenAI LLM Top 10 2026: LLM02, LLM03');
     expect(screen.getByTitle('OWASP Top 10 for Agentic Applications 2026: ASI01')).toBeInTheDocument();
-    expect(screen.getByTitle('OWASP LLM Top 10: LLM06')).toBeInTheDocument();
     const counts = screen.getByRole('region', { name: 'Policies mapped to each framework' });
-    expect(within(counts).getAllByText('policy mapped')).toHaveLength(3);
+    expect(within(counts).getAllByText('policy mapped')).toHaveLength(2);
     expect(within(counts).getByText('OWASP GenAI LLM Top 10 2026')).toBeInTheDocument();
     expect(within(counts).getByText('policy not mapped')).toBeInTheDocument();
   });
@@ -109,7 +108,7 @@ describe('AiPoliciesPage', () => {
     vi.spyOn(api, 'getAiGridPolicyDetail').mockResolvedValue({
       id: 'AGCF-AWS-001', version: '1.0.0', name: 'Public knowledge-base S3 source', severity: 'CRITICAL',
       artifactTypes: [], requiredResourceFamilies: [], description: 'Block public access and restrict the bucket policy.',
-      remediation: 'Block public access and restrict the bucket policy.', controlMappings: {}, available: true, enabled: true,
+      remediation: 'Block public access and restrict the bucket policy.', available: true, enabled: true,
       lifecycle: 'PUBLISHED',
       openFindings: 0, lifetimeFindings: 0, lastEvaluatedAt: null, decisionCoverage: 1, decisionCoverageThreshold: 1,
       decisionCoverageStatus: 'PASS', evaluatedArtifacts: 1, noDecisionCount: 0,
@@ -136,7 +135,7 @@ describe('AiPoliciesPage', () => {
     vi.spyOn(api, 'getAiGridPolicyDetail').mockResolvedValue({
       id: 'AGCF-AWS-013', version: '1.0.0', name: 'Sensitive-data agent lacks PII guardrail', severity: 'CRITICAL',
       artifactTypes: [], requiredResourceFamilies: [], description: 'Require a PII guardrail.',
-      remediation: 'Attach a PII guardrail.', controlMappings: {}, available: true, enabled: true,
+      remediation: 'Attach a PII guardrail.', available: true, enabled: true,
       lifecycle: 'PUBLISHED',
       openFindings: 0, lifetimeFindings: 0, lastEvaluatedAt: null, decisionCoverage: 1, decisionCoverageThreshold: 1,
       decisionCoverageStatus: 'PASS', evaluatedArtifacts: 1, noDecisionCount: 0,

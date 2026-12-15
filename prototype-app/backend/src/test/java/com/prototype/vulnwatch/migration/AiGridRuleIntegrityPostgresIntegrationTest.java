@@ -17,6 +17,7 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -71,7 +72,7 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
         assertEquals(versionsBefore, text("select md5(string_agg((to_jsonb(v) - 'framework_mappings_json' - 'package_digest')::text, '' order by policy_id, version))"
                 + " from platform.ai_grid_policy_versions v where release_wave is distinct from 'PROVEN_RULES_1'"), "Immutable package versions must not change");
 
-        flyway("latest").migrate();
+        flyway("40").migrate();
 
         assertEquals(attackPaths, text(ATTACK_PATHS), "Attack-path rules must not change");
         assertEquals(severities, text(SEVERITIES), "Severities and default selections must not change");
@@ -93,6 +94,101 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
         assertEquals("88", text("select count(*) from platform.ai_grid_policy_distribution"
                 + " where not available and rollout_stage='PAUSED' and pinned_version is null"
                 + " and updated_by='platform-v35-no-evidence'"));
+
+        // Platform V41 deletes the six V40 duplicates and the two V35 legacy rules with no evidence, replaces 37
+        // provider-specific rules and the six last legacy rules with 24 provider-neutral AGCF packages, and deletes one
+        // rule no collector can match.
+        Set<String> hidden = Set.of("AWS_BEDROCK_GUARDRAIL_NOT_ATTACHED", "AWS_BEDROCK_PUBLIC_KB_S3",
+                "AWS_BEDROCK_WEAK_GUARDRAIL", "AZURE_AI_DIAGNOSTIC_LOGGING_DISABLED", "AZURE_AI_LOCAL_AUTH_ENABLED",
+                "AZURE_RAI_POLICY_NON_BLOCKING_FILTER", "AZURE_SEARCH_DATA_SOURCE_NON_IDENTITY_AUTH",
+                "SENSITIVE_AI_DATA_SOURCE_WITH_PUBLIC_CONTENT_ACCESS");
+        Set<String> replaced = new TreeSet<>(List.of(
+                "AGCF-AWS-001", "AGCF-AWS-002", "AGCF-AWS-003", "AGCF-AWS-007", "AGCF-AWS-010", "AGCF-AWS-011",
+                "AGCF-AWS-012", "AGCF-AWS-018", "AGCF-AWS-019", "AGCF-AWS-025", "AGCF-AWS-026", "AGCF-AWS-027",
+                "AGCF-AWS-028", "AGCF-AWS-029", "AGCF-AWS-030", "AGCF-AWS-031", "AGCF-AWS-032", "AGCF-AWS-033",
+                "AGCF-AWS-036", "AGCF-AWS-038", "AGCF-AZR-003", "AGCF-AZR-004", "AGCF-AZR-005", "AGCF-AZR-006",
+                "AGCF-AZR-007", "AGCF-AZR-008", "AGCF-AZR-010", "AGCF-AZR-011", "AGCF-AZR-015", "AGCF-AZR-016",
+                "AGCF-AZR-019", "AWS_BEDROCK_INVOCATION_LOGGING_DISABLED", "AWS_BEDROCK_UNAUTH_LAMBDA_URL",
+                "AZURE_AI_CUSTOMER_MANAGED_KEY_MISSING", "AZURE_ML_ENDPOINT_LOCAL_AUTH_ENABLED",
+                "AZURE_SEARCH_LOCAL_ADMIN_AUTH_ENABLED", "MCP_TARGET_UNHEALTHY_OR_SYNC_UNSUCCESSFUL",
+                // The six last legacy rules (no evaluation mode, provider or package) become AGCF packages.
+                "AWS_BEDROCK_AGENT_INACTIVE_OR_ROLE_MISSING", "AWS_BEDROCK_WILDCARD_AGENT_ROLE", "AZURE_AI_PRIVATE_ENDPOINT_MISSING",
+                "AZURE_AI_UNRESTRICTED_PUBLIC_ACCESS", "AZURE_BOT_PASSWORD_AUTH_WITHOUT_MANAGED_IDENTITY",
+                "AZURE_FOUNDRY_AGENT_CODE_INTERPRETER_ENABLED"));
+        // No collector reports a PUBLIC_NETWORK_REACHABLE endpoint, so this rule could never match.
+        replaced.add("MCP_PUBLIC_ENDPOINT_WITHOUT_CONFIGURED_AUTH");
+        Set<String> merged = new TreeSet<>(List.of(
+                "AGCF-AGT-001", "AGCF-AGT-002", "AGCF-AGT-003", "AGCF-AGT-004", "AGCF-AGT-005", "AGCF-AGT-006",
+                "AGCF-AGT-007", "AGCF-AGT-008", "AGCF-SVC-006", "AGCF-SVC-007", "AGCF-DAT-001", "AGCF-GRD-001",
+                "AGCF-GRD-002", "AGCF-GRD-003", "AGCF-GRD-004", "AGCF-MCP-001", "AGCF-MDL-001", "AGCF-MDL-002",
+                "AGCF-MDL-003", "AGCF-SVC-001", "AGCF-SVC-002", "AGCF-SVC-003", "AGCF-SVC-004", "AGCF-SVC-005"));
+        assertEquals(43 + 1, replaced.size());
+        assertEquals(24, merged.size());
+        assertTrue(availableRules().containsAll(replaced), "Only available rules are replaced");
+        String deletedIds = Stream.concat(hidden.stream(), replaced.stream()).map(id -> "'" + id + "'")
+                .collect(Collectors.joining(","));
+        String catalogCount = "select count(*) from platform.ai_grid_policy_distribution";
+        assertEquals("180", text(catalogCount));
+        flyway("41").migrate();
+        assertEquals("152", text(catalogCount));
+        for (String table : List.of("distribution", "versions", "release_decisions")) {
+            assertEquals("0", text("select count(*) from platform.ai_grid_policy_" + table
+                    + " where policy_id in (" + deletedIds + ")"), table);
+        }
+        otherRules.removeAll(replaced);
+        otherRules.addAll(merged);
+        assertEquals(otherRules, availableRules(), "Only the replaced rules leave and the provider-neutral rules arrive");
+        Map<String, String> unwiredMerged = unwiredRules();
+        assertTrue(unwiredMerged.isEmpty(), () -> "Merged rules that can never be evaluated: " + unwiredMerged);
+        assertEquals("MULTI_CLOUD", text("select provider from platform.ai_grid_policy_versions where policy_id='AGCF-DAT-001'"));
+        assertEquals("0", text("select count(*) from platform.ai_grid_policy_versions where release_family is null"),
+                "Every rule is an AGCF package");
+        assertEquals("0", text("select count(*) from platform.ai_grid_control_objectives o where control_objective_id like 'AGCF-OBJ-%'"
+                + " and not exists (select 1 from platform.ai_grid_policy_versions v where v.control_objective_id=o.control_objective_id)"));
+        assertEquals("86", text("select count(*) from platform.ai_grid_policy_distribution"
+                + " where updated_by='platform-v35-no-evidence'"));
+
+        // An operator pauses a live rule that V42 renames and one it keeps, and changes a paused rule's default.
+        text("update platform.ai_grid_policy_distribution set available=false, rollout_stage='PAUSED', canary_tenant_ids_json='[]'"
+                + " where policy_id in ('AGCF-AWS-004','AGCF-AGT-003') returning policy_id");
+        text("update platform.ai_grid_policy_distribution set default_selection='ENABLED' where policy_id='AGCF-AWS-021' returning policy_id");
+
+        // Platform V42 deletes the paused duplicates and the rules no collector can feed, folds others into
+        // provider-neutral rules, and gives every remaining provider-specific rule a generic name and ID. Live logic
+        // does not change; the upgrade keeps what the operator did.
+        flyway("latest").migrate();
+        assertEquals("62", text(catalogCount));
+        Map<String, String> renamed = Map.ofEntries(Map.entry("AGCF-AWS-004", "AGCF-AGT-009"),
+                Map.entry("AGCF-AWS-014", "AGCF-GRD-005"), Map.entry("AGCF-AWS-015", "AGCF-GRD-006"),
+                Map.entry("AGCF-AWS-016", "AGCF-GRD-007"), Map.entry("AGCF-AWS-017", "AGCF-DAT-002"),
+                Map.entry("AGCF-AWS-020", "AGCF-DAT-003"), Map.entry("AGCF-AWS-024", "AGCF-DAT-004"),
+                Map.entry("AGCF-AZR-013", "AGCF-GRD-008"), Map.entry("AGCF-AZR-014", "AGCF-GRD-009"),
+                Map.entry("AGCF-AZR-020", "AGCF-MCP-002"), Map.entry("AGCF-AZR-029", "AGCF-AGT-010"));
+        otherRules.removeAll(renamed.keySet());
+        otherRules.addAll(renamed.values());
+        otherRules.removeAll(Set.of("AGCF-AGT-009", "AGCF-AGT-003"));
+        assertEquals(otherRules, availableRules(), "Only the renamed rules change their IDs, and paused rules stay paused");
+        assertEquals("f|PAUSED|1.0.0", text("select concat_ws('|', available, rollout_stage, pinned_version)"
+                + " from platform.ai_grid_policy_distribution where policy_id='AGCF-AGT-009'"), "A renamed rule keeps its pause");
+        assertEquals("ENABLED", text("select default_selection from platform.ai_grid_policy_distribution where policy_id='AGCF-DAT-007'"));
+        assertEquals("0", text("select count(*) from platform.ai_grid_policy_distribution"
+                + " where policy_id like 'AGCF-AWS-%' or policy_id like 'AGCF-AZR-%'"), "Every rule has a generic ID");
+        assertEquals("21", text("select count(*) from platform.ai_grid_policy_distribution d join platform.ai_grid_policy_versions v"
+                + " using (policy_id) where not d.available and d.rollout_stage='PAUSED' and d.pinned_version is null"
+                + " and v.lifecycle='VALIDATED' and d.release_decision_id is null"), "Paused rules can be previewed, not run");
+        // Folded and corrected logic of live rules is a 2.0.0 preview: never pinned, never approved.
+        assertEquals("10|0|0", text("select concat_ws('|', count(*),"
+                + " count(*) filter (where exists (select 1 from platform.ai_grid_policy_release_decisions r"
+                + "   where r.policy_id=v.policy_id and r.policy_version=v.version)),"
+                + " count(*) filter (where exists (select 1 from platform.ai_grid_policy_distribution d"
+                + "   where d.policy_id=v.policy_id and d.pinned_version=v.version)))"
+                + " from platform.ai_grid_policy_versions v where v.version='2.0.0' and v.lifecycle='VALIDATED'"));
+        Map<String, String> unwiredAll = unwiredRules(false);
+        assertTrue(unwiredAll.isEmpty(), () -> "Rule versions, paused, previewed or live, that can never be evaluated: " + unwiredAll);
+        assertEquals("0", text("select count(*) from platform.ai_grid_control_objectives o where control_objective_id like 'AGCF-OBJ-%'"
+                + " and not exists (select 1 from platform.ai_grid_policy_versions v where v.control_objective_id=o.control_objective_id)"));
+        assertEquals("NO", text("select is_nullable from information_schema.columns where table_schema='platform'"
+                + " and table_name='ai_grid_policy_versions' and column_name='provider'"), "Every rule names its provider");
     }
 
     @Test
@@ -101,18 +197,22 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
         flyway("latest").migrate();
         DriverManagerDataSource source = new DriverManagerDataSource(
                 database.url(), database.username(), database.password());
-        String count = "select count(*) from platform.ai_grid_policy_distribution"
-                + " where not available and updated_by='platform-v35-no-evidence'";
-        assertEquals("88", text(count));
+        String count = "select count(*) from platform.ai_grid_policy_distribution where not available";
+        assertEquals("21", text(count));
 
         new AiGridDemoPolicyAutoPublishService(new NamedParameterJdbcTemplate(source),
                 new TransactionTemplate(new DataSourceTransactionManager(source)), true).autoPublishBundledPolicies();
 
-        assertEquals("88", text(count));
+        assertEquals("21", text(count));
         assertTrue(unwiredRules().isEmpty());
     }
 
     private Map<String, String> unwiredRules() throws Exception {
+        return unwiredRules(true);
+    }
+
+    /** Rules whose resource, facts or handler nothing provides: available ones only, or every rule. */
+    private Map<String, String> unwiredRules(boolean availableOnly) throws Exception {
         String collectors = source("aws") + source("azure") + source("copilot");
         String services = source("service");
         String producers = sourceOf(path -> path.getFileName().toString().contains("FactProducer"), "service");
@@ -129,9 +229,9 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
                             v.evaluation_definition_json::text, v.artifact_types_json::text
                        from platform.ai_grid_policy_distribution d
                        join platform.ai_grid_policy_versions v
-                         on v.policy_id=d.policy_id and v.version=d.pinned_version
-                      where d.available
-                     """)) {
+                         on v.policy_id=d.policy_id and (v.version=d.pinned_version or not %s)
+                      where d.available or not %s
+                     """.formatted(availableOnly, availableOnly))) {
             while (rows.next()) {
                 Set<String> problems = new TreeSet<>();
                 JsonNode kinds = json(rows.getString(2));
@@ -162,11 +262,14 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
     void everyAvailableAwsRuleNamesTheTypeItsCollectorCreates() throws Exception {
         database = LocalPostgresTestDatabase.provision("ai_grid_rule_types");
         flyway("37").migrate();
-        assertEquals(Set.of("AGCF-AWS-005", "AGCF-AWS-006", "AGCF-AWS-008", "AGCF-AWS-009", "AGCF-AWS-013", "AGCF-AWS-021",
-                "AGCF-AWS-019", "AGCF-AWS-022", "AGCF-AWS-034", "AGCF-AWS-035", "AGCF-AWS-037"), mistypedAwsRules(true));
+        // AGCF-AWS-005, 006, 009 and 019 were also mistyped at V37, but their kinds came only from their packages,
+        // which platforms V41 and V42 delete.
+        assertEquals(Set.of("AGCF-AWS-008", "AGCF-AWS-013", "AGCF-AWS-021",
+                "AGCF-AWS-022", "AGCF-AWS-034", "AGCF-AWS-035", "AGCF-AWS-037"), mistypedAwsRules(true));
         flyway("latest").migrate();
         assertEquals(Set.of(), mistypedAwsRules(true));
-        assertEquals(Set.of(), mistypedAwsRules(false), "New versions must name the right type too");
+        assertEquals(Set.of(), mistypedAwsRules(false), "Paused rules must name the right type too");
+        assertEquals(Set.of(), availableRulesWithoutPackage(), "Every available rule's pinned version has a package file");
     }
 
     private Set<String> mistypedAwsRules(boolean available) throws Exception {
@@ -177,26 +280,57 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
         try (Connection connection = connect(); Statement statement = connection.createStatement();
              ResultSet rows = statement.executeQuery("select v.policy_id, v.version, v.native_kinds_json::text,"
                      + " v.artifact_types_json::text from platform.ai_grid_policy_versions v"
-                     + " join platform.ai_grid_policy_distribution d on d.policy_id=v.policy_id where v.provider='AWS' and "
-                     + (available ? "d.available and d.pinned_version=v.version" : "v.release_wave='PROVEN_RULES_1'"))) {
+                     + " join platform.ai_grid_policy_distribution d on d.policy_id=v.policy_id where v.provider in ('AWS','MULTI_CLOUD')"
+                     + " and v.evaluation_mode is distinct from 'CORRELATION_PATH' and "
+                     + (available ? "d.available and d.pinned_version=v.version" : "not d.available"))) {
             while (rows.next()) {
                 JsonNode types = json(rows.getString(4));
                 JsonNode kinds = json(rows.getString(3));
                 if (kinds.isEmpty()) {
-                    // Older rules were installed without kinds; their package still names them.
-                    kinds = json(Files.readString(Path.of("../policy-packages/agcf/" + rows.getString(1) + "/"
-                            + rows.getString(2) + ".json"))).path("nativeKinds");
+                    // Older rules were installed without kinds; their package still names them. Only a rule a later
+                    // migration deleted may have no package; a rule still in the catalog must have one.
+                    Path packageFile = Path.of("../policy-packages/agcf/" + rows.getString(1) + "/" + rows.getString(2) + ".json");
+                    if (!Files.exists(packageFile)) {
+                        if (available && catalogRules().contains(rows.getString(1))) {
+                            throw new AssertionError("Available rule has no package file: " + packageFile);
+                        }
+                        continue;
+                    }
+                    kinds = json(Files.readString(packageFile)).path("nativeKinds");
                 }
                 if (types.isEmpty() || kinds.isEmpty()) continue;
                 boolean matches = false;
                 boolean known = true;
                 for (JsonNode kind : kinds) {
+                    if (!kind.asText().startsWith("AWS_")) continue; // a multi-cloud rule's other kinds
                     if ("AWS_BEDROCK_AGENT".equals(kind.asText()) && kinds.size() > 1) continue;
                     Set<String> made = typesByKind.get(kind.asText());
                     if (made == null) known = false;
                     else for (JsonNode type : types) matches |= made.contains(type.asText());
                 }
                 if (known && !matches) result.add(rows.getString(1));
+            }
+        }
+        return result;
+    }
+
+    /** The rules in the packaged catalog, which keep their package files. */
+    private static Set<String> catalogRules() throws IOException {
+        Set<String> result = new TreeSet<>();
+        new ObjectMapper().readTree(Files.readString(Path.of("../policy-packages/agcf/phase-1-manifest.json")))
+                .path("policies").forEach(policy -> result.add(policy.path("policyId").asText()));
+        return result;
+    }
+
+    private Set<String> availableRulesWithoutPackage() throws Exception {
+        Set<String> result = new TreeSet<>();
+        try (Connection connection = connect(); Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery("select policy_id, pinned_version from platform.ai_grid_policy_distribution"
+                     + " where available")) {
+            while (rows.next()) {
+                if (!Files.exists(Path.of("../policy-packages/agcf/" + rows.getString(1) + "/" + rows.getString(2) + ".json"))) {
+                    result.add(rows.getString(1) + "@" + rows.getString(2));
+                }
             }
         }
         return result;

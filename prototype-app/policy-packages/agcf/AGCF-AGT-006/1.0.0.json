@@ -1,0 +1,66 @@
+{
+  "policyId": "AGCF-AGT-006",
+  "version": "1.0.0",
+  "name": "AI bot logs in with a secret instead of a managed identity",
+  "description": "The bot uses an app registration with a secret or certificate and has no managed identity. Covers Azure Bot services.",
+  "securityIntent": "Keep AI bot credentials out of shared secrets.",
+  "remediationIntent": "Run the bot as a managed identity and remove its app secret. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "PUBLISHED",
+  "releaseStatus": "GENERAL_AVAILABILITY",
+  "controlObjectiveId": "AGCF-OBJ-AGT-006",
+  "provider": "AZURE",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "mcp.bot_managed_identity_configured",
+        "eq": false
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "ENABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "AI_AGENT"
+  ],
+  "nativeKinds": [
+    "AZURE_BOT_SERVICES"
+  ],
+  "requiredCapabilities": [
+    "AZURE_SEARCH_MCP_SECURITY"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "mcp.bot_managed_identity_configured",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM03",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-AGT-006/1.0.0.json",
+  "trueMeans": "The bot has no managed identity.",
+  "falseMeans": "The bot runs as a managed identity."
+}

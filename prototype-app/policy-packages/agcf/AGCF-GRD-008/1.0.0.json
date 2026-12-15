@@ -1,0 +1,118 @@
+{
+  "policyId": "AGCF-GRD-008",
+  "version": "1.0.0",
+  "name": "AI guardrail mode or base policy is outside your baseline",
+  "description": "The content filter policy's mode, or the policy it is based on, is not on your approved lists (Default and Microsoft.Default unless you set others). Covers Azure content filter (RAI) policies.",
+  "securityIntent": "Prevent the risk condition described by AGCF-GRD-008.",
+  "remediationIntent": "Change the mode or base policy to an approved one, or add it to your lists after review. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "PUBLISHED",
+  "releaseStatus": "GENERAL_AVAILABILITY",
+  "controlObjectiveId": "AGCF-OBJ-GRD-008",
+  "provider": "AZURE",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "any": [
+          {
+            "not": {
+              "fact": "guardrail.rai_mode_configured",
+              "in": {
+                "parameter": "approvedRaiModes"
+              }
+            }
+          },
+          {
+            "not": {
+              "fact": "guardrail.rai_base_policy_configured",
+              "in": {
+                "parameter": "approvedRaiBasePolicies"
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "DISABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [],
+  "nativeKinds": [
+    "AZURE_RAI_POLICIES"
+  ],
+  "requiredCapabilities": [
+    "FOUNDRY_DEPLOYMENTS_RAI"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "guardrail.rai_mode_configured",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    },
+    {
+      "factKey": "guardrail.rai_base_policy_configured",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM01",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [
+    {
+      "key": "approvedRaiModes",
+      "type": "STRING_LIST",
+      "defaultValue": [
+        "Default"
+      ]
+    },
+    {
+      "key": "approvedRaiBasePolicies",
+      "type": "STRING_LIST",
+      "defaultValue": [
+        "Microsoft.Default"
+      ]
+    }
+  ],
+  "certificationParameterProfile": {
+    "immutable": true,
+    "pass": {
+      "approvedRaiModes": [
+        "Default"
+      ],
+      "approvedRaiBasePolicies": [
+        "Microsoft.Default"
+      ]
+    },
+    "fail": {
+      "approvedRaiModes": [],
+      "approvedRaiBasePolicies": []
+    },
+    "invalid": {}
+  },
+  "packageSourceRef": "policy-packages/agcf/AGCF-GRD-008/1.0.0.json",
+  "trueMeans": "The mode or base policy is not approved.",
+  "falseMeans": "The mode and base policy are approved."
+}

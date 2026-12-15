@@ -11,7 +11,14 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
         if (!"AWS".equalsIgnoreCase(input.provider())) return List.of();
         List<ProducedFact> facts = AiGridFactProducerSupport.facts();
         AiGridFactProducerSupport.copyStatus(input, "status", "resource.status_observed", facts);
+        // The provider-neutral state that AGCF-SVC-001 and AGCF-GRD-001 read; Azure reports its provisioning state.
+        AiGridFactProducerSupport.copyStatus(input, "status", "resource.state_observed", facts);
         AiGridFactProducerSupport.copy(input, "guardrailAttached", "bedrock.agent.guardrail_attached_configured", facts);
+        // Provider-neutral guardrail (AGCF-AGT-003); Azure reports the deployment's content filter policy.
+        AiGridFactProducerSupport.copy(input, "guardrailAttached", "guardrail.attached_configured", facts);
+        // Provider-neutral store setting (AGCF-DAT-006); Azure reports Storage public blob access.
+        AiGridFactProducerSupport.copy(input, "s3EffectiveBlockPublicAccessIncomplete",
+                "data.public_access_allowed_configured", facts);
         // Bedrock discovery exposes this as guardrailMinimumStrength.  Keep the
         // normalized minimumStrength alias for package-driven inputs, but prefer
         // the connector field so existing observations remain evaluable.
@@ -31,6 +38,10 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
             AiGridFactProducerSupport.copy(input, "lambdaUrlAuthType", "compute.lambda_url_auth_type_configured", facts);
         }
         AiGridFactProducerSupport.copy(input, "foundationModel", "model.foundation_identifier_configured", facts);
+        // Provider-neutral agent model (AGCF-AGT-004); Azure reports the Foundry model deployment name.
+        if ("AI_AGENT".equals(input.artifactType())) {
+            AiGridFactProducerSupport.copy(input, "foundationModel", "agent.model_configured", facts);
+        }
         AiGridFactProducerSupport.copy(input, "lambdaArn", "compute.lambda_target_arn_configured", facts);
         String[][] iamPatterns = {
                 {"iamWildcardResources", "identity.wildcard_resource_pattern_observed"},
@@ -52,6 +63,8 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
         }
 
         AiGridFactProducerSupport.copy(input, "invocationLoggingEnabled", "logging.model_invocation_enabled_configured", facts);
+        // Provider-neutral model activity logging (AGCF-SVC-003); Azure reports its diagnostic logging.
+        AiGridFactProducerSupport.copy(input, "invocationLoggingEnabled", "logging.model_activity_enabled_configured", facts);
         AiGridFactProducerSupport.copy(input, "customerManagedKey", "data.customer_managed_key_configured", facts);
         AiGridFactProducerSupport.copy(input, "privateEndpointCount", "network.private_endpoint_count_configured", facts);
         AiGridFactProducerSupport.copy(input, "sourceType", "data.source_type", facts);
@@ -92,6 +105,7 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
         AiGridFactProducerSupport.copy(input, "configuredAuthType", "mcp.configured_auth_type", facts);
         AiGridFactProducerSupport.copyWord(input, "inboundAuthType", "mcp.inbound_auth_type", facts);
         AiGridFactProducerSupport.copyWord(input, "outboundAuthType", "mcp.outbound_auth_type", facts);
+        copyOutboundAuthConfigured(input, facts);
         AiGridFactProducerSupport.copyStatus(input, "status", "mcp.target_status", facts);
         // Phase 2 normalized facts are deliberately scalar classifications.  The
         // connector may derive them from bounded IAM, S3, telemetry, registry, or
@@ -157,5 +171,22 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
                 : input.attributes().hasNonNull("publiclyAccessible") ? "publiclyAccessible"
                 : input.attributes().hasNonNull("publicEndpoint") ? "publicEndpoint" : null;
         if (attribute != null) AiGridFactProducerSupport.copy(input, attribute, "network.public_access_configured", facts);
+    }
+
+    /**
+     * Provider-neutral tool login (AGCF-AGT-001): false when the gateway target calls its tool with no credential,
+     * true for a known credential type. Any other value is left unstated, so the rule cannot pass on a guess.
+     */
+    private static void copyOutboundAuthConfigured(FactInput input, List<ProducedFact> facts) {
+        com.fasterxml.jackson.databind.JsonNode value = input.attributes().get("outboundAuthType");
+        if (value == null || value.isNull()) return;
+        String type = value.asText("").trim();
+        if (type.isEmpty() || "UNKNOWN".equalsIgnoreCase(type)) {
+            facts.add(AiGridFactProducerSupport.unknown("mcp.outbound_auth_configured", "outboundAuthType"));
+        } else if ("NONE".equals(type) || List.of("GATEWAY_IAM_ROLE", "OAUTH", "API_KEY").contains(type)) {
+            facts.add(AiGridFactProducerSupport.known("mcp.outbound_auth_configured",
+                    com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.booleanNode(!"NONE".equals(type)),
+                    "outboundAuthType"));
+        }
     }
 }

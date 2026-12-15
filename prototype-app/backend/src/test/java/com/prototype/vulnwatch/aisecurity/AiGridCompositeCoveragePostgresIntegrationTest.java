@@ -82,8 +82,8 @@ class AiGridCompositeCoveragePostgresIntegrationTest {
         Set<String> readyPolicies = readiness.latestReadiness(tenant).stream()
                 .filter(item -> item.candidateCount() > 0)
                 .map(AiGridReadinessService.PolicyReadinessView::policyId).collect(Collectors.toSet());
-        assertTrue(readyPolicies.stream().anyMatch(policy -> policy.startsWith("AWS_BEDROCK_")));
-        assertTrue(readyPolicies.contains("AGCF-AZR-010"));
+        assertTrue(readyPolicies.contains("AGCF-AGT-003"), "The AWS agent is a candidate for the agent guardrail rule");
+        assertTrue(readyPolicies.contains("AGCF-GRD-004"));
 
         UUID emptyAzureRun = UUID.randomUUID();
         tenantExecution.run(tenant, () -> {

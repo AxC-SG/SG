@@ -9,7 +9,6 @@ import com.prototype.vulnwatch.aisecurity.policy.AiSecurityPolicyScopeMatcher;
 import com.prototype.vulnwatch.aisecurity.policy.AiSecurityPolicyScopeMatcher.ArtifactScopeFacts;
 import com.prototype.vulnwatch.aisecurity.policy.AiSecurityPolicyScopeMatcher.ScopeCondition;
 import com.prototype.vulnwatch.aisecurity.policy.AiSecurityPolicyScopeMatcher.ScopeConfig;
-import com.prototype.vulnwatch.aisecurity.policy.AiSecurityResourceFamilyCatalogue;
 import com.prototype.vulnwatch.domain.Tenant;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -37,20 +36,18 @@ public class AiGridAssessmentService {
     private final NamedParameterJdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
     private final AiGridPredicateEngine predicates;
-    private final AiSecurityResourceFamilyCatalogue families;
     private final AiGridFindingService findings;
     private final AiGridSnapshotService snapshots;
     private final AiGridCapabilityService capabilities;
     private final AiGridGraphEvidenceResolver graphEvidence;
 
     public AiGridAssessmentService(NamedParameterJdbcTemplate jdbc, ObjectMapper objectMapper,
-                                   AiGridPredicateEngine predicates, AiSecurityResourceFamilyCatalogue families,
+                                   AiGridPredicateEngine predicates,
                                    AiGridFindingService findings, AiGridSnapshotService snapshots,
                                    AiGridCapabilityService capabilities, AiGridGraphEvidenceResolver graphEvidence) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.predicates = predicates;
-        this.families = families;
         this.findings = findings;
         this.snapshots = snapshots;
         this.capabilities = capabilities;
@@ -90,7 +87,7 @@ public class AiGridAssessmentService {
                           join ai_security_artifacts a on a.id=m.artifact_id
                           join %s p on p.policy_id=:policyId
                          where (:current or m.run_id=:runId)
-                           and (p.provider is null or p.provider in ('','ANY','MULTI_CLOUD') or p.provider=a.provider)
+                           and (p.provider='MULTI_CLOUD' or p.provider=a.provider)
                            and (jsonb_array_length(p.artifact_types_json)=0
                                 or jsonb_exists(p.artifact_types_json,b.content_json->>'artifactType'))
                            and (jsonb_array_length(p.native_kinds_json)=0
@@ -339,47 +336,17 @@ public class AiGridAssessmentService {
                     "OUT_OF_SCOPE", List.of(), Map.of());
             return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
         }
+        List<String> artifactCapabilities = capabilitiesFor(policy.requiredCapabilities(), policy.evaluationDefinition(),
+                artifact.nativeKind());
         List<String> capabilityGaps = capabilities.gaps(capabilityIndex, artifact.provider(), artifact.accountId(),
-                artifact.region(), policy.requiredCapabilities(),evaluationAsOf);
+                artifact.region(), artifactCapabilities, evaluationAsOf);
         if (!capabilityGaps.isEmpty()) {
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
                     policy, artifact, selection, "APPLICABLE", "CAPABILITY_UNAVAILABLE", "NO_DECISION",
                     "CAPABILITY_UNAVAILABLE", capabilityGaps, Map.of());
             if (live) upsertGap(tenant, runId, artifact.id(), policy.id(), "CAPABILITY_UNAVAILABLE", capabilityGaps,
-                    capabilities.remediation(policy.requiredCapabilities()));
+                    capabilities.remediation(artifactCapabilities));
             return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
-        }
-        List<String> requiredScopes = new ArrayList<>(policy.requiredFamilies());
-        if ("NATIVE_KIND_PLUS_STATIC".equals(policy.scopeResolution())) {
-            requiredScopes.add(artifact.nativeKind());
-        }
-        List<String> distinctScopes = requiredScopes.stream().distinct().toList();
-        List<String> missingScopes = distinctScopes.isEmpty() ? List.of()
-                : missingScopes(artifact, distinctScopes, cache.completedScopes());
-        if (!missingScopes.isEmpty()) {
-            List<String> missing = missingScopes.stream().map(family -> "scope:" + family).toList();
-            AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
-                    policy, artifact, selection, "APPLICABLE", "INCOMPLETE_SCOPE",
-                    "NO_DECISION", "INCOMPLETE_SCOPE", missing, Map.of());
-            if (live) upsertGap(tenant, runId, artifact.id(), policy.id(), "INCOMPLETE_SCOPE", missing);
-            return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
-        }
-        if (cache.current) {
-            Map<String,Object> scopeAges=new LinkedHashMap<>();
-            List<String> staleScopes=new ArrayList<>();
-            for (String family:distinctScopes) {
-                String region=families.requiredRegion(family,artifact.region()).orElse(artifact.region());
-                Instant observed=cache.scopeObservedAt(new ScopeKey(artifact.provider(),artifact.accountId(),region,family));
-                if (observed!=null && observed.plusSeconds(86400).isBefore(evaluationAsOf)) {
-                    staleScopes.add("scope:"+family+":STALE");
-                    scopeAges.put("scope:"+family,Map.of("observedAt",observed.toString(),"ageSeconds",Math.max(0,Duration.between(observed,evaluationAsOf).getSeconds())));
-                }
-            }
-            if (!staleScopes.isEmpty()) {
-                var result=persist(tenant,runId,evaluationAsOf,policy,artifact,selection,"APPLICABLE","STALE","NO_DECISION","STALE_SCOPE_EVIDENCE",staleScopes,scopeAges);
-                if (live) upsertGap(tenant,runId,artifact.id(),policy.id(),"STALE_EVIDENCE",staleScopes);
-                return live && findings.reconcile(tenant,result);
-            }
         }
         JsonNode rule = policy.evaluationDefinition().path("artifactFacts");
         List<String> unset = strings(rule.path("requiredParameters")).stream()
@@ -393,8 +360,11 @@ public class AiGridAssessmentService {
             return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
         }
         Map<String, Fact> availableFacts = cache.facts().getOrDefault(artifact.id(), Map.of());
-        // A collector sets this marker even when it cannot read anything else about the resource.
-        String onlyWith = rule.path("onlyWithFact").asText("");
+        // A collector sets this marker even when it cannot read anything else about the resource. A rule that covers
+        // several kinds may name the marker per kind; a kind it does not name has no marker.
+        JsonNode marker = rule.path("onlyWithFact");
+        String onlyWith = marker.isObject() ? marker.path(artifact.nativeKind() == null ? "" : artifact.nativeKind()).asText("")
+                : marker.asText("");
         if (!onlyWith.isEmpty() && !availableFacts.containsKey(onlyWith)) {
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf, policy, artifact,
                     selection, "NOT_APPLICABLE", "READY", "NOT_APPLICABLE", "OUTSIDE_RULE_SCOPE", List.of(), Map.of());
@@ -425,9 +395,9 @@ public class AiGridAssessmentService {
             predicateFacts.put(requirement.factKey(), fact.value());
         }
         if (!factIssues.isEmpty()) {
-            List<String> missing = new ArrayList<>(missingScopes.stream().map(scope -> "scope:" + scope).toList());
-            missing.addAll(factIssues.stream().map(issue -> "fact:" + issue.factKey() + ":" + issue.kind()).toList());
-            String readiness = readiness(missingScopes, factIssues);
+            List<String> missing = new ArrayList<>(
+                    factIssues.stream().map(issue -> "fact:" + issue.factKey() + ":" + issue.kind()).toList());
+            String readiness = readiness(factIssues);
             String decision = factIssues.stream().anyMatch(issue -> "ERROR".equals(issue.kind()))
                     ? "ERROR" : "NO_DECISION";
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
@@ -687,6 +657,22 @@ public class AiGridAssessmentService {
                 policy.severity(), selection, decision, reason, artifact.id(), findingFingerprint, evidence);
     }
 
+    /**
+     * The capabilities one resource needs. A rule that covers several providers names, per resource kind, the
+     * capabilities that collect that kind ({@code artifactFacts.capabilitiesByNativeKind}); a resource is then not
+     * held back by another provider's or another kind's connector. Other rules need all their capabilities.
+     */
+    static List<String> capabilitiesFor(List<String> required, JsonNode evaluationDefinition, String nativeKind) {
+        JsonNode byKind = evaluationDefinition == null ? null
+                : evaluationDefinition.path("artifactFacts").path("capabilitiesByNativeKind");
+        if (byKind == null || !byKind.isObject()) return required;
+        JsonNode values = byKind.path(nativeKind == null ? "" : nativeKind);
+        if (!values.isArray() || values.isEmpty()) return required;
+        List<String> result = new ArrayList<>();
+        values.forEach(value -> result.add(value.asText()));
+        return List.copyOf(result);
+    }
+
     static boolean isRuntimeMode(String evaluationMode) {
         return "RUNTIME_FACTS".equals(evaluationMode)
                 || "RUNTIME_SEQUENCE".equals(evaluationMode)
@@ -709,14 +695,14 @@ public class AiGridAssessmentService {
         return jdbc.query("""
                 select distinct on (policy_id)
                        p.policy_id, p.version, p.name, p.severity, coalesce(d.default_selection,p.default_selection) default_selection, p.artifact_types_json::text,
-                       native_kinds_json::text, scope_resolution,
-                       required_capabilities_json::text, required_relationships_json::text, required_resource_families_json::text,
+                       native_kinds_json::text,
+                       required_capabilities_json::text, required_relationships_json::text,
                        required_facts_json::text, predicate_json::text, parameter_definitions_json::text, reason_code,
                        evaluation_mode,evaluation_definition_json::text,p.provider
                   from %s p
                   join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id and d.available=true
                 where p.policy_id in (:policyIds)
-                   and (p.release_family is null or p.release_family in ('AGCF_PHASE_1','AGCF_PHASE_2'))
+                   and p.release_family in ('AGCF_PHASE_1','AGCF_PHASE_2')
                    and p.lifecycle in ('VALIDATED', 'APPROVED', 'PUBLISHED', 'CANARY')
                    and platform.ai_grid_policy_visible_to_tenant(
                            d.available, d.rollout_stage, d.canary_tenant_ids_json, cast(:tenantId as uuid))
@@ -727,8 +713,8 @@ public class AiGridAssessmentService {
     private List<Policy> loadPreviewPolicies(Tenant tenant) {
         return jdbc.query("""
                 select p.policy_id, p.version, p.name, p.severity, p.default_selection, p.artifact_types_json::text,
-                       p.native_kinds_json::text, p.scope_resolution, p.required_capabilities_json::text,
-                       p.required_relationships_json::text, p.required_resource_families_json::text,
+                       p.native_kinds_json::text, p.required_capabilities_json::text,
+                       p.required_relationships_json::text,
                        p.required_facts_json::text, p.predicate_json::text, p.parameter_definitions_json::text,
                        p.reason_code, p.evaluation_mode, p.evaluation_definition_json::text, p.provider,
                        preview.id preview_id, preview.parameters_json::text preview_parameters
@@ -747,8 +733,8 @@ public class AiGridAssessmentService {
         if (previewId != null) parameters.putAll(readMap(rs.getString("preview_parameters")));
         return new Policy(rs.getString("policy_id"), rs.getString("version"), rs.getString("name"),
                 rs.getString("severity"), rs.getString("default_selection"), strings(rs.getString("artifact_types_json")),
-                strings(rs.getString("native_kinds_json")), rs.getString("scope_resolution"),
-                strings(rs.getString("required_capabilities_json")), strings(rs.getString("required_relationships_json")), strings(rs.getString("required_resource_families_json")),
+                strings(rs.getString("native_kinds_json")),
+                strings(rs.getString("required_capabilities_json")), strings(rs.getString("required_relationships_json")),
                 requirements(rs.getString("required_facts_json")), tree(rs.getString("predicate_json")), parameters,
                 rs.getString("reason_code"), rs.getString("evaluation_mode"), tree(rs.getString("evaluation_definition_json")), rs.getString("provider"), previewId);
     }
@@ -761,12 +747,7 @@ public class AiGridAssessmentService {
         });
     }
     private boolean providerMatches(String policyProvider, String artifactProvider) {
-        // Policies authored before the Phase 1 catalog did not declare a provider.  They
-        // remain provider-unscoped while the Phase 1 catalog is paused, preserving their
-        // pre-catalog evaluation behavior.
-        return policyProvider == null || policyProvider.isBlank()
-                || "ANY".equals(policyProvider) || "MULTI_CLOUD".equals(policyProvider)
-                || policyProvider.equalsIgnoreCase(artifactProvider);
+        return "MULTI_CLOUD".equals(policyProvider) || (policyProvider != null && policyProvider.equalsIgnoreCase(artifactProvider));
     }
 
     private Map<String, ScopeConfig> loadScopes(Set<String> policyIds) {
@@ -823,15 +804,6 @@ public class AiGridAssessmentService {
             return result;
         });
     }
-    private List<String> missingScopes(Artifact artifact, List<String> required, Set<ScopeKey> completedScopes) {
-        List<String> missing = new ArrayList<>();
-        for (String family : required) {
-            String region = families.requiredRegion(family, artifact.region()).orElse(null);
-            if (region == null) { missing.add(family); continue; }
-            if (!completedScopes.contains(new ScopeKey(artifact.provider(),artifact.accountId(), region, family))) missing.add(family);
-        }
-        return missing;
-    }
     private Map<UUID, Map<String, Fact>> loadFactIndex(UUID runId, boolean current) {
         Map<UUID, Map<String, Fact>> result = new LinkedHashMap<>();
         jdbc.query("""
@@ -848,22 +820,6 @@ public class AiGridAssessmentService {
         });
         return result;
     }
-    private Map<ScopeKey,Instant> loadScopeTimes(UUID runId,boolean current) {
-        return jdbc.query("""
-                select provider,account_id,region,resource_family,completed_at from %s scope
-                 where (:current or run_id=:runId) and status='COMPLETE'
-                """.formatted(current ? "(select distinct on(scope_key) * from ai_security_snapshot_scopes where status='COMPLETE' order by scope_key,completed_at desc nulls last,run_id desc)" : "ai_security_snapshot_scopes"),
-                Map.of("runId",runId,"current",current),rs -> {
-            Map<ScopeKey,Instant> result=new LinkedHashMap<>();
-            while (rs.next()) {
-                Timestamp completed=rs.getTimestamp(5);
-                result.merge(new ScopeKey(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4)),completed==null ? Instant.MIN : completed.toInstant(),
-                        (left,right) -> left.isAfter(right) ? left : right);
-            }
-            return result;
-        });
-    }
-
     /** Evaluates a strictly one-hop source/target posture condition; it never creates exposure state. */
     private DirectDecision directDecision(Policy policy, Instant asOf, Map<String, JsonNode> sourceFacts,
                                           Map<String, Object> parameters,
@@ -948,8 +904,7 @@ public class AiGridAssessmentService {
         if (ageSeconds > requirement.maxAgeSeconds()) return "STALE";
         return null;
     }
-    private String readiness(List<String> missingScopes, List<FactIssue> issues) {
-        if (!missingScopes.isEmpty()) return "INCOMPLETE_SCOPE";
+    private String readiness(List<FactIssue> issues) {
         if (issues.stream().anyMatch(issue -> "ERROR".equals(issue.kind()))) return "COLLECTION_ERROR";
         if (issues.stream().anyMatch(issue -> "STALE".equals(issue.kind()))) return "STALE";
         if (issues.stream().anyMatch(issue -> "LOW_CONFIDENCE".equals(issue.kind()))) return "LOW_CONFIDENCE";
@@ -1045,7 +1000,6 @@ public class AiGridAssessmentService {
         private final UUID runId;
         private final boolean current;
         private Map<UUID, Map<String, Fact>> facts;
-        private Map<ScopeKey,Instant> scopeTimes;
         private AiGridGraphEvidenceResolver.DirectIndex directRelationships;
         private final Map<String, List<Policy>> coveringRules = new LinkedHashMap<>();
 
@@ -1053,10 +1007,6 @@ public class AiGridAssessmentService {
         Map<UUID, Map<String, Fact>> facts() {
             if (facts == null) facts = loadFactIndex(runId, current);
             return facts;
-        }
-        Set<ScopeKey> completedScopes() {
-            if (scopeTimes==null) scopeTimes=loadScopeTimes(runId,current);
-            return scopeTimes.keySet();
         }
         /** Rules this tenant runs with findings on. A preview may also rely on another preview. */
         List<Policy> coveringRules(Tenant tenant, String policyId, boolean preview) {
@@ -1072,7 +1022,6 @@ public class AiGridAssessmentService {
             if (directRelationships == null) directRelationships = current ? graphEvidence.directIndexForCurrent(asOf) : graphEvidence.directIndexForRun(runId, asOf);
             return directRelationships.bySource().values().stream().flatMap(List::stream).toList();
         }
-        Instant scopeObservedAt(ScopeKey scope) { completedScopes(); return scopeTimes.get(scope); }
         AiGridGraphEvidenceResolver.DirectEvidence directEvidence(UUID sourceArtifactId, List<String> requiredTypes, Instant asOf) {
             if (requiredTypes == null || requiredTypes.isEmpty()) return graphEvidence.resolveDirect(runId, sourceArtifactId, requiredTypes, asOf);
             if (directRelationships == null) directRelationships = current ? graphEvidence.directIndexForCurrent(asOf) : graphEvidence.directIndexForRun(runId, asOf);
@@ -1081,8 +1030,8 @@ public class AiGridAssessmentService {
     }
 
     private record Policy(String id, String version, String name, String severity, String defaultSelection,
-                          List<String> artifactTypes, List<String> nativeKinds, String scopeResolution,
-                          List<String> requiredCapabilities, List<String> requiredRelationships, List<String> requiredFamilies,
+                          List<String> artifactTypes, List<String> nativeKinds,
+                          List<String> requiredCapabilities, List<String> requiredRelationships,
                           List<FactRequirement> requiredFacts, JsonNode predicate, Map<String,Object> parameterDefaults, String reasonCode,
                           String evaluationMode, JsonNode evaluationDefinition, String provider, UUID previewId) {}
     private record DirectDefinition(JsonNode sourcePredicate, JsonNode targetPredicate, List<String> edgeConstraints) {}
@@ -1094,7 +1043,6 @@ public class AiGridAssessmentService {
     private record FactIssue(String factKey, String kind) {}
     private record Artifact(UUID id, String artifactType, String nativeKind, String accountId, String region,
                             String provider, String name, UUID manifestId, UUID sourceRunId) {}
-    private record ScopeKey(String provider,String accountId, String region, String resourceFamily) {}
     record Fact(UUID id, String valueType, JsonNode value, String state, String evidenceClass,
                 Instant observedAt, Double confidence, Instant validUntil) {
         Fact(UUID id,String valueType,JsonNode value,String state,String evidenceClass,Instant observedAt,Double confidence) {

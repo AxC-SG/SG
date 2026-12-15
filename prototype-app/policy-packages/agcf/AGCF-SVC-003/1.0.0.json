@@ -1,0 +1,79 @@
+{
+  "policyId": "AGCF-SVC-003",
+  "version": "1.0.0",
+  "name": "AI service does not log model activity",
+  "description": "The service does not record its model requests anywhere: Bedrock model invocation logging is off, or the Azure AI account sends no diagnostic logs. Covers Bedrock invocation logging and Azure AI accounts.",
+  "securityIntent": "Keep a record of AI model use for investigation.",
+  "remediationIntent": "Turn on model activity logging and send it to protected storage. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "PUBLISHED",
+  "releaseStatus": "GENERAL_AVAILABILITY",
+  "controlObjectiveId": "AGCF-OBJ-SVC-003",
+  "provider": "MULTI_CLOUD",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "logging.model_activity_enabled_configured",
+        "eq": false
+      },
+      "capabilitiesByNativeKind": {
+        "AWS_BEDROCK_INVOCATION_LOGGING": [
+          "BEDROCK_INVOCATION_LOGGING"
+        ],
+        "AZURE_AI_ACCOUNTS": [
+          "AI_ACCOUNTS",
+          "DIAGNOSTIC_SETTINGS"
+        ]
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "REQUIRED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "ACCOUNT_CONFIGURATION",
+    "OTHER_AI_ARTIFACT"
+  ],
+  "nativeKinds": [
+    "AWS_BEDROCK_INVOCATION_LOGGING",
+    "AZURE_AI_ACCOUNTS"
+  ],
+  "requiredCapabilities": [
+    "AI_ACCOUNTS",
+    "BEDROCK_INVOCATION_LOGGING",
+    "DIAGNOSTIC_SETTINGS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "logging.model_activity_enabled_configured",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM02",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-SVC-003/1.0.0.json",
+  "trueMeans": "Model activity is not logged.",
+  "falseMeans": "Model activity is logged."
+}
