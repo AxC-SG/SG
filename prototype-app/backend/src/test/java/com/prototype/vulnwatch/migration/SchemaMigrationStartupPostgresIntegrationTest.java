@@ -49,13 +49,15 @@ class SchemaMigrationStartupPostgresIntegrationTest {
 
         assertEquals(0, failed);
         assertEquals(1, latest);
-        assertEquals(61, jdbcTemplate.queryForObject(
+        // Platform V43 adds S3_ENCRYPTION and AWS_VECTOR_STORE_ACCESS.
+        assertEquals(63, jdbcTemplate.queryForObject(
                 "select count(*) from platform.ai_grid_resource_family_definitions where lifecycle = 'ACTIVE'", Integer.class));
         assertEquals(40, jdbcTemplate.queryForObject(
                 "select count(*) from platform.ai_grid_relationship_definitions where lifecycle = 'ACTIVE'", Integer.class));
         assertEquals(6, jdbcTemplate.queryForObject(
                 "select count(*) from platform.ai_grid_correlation_versions where lifecycle = 'PUBLISHED'", Integer.class));
-        assertEquals(62, jdbcTemplate.queryForObject(
+        // 62 after platform V42, plus the seven paused hardening rules of V43.
+        assertEquals(69, jdbcTemplate.queryForObject(
                 "select count(*) from platform.ai_grid_policy_versions where policy_id like 'AGCF-%' and release_family = 'AGCF_PHASE_1' and release_wave = 'PHASE_1' and version = '1.0.0'", Integer.class));
         assertNull(jdbcTemplate.queryForObject(
                 "select to_regclass('platform.ai_grid_policy_migration_ledger')", String.class));

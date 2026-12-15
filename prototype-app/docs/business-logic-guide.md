@@ -526,6 +526,29 @@ A separate platform-owner-only track gates what AI Grid content ever reaches ten
 - **Release certification** (`AiGridR1CertificationService`, `AiGridR2CertificationService`) — combines platform-computed evidence with externally attested operational gates into an immutable release manifest (`ai_grid_release_manifest_items`, update/delete blocked by a database trigger).
 - **Portfolio** (`AiGridPolicyPortfolioService`) — reads the registered OWASP GenAI LLM Top 10 2026 and OWASP Agentic Top 10 2026 control sets; computes tenant breadth/effective coverage for current or retained historical epochs; and maintains a RICE-scored intake backlog. Package grouping uses `release_family`, not an `AGCF-` naming convention. A mapping counts as effective only when its policy is distributed to the tenant, REQUIRED/ENABLED, applicable, and decision-ready; PREVIEW is visible but excluded from effective coverage.
 - **Tenant policy configuration** — AI Grid owns selections, scopes, artifact overrides, and parameters; assessment reads only these governed records.
+- **Reviewed approval of a live rule** — `approvePolicy` accepts a PUBLISHED version through the same gates as a VALIDATED one: a fresh, certified, passing answer-key run for the exact package digest, a passing precision review where required (phase-1 rules and HIGH/CRITICAL), and an approver who is not the author. It records an APPROVED release decision with `answer_key_run_id` and `precision_review_id`, and nothing else: lifecycle, digest, distribution, pins and tenant selections stay as they are. The request may name the version (`version` in the approve body); the Governance tab sends the version it shows, so a live 1.0.0 with a 2.0.0 preview can be approved. The tab enables "Approve policy" for a PUBLISHED rule with no reviewed approval and shows a read-only **Release evidence** panel (answer-key run, precision review, latest decision, what is missing).
+- **Release blockers** (`AiGridPolicyShippingStatusService`) — release stays blocked while an available rule's live version has no reviewed approval (an unrevoked APPROVED decision for that version and digest that names an answer-key run; migration-written approvals name none), or while it has placeholder control text (the generated "Detects when … using only declared evidence.", "Prevent the risk condition described by …" or "Correct the provider configuration or relationship and reassess …") or no owner.
+
+#### Operator checklist: approving a rule
+
+Approvals are made by a platform owner who did not author the rule. Never write approvals in migrations or seed scripts. For each rule:
+
+1. **Answer key.** The phase-1 corpus (`ai-grid/certification/agcf-phase-1-answer-key-corpus.json`, six cases per rule: secure, insecure, missing evidence, stale evidence, capability failure, proxy versus verified) is bootstrapped as DRAFT environments (`POST /api/platform/ai-grid/validation/releases/phase-1/certification-corpus/bootstrap`), certified by the security reviewer (`…/certification-corpus/certify`), then run against an answer-key tenant scan and recorded with `POST /api/platform/ai-grid/validation/answer-keys/{environmentId}/runs`. The run must be bound to real platform assessments and match the rule's current digest.
+2. **Precision review.** `POST /api/platform/ai-grid/validation/precision-reviews` for the exact version, add samples bound to real assessments, two independent labels per sample (adjudicate disagreements), a bias assessment, then finalize. It must pass the Wilson lower bound.
+3. **Approve.** Governance tab → Approve policy, with an evidence note. Check the Release evidence panel first; a blocked approval is recorded with its reasons.
+4. **Dev/test** (VALIDATED rules only). Deploy to dev/test tenants and record the result in the approval note.
+5. **Canary.** Publish canary to named tenants (APPROVED rules); review findings and coverage gaps.
+6. **Publish all.** Publish to all active tenants once the canary is clean.
+
+A live rule (already PUBLISHED) needs only steps 1–3; it stays live throughout. Recording answer-key runs and precision samples and labels is API-only today; the Governance tab shows the result but cannot start them.
+
+Answer-key coverage: the corpus has six cases for every rule in the phase-1 manifest (the 41 live rules, the 21 other paused rules and the 7 V43 rules). The ten 2.0.0 previews of live rules (AGCF-AGT-003, -AGT-004, -AGT-005, -AGT-008, -MCP-002, -SVC-001, -SVC-002, -SVC-005, -SVC-006, -SVC-007) are not in the manifest and have no cases.
+
+#### Control text
+
+Platform V44 replaced the placeholder "why it matters" text (security intent) of the 20 paused rules that had it (AGCF-AGT-011 to -016, -DAT-005 to -012, -GRD-010, -MDL-004, -SVC-008 to -011) with real text; their descriptions and fixes were already real. The text is part of each package, so each got a new digest (compiled by `scripts/compile-ai-grid-phase1.mjs`, corpus digests updated); no approval was involved.
+
+Not changed: 26 live rules still carry placeholder text, so release stays blocked on them. A live package is approved by its digest, and the database refuses a new digest on a PUBLISHED version without an approval for it; changing the digest of a phase-1 version also pauses that rule's distribution (`invalidate_ai_grid_phase_1_preview_on_digest_change`), so the 2.0.0 previews of live rules (four of which have placeholder text) were not edited either. Their text needs a new reviewed version.
 
 ### Phase 1 Coverage Expansion Status
 
@@ -540,9 +563,35 @@ The infrastructure slice is implemented, but governed content review remains del
 
 Program 1 exit also requires tenant schema rollout completion for Wave A tenants. This is separate from the Program 2 entry gate below.
 
+### Hardening checks (platform V43)
+
+Platform V43 rebuilds ten of the rules V42 deleted as seven paused rules on resource kinds the collectors create. Each is a VALIDATED 1.0.0 package owned by AI Grid Security Research: unavailable, unpinned and with no release decision, so it can be previewed (`AiGridRulePreviewService`) but runs for no tenant until a platform owner approves it through governance. A setting that was not read is stored as null (Azure) or left out (AWS), gives no fact, and the rule decides nothing; a missing setting never passes and never closes a finding.
+
+| Rule | Provider | Replaces | Fails when | Fact |
+|---|---|---|---|---|
+| AGCF-DAT-013 | MULTI_CLOUD | AGCF-AWS-047, AGCF-AZR-050 | The S3 bucket policy has no statement denying everyone `s3:*` on the objects when `aws:SecureTransport` is false, or the Azure Storage account allows HTTP or TLS older than 1.2 | `data.store_encrypted_transport_enforced` |
+| AGCF-DAT-014 | MULTI_CLOUD | AGCF-AWS-044, AGCF-AWS-045, AGCF-AWS-049, AGCF-AZR-046, AGCF-AZR-051 | S3 default encryption names no customer-managed KMS key (no key, or `aws/s3`), the OpenSearch Serverless encryption policy uses an AWS owned key, the Storage account's `encryption.keySource` is `Microsoft.Storage`, or the Search service does not enforce customer-managed keys (`encryptionWithCmk` not Enabled, or NonCompliant) | `data.store_customer_managed_key_configured` |
+| AGCF-DAT-015 | AWS | AGCF-AWS-050 | An OpenSearch Serverless data access policy covering the collection or its indexes grants another account, a wildcard, or a principal whose account cannot be read | `data.vector_store_principal_boundary_configured` |
+| AGCF-MDL-005 | AWS | AGCF-AWS-066 | A SageMaker domain, notebook instance or endpoint configuration has no `KmsKeyId` (serverless variants and instance types with local NVMe storage, which cannot take a key, are not judged) | `model.sagemaker_storage_customer_managed_key` |
+| AGCF-SVC-013 | AZURE | AGCF-AZR-064 | The Azure ML workspace's `managedNetwork.isolationMode` is Disabled | `model.azure_ml_managed_network_enabled` |
+| AGCF-SVC-014 | AZURE | AGCF-AZR-065 | An online deployment can reach the internet: its workspace allows internet outbound, or, in a workspace without a managed network, `egressPublicNetworkAccess` is Enabled (approved-outbound-only workspaces pass; Kubernetes deployments are unknown) | `model.azure_ml_outbound_egress_restricted` |
+| AGCF-SVC-015 | AZURE | AGCF-AZR-047 | The Search service has no approved shared private link (`sharedPrivateLinkResources`) | `search.outbound_shared_private_link_configured` |
+
+AGCF-AWS-044 (no S3 default encryption) is folded into AGCF-DAT-014: S3 has encrypted every new object since January 2023, so only the key is in question; the collector still records `s3DefaultEncryptionConfigured`. The S3 and Azure Storage settings are read only for stores AI resources use (a knowledge-base data source, a Foundry, ML or Search link); OpenSearch Serverless collections only when a Bedrock knowledge base names them.
+
+**Collectors.** `AwsS3ExposureReader` parses the bucket policy it already reads for the TLS deny and calls `GetBucketEncryption`; `AwsVectorStoreReader` also reads OpenSearch Serverless encryption policies (same permission as network policies) and data access policies; the SageMaker collector records `KmsKeyId` from `DescribeDomain`, `DescribeNotebookInstance` and `DescribeEndpointConfig`. The Azure collector reads `supportsHttpsTrafficOnly`, `minimumTlsVersion` and `encryption.keySource` (Storage), `encryptionWithCmk` and `sharedPrivateLinkResources` (Search, both in the service properties already fetched), `managedNetwork.isolationMode` (ML workspace) and `egressPublicNetworkAccess` (ML deployment, with its workspace found through endpoint and workspace parent IDs). No new Azure permission is needed (Reader covers these properties).
+
+**New AWS permissions.** Two collector scopes report whether a permission the customer must grant was given: `S3_ENCRYPTION` (`s3:GetEncryptionConfiguration`, capability `AWS_S3_ENCRYPTION`) and `AWS_VECTOR_STORE_ACCESS` (`aoss:ListAccessPolicies`, `aoss:GetAccessPolicy`, capability `AWS_VECTOR_STORE_ACCESS`). They carry no resources; the settings ride on the S3 bucket and collection resources. When AWS refuses the read the scope is UNAUTHORIZED, the rule's result is `NO_DECISION`/`CAPABILITY_UNAVAILABLE` (shown as not assessed) and the coverage gap names the permission to add; it never passes or fails and never closes a finding. Both actions are in the read-only policy template (`scout-ai-inventory-readonly-v2.json`), the permission matrix and the preflight probes.
+
+**Not rebuilt.** AGCF-AZR-069 (Foundry MCP private endpoint): an MCP server's own endpoint is not an Azure resource the collector reads, and the live AGCF-SVC-007 already judges the Foundry account's private endpoints.
+
+**Leftover tenant rows (tenant V103).** Tenant V103 deletes the selections, parameters, scopes, per-resource overrides and stored assessments of the 174 rules V41 and V42 deleted or renamed (the same named list as tenant V102). An assessment a finding still points to is kept as that finding's evidence; selection history is kept.
+
+**AGCF-AGT-010 (bot channels).** The rule never decided: Azure Bot resources are collected once per subscription (region GLOBAL), but the `BOT_CONFIGURATION` capability was registered per region, so it never completed. It is now registered once for the subscription (`AiGridCapabilityService`). The collector also records the channel type from `properties.channelName` (for example `DirectLineChannel`); the fact no longer falls back to the resource's `kind`, which describes the bot, not the channel. A channel whose name was not returned decides nothing. The default approved list is `DirectLineChannel`, so a bot with the default Web Chat channel fails until the tenant approves `WebChatChannel`.
+
 ### Missing connector evidence
 
-Platform V42 deleted 65 rules that no collector could feed, so the catalog no longer suggests coverage it cannot give. They are listed here so the checks can be rebuilt once a connector reports the evidence. Most judged `AWS_AI_LINKED_RESOURCE` or `AZURE_AI_LINKED_RESOURCE`, a resource kind no collector creates; a rebuilt rule should judge the resource kind the collector already reports (an S3 bucket, a Storage account, an IAM role) instead. For every fact below except those of AGCF-AZR-025 and the XSP rules, `AwsAiGridFactProducer` or `AzureAiGridFactProducer` already maps an attribute to the fact (for example `sagemakerStorageCustomerManagedKey` to `model.sagemaker_storage_customer_managed_key` and `azureMlManagedNetworkEnabled` to `model.azure_ml_managed_network_enabled`), but no collector sets that attribute; the collector is the missing part.
+Platform V42 deleted 65 rules that no collector could feed, so the catalog no longer suggests coverage it cannot give. Those still not rebuilt are listed here so the checks can be rebuilt once a connector reports the evidence (platform V43 rebuilt the storage, vector-store, SageMaker storage-key, Azure ML network and Search key and private-link checks; see Hardening checks above). Most judged `AWS_AI_LINKED_RESOURCE` or `AZURE_AI_LINKED_RESOURCE`, a resource kind no collector creates; a rebuilt rule should judge the resource kind the collector already reports (an S3 bucket, a Storage account, an IAM role) instead. For every fact below except those of AGCF-AZR-025 and the XSP rules, `AwsAiGridFactProducer` or `AzureAiGridFactProducer` already maps an attribute to the fact (for example `sagemakerStorageCustomerManagedKey` to `model.sagemaker_storage_customer_managed_key` and `azureMlManagedNetworkEnabled` to `model.azure_ml_managed_network_enabled`), but no collector sets that attribute; the collector is the missing part.
 
 **Identity and effective access (CIEM).** The connector would compute effective permissions (policy evaluation across identity, resource, boundary, SCP and RBAC deny/conditions), not read policy documents.
 
@@ -557,23 +606,6 @@ Platform V42 deleted 65 rules that no collector could feed, so the catalog no lo
 | AGCF-AZR-039 | Required access review is missing or stale | `identity.access_review_missing_or_stale` |
 | AGCF-AZR-073 | Effective privileged RBAC reach outside the approved AI scope | `identity.effective_privileged_scope` |
 | AGCF-AZR-074 | Effective role constraints (deny assignments, conditions, approved principals) | `identity.effective_role_constraints` |
-
-**Storage hardening.** The S3 reader (`AwsS3ExposureReader`) and Azure `storageSettings` would also read encryption and transport settings.
-
-| Rule | What it checked | Fact it needs |
-|---|---|---|
-| AGCF-AWS-044 | S3 bucket used by AI has no default encryption | `data.s3_default_encryption_configured` |
-| AGCF-AWS-045 | S3 bucket used by AI has no required customer-managed key | `data.s3_customer_managed_key_configured` |
-| AGCF-AWS-047 | S3 bucket used by AI does not enforce TLS | `data.s3_tls_enforced` |
-| AGCF-AZR-050 | Storage used by AI fails secure transfer or minimum TLS | `data.storage_secure_transfer_tls_baseline` |
-| AGCF-AZR-051 | Storage used by AI has no customer-managed key | `data.storage_customer_managed_key` |
-
-**Vector stores.** `AwsVectorStoreReader` reads only the OpenSearch Serverless network policy.
-
-| Rule | What it checked | Fact it needs |
-|---|---|---|
-| AGCF-AWS-049 | Vector store has no required encryption | `data.vector_store_encryption_configured` |
-| AGCF-AWS-050 | Vector store access policy has no approved tenant or principal boundary | `data.vector_store_principal_boundary_configured` |
 
 **Cost and quota.** A connector would read AWS Budgets, Service Quotas and CloudWatch alarms, or Azure Cost Management budgets, quota alerts and metrics. Runtime usage metrics are outside the current static scope.
 
@@ -612,16 +644,13 @@ Platform V42 deleted 65 rules that no collector could feed, so the catalog no lo
 | AGCF-AWS-064 | MCP endpoint fails the TLS baseline | `mcp.endpoint_tls_baseline_pass` |
 | AGCF-AZR-066 | Bot endpoint is public without strong authentication | `mcp.bot_public_without_strong_auth` |
 | AGCF-AZR-068 | Bot endpoint fails the TLS baseline | `mcp.bot_tls_baseline_pass` |
-| AGCF-AZR-069 | Foundry MCP has no required private endpoint | `mcp.foundry_private_endpoint_configured` |
+| AGCF-AZR-069 | Foundry MCP has no required private endpoint (not rebuilt in V43: no Azure resource carries an MCP server's endpoint; live AGCF-SVC-007 judges the Foundry account) | `mcp.foundry_private_endpoint_configured` |
 
-**SageMaker and Azure ML.** The SageMaker collector reads models and notebooks but not storage keys or images; the Azure collector does not read workspace network isolation or deployment egress.
+**SageMaker and Azure ML.** The SageMaker collector does not read image integrity or vulnerability results.
 
 | Rule | What it checked | Fact it needs |
 |---|---|---|
-| AGCF-AWS-066 | SageMaker storage has no required customer-managed key | `model.sagemaker_storage_customer_managed_key` |
 | AGCF-AWS-068 | SageMaker image integrity or vulnerability baseline fails | `model.sagemaker_image_baseline_pass` |
-| AGCF-AZR-064 | Azure ML workspace has no managed network | `model.azure_ml_managed_network_enabled` |
-| AGCF-AZR-065 | Azure ML deployment has unrestricted outbound traffic | `model.azure_ml_outbound_egress_restricted` |
 | AGCF-AZR-025 | Azure ML job or pipeline ended in a failed state | `resource.status_observed` on `AZURE_ML_JOBS` / `AZURE_ML_PIPELINES`; the rule named no resource kind, and discovery removes both families from every scan (`AzureAiDiscoveryService`, `AiSecurityAzureConnectorService`) |
 
 **Azure AI Search authorization.** The Search collector reads services and data sources from the control plane; these need index definitions and connection settings.
@@ -633,8 +662,6 @@ Platform V42 deleted 65 rules that no collector could feed, so the catalog no lo
 | AGCF-AZR-043 | Search index has no document-level authorization | `search.document_authorization_configured` |
 | AGCF-AZR-044 | Search index has no tenant partitioning | `search.tenant_partitioning_configured` |
 | AGCF-AZR-045 | Search retrieval mode is outside the approved baseline | `search.retrieval_mode_approved` |
-| AGCF-AZR-046 | Search service or object has no required customer-managed key | `search.encryption_customer_managed_key` |
-| AGCF-AZR-047 | Search has no outbound shared private link | `search.outbound_shared_private_link_configured` |
 
 **Authoritative exposure and sensitivity (DSPM, ASM).** These needed a classification or exposure decision from an external tool, beyond the S3 and Azure settings the collectors read.
 

@@ -48,7 +48,8 @@ class AiGridProvenRulesPostgresIntegrationTest {
     private static final java.util.Set<String> CHECKED = java.util.Set.of("AGCF-AGT-003", "AGCF-AGT-004", "AGCF-MCP-002",
             "AGCF-AGT-011", "AGCF-AGT-012", "AGCF-AGT-013",
             "AGCF-DAT-002", "AGCF-DAT-004", "AGCF-DAT-005", "AGCF-DAT-006", "AGCF-DAT-007", "AGCF-DAT-008", "AGCF-DAT-009",
-            "AGCF-DAT-010", "AGCF-GRD-010", "AGCF-MDL-004", "AGCF-SVC-001", "AGCF-SVC-008", "AGCF-SVC-009", "AGCF-SVC-010");
+            "AGCF-DAT-010", "AGCF-GRD-010", "AGCF-MDL-004", "AGCF-SVC-001", "AGCF-SVC-008", "AGCF-SVC-009", "AGCF-SVC-010",
+            "AGCF-DAT-013", "AGCF-DAT-014", "AGCF-DAT-015", "AGCF-MDL-005");
     /** In the order the results are checked. DAT-002 and DAT-004 are live; the others are previewed. */
     private static final List<String> RULES = List.of("AGCF-DAT-002", "AGCF-DAT-005", "AGCF-DAT-004",
             "AGCF-DAT-006", "AGCF-DAT-009");
@@ -225,6 +226,135 @@ class AiGridProvenRulesPostgresIntegrationTest {
         // AiGridCorrectedRulesPostgresIntegrationTest.
         check(tenant, "AGCF-DAT-010", "arn:aws:aoss:us-east-1:123456789012:collection/c", "DATA_STORE",
                 "AWS_OPENSEARCH_SERVERLESS_COLLECTION", "vectorStorePublicNetworkAccess", true, Map.of());
+    }
+
+    /** Platform V43 hardening rules: fail, pass, setting not read, old, and a permission the customer has not granted. */
+    @Test
+    void hardeningRulesJudgeOnlyWhatWasRead() {
+        Tenant tenant = provision("Hardening Rules Co", "hardening-rules-co");
+        String collection = "arn:aws:aoss:us-east-1:123456789012:collection/c";
+        hardening(tenant, "AGCF-DAT-013", BUCKET, "DATA_STORE", "AWS_S3_BUCKET", "S3_EXPOSURE", List.of(), "s3TlsEnforced");
+        hardening(tenant, "AGCF-DAT-014", BUCKET, "DATA_STORE", "AWS_S3_BUCKET", "S3_EXPOSURE", List.of("S3_ENCRYPTION"),
+                "s3CustomerManagedKeyConfigured");
+        hardening(tenant, "AGCF-DAT-014", collection, "DATA_STORE", "AWS_OPENSEARCH_SERVERLESS_COLLECTION", "AWS_VECTOR_STORES",
+                List.of(), "vectorStoreEncryptionConfigured");
+        hardening(tenant, "AGCF-DAT-015", collection, "DATA_STORE", "AWS_OPENSEARCH_SERVERLESS_COLLECTION", "AWS_VECTOR_STORES",
+                List.of("AWS_VECTOR_STORE_ACCESS"), "vectorStorePrincipalBoundaryConfigured");
+        hardening(tenant, "AGCF-MDL-005", "arn:aws:sagemaker:us-east-1:123456789012:domain/d", "OTHER_AI_ARTIFACT",
+                "AWS_SAGEMAKER_DOMAIN", "SAGEMAKER_DOMAINS", List.of(), "sagemakerStorageCustomerManagedKey");
+        hardening(tenant, "AGCF-MDL-005", "arn:aws:sagemaker:us-east-1:123456789012:notebook-instance/n", "OTHER_AI_ARTIFACT",
+                "AWS_SAGEMAKER_NOTEBOOK_INSTANCE", "SAGEMAKER_COMPUTE", List.of(), "sagemakerStorageCustomerManagedKey");
+        hardening(tenant, "AGCF-MDL-005", "arn:aws:sagemaker:us-east-1:123456789012:endpoint-config/e", "OTHER_AI_ARTIFACT",
+                "AWS_SAGEMAKER_ENDPOINT_CONFIGURATION", "SAGEMAKER_ENDPOINT_CONFIGURATIONS", List.of(), "sagemakerStorageCustomerManagedKey");
+    }
+
+    private void hardening(Tenant tenant, String rule, String id, String type, String kind, String family,
+                           List<String> permissionScopes, String setting) {
+        UUID preview = previews.start(rule, new AiGridRulePreviewService.StartCommand("1.0.0", List.of(tenant.getId()),
+                "hardening"), "platform-owner").id();
+        String name = rule + " " + kind;
+        try {
+            ArtifactObservation bad = new ArtifactObservation(id, type, kind, "subject", Map.of(setting, false));
+            ArtifactObservation good = new ArtifactObservation(id, type, kind, "subject", Map.of(setting, true));
+            ArtifactObservation unread = new ArtifactObservation(id, type, kind, "subject", Map.of());
+            scanWith(tenant, family, bad, permissionScopes, ScopeStatus.COMPLETE, Instant.now());
+            assertEquals("FAIL", resultOf(tenant, preview, kind), name);
+            scanWith(tenant, family, good, permissionScopes, ScopeStatus.COMPLETE, Instant.now());
+            assertEquals("PASS", resultOf(tenant, preview, kind), name);
+            scanWith(tenant, family, unread, permissionScopes, ScopeStatus.COMPLETE, Instant.now());
+            assertEquals("UNKNOWN", resultOf(tenant, preview, kind), name + " not read");
+            scanWith(tenant, family, good, permissionScopes, ScopeStatus.COMPLETE, Instant.now().minusSeconds(172_800));
+            assertEquals("UNKNOWN", resultOf(tenant, preview, kind), name + " old");
+            if (permissionScopes.isEmpty()) return;
+            // The customer has not granted the extra permission: not assessed, whatever the stored setting says.
+            for (ArtifactObservation artifact : List.of(bad, good)) {
+                scanWith(tenant, family, artifact, permissionScopes, ScopeStatus.UNAUTHORIZED, Instant.now());
+                assertEquals("NO_DECISION|CAPABILITY_UNAVAILABLE", rawResult(tenant, preview, kind), name + " permission needed");
+            }
+        } finally {
+            previews.end(preview, "platform-owner");
+        }
+    }
+
+    @Test
+    void aMissingEncryptionPermissionIsNotAssessedAndNeverClosesAFinding() {
+        Tenant tenant = provision("Encryption Permission Co", "encryption-permission-co");
+        List<Map<String, Object>> saved = TenantContext.runAsPlatform(() -> jdbc.queryForList(
+                "select policy_id,row_to_json(d)::text saved from platform.ai_grid_policy_distribution d"
+                        + " where policy_id in ('AGCF-DAT-014')", Map.of()));
+        try {
+            release(tenant, "AGCF-DAT-014");
+            ArtifactObservation providerKey = new ArtifactObservation(BUCKET, "DATA_STORE", "AWS_S3_BUCKET", "rule-bucket",
+                    Map.of("s3CustomerManagedKeyConfigured", false));
+            ArtifactObservation ownKey = new ArtifactObservation(BUCKET, "DATA_STORE", "AWS_S3_BUCKET", "rule-bucket",
+                    Map.of("s3CustomerManagedKeyConfigured", true));
+            List<String> encryption = List.of("S3_ENCRYPTION");
+            scanWith(tenant, "S3_EXPOSURE", providerKey, encryption, ScopeStatus.COMPLETE, Instant.now());
+            assertEquals(List.of("OPEN:AWS_S3_BUCKET"), findings(tenant, "AGCF-DAT-014"));
+
+            // The permission is withdrawn. The collector leaves the unread setting out (AwsS3ExposureReader) and reports
+            // the scope as UNAUTHORIZED: nothing is decided and the finding stays open.
+            ArtifactObservation unread = new ArtifactObservation(BUCKET, "DATA_STORE", "AWS_S3_BUCKET", "rule-bucket", Map.of());
+            scanWith(tenant, "S3_EXPOSURE", unread, encryption, ScopeStatus.UNAUTHORIZED, Instant.now());
+            String latest = liveResult(tenant, "AGCF-DAT-014");
+            assertEquals("NO_DECISION|CAPABILITY_UNAVAILABLE", latest);
+            String[] parts = latest.split("\\|");
+            assertEquals("NOT_ASSESSED", com.prototype.vulnwatch.aisecurity.service.AiGridFindingService.AssessmentResult
+                    .deriveAssessmentState(parts[0], parts[1]));
+            assertEquals(List.of("OPEN:AWS_S3_BUCKET"), findings(tenant, "AGCF-DAT-014"), "A missing permission must not close it");
+            String action = tenantExecution.run(tenant, () -> jdbc.queryForObject(
+                    "select required_action from ai_grid_coverage_gaps where policy_id='AGCF-DAT-014' and status='OPEN'",
+                    Map.of(), String.class));
+            assertTrue(action.contains("s3:GetEncryptionConfiguration"), action);
+
+            // Granted again: the fix is confirmed.
+            scanWith(tenant, "S3_EXPOSURE", ownKey, encryption, ScopeStatus.COMPLETE, Instant.now());
+            assertEquals("PASS", liveResult(tenant, "AGCF-DAT-014").split("\\|")[0]);
+            assertEquals(List.of("RESOLVED:AWS_S3_BUCKET"), findings(tenant, "AGCF-DAT-014"));
+        } finally {
+            TenantContext.runAsPlatform(() -> {
+                for (Map<String, Object> row : saved) jdbc.update("""
+                        update platform.ai_grid_policy_distribution d set available=s.available,
+                            default_selection=s.default_selection, rollout_stage=s.rollout_stage,
+                            canary_tenant_ids_json=s.canary_tenant_ids_json,
+                            pinned_version=s.pinned_version, approved_package_digest=s.approved_package_digest,
+                            release_decision_id=s.release_decision_id
+                          from json_populate_record(null::platform.ai_grid_policy_distribution, cast(:saved as json)) s
+                         where d.policy_id=s.policy_id
+                        """, Map.of("saved", row.get("saved")));
+                return null;
+            });
+        }
+    }
+
+    /** Scans one resource in its family, with the permission scopes the rule also needs reported as {@code permission}. */
+    private void scanWith(Tenant tenant, String family, ArtifactObservation artifact, List<String> permissionScopes,
+                          ScopeStatus permission, Instant observedAt) {
+        UUID connector = connectors.save(tenant, new AiSecurityAwsConnectorService.ConnectorConfigRequest("123456789012",
+                "arn:aws:iam::123456789012:role/NoScanPilotReadOnly", null, List.of("us-east-1"), true)).id();
+        UUID run = runs.start(tenant).getId();
+        List<String> families = new ArrayList<>(List.of(family));
+        families.addAll(permissionScopes);
+        capabilities.registerRun(tenant, run, "AWS", connector, "123456789012", List.of("us-east-1"), families);
+        ingest(tenant, connector, run, family, "us-east-1", observedAt, List.of(artifact), List.of());
+        for (String scope : permissionScopes) {
+            ingest(tenant, connector, run, scope, "us-east-1", observedAt, List.of(), List.of(), permission);
+        }
+        capabilities.finalizeRun(tenant, run);
+        tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, CHECKED));
+    }
+
+    private String rawResult(Tenant tenant, UUID preview, String kind) {
+        return tenantExecution.run(tenant, () -> jdbc.queryForObject("select r.decision||'|'||r.reason_code from ai_grid_preview_results r"
+                + " join ai_security_artifacts a on a.id=r.artifact_id where r.preview_id=:id and a.native_kind=:kind",
+                Map.of("id", preview, "kind", kind), String.class));
+    }
+
+    private String liveResult(Tenant tenant, String rule) {
+        return tenantExecution.run(tenant, () -> jdbc.queryForObject("""
+                select r.decision||'|'||r.reason_code from ai_grid_assessments r
+                 where r.policy_id=:rule order by r.evaluated_at desc, r.evaluation_as_of desc limit 1
+                """, Map.of("rule", rule), String.class));
     }
 
     @Test
@@ -489,10 +619,15 @@ class AiGridProvenRulesPostgresIntegrationTest {
 
     private void ingest(Tenant tenant, UUID connector, UUID run, String family, String region, Instant observedAt,
                         List<ArtifactObservation> artifacts, List<RelationshipObservation> relationships) {
+        ingest(tenant, connector, run, family, region, observedAt, artifacts, relationships, ScopeStatus.COMPLETE);
+    }
+
+    private void ingest(Tenant tenant, UUID connector, UUID run, String family, String region, Instant observedAt,
+                        List<ArtifactObservation> artifacts, List<RelationshipObservation> relationships, ScopeStatus status) {
         String scope = "AWS:123456789012:" + region + ":" + family;
         observations.ingest(tenant, new ObservationEnvelopeV1(AiSecurityObservationService.CONTRACT_VERSION, run, connector,
                 tenant.getId(), "AWS", "123456789012", region, family, scope, 0, 1, run + ":" + scope + ":0",
-                family + run, observedAt, ScopeStatus.COMPLETE, artifacts, relationships, List.of()));
+                family + run, observedAt, status, artifacts, relationships, List.of()));
     }
 
     private void assertResults(Tenant tenant, Map<String, UUID> ids, String... expected) {

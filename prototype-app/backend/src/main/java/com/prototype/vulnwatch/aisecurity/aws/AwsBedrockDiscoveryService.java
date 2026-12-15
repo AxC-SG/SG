@@ -139,7 +139,7 @@ public class AwsBedrockDiscoveryService {
             "BEDROCK_KNOWLEDGE_BASES", "BEDROCK_DATA_SOURCES", "BEDROCK_DATA_STORES",
             "AWS_AGENTCORE_GATEWAYS", "AWS_AGENTCORE_GATEWAY_TARGETS", "AWS_AGENTCORE_RUNTIMES",
             "AWS_AGENTCORE_BROWSERS", "AWS_AGENTCORE_CODE_INTERPRETERS", "AWS_AGENTCORE_MEMORIES",
-            "S3_EXPOSURE", "AWS_VECTOR_STORES", "AWS_MACIE_PII", "BEDROCK_GUARDRAILS", "BEDROCK_INVOCATION_LOGGING",
+            "S3_EXPOSURE", "S3_ENCRYPTION", "AWS_VECTOR_STORES", "AWS_VECTOR_STORE_ACCESS", "AWS_MACIE_PII", "BEDROCK_GUARDRAILS", "BEDROCK_INVOCATION_LOGGING",
             "SAGEMAKER_DOMAINS", "SAGEMAKER_SPACES", "SAGEMAKER_MODELS", "SAGEMAKER_MODEL_REGISTRY", "SAGEMAKER_ENDPOINTS",
             "SAGEMAKER_ENDPOINT_CONFIGURATIONS", "SAGEMAKER_JOBS", "SAGEMAKER_PIPELINES",
             "SAGEMAKER_COMPUTE", "SAGEMAKER_EXECUTION_ROLES", "SAGEMAKER_NETWORKING");
@@ -460,8 +460,14 @@ public class AwsBedrockDiscoveryService {
                 for (var summary : page.domains()) {
                     var detail = client.describeDomain(DescribeDomainRequest.builder().domainId(summary.domainId()).build());
                     String domainArn = detail.domainArn();
+                    Map<String, Object> domainAttributes = new LinkedHashMap<>();
+                    domainAttributes.put("domainId", detail.domainId());
+                    domainAttributes.put("authMode", detail.authModeAsString());
+                    domainAttributes.put("vpcId", safeValue(detail.vpcId()));
+                    // The key that encrypts the domain's shared storage volume; none means an AWS managed key.
+                    domainAttributes.put("sagemakerStorageCustomerManagedKey", hasText(detail.kmsKeyId()));
                     domains.add(new ArtifactObservation(domainArn, "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_DOMAIN", detail.domainName(),
-                            Map.of("domainId", detail.domainId(), "authMode", detail.authModeAsString(), "vpcId", safeValue(detail.vpcId()))));
+                            domainAttributes));
                     if (hasText(detail.defaultUserSettings() == null ? null : detail.defaultUserSettings().executionRole())) {
                         String roleArn = detail.defaultUserSettings().executionRole();
                         roleReferences.add(new RoleReference(domainArn, roleArn, "USES_EXECUTION_ROLE",
@@ -573,7 +579,13 @@ public class AwsBedrockDiscoveryService {
                 var page = client.listEndpointConfigs(ListEndpointConfigsRequest.builder().nextToken(token).build());
                 for (var summary : page.endpointConfigs()) {
                     var detail = client.describeEndpointConfig(DescribeEndpointConfigRequest.builder().endpointConfigName(summary.endpointConfigName()).build());
-                    endpointConfigs.add(new ArtifactObservation(detail.endpointConfigArn(), "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_ENDPOINT_CONFIGURATION", detail.endpointConfigName(), Map.of("productionVariants", detail.productionVariants().size())));
+                    Map<String, Object> configAttributes = new LinkedHashMap<>();
+                    configAttributes.put("productionVariants", detail.productionVariants().size());
+                    Boolean ownKey = endpointStorageCustomerManagedKey(detail.kmsKeyId(),
+                            detail.productionVariants().stream().map(variant -> variant.serverlessConfig() != null
+                                    ? null : variant.instanceTypeAsString()).toList());
+                    if (ownKey != null) configAttributes.put("sagemakerStorageCustomerManagedKey", ownKey);
+                    endpointConfigs.add(new ArtifactObservation(detail.endpointConfigArn(), "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_ENDPOINT_CONFIGURATION", detail.endpointConfigName(), configAttributes));
                     for (var variant : detail.productionVariants()) {
                         if (!hasText(variant.modelName())) continue;
                         String modelArn = "arn:aws:sagemaker:" + region + ":" + accountId
@@ -632,6 +644,8 @@ public class AwsBedrockDiscoveryService {
                     Map<String, Object> attributes = new LinkedHashMap<>();
                     attributes.put("instanceType", notebook.instanceTypeAsString());
                     attributes.put("status", notebook.notebookInstanceStatusAsString());
+                    // The key that encrypts the notebook's storage volume; none means an AWS managed key.
+                    attributes.put("sagemakerStorageCustomerManagedKey", hasText(notebook.kmsKeyId()));
                     String rootAccess = notebook.rootAccessAsString();
                     if ("Enabled".equals(rootAccess) || "Disabled".equals(rootAccess)) {
                         attributes.put("sagemakerRootAccessEnabled", "Enabled".equals(rootAccess));
@@ -780,7 +794,7 @@ public class AwsBedrockDiscoveryService {
                             String aliasArn = agentArn + "/alias/" + alias.agentAliasId();
                             List<String> routedVersions = alias.hasRoutingConfiguration()
                                     ? alias.routingConfiguration().stream().map(item -> item.agentVersion())
-                                    .filter(this::hasText).toList() : List.of();
+                                    .filter(AwsBedrockDiscoveryService::hasText).toList() : List.of();
                             Map<String, Object> attributes = new LinkedHashMap<>();
                             attributes.put("aliasId", alias.agentAliasId());
                             attributes.put("aliasName", safeValue(alias.agentAliasName()));
@@ -868,7 +882,7 @@ public class AwsBedrockDiscoveryService {
                             String aliasArn = agentArn + "/alias/" + alias.agentAliasId();
                             List<String> routedVersions = alias.hasRoutingConfiguration()
                                     ? alias.routingConfiguration().stream().map(item -> item.agentVersion())
-                                    .filter(this::hasText).toList() : List.of();
+                                    .filter(AwsBedrockDiscoveryService::hasText).toList() : List.of();
                             Map<String, Object> attributes = new LinkedHashMap<>();
                             attributes.put("aliasId", alias.agentAliasId());
                             attributes.put("aliasName", safeValue(alias.agentAliasName()));
@@ -1300,6 +1314,15 @@ public class AwsBedrockDiscoveryService {
             scopes.add(new ScopePayload("S3_EXPOSURE", false, ScopeStatus.COMPLETE, exposureArtifacts, List.of(),
                     List.copyOf(exposureDiagnostics)));
             scopes.add(complete("BEDROCK_DATA_STORES", dataStoreArtifacts, dataStoreRelationships));
+            // Default encryption is read with its own permission. The settings ride on the S3_EXPOSURE buckets; this
+            // scope says whether they could be read, so a denied read is "permission needed", not a pass or fail.
+            ScopeStatus encryption = exposureReader.encryptionStatus();
+            scopes.add(new ScopePayload("S3_ENCRYPTION", false, encryption, List.of(), List.of(),
+                    encryption == ScopeStatus.COMPLETE ? List.of() : List.of(new Diagnostic(
+                            encryption == ScopeStatus.UNAUTHORIZED ? "ACCESS_DENIED" : "PROVIDER_UNAVAILABLE",
+                            safeMessage(encryption == ScopeStatus.UNAUTHORIZED ? "ACCESS_DENIED" : "PROVIDER_UNAVAILABLE"),
+                            false, encryption == ScopeStatus.UNAUTHORIZED
+                                    ? List.of(AwsS3ExposureReader.ENCRYPTION) : List.of(), "S3_ENCRYPTION"))));
             if (maciePiiEnabled) {
                 scopes.add(complete("AWS_MACIE_PII", List.of(), List.of()));
             }
@@ -1309,6 +1332,7 @@ public class AwsBedrockDiscoveryService {
             scopes.add(failed("BEDROCK_DATA_SOURCES", ex, List.of("bedrock:ListDataSources", "bedrock:GetDataSource")));
             scopes.add(failed("BEDROCK_DATA_STORES", ex, List.of("bedrock:GetDataSource")));
             scopes.add(failed("S3_EXPOSURE", ex, List.of("bedrock:ListDataSources", "bedrock:GetDataSource")));
+            scopes.add(failed("S3_ENCRYPTION", ex, List.of("bedrock:ListDataSources", "bedrock:GetDataSource")));
             if (maciePiiEnabled) {
                 scopes.add(failed("AWS_MACIE_PII", ex, List.of(
                         "macie2:GetMacieSession", "macie2:ListFindings", "macie2:GetFindings")));
@@ -1326,9 +1350,20 @@ public class AwsBedrockDiscoveryService {
                      .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build()) {
             var result = new AwsVectorStoreReader(bedrock, search).read(id -> arn(config, region, "knowledge-base/" + id));
             scopes.add(complete("AWS_VECTOR_STORES", result.artifacts(), result.relationships()));
+            // Data access policies need their own permission; the boundary rides on the AWS_VECTOR_STORES collections.
+            ScopeStatus access = result.accessStatus();
+            scopes.add(new ScopePayload("AWS_VECTOR_STORE_ACCESS", false, access, List.of(), List.of(),
+                    access == ScopeStatus.COMPLETE ? List.of() : List.of(new Diagnostic(
+                            access == ScopeStatus.UNAUTHORIZED ? "ACCESS_DENIED" : "PROVIDER_UNAVAILABLE",
+                            safeMessage(access == ScopeStatus.UNAUTHORIZED ? "ACCESS_DENIED" : "PROVIDER_UNAVAILABLE"),
+                            false, access == ScopeStatus.UNAUTHORIZED
+                                    ? List.of("aoss:ListAccessPolicies", "aoss:GetAccessPolicy") : List.of(),
+                            "AWS_VECTOR_STORE_ACCESS"))));
         } catch (Exception ex) {
             scopes.add(failed("AWS_VECTOR_STORES", ex, List.of("bedrock:ListKnowledgeBases", "bedrock:GetKnowledgeBase",
                     "aoss:ListCollections", "aoss:ListSecurityPolicies", "aoss:GetSecurityPolicy")));
+            scopes.add(failed("AWS_VECTOR_STORE_ACCESS", ex, List.of("bedrock:ListKnowledgeBases",
+                    "aoss:ListAccessPolicies", "aoss:GetAccessPolicy")));
         }
     }
 
@@ -1812,6 +1847,27 @@ public class AwsBedrockDiscoveryService {
         private boolean trustConditionsPresent;
     }
 
+    /**
+     * Whether an endpoint configuration encrypts its storage volumes with a key of your own. Null when the answer does
+     * not depend on the setting: a serverless variant has no volume, and an instance type with local NVMe storage
+     * (for example ml.g5 or ml.m5d) cannot take a key because its storage is encrypted by the hardware.
+     */
+    static Boolean endpointStorageCustomerManagedKey(String kmsKeyId, List<String> instanceTypes) {
+        if (hasText(kmsKeyId)) return true;
+        if (instanceTypes.isEmpty()) return null;
+        for (String type : instanceTypes) {
+            if (type == null || hasLocalStorage(type)) return null;
+        }
+        return false;
+    }
+
+    private static boolean hasLocalStorage(String instanceType) {
+        String[] parts = instanceType.toLowerCase(java.util.Locale.ROOT).split("\\.");
+        if (parts.length < 2) return true;
+        String family = parts[1];
+        return family.matches("[a-z]+\\d+[a-z]*d[a-z]*") || family.matches("(g5|g6|g6e|p4|p5|p5e|trn1|trn2|inf2).*");
+    }
+
     private static Map<String, Object> bucketAttributes(Map<String, Object> exposure) {
         Map<String, Object> attributes = new LinkedHashMap<>(exposure);
         attributes.put("storeType", "S3");
@@ -2094,7 +2150,7 @@ public class AwsBedrockDiscoveryService {
         }
     }
 
-    private boolean hasText(String value) {
+    private static boolean hasText(String value) {
         return value != null && !value.isBlank();
     }
 

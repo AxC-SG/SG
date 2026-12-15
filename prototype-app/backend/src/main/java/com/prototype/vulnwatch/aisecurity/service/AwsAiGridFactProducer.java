@@ -148,6 +148,10 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
                 {"outboundAuthAuthoritative", "mcp.outbound_auth_authoritative"},
         };
         for (String[] mapping : phase2Attributes) AiGridFactProducerSupport.copy(input, mapping[0], mapping[1], facts);
+        // Provider-neutral store settings (AGCF-DAT-013, AGCF-DAT-014); Azure reports them for Storage and Search.
+        AiGridFactProducerSupport.copy(input, "s3TlsEnforced", "data.store_encrypted_transport_enforced", facts);
+        AiGridFactProducerSupport.copy(input, "s3CustomerManagedKeyConfigured", "data.store_customer_managed_key_configured", facts);
+        AiGridFactProducerSupport.copy(input, "vectorStoreEncryptionConfigured", "data.store_customer_managed_key_configured", facts);
         String kmsKey = input.attributes().path("kmsKeyArn").asText("");
         if (kmsKey.isBlank()) kmsKey = input.attributes().path("modelKmsKeyArn").asText("");
         if (input.attributes().has("kmsKeyArn") || input.attributes().has("modelKmsKeyArn")) {

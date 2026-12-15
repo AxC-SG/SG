@@ -5,7 +5,7 @@
   "description": "Root access is on for the notebook. Covers SageMaker notebook instances.",
   "trueMeans": "Root access is on for the notebook.",
   "falseMeans": "Root access is off for the notebook.",
-  "securityIntent": "Prevent the risk condition described by AGCF-SVC-010.",
+  "securityIntent": "Stop notebook users from having root, which lets them change the instance, install software and read its credentials.",
   "remediationIntent": "Stop the notebook, turn root access off and start it again. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

@@ -5,7 +5,7 @@
   "description": "A network policy lets the public network reach the OpenSearch Serverless collection. Covers OpenSearch Serverless collections.",
   "trueMeans": "A network policy lets the public network reach the OpenSearch Serverless collection.",
   "falseMeans": "Every network policy that names the collection keeps it private. With no such policy the result is unknown.",
-  "securityIntent": "Prevent the risk condition described by AGCF-DAT-010.",
+  "securityIntent": "Keep vector stores off the public network, so embeddings and the documents behind them cannot be reached from the internet.",
   "remediationIntent": "Change the network policy to allow only your VPC endpoints and Bedrock. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

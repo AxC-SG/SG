@@ -5,7 +5,7 @@
   "description": "The function is not on the approved list. Covers Lambda functions that Bedrock agents call.",
   "trueMeans": "The function is not on the approved list.",
   "falseMeans": "The function is on the approved list. Without an approved list the result is unknown.",
-  "securityIntent": "Prevent the risk condition described by AGCF-AGT-011.",
+  "securityIntent": "Let an agent run only code you reviewed: a tool function acts with its own permissions whenever the model asks it to.",
   "remediationIntent": "Remove the function from the agent, or approve it. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

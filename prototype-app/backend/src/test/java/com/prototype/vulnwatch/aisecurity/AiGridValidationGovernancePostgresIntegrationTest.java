@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.prototype.vulnwatch.aisecurity.service.AiGridPolicyShippingStatusService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridValidationGovernanceService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridValidationGovernanceService.CaseCommand;
 import com.prototype.vulnwatch.aisecurity.service.AiGridValidationGovernanceService.EnvironmentCommand;
@@ -55,6 +56,7 @@ class AiGridValidationGovernancePostgresIntegrationTest {
 
     @Autowired private AiGridValidationGovernanceService governance;
     @Autowired private AiGridPolicyDeprecationService deprecations;
+    @Autowired private AiGridPolicyShippingStatusService shipping;
     @Autowired private NamedParameterJdbcTemplate jdbc;
     @Autowired private TenantService tenantService;
     @Autowired private TenantSchemaMigrationService tenantSchemaMigrationService;
@@ -432,6 +434,128 @@ class AiGridValidationGovernancePostgresIntegrationTest {
                 select lifecycle from platform.ai_grid_policy_versions
                  where policy_id = 'GOVERNANCE_DEPRECATION_POLICY' and version = '1.0.0'
                 """, Map.of(), String.class)));
+    }
+
+    @Test
+    void aPublishedRuleGetsAReviewedApprovalWithoutTouchingItsDistribution() {
+        String policyId = "GOVERNANCE_LIVE_" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        String version = "1.0.0";
+        String packageDigest = String.format("%064d", 7);
+        UUID migrationApproval = UUID.randomUUID();
+        TenantContext.runAsPlatform(() -> {
+            jdbc.update("""
+                    insert into platform.ai_grid_policy_versions (
+                        policy_id, version, name, description, severity, lifecycle, workflow_class,
+                        default_selection, artifact_types_json, required_capabilities_json,
+                        required_relationships_json, required_resource_families_json, required_facts_json,
+                        predicate_json, reason_code, remediation, framework_mappings_json,
+                        native_kinds_json, scope_resolution, package_digest, provider, evaluation_mode,
+                        evaluation_definition_json, authored_by, published_at)
+                    select :policyId, version, 'Live governance test policy', description, severity, 'VALIDATED',
+                        workflow_class, 'ENABLED', artifact_types_json, required_capabilities_json,
+                        required_relationships_json, required_resource_families_json, required_facts_json,
+                        predicate_json, 'GOVERNANCE_LIVE_REASON', remediation, framework_mappings_json,
+                        native_kinds_json, scope_resolution, :digest, provider, evaluation_mode,
+                        evaluation_definition_json, 'policy-author', null
+                      from platform.ai_grid_policy_versions
+                     where policy_id = 'GOVERNANCE_TEST_POLICY' and version = '1.0.0'
+                    """, Map.of("policyId", policyId, "digest", packageDigest));
+            // What a migration wrote: an approval that names no answer-key run and no precision review.
+            jdbc.update("""
+                    insert into platform.ai_grid_policy_release_decisions
+                        (id, policy_id, policy_version, package_digest, decision, reason, decided_by, approved_package_digest)
+                    values (:id, :policyId, '1.0.0', :digest, 'APPROVED', 'Migration-authored approval', 'platform-migration', :digest)
+                    """, Map.of("id", migrationApproval, "policyId", policyId, "digest", packageDigest));
+            jdbc.update("""
+                    update platform.ai_grid_policy_versions set lifecycle = 'PUBLISHED', published_at = now()
+                     where policy_id = :policyId and version = '1.0.0'
+                    """, Map.of("policyId", policyId));
+            jdbc.update("""
+                    insert into platform.ai_grid_policy_distribution
+                        (policy_id, available, default_selection, rollout_stage, pinned_version,
+                         approved_package_digest, release_decision_id, updated_by)
+                    values (:policyId, true, 'ENABLED', 'GENERAL_AVAILABILITY', '1.0.0', :digest, :decision, 'platform-migration')
+                    """, Map.of("policyId", policyId, "digest", packageDigest, "decision", migrationApproval));
+            return null;
+        });
+        Map<String, Object> distributionBefore = distributionRow(policyId);
+        assertTrue(shipping.unreviewedAvailablePolicies().contains(policyId));
+
+        var noEvidence = governance.approvePolicy(policyId, version, null, "release-owner");
+        assertFalse(noEvidence.approved());
+        assertTrue(noEvidence.reason().contains("answer-key"));
+
+        passReleaseGates(policyId, version);
+
+        var byAuthor = governance.approvePolicy(policyId, version, null, "policy-author");
+        assertFalse(byAuthor.approved());
+        assertTrue(byAuthor.reason().contains("Independent author and approver"));
+        assertTrue(shipping.unreviewedAvailablePolicies().contains(policyId));
+
+        var approval = governance.approvePolicy(policyId, version, "Reviewed live behaviour", "release-owner");
+        assertTrue(approval.approved(), approval.reason());
+        Map<String, Object> decision = TenantContext.runAsPlatform(() -> jdbc.queryForMap("""
+                select decision, answer_key_run_id, precision_review_id, approved_package_digest, decided_by
+                  from platform.ai_grid_policy_release_decisions where id = :id
+                """, Map.of("id", approval.approvalId())));
+        assertEquals("APPROVED", decision.get("decision"));
+        assertNotNull(decision.get("answer_key_run_id"));
+        assertNotNull(decision.get("precision_review_id"));
+        assertEquals(packageDigest, decision.get("approved_package_digest"));
+        assertEquals("release-owner", decision.get("decided_by"));
+
+        assertFalse(shipping.unreviewedAvailablePolicies().contains(policyId));
+        assertEquals(distributionBefore, distributionRow(policyId));
+        assertEquals("PUBLISHED", TenantContext.runAsPlatform(() -> jdbc.queryForObject("""
+                select lifecycle from platform.ai_grid_policy_versions where policy_id = :policyId and version = :version
+                """, Map.of("policyId", policyId, "version", version), String.class)));
+    }
+
+    private Map<String, Object> distributionRow(String policyId) {
+        return TenantContext.runAsPlatform(() -> jdbc.queryForMap("""
+                select available, default_selection, rollout_stage, canary_tenant_ids_json::text canary, pinned_version,
+                       approved_package_digest, release_decision_id, updated_by, updated_at
+                  from platform.ai_grid_policy_distribution where policy_id = :policyId
+                """, Map.of("policyId", policyId)));
+    }
+
+    /** A certified, passing answer-key run and a passing dual-reviewed precision review for one policy digest. */
+    private void passReleaseGates(String policyId, String version) {
+        String digest = governance.policyDigest(policyId, version);
+        var environment = governance.createEnvironment(new EnvironmentCommand(
+                "live-release-" + policyId.toLowerCase(), "2026.12.1", "AWS", "BEDROCK_AGENTS",
+                "collector-owner", "security-reviewer", Map.of("bedrock", "2026-07-01"),
+                Map.of("providerCallBudget", 100, "byteBudget", 1_000_000),
+                "Live policy validation", Instant.now().plus(30, ChronoUnit.DAYS)), "release-owner");
+        var secure = governance.addCase(environment.id(), new CaseCommand("secure", "SECURE", policyId, version,
+                "APPLICABLE", "PASS", false, expected("PASS", false, "CONFIGURED"), "1", "Secure passes",
+                "answer-key://live/secure"), "collector-owner");
+        var insecure = governance.addCase(environment.id(), new CaseCommand("insecure", "INSECURE", policyId, version,
+                "APPLICABLE", "FAIL", true, expected("FAIL", true, "CONFIGURED"), "1", "Insecure fails",
+                "answer-key://live/insecure"), "collector-owner");
+        var proxy = governance.addCase(environment.id(), new CaseCommand("proxy", "PROXY_VS_VERIFIED", policyId, version,
+                "APPLICABLE", "NO_DECISION", false, expected("NO_DECISION", false, "PROXY_ONLY"), "1",
+                "Configured is not verified", "answer-key://live/proxy"), "collector-owner");
+        governance.certifyEnvironment(environment.id(), "security-reviewer");
+        ProvenanceFixture provenance = seedProvenanceRun(policyId, version);
+        var run = governance.recordRun(environment.id(), new RunCommand(provenance.tenantId(), provenance.runId(),
+                digest, Instant.now(), List.of(
+                new ResultCommand(secure.caseKey(), provenance.passAssessmentId(), expected("PASS", false, "CONFIGURED"), null),
+                new ResultCommand(insecure.caseKey(), provenance.failAssessmentId(), expected("FAIL", true, "CONFIGURED"), null),
+                new ResultCommand(proxy.caseKey(), provenance.noDecisionAssessmentId(),
+                        expected("NO_DECISION", false, "PROXY_ONLY"), null))),
+                "answer-key-runner");
+        assertEquals("PASS", run.status());
+        var review = governance.createPrecisionReview(new PrecisionReviewCommand(policyId, version,
+                "All live findings stratified by account and region", "Deterministic stratified sample",
+                100, 0.95, 0.95), "precision-owner");
+        for (int index = 1; index <= 100; index++) {
+            var sample = governance.addPrecisionSample(review.id(), precisionSample(
+                    "live-" + index, policyId, version, provenance, 100 + index));
+            labelTruePositive(review.id(), sample.id());
+        }
+        governance.assessBias(review.id(), true, "Sample covers the declared strata", "security-reviewer");
+        assertEquals("PASSED", governance.finalizePrecisionReview(review.id()).status());
     }
 
     private void labelTruePositive(UUID reviewId, UUID sampleId) {

@@ -5,7 +5,7 @@
   "description": "The role's policies name a sensitive resource in another account, or let it assume roles in any account. Covers the IAM roles of AWS AI runtimes.",
   "trueMeans": "The role's policies name a sensitive resource in another account, or let it assume roles in any account.",
   "falseMeans": "No policy of the role does this. A condition or an excluded list makes the result unknown. Buckets are left out, because their names do not show the account.",
-  "securityIntent": "Prevent the risk condition described by AGCF-AGT-012.",
+  "securityIntent": "Keep an AI identity inside its own account, so a misled or compromised agent cannot reach data or roles in other accounts.",
   "remediationIntent": "Limit the policy to the exact resources the agent needs in its own account, or add a condition on the resource's account. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

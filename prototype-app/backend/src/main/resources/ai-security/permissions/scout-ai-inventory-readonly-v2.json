@@ -53,7 +53,9 @@
         "lambda:ListFunctions", "lambda:GetFunctionUrlConfig", "lambda:GetPolicy",
         "s3:ListAllMyBuckets", "s3:GetBucketPolicyStatus", "s3:GetBucketPolicy",
         "s3:GetBucketAcl", "s3:GetBucketPublicAccessBlock", "s3:GetAccountPublicAccessBlock",
-        "aoss:ListCollections", "aoss:ListSecurityPolicies", "aoss:GetSecurityPolicy"
+        "s3:GetEncryptionConfiguration",
+        "aoss:ListCollections", "aoss:ListSecurityPolicies", "aoss:GetSecurityPolicy",
+        "aoss:ListAccessPolicies", "aoss:GetAccessPolicy"
       ],
       "Resource": "*"
     },

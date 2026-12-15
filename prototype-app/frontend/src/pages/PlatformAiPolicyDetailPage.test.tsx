@@ -42,6 +42,11 @@ function mockCatalog(policy: AiGridPolicyDistribution) {
   vi.spyOn(api, 'listPlatformAiGridPolicies').mockResolvedValue([policy]);
   vi.spyOn(api, 'getPlatformAiGridPolicyDetail').mockResolvedValue(detail({ lifecycle: policy.lifecycle }));
   vi.spyOn(api, 'listTenants').mockResolvedValue([tenant('t-acme', 'Acme', 'ACTIVE'), tenant('t-globex', 'Globex', 'SUSPENDED')]);
+  vi.spyOn(api, 'getPlatformAiGridPolicyReleaseReadiness').mockResolvedValue({
+    policyId: policy.policyId, version: policy.version, lifecycle: policy.lifecycle, severity: policy.severity, catalogDigest: 'sha256:abc',
+    ready: false, blockers: ['FRESH_PASSING_ANSWER_KEY_REQUIRED', 'PASSING_PRECISION_REVIEW_REQUIRED'], answerKeyRunId: null,
+    precisionReviewId: null, latestDecision: null, latestDecisionReason: null, latestDecisionAt: null, latestApprovedDigest: null, latestApprovalId: null, latestApprovalRevoked: false,
+  });
 }
 
 async function openGovernance() {
@@ -91,7 +96,7 @@ describe('PlatformAiPolicyDetailPage', () => {
     expect(await screen.findByText('Policy deployed to the selected dev/test tenants.')).toBeInTheDocument();
 
     fireEvent.click(approveButton);
-    await waitFor(() => expect(approve).toHaveBeenCalledWith('aws.agent-tool-scope', 'Dev cohort passed.'));
+    await waitFor(() => expect(approve).toHaveBeenCalledWith('aws.agent-tool-scope', 'Dev cohort passed.', '1.0.0'));
     expect(await screen.findByText('Approval blocked: release gates have not passed')).toHaveClass('notice', 'error');
   });
 
@@ -119,6 +124,34 @@ describe('PlatformAiPolicyDetailPage', () => {
     fireEvent.change(screen.getByPlaceholderText('Why this policy is being retired'), { target: { value: 'Superseded' } });
     fireEvent.click(deprecateButton);
     expect(await screen.findByText('Action failed: Deprecation requires a successor')).toHaveClass('notice', 'error');
+  });
+
+  it('offers a reviewed approval for a published rule that has none, and not once it has one', async () => {
+    mockCatalog(distribution({ lifecycle: 'PUBLISHED', rolloutStage: 'GENERAL_AVAILABILITY', pinnedVersion: '1.0.0', reviewedApproval: false }));
+    const approve = vi.spyOn(api, 'approvePlatformAiGridPolicy').mockResolvedValue({ approved: true });
+    const { unmount } = renderWithProviders(<PlatformAiPolicyDetailPage policyId="aws.agent-tool-scope" />);
+    await openGovernance();
+
+    const approveButton = screen.getByRole('button', { name: 'Approve policy' });
+    expect(approveButton).toBeDisabled();
+    expect(screen.queryByText(/Approval is available while the policy is VALIDATED/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText('Describe the review evidence supporting approval or rollout'), { target: { value: 'Answer key and precision passed.' } });
+    expect(approveButton).toBeEnabled();
+    expect(screen.getByText(/This published version has no reviewed approval/)).toBeInTheDocument();
+    expect(await screen.findByText('No fresh, certified, passing answer-key run for this exact package digest.')).toBeInTheDocument();
+    expect(screen.getByText('No passing precision review for this exact package digest.')).toBeInTheDocument();
+    fireEvent.click(approveButton);
+    await waitFor(() => expect(approve).toHaveBeenCalledWith('aws.agent-tool-scope', 'Answer key and precision passed.', '1.0.0'));
+    expect(await screen.findByText('Policy approved successfully.')).toHaveClass('notice', 'success');
+    unmount();
+    vi.restoreAllMocks();
+
+    mockCatalog(distribution({ lifecycle: 'PUBLISHED', rolloutStage: 'GENERAL_AVAILABILITY', pinnedVersion: '1.0.0', reviewedApproval: true }));
+    renderWithProviders(<PlatformAiPolicyDetailPage policyId="aws.agent-tool-scope" />);
+    await openGovernance();
+    fireEvent.change(screen.getByPlaceholderText('Describe the review evidence supporting approval or rollout'), { target: { value: 'Again' } });
+    expect(screen.getByRole('button', { name: 'Approve policy' })).toBeDisabled();
+    expect(screen.getByText('This published version already has a reviewed approval.')).toBeInTheDocument();
   });
 
   it('explains why each lifecycle action is disabled', async () => {

@@ -237,6 +237,8 @@ export type AiGridPolicyDistribution = {
   releaseWave?: string | null;
   approvedPackageDigest?: string | null;
   releaseDecisionId?: string | null;
+  /** True when the shown version has an approval made through the release gates (answer-key run recorded). */
+  reviewedApproval?: boolean;
   inactiveReason?: 'PLATFORM_DEPRECATED' | 'TENANT_DISABLED' | null;
 };
 

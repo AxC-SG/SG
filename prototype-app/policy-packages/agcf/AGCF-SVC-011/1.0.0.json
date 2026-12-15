@@ -5,7 +5,7 @@
   "description": "An account kind that is not on your list holds an owner-like role directly on an AI resource. Covers Azure role assignments on AI resources.",
   "trueMeans": "An account kind that is not on your list holds an owner-like role directly on an AI resource.",
   "falseMeans": "The role is not owner-like, or the account kind is on your list. An unread role is unknown.",
-  "securityIntent": "Prevent the risk condition described by AGCF-SVC-011.",
+  "securityIntent": "Keep powerful roles on AI resources to kinds of account you approved, such as managed identities, and away from guests and shared accounts.",
   "remediationIntent": "Remove the role or give it to an approved kind of account. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

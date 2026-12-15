@@ -78,10 +78,8 @@ public class AzureAiGridFactProducer implements AiGridFactProducer {
         AiGridFactProducerSupport.copy(input, "principalType", "identity.principal_type_configured", facts);
         AiGridFactProducerSupport.copy(input, "conditionVersion", "identity.assignment_condition_version_configured", facts);
         if ("AZURE_BOT_CHANNELS".equals(input.resourceFamily())) {
-            AiGridFactProducerSupport.copy(input, "channelName", "bot.channel_type_configured", facts);
-            if (!input.attributes().hasNonNull("channelName")) {
-                AiGridFactProducerSupport.copy(input, "kind", "bot.channel_type_configured", facts);
-            }
+            // Only the channel's own name says its type; a blank name is no answer.
+            AiGridFactProducerSupport.copyWord(input, "channelName", "bot.channel_type_configured", facts);
         }
         if (input.attributes().path("tags").isObject()) {
             boolean hasOwner = false;
@@ -168,6 +166,10 @@ public class AzureAiGridFactProducer implements AiGridFactProducer {
         AiGridFactProducerSupport.copy(input, "foundryAuthAuthoritative", "mcp.outbound_auth_configured", facts);
         // Provider-neutral wildcard permissions (AGCF-AGT-005); AWS reports wildcard IAM actions.
         AiGridFactProducerSupport.copy(input, "highImpactWildcardPermission", "identity.wildcard_permission_observed", facts);
+        // Provider-neutral store settings (AGCF-DAT-013, AGCF-DAT-014); AWS reports them for S3 and vector stores.
+        AiGridFactProducerSupport.copy(input, "storageSecureTransferTlsBaseline", "data.store_encrypted_transport_enforced", facts);
+        AiGridFactProducerSupport.copy(input, "storageCustomerManagedKey", "data.store_customer_managed_key_configured", facts);
+        AiGridFactProducerSupport.copy(input, "encryptionCustomerManagedKey", "data.store_customer_managed_key_configured", facts);
         // Provider-neutral store setting (AGCF-DAT-006); AWS reports an incomplete S3 public-access block.
         AiGridFactProducerSupport.copy(input, "storagePublicBlobAccess", "data.public_access_allowed_configured", facts);
         return List.copyOf(facts);

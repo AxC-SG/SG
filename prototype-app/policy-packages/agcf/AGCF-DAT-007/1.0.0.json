@@ -5,7 +5,7 @@
   "description": "The source type is not on the approved list. Covers Bedrock knowledge base data sources.",
   "trueMeans": "The source type is not on the approved list.",
   "falseMeans": "The source type is on the approved list. Without an approved list the result is unknown.",
-  "securityIntent": "Prevent the risk condition described by AGCF-DAT-007.",
+  "securityIntent": "Keep knowledge bases on source types you reviewed, because anything they ingest can be retrieved and repeated by the agent.",
   "remediationIntent": "Remove the data source, or approve its type. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "name": "AI data store has not been checked for sensitive data",
   "description": "The classification service (Macie for S3, Purview for Azure Storage) has not scanned the store, so nobody knows whether it holds sensitive data. Covers S3 buckets and Azure Storage accounts that AI resources use; the finding lists the agents that use the store.",
-  "securityIntent": "Prevent the risk condition described by AGCF-DAT-005.",
+  "securityIntent": "Know whether a store holds sensitive data before agents read from it; until it has been scanned, nobody can judge what an agent could expose.",
   "remediationIntent": "Turn on classification for the store (Macie or Purview) and let it scan. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

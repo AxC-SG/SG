@@ -50,7 +50,7 @@ public final class AiSecurityFieldContract {
             "aiRuntimeRole", "crossAccountSensitiveAccess", "unapprovedPrivilegedRoleAccess", "crossAccountTrust", "iamEvidenceAvailable", "iamNotAction", "iamNotResource", "iamPassRole",
             "iamWildcardActions", "iamWildcardResources", "identityType", "inboundAuthType", "inferenceTypesSupported",
             "ingestionConfigurationPresent", "inputModalities", "instanceType", "instructSupported",
-            "invocationLoggingEnabled", "invocationState", "jobName", "jobType", "kind", "kmsKeyArn", "lambdaArn", "lambdaUrlAuthType",
+            "invocationLoggingEnabled", "invocationState", "jobName", "jobType", "channelName", "kind", "kmsKeyArn", "lambdaArn", "lambdaUrlAuthType",
             "lastSynchronizedAt", "localAuthEnabled", "location", "managed", "managedIdentityAssigned",
             "minimumStrength", "mlLocalAuthEnabled", "model", "modelArn", "modelDeployment", "modelFormat",
             "modelIdentifier", "modelKmsKeyArn", "modelLifecycleStatus", "modelName", "modelPublisher", "modelType", "modelVersion",
@@ -67,6 +67,12 @@ public final class AiSecurityFieldContract {
             "promptLength", "promptType", "roleArn", "routedVersions", "runtimeId", "sagemakerNetworkIsolationEnabled", "sagemakerRootAccessEnabled", "scaleType", "scopeKey", "searchLocalAuthEnabled", "sensitivity", "sensitiveRegexCount", "signature", "source", "state", "trustConditionsPresent", "type",
             "sourceType", "stableMembershipObserved", "stableRuntimeArnObserved", "status", "storeType", "tags", "toolType", "traffic", "routesTraffic", "updatedAt", "version",
             "versionUpgradeOption", "vpcId", "vectorStorePublicNetworkAccess", "aclSupport",
+            // Store and ML hardening settings (platform V43 rules): booleans only, no policy bodies.
+            "s3TlsEnforced", "s3DefaultEncryptionConfigured", "s3CustomerManagedKeyConfigured",
+            "vectorStoreEncryptionConfigured", "vectorStorePrincipalBoundaryConfigured",
+            "sagemakerStorageCustomerManagedKey", "storageSecureTransferTlsBaseline", "storageCustomerManagedKey",
+            "encryptionCustomerManagedKey", "outboundSharedPrivateLinkConfigured", "azureMlManagedNetworkEnabled",
+            "azureMlOutboundEgressRestricted",
             // Standard SBOM/CycloneDX component metadata surfaced on an AI-BOM's declared
             // resources (AiBomDeclaredResourceService). Not secrets: these are the same
             // package-coordinate fields already returned by the BOM APIs, just carried onto a

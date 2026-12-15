@@ -19,10 +19,13 @@ import org.springframework.stereotype.Service;
 public class AiGridCapabilityService {
     private static final List<String> DECISIVE = List.of("COMPLETE");
     /**
-     * Collected once for the subscription. RBAC_ASSIGNMENTS and BOT_CONFIGURATION are still registered by region on
-     * purpose: registering them here would turn on live rules that give wrong answers.
+     * Collected once for the subscription: the collector reports these families under the GLOBAL region, so a
+     * capability registered per region would never complete. BOT_CONFIGURATION is global because Azure Bot resources
+     * are; its only rule is AGCF-AGT-010 (the older bot rules that would have answered wrongly were deleted by V41/V42).
+     * RBAC_ASSIGNMENTS stays regional on purpose.
      */
-    private static final Set<String> AZURE_GLOBAL_CAPABILITIES = Set.of("AZURE_EFFECTIVE_ACCESS", "AZURE_SEARCH_MCP_SECURITY");
+    private static final Set<String> AZURE_GLOBAL_CAPABILITIES = Set.of("AZURE_EFFECTIVE_ACCESS", "AZURE_SEARCH_MCP_SECURITY",
+            "BOT_CONFIGURATION");
     private static final Set<String> AWS_GLOBAL_FAMILIES = Set.of("IAM_GLOBAL");
     private final NamedParameterJdbcTemplate jdbc;
     private final TenantSchemaExecutionService tenantExecution;
@@ -313,7 +316,9 @@ public class AiGridCapabilityService {
                 case "IAM_GLOBAL" -> List.of("IAM_ROLE_POLICIES", "AWS_EFFECTIVE_ACCESS");
                 case "LAMBDA_URLS" -> List.of("LAMBDA_URLS");
                 case "S3_EXPOSURE" -> List.of("AWS_LINKED_DATA_STORES");
+                case "S3_ENCRYPTION" -> List.of("AWS_S3_ENCRYPTION");
                 case "AWS_VECTOR_STORES" -> List.of("AWS_VECTOR_STORES");
+                case "AWS_VECTOR_STORE_ACCESS" -> List.of("AWS_VECTOR_STORE_ACCESS");
                 case "AWS_AGENTCORE_RUNTIME", "AWS_AGENTCORE_RUNTIMES", "AWS_AGENTCORE_BROWSERS",
                         "AWS_AGENTCORE_CODE_INTERPRETERS", "AWS_AGENTCORE_MEMORIES" -> List.of("AGENTCORE_RUNTIME_TOOLS");
                 case "AWS_AGENTCORE_GATEWAYS", "AWS_AGENTCORE_GATEWAY_TARGETS" -> List.of("AGENTCORE_GATEWAYS_TARGETS");

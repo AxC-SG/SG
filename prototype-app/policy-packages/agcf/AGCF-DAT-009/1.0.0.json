@@ -5,7 +5,7 @@
   "description": "The bucket policy allows an account that is not on the approved list. Covers S3 buckets that AI resources use.",
   "trueMeans": "The bucket policy allows an account that is not on the approved list.",
   "falseMeans": "Every outside account was listed and is approved. Without an approved list, or when some outside access cannot be listed, the result is unknown.",
-  "securityIntent": "Prevent the risk condition described by AGCF-DAT-009.",
+  "securityIntent": "Let only accounts you approved read AI data, so another account cannot read or change training or retrieval data.",
   "remediationIntent": "Remove the account from the bucket policy, or add it to the approved accounts if the access is intended. Scan again.",
   "owner": "AI Grid Security",
   "lifecycle": "VALIDATED",

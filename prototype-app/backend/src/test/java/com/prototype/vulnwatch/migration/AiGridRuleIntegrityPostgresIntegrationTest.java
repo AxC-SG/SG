@@ -1,6 +1,7 @@
 package com.prototype.vulnwatch.migration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -156,7 +157,7 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
         // Platform V42 deletes the paused duplicates and the rules no collector can feed, folds others into
         // provider-neutral rules, and gives every remaining provider-specific rule a generic name and ID. Live logic
         // does not change; the upgrade keeps what the operator did.
-        flyway("latest").migrate();
+        flyway("42").migrate();
         assertEquals("62", text(catalogCount));
         Map<String, String> renamed = Map.ofEntries(Map.entry("AGCF-AWS-004", "AGCF-AGT-009"),
                 Map.entry("AGCF-AWS-014", "AGCF-GRD-005"), Map.entry("AGCF-AWS-015", "AGCF-GRD-006"),
@@ -189,6 +190,57 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
                 + " and not exists (select 1 from platform.ai_grid_policy_versions v where v.control_objective_id=o.control_objective_id)"));
         assertEquals("NO", text("select is_nullable from information_schema.columns where table_schema='platform'"
                 + " and table_name='ai_grid_policy_versions' and column_name='provider'"), "Every rule names its provider");
+
+        // Platform V43 adds seven paused hardening rules; nothing that was there changes.
+        String distributionBefore = text("select md5(string_agg(to_jsonb(d)::text, '' order by policy_id)) from platform.ai_grid_policy_distribution d");
+        Set<String> availableBefore = availableRules();
+        flyway("43").migrate();
+        Set<String> added = Set.of("AGCF-DAT-013", "AGCF-DAT-014", "AGCF-DAT-015", "AGCF-MDL-005", "AGCF-SVC-013",
+                "AGCF-SVC-014", "AGCF-SVC-015");
+        String addedIds = added.stream().map(id -> "'" + id + "'").collect(Collectors.joining(","));
+        assertEquals(distributionBefore, text("select md5(string_agg(to_jsonb(d)::text, '' order by policy_id)) from platform.ai_grid_policy_distribution d"
+                + " where policy_id not in (" + addedIds + ")"), "Existing distribution must not change");
+        assertEquals(availableBefore, availableRules(), "The new rules are not available");
+        assertEquals("7", text("select count(*) from platform.ai_grid_policy_distribution d join platform.ai_grid_policy_versions v"
+                + " using (policy_id) where policy_id in (" + addedIds + ") and not d.available and d.rollout_stage='PAUSED'"
+                + " and d.pinned_version is null and d.release_decision_id is null and v.lifecycle='VALIDATED' and v.version='1.0.0'"
+                + " and v.governance_owner='AI Grid Security Research'"));
+        assertEquals("0", text("select count(*) from platform.ai_grid_policy_release_decisions where policy_id in (" + addedIds + ")"),
+                "No migration-authored approval");
+        assertEquals("0", text("select count(*) from platform.ai_grid_policy_versions where policy_id in (" + addedIds + ")"
+                + " and (native_kinds_json::text like '%LINKED_RESOURCE%' or description like 'Prevent the risk condition%')"));
+        Map<String, String> unwiredNew = unwiredRules(false);
+        assertTrue(unwiredNew.isEmpty(), () -> "Rule versions that can never be evaluated after V43: " + unwiredNew);
+        assertEquals("0", text("select count(*) from platform.ai_grid_control_objectives o where control_objective_id like 'AGCF-OBJ-%'"
+                + " and not exists (select 1 from platform.ai_grid_policy_versions v where v.control_objective_id=o.control_objective_id)"));
+
+        // Platform V44 gives 20 paused rules real control text and their new package digests. Live rules, their
+        // previews and every distribution setting stay as they were; no approval is written.
+        Set<String> retexted = Set.of("AGCF-AGT-011", "AGCF-AGT-012", "AGCF-AGT-013", "AGCF-AGT-014", "AGCF-AGT-015",
+                "AGCF-AGT-016", "AGCF-DAT-005", "AGCF-DAT-006", "AGCF-DAT-007", "AGCF-DAT-008", "AGCF-DAT-009",
+                "AGCF-DAT-010", "AGCF-DAT-011", "AGCF-DAT-012", "AGCF-GRD-010", "AGCF-MDL-004", "AGCF-SVC-008",
+                "AGCF-SVC-009", "AGCF-SVC-010", "AGCF-SVC-011");
+        String retextedIds = retexted.stream().map(id -> "'" + id + "'").collect(Collectors.joining(","));
+        String versionsKey = "select md5(string_agg(to_jsonb(v)::text, '' order by policy_id, version)) from platform.ai_grid_policy_versions v"
+                + " where policy_id not in (" + retextedIds + ")";
+        String untouchedVersions = text(versionsKey);
+        String settingsKey = "select md5(string_agg(concat_ws('|', policy_id, available, default_selection, rollout_stage,"
+                + " canary_tenant_ids_json, pinned_version, approved_package_digest, release_decision_id), ',' order by policy_id))"
+                + " from platform.ai_grid_policy_distribution";
+        String settingsBefore = text(settingsKey);
+        String decisionsBefore = text("select count(*) from platform.ai_grid_policy_release_decisions");
+        String digestsBefore = text("select string_agg(package_digest, ',' order by policy_id) from platform.ai_grid_policy_versions"
+                + " where policy_id in (" + retextedIds + ")");
+        flyway("latest").migrate();
+        assertEquals(untouchedVersions, text(versionsKey), "Only the 20 paused rules change");
+        assertEquals(settingsBefore, text(settingsKey), "No distribution setting changes");
+        assertEquals(decisionsBefore, text("select count(*) from platform.ai_grid_policy_release_decisions"), "No approval is written");
+        assertEquals(availableBefore, availableRules());
+        assertNotEquals(digestsBefore, text("select string_agg(package_digest, ',' order by policy_id) from platform.ai_grid_policy_versions"
+                + " where policy_id in (" + retextedIds + ")"));
+        assertEquals("0", text("select count(*) from platform.ai_grid_policy_versions v join platform.ai_grid_control_objectives o"
+                + " using (control_objective_id) where v.policy_id in (" + retextedIds + ")"
+                + " and (o.security_intent like 'Prevent the risk condition%' or v.lifecycle <> 'VALIDATED')"));
     }
 
     @Test
@@ -198,12 +250,12 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
         DriverManagerDataSource source = new DriverManagerDataSource(
                 database.url(), database.username(), database.password());
         String count = "select count(*) from platform.ai_grid_policy_distribution where not available";
-        assertEquals("21", text(count));
+        assertEquals("28", text(count));
 
         new AiGridDemoPolicyAutoPublishService(new NamedParameterJdbcTemplate(source),
                 new TransactionTemplate(new DataSourceTransactionManager(source)), true).autoPublishBundledPolicies();
 
-        assertEquals("21", text(count));
+        assertEquals("28", text(count));
         assertTrue(unwiredRules().isEmpty());
     }
 

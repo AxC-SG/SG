@@ -1,0 +1,58 @@
+{
+  "policyId": "AGCF-MDL-005",
+  "version": "1.0.0",
+  "name": "SageMaker storage is not encrypted with your own key",
+  "description": "A SageMaker domain's shared storage, a notebook instance's volume, or an endpoint configuration's instance volumes use an AWS managed key, not a KMS key you manage. Serverless endpoints and instance types with local NVMe storage (for example ml.g5 or ml.m5d), which are encrypted by the hardware and cannot take a key, are not judged. Covers SageMaker domains, notebook instances and endpoint configurations.",
+  "trueMeans": "The storage uses an AWS managed key.",
+  "falseMeans": "The storage uses a KMS key you manage.",
+  "securityIntent": "Keep control of the model artifacts, training data and notebook files that SageMaker keeps on its volumes. With a key you manage you can audit and restrict its use and disable it if the account is compromised; an AWS managed key allows none of this.",
+  "remediationIntent": "Domain: create the domain with a KmsKeyId (it cannot be added later). Notebook instance: create a new one with a KmsKeyId. Endpoint: create an endpoint configuration with a KmsKeyId and update the endpoint to use it. Scan again.",
+  "owner": "AI Grid Security Research",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-MDL-005",
+  "provider": "AWS",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "model.sagemaker_storage_customer_managed_key",
+        "eq": false
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "DISABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [],
+  "nativeKinds": [
+    "AWS_SAGEMAKER_DOMAIN",
+    "AWS_SAGEMAKER_NOTEBOOK_INSTANCE",
+    "AWS_SAGEMAKER_ENDPOINT_CONFIGURATION"
+  ],
+  "requiredCapabilities": [
+    "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "model.sagemaker_storage_customer_managed_key",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-MDL-005/1.0.0.json"
+}

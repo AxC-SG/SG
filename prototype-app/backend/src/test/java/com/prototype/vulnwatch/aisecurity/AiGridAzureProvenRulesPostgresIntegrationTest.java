@@ -94,6 +94,18 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
                 Map.of("owner", "t", "environment", "prod", "criticality", "high"), Map.of(), Map.of()));
         fixtures.add(new Fixture("MCP-002@2.0.0", "AZURE_FOUNDRY_AGENTS", "MCP_SERVER", "AZURE_FOUNDRY_MCP_SERVER", "endpointHost", "bad.example", "good.example",
                 Map.of(), Map.of("approvedMcpTargetSubtypes", "MCP", "approvedMcpServerHosts", "good.example")));
+        // Platform V43 hardening rules. A setting that was not read is null, which must never pass.
+        String storage = "AZURE_STORAGE_ACCOUNTS";
+        fixtures.add(new Fixture("DAT-013", storage, "DATA_STORE", storage, "storageSecureTransferTlsBaseline", false, true, Map.of(), Map.of()));
+        fixtures.add(new Fixture("DAT-014", storage, "DATA_STORE", storage, "storageCustomerManagedKey", false, true, Map.of(), Map.of()));
+        fixtures.add(new Fixture("DAT-014", "AZURE_SEARCH_SERVICES", OTHER, "AZURE_SEARCH_SERVICES", "encryptionCustomerManagedKey", false, true,
+                Map.of(), Map.of()));
+        fixtures.add(new Fixture("SVC-013", "AZURE_ML_WORKSPACES", OTHER, "AZURE_ML_WORKSPACES", "azureMlManagedNetworkEnabled", false, true,
+                Map.of(), Map.of()));
+        fixtures.add(new Fixture("SVC-014", "AZURE_ML_DEPLOYMENTS", OTHER, "AZURE_ML_DEPLOYMENTS", "azureMlOutboundEgressRestricted", false, true,
+                Map.of(), Map.of()));
+        fixtures.add(new Fixture("SVC-015", "AZURE_SEARCH_SERVICES", OTHER, "AZURE_SEARCH_SERVICES", "outboundSharedPrivateLinkConfigured", false, true,
+                Map.of(), Map.of()));
         // Each kind is gated by the capability that collects it, so a denied ML workspace or Search read never passes.
         for (String kind : List.of("AZURE_ML_WORKSPACES", "AZURE_SEARCH_SERVICES")) {
             fixtures.add(new Fixture("SVC-001@2.0.0", kind, OTHER, kind, "provisioningState", "Failed", "Succeeded", Map.of(), Map.of()));
@@ -207,7 +219,8 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
                 List.of(new ArtifactObservation("one-" + f.kind(), f.type(), f.kind(), "subject", settings)), List.of(), List.of()));
         capabilities.finalizeRun(tenant, run);
         Set<String> rules = Set.of("AGT-003", "AGT-004", "AGT-005", "AGT-014", "AGT-015", "AGT-016", "DAT-006", "DAT-011", "DAT-012",
-                        "MCP-002", "SVC-001", "SVC-002", "SVC-005", "SVC-006", "SVC-007", "SVC-008", "SVC-011", "SVC-012")
+                        "MCP-002", "SVC-001", "SVC-002", "SVC-005", "SVC-006", "SVC-007", "SVC-008", "SVC-011", "SVC-012",
+                        "DAT-013", "DAT-014", "SVC-013", "SVC-014", "SVC-015")
                 .stream().map(rule -> "AGCF-" + rule).collect(java.util.stream.Collectors.toSet());
         tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, rules));
     }

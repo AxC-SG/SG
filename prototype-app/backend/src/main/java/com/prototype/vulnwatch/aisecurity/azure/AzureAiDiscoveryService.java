@@ -593,7 +593,8 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
         Map<String, Object> values = new LinkedHashMap<>();
         values.put("storeType", "AZURE_STORAGE");
         JsonNode properties = account.properties();
-        for (String key : List.of("storagePublicBlobAccess", "storageSharedKeyAccess", "storagePrivateNetworkBoundary")) {
+        for (String key : List.of("storagePublicBlobAccess", "storageSharedKeyAccess", "storagePrivateNetworkBoundary",
+                "storageSecureTransferTlsBaseline", "storageCustomerManagedKey")) {
             values.put(key, null);
         }
         if (!wasRead(account)) return values;
@@ -607,7 +608,65 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
         } else if (defaultAction != null) {
             values.put("storagePrivateNetworkBoundary", "Deny".equalsIgnoreCase(defaultAction));
         }
+        values.put("storageSecureTransferTlsBaseline", secureTransport(properties));
+        String keySource = text(properties.path("encryption").path("keySource"));
+        if (keySource != null) values.put("storageCustomerManagedKey", "Microsoft.Keyvault".equalsIgnoreCase(keySource));
         return values;
+    }
+
+    /**
+     * False when the account accepts plain HTTP or TLS older than 1.2; true when it requires HTTPS with TLS 1.2 or
+     * later; null when a needed setting was not returned.
+     */
+    static Boolean secureTransport(JsonNode properties) {
+        JsonNode https = properties.path("supportsHttpsTrafficOnly");
+        String tls = text(properties.path("minimumTlsVersion"));
+        if (https.isBoolean() && !https.asBoolean()) return false;
+        if (tls != null && Set.of("TLS1_0", "TLS1_1").contains(tls.toUpperCase(Locale.ROOT))) return false;
+        if (!https.isBoolean() || tls == null) return null;
+        return Set.of("TLS1_2", "TLS1_3").contains(tls.toUpperCase(Locale.ROOT)) ? Boolean.TRUE : null;
+    }
+
+    /**
+     * Whether a Search service requires keys of your own: enforcement on and every object compliant. Off, or on with
+     * an object that is not, is false. Null when the setting was not returned.
+     */
+    static Boolean searchCustomerManagedKey(JsonNode properties) {
+        JsonNode cmk = properties.path("encryptionWithCmk");
+        String enforcement = text(cmk.path("enforcement"));
+        if (enforcement == null) return null;
+        if (!"Enabled".equalsIgnoreCase(enforcement)) return false;
+        String compliance = text(cmk.path("encryptionComplianceStatus"));
+        return compliance == null ? null : "Compliant".equalsIgnoreCase(compliance);
+    }
+
+    /** True when the Search service has an approved outbound shared private link; null when the list was not returned. */
+    static Boolean sharedPrivateLink(JsonNode properties) {
+        JsonNode links = properties.path("sharedPrivateLinkResources");
+        if (!links.isArray()) return null;
+        for (JsonNode link : links) {
+            if ("Approved".equalsIgnoreCase(link.path("properties").path("status").asText())) return true;
+        }
+        return false;
+    }
+
+    /** A workspace's managed network isolation mode, or null when the workspace did not return one. */
+    static String isolationMode(JsonNode properties) {
+        return text(properties.path("managedNetwork").path("isolationMode"));
+    }
+
+    /**
+     * Whether an online deployment can reach only approved destinations. The workspace's managed network decides
+     * when it has one (approved outbound only: restricted; internet outbound: open); otherwise the deployment's own
+     * egressPublicNetworkAccess does. Null for a deployment that reports neither (for example Kubernetes).
+     */
+    static Boolean egressRestricted(JsonNode deployment, String workspaceIsolation) {
+        if ("AllowOnlyApprovedOutbound".equalsIgnoreCase(workspaceIsolation)) return true;
+        if ("AllowInternetOutbound".equalsIgnoreCase(workspaceIsolation)) return false;
+        String egress = text(deployment.path("egressPublicNetworkAccess"));
+        if ("Disabled".equalsIgnoreCase(egress)) return true;
+        if ("Enabled".equalsIgnoreCase(egress) && "Disabled".equalsIgnoreCase(workspaceIsolation)) return false;
+        return null;
     }
 
     /** True when an ML online endpoint sends some traffic to at least one deployment. */
@@ -823,7 +882,13 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
             // The traffic map is keyed by deployment name, which storage does not keep, so its meaning is kept here.
             values.put("routesTraffic", wasRead(resource) ? routesTraffic(resource.properties().path("traffic")) : null);
         }
+        if ("AZURE_ML_WORKSPACES".equals(family)) {
+            String isolation = wasRead(resource) ? isolationMode(resource.properties()) : null;
+            values.put("azureMlManagedNetworkEnabled", isolation == null ? null : !"Disabled".equalsIgnoreCase(isolation));
+        }
         if ("AZURE_ML_DEPLOYMENTS".equals(family)) {
+            values.put("azureMlOutboundEgressRestricted", wasRead(resource)
+                    ? egressRestricted(resource.properties(), workspaceIsolation(resource, snapshot)) : null);
             values.put("instanceType", nullToEmpty(text(resource.properties().path("instanceType"))));
             values.put("model", nullToEmpty(text(resource.properties().path("model"))));
             values.put("endpointComputeType",
@@ -838,6 +903,8 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
             boolean disableLocalAuth = resource.properties().path("disableLocalAuth").asBoolean(false);
             values.put("disableLocalAuth", disableLocalAuth);
             values.put("searchLocalAuthEnabled", wasRead(resource) ? !disableLocalAuth : null);
+            values.put("encryptionCustomerManagedKey", wasRead(resource) ? searchCustomerManagedKey(resource.properties()) : null);
+            values.put("outboundSharedPrivateLinkConfigured", wasRead(resource) ? sharedPrivateLink(resource.properties()) : null);
         }
         if ("AZURE_BOT_SERVICES".equals(family)) {
             String appType = text(resource.properties().path("msaAppType"));
@@ -853,6 +920,11 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
                 values.put("botManagedIdentityConfigured", "UserAssignedMSI".equalsIgnoreCase(appType)
                         || identityType != null && !"None".equalsIgnoreCase(identityType));
             }
+        }
+        if ("AZURE_BOT_CHANNELS".equals(family)) {
+            // The channel type is the channelName discriminator (for example DirectLineChannel). The resource's kind
+            // describes the bot, not the channel, so it is never used instead; an unread name is left out.
+            values.put("channelName", text(resource.properties().path("channelName")));
         }
         if ("AZURE_DIAGNOSTIC_SETTINGS".equals(family)) {
             boolean logsEnabled = false;
@@ -883,6 +955,20 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
             }
         }
         return values;
+    }
+
+    /** The isolation mode of the workspace that holds an online deployment (deployment, endpoint, workspace). */
+    private static String workspaceIsolation(AzureResource deployment, AzureAiManagementClient.DiscoverySnapshot snapshot) {
+        String endpointId = deployment.parentId();
+        if (endpointId == null) return null;
+        String workspaceId = snapshot.resources().getOrDefault("AZURE_ML_ENDPOINTS", List.of()).stream()
+                .filter(endpoint -> endpointId.equalsIgnoreCase(endpoint.id())).map(AzureResource::parentId)
+                .filter(java.util.Objects::nonNull).findFirst().orElse(null);
+        if (workspaceId == null) return null;
+        return snapshot.resources().getOrDefault("AZURE_ML_WORKSPACES", List.of()).stream()
+                .filter(workspace -> workspaceId.equalsIgnoreCase(workspace.id()) && wasRead(workspace))
+                .map(workspace -> isolationMode(workspace.properties())).filter(java.util.Objects::nonNull)
+                .findFirst().orElse(null);
     }
 
     private static void copyDigestMetadata(Map<String, Object> values, JsonNode properties, String field) {
