@@ -29,7 +29,9 @@ async function files(directory) {
 }
 
 function awsActionsFromSource(source) {
-  return new Set([...source.matchAll(/"([a-z0-9-]+:[A-Za-z][A-Za-z0-9]*)"/g)].map((match) => match[1]));
+  // "aws:" names global condition keys and values (aws:SecureTransport, aws:kms), never an IAM action.
+  return new Set([...source.matchAll(/"([a-z0-9-]+:[A-Za-z][A-Za-z0-9]*)"/g)].map((match) => match[1])
+    .filter((action) => !action.startsWith('aws:')));
 }
 
 function azureActionsFromMatrix(matrix) {
