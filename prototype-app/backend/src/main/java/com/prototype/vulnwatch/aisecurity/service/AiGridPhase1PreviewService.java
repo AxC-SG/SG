@@ -137,9 +137,9 @@ public class AiGridPhase1PreviewService {
                     + "group by d.default_selection", Map.of("family", FAMILY, "version", VERSION),
                     (rs, n) -> Map.entry(rs.getString(1), rs.getInt(2))).stream()
                     .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
-            boolean passed = total != null && total == 69
-                    && Map.of("AWS", 27, "AZURE", 30, "MULTI_CLOUD", 12).equals(providers)
-                    && Map.of("REQUIRED", 27, "ENABLED", 18, "DISABLED", 21, "PREVIEW", 3).equals(selections);
+            boolean passed = total != null && total == 62
+                    && Map.of("AWS", 27, "AZURE", 20, "MULTI_CLOUD", 15).equals(providers)
+                    && Map.of("REQUIRED", 19, "ENABLED", 13, "DISABLED", 27, "PREVIEW", 3).equals(selections);
             results.put("totalPolicies", total);
             results.put("providerCounts", providers);
             results.put("defaultSelections", selections);
@@ -255,11 +255,11 @@ public class AiGridPhase1PreviewService {
 
     private void validateCatalog() {
         Integer total = jdbc.queryForObject("select count(*) from platform.ai_grid_policy_versions where release_family=:family and version=:version", Map.of("family", FAMILY, "version", VERSION), Integer.class);
-        if (total == null || total != 69) throw conflict("Phase 1 catalog must contain exactly 69 current packages");
+        if (total == null || total != 62) throw conflict("Phase 1 catalog must contain exactly 62 current packages");
         Map<String, Integer> providers = jdbc.query("select provider,count(*) from platform.ai_grid_policy_versions where release_family=:family and version=:version group by provider", Map.of("family", FAMILY, "version", VERSION), (rs, n) -> Map.entry(rs.getString(1), rs.getInt(2))).stream().collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
-        if (!Map.of("AWS", 27, "AZURE", 30, "MULTI_CLOUD", 12).equals(providers)) throw conflict("Phase 1 provider counts do not match 27/30/12");
+        if (!Map.of("AWS", 27, "AZURE", 20, "MULTI_CLOUD", 15).equals(providers)) throw conflict("Phase 1 provider counts do not match 27/20/15");
         Map<String, Integer> selections = jdbc.query("select default_selection,count(*) from platform.ai_grid_policy_distribution d join platform.ai_grid_policy_versions p using(policy_id) where p.release_family=:family and p.version=:version group by default_selection", Map.of("family", FAMILY, "version", VERSION), (rs, n) -> Map.entry(rs.getString(1), rs.getInt(2))).stream().collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
-        if (!Map.of("REQUIRED", 27, "ENABLED", 18, "DISABLED", 21, "PREVIEW", 3).equals(selections)) throw conflict("Phase 1 default-selection counts do not match 27/18/21/3 (required/enabled/disabled/preview)");
+        if (!Map.of("REQUIRED", 19, "ENABLED", 13, "DISABLED", 27, "PREVIEW", 3).equals(selections)) throw conflict("Phase 1 default-selection counts do not match 19/13/27/3 (required/enabled/disabled/preview)");
     }
 
     private void validateTenant(UUID tenantId) {
@@ -297,7 +297,7 @@ public class AiGridPhase1PreviewService {
         Map<String, Integer> providers = jdbc.query("select provider,count(*) from platform.ai_grid_policy_versions where release_family=:family and version=:version group by provider", Map.of("family", FAMILY, "version", VERSION), (rs, n) -> Map.entry(rs.getString(1), rs.getInt(2))).stream().collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
         List<PreviewGate> gates = GATES.stream().map(this::gate).toList();
         List<String> blockers = new ArrayList<>();
-        if (release.totalPolicies() != 69) blockers.add("CATALOG_COUNT");
+        if (release.totalPolicies() != 62) blockers.add("CATALOG_COUNT");
         if (!currentManifest().equals(release.manifestDigest())) blockers.add("MANIFEST_DIGEST");
         gates.stream().filter(g -> !"PASSED".equals(g.status())).forEach(g -> blockers.add(g.gateKey()));
         return new PreviewStatus(release.manifestDigest(), release.totalPolicies(), providers, gates,

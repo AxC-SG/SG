@@ -211,14 +211,14 @@ public class AiGridApiService {
                 }
             }
             // A rule with nothing to check says so instead of showing old results or a blank. A cloud that was never
-            // scanned is left out, because nothing is known about it yet. Older rules name their cloud only in their ID.
+            // scanned is left out, because nothing is known about it yet. A multi-cloud rule counts every scanned cloud.
             java.util.Set<PolicyKey> unmatched = new java.util.LinkedHashSet<>(jdbc.query("""
                     select p.policy_id, p.version from %s p
-                     where (p.evaluation_mode is null or p.evaluation_mode = 'ARTIFACT_FACTS')
-                       and exists (select 1 from ai_security_artifacts scanned where scanned.provider = coalesce(nullif(p.provider, ''), split_part(p.policy_id, '_', 1)))
+                     where p.evaluation_mode = 'ARTIFACT_FACTS'
+                       and exists (select 1 from ai_security_artifacts scanned where p.provider = 'MULTI_CLOUD' or scanned.provider = p.provider)
                        and not exists (
                            select 1 from ai_security_artifacts a
-                            where a.active and a.provider = coalesce(nullif(p.provider, ''), split_part(p.policy_id, '_', 1))
+                            where a.active and (p.provider = 'MULTI_CLOUD' or a.provider = p.provider)
                               and (jsonb_array_length(p.artifact_types_json) = 0
                                    or jsonb_exists(p.artifact_types_json, a.artifact_type))
                               and (jsonb_array_length(p.native_kinds_json) = 0
@@ -336,8 +336,8 @@ public class AiGridApiService {
                               order by max(a_latest.evaluated_at) desc, a_latest.run_id desc limit 1
                          )
                   ) assessment_totals on true
-                 where (p.evaluation_mode is null or p.evaluation_mode not like 'RUNTIME_%%') and p.policy_id not like 'AGCF-RT-%%'
-                   and (p.release_family is null or p.release_family in ('AGCF_PHASE_1', 'AGCF_PHASE_2'))
+                 where p.evaluation_mode not like 'RUNTIME_%%' and p.policy_id not like 'AGCF-RT-%%'
+                   and p.release_family in ('AGCF_PHASE_1', 'AGCF_PHASE_2')
                    and p.lifecycle in ('VALIDATED', 'APPROVED', 'PUBLISHED', 'CANARY')
                    and platform.ai_grid_policy_visible_to_tenant(
                            d.available, d.rollout_stage, d.canary_tenant_ids_json, cast(:tenantId as uuid))

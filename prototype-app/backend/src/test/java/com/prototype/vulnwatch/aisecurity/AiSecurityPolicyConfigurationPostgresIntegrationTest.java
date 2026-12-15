@@ -63,10 +63,10 @@ class AiSecurityPolicyConfigurationPostgresIntegrationTest {
     @MockitoBean private IngestionJobWorkerService ingestionJobWorkerService;
     @MockitoBean private FindingDeltaQueueService findingDeltaQueueService;
 
-    /** Loads three test-only example rules (copies of legacy rules platform V41 deleted) to exercise the engine. */
+    /** Loads three test-only example AGCF rules to exercise the engine. */
     @org.junit.jupiter.api.BeforeEach
     void loadExampleRules() throws java.io.IOException {
-        String sql = new String(getClass().getResourceAsStream("/ai-grid/example-legacy-rules.sql").readAllBytes(),
+        String sql = new String(getClass().getResourceAsStream("/ai-grid/example-rules.sql").readAllBytes(),
                 java.nio.charset.StandardCharsets.UTF_8);
         com.prototype.vulnwatch.service.TenantContext.runAsPlatform(() -> jdbc.getJdbcOperations().execute(sql));
     }
@@ -75,7 +75,7 @@ class AiSecurityPolicyConfigurationPostgresIntegrationTest {
     void excludingAnArtifactSuppressesItsOpenFindingAndReincludingReopensIt() {
         Tenant tenant = provision("Scope Exceptions Co", "scope-exceptions-co");
         assertEquals(WILDCARD_POLICY, apiService.policy(tenant, WILDCARD_POLICY).id(),
-                "legacy posture policies with a null evaluation mode remain visible in the catalog");
+                "the example posture rule is visible in the tenant catalog");
         UUID connectorId = connector(tenant);
         UUID runId = syncRunFacade.start(tenant).getId();
 

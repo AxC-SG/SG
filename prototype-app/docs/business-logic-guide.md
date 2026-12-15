@@ -536,9 +536,124 @@ The infrastructure slice is implemented, but governed content review remains del
 - New mappings use `DIRECT`, `PARTIAL`, or `SUPPORTING`; legacy `INFORMATIVE` values remain readable as supporting compatibility data but should not be authored into new package versions. Mapping-level version comparison—not package-level uniqueness—is the intended grandfathering boundary.
 - Runtime predicates are allowed to reference only fields in `platform.ai_grid_runtime_field_definitions`; JSONB diagnostics/extensions are not predicate inputs.
 - The tenant V1 baseline includes approved agent-version manifests and component allowlists. Approve/revoke writes and the bulk-enable operation are admin-only sensitive actions. Bulk enable changes only effective selections, audits once, and refreshes projections only when data changed.
-- Release compilation/validation resolves columns by COPY header, preserves existing package/distribution digests, and validates the legacy parity artifact structurally. The 21 live legacy policies are not certified for retirement until each row has an explicit successor or no-successor disposition plus evidence, fingerprint, and selection capture; the validator currently reports them as installed but unverified rather than guessing parity.
+- Release compilation/validation (`scripts/compile-ai-grid-release.mjs`) checks every package in the Phase 1 manifest and preserves existing package/distribution digests. The legacy policies are gone (platform V41), so the legacy parity artifact and its validator were removed.
 
 Program 1 exit also requires tenant schema rollout completion for Wave A tenants. This is separate from the Program 2 entry gate below.
+
+### Missing connector evidence
+
+Platform V42 deleted 65 rules that no collector could feed, so the catalog no longer suggests coverage it cannot give. They are listed here so the checks can be rebuilt once a connector reports the evidence. Most judged `AWS_AI_LINKED_RESOURCE` or `AZURE_AI_LINKED_RESOURCE`, a resource kind no collector creates; a rebuilt rule should judge the resource kind the collector already reports (an S3 bucket, a Storage account, an IAM role) instead. For every fact below except those of AGCF-AZR-025 and the XSP rules, `AwsAiGridFactProducer` or `AzureAiGridFactProducer` already maps an attribute to the fact (for example `sagemakerStorageCustomerManagedKey` to `model.sagemaker_storage_customer_managed_key` and `azureMlManagedNetworkEnabled` to `model.azure_ml_managed_network_enabled`), but no collector sets that attribute; the collector is the missing part.
+
+**Identity and effective access (CIEM).** The connector would compute effective permissions (policy evaluation across identity, resource, boundary, SCP and RBAC deny/conditions), not read policy documents.
+
+| Rule | What it checked | Fact it needs |
+|---|---|---|
+| AGCF-AWS-039 | Agent's effective permissions exceed the approved action/resource matrix | `identity.effective_access_exceeds_approved_matrix` |
+| AGCF-AWS-042 | Permission boundaries or organization controls do not restrict consequential actions | `identity.restriction_controls_incomplete` |
+| AGCF-AZR-033 | AI principal's effective permissions exceed the approved matrix | `identity.effective_access_exceeds_approved_matrix` |
+| AGCF-AZR-034 | AI principal reaches sensitive resources outside the approved scope | `identity.sensitive_access_outside_approved_scope` |
+| AGCF-AZR-037 | Role assignment on an AI resource is older than the baseline | `identity.role_assignment_stale` |
+| AGCF-AZR-038 | Required PIM activation is missing | `identity.pim_activation_required_missing` |
+| AGCF-AZR-039 | Required access review is missing or stale | `identity.access_review_missing_or_stale` |
+| AGCF-AZR-073 | Effective privileged RBAC reach outside the approved AI scope | `identity.effective_privileged_scope` |
+| AGCF-AZR-074 | Effective role constraints (deny assignments, conditions, approved principals) | `identity.effective_role_constraints` |
+
+**Storage hardening.** The S3 reader (`AwsS3ExposureReader`) and Azure `storageSettings` would also read encryption and transport settings.
+
+| Rule | What it checked | Fact it needs |
+|---|---|---|
+| AGCF-AWS-044 | S3 bucket used by AI has no default encryption | `data.s3_default_encryption_configured` |
+| AGCF-AWS-045 | S3 bucket used by AI has no required customer-managed key | `data.s3_customer_managed_key_configured` |
+| AGCF-AWS-047 | S3 bucket used by AI does not enforce TLS | `data.s3_tls_enforced` |
+| AGCF-AZR-050 | Storage used by AI fails secure transfer or minimum TLS | `data.storage_secure_transfer_tls_baseline` |
+| AGCF-AZR-051 | Storage used by AI has no customer-managed key | `data.storage_customer_managed_key` |
+
+**Vector stores.** `AwsVectorStoreReader` reads only the OpenSearch Serverless network policy.
+
+| Rule | What it checked | Fact it needs |
+|---|---|---|
+| AGCF-AWS-049 | Vector store has no required encryption | `data.vector_store_encryption_configured` |
+| AGCF-AWS-050 | Vector store access policy has no approved tenant or principal boundary | `data.vector_store_principal_boundary_configured` |
+
+**Cost and quota.** A connector would read AWS Budgets, Service Quotas and CloudWatch alarms, or Azure Cost Management budgets, quota alerts and metrics. Runtime usage metrics are outside the current static scope.
+
+| Rule | What it checked | Fact it needs |
+|---|---|---|
+| AGCF-AWS-051 | No Bedrock consumption budget | `consumption.bedrock_budget_configured` |
+| AGCF-AWS-052 | No Bedrock quota-utilization alarm | `consumption.bedrock_quota_alarm_configured` |
+| AGCF-AWS-053 | Bedrock quota utilization above the threshold | `consumption.bedrock_quota_utilization_exceeds_threshold` |
+| AGCF-AWS-054 | Bedrock throttling above the threshold without an effective alarm | `consumption.bedrock_throttling_alarm_effective` |
+| AGCF-AWS-055 | Bedrock token or invocation use above the threshold | `consumption.bedrock_usage_exceeds_threshold` |
+| AGCF-AZR-053 | No Azure AI consumption budget | `consumption.azure_budget_configured` |
+| AGCF-AZR-054 | No quota-utilization alert | `consumption.azure_quota_alert_configured` |
+| AGCF-AZR-055 | Quota utilization above the threshold | `consumption.azure_quota_utilization_exceeds_threshold` |
+| AGCF-AZR-056 | Throttling or capacity saturation above the threshold | `consumption.azure_throttling_capacity_exceeds_threshold` |
+| AGCF-AZR-057 | Token or request use above the threshold | `consumption.azure_usage_exceeds_threshold` |
+
+**Model and dataset provenance.** A connector would read model registries, signing and attestation services, image scanners and dataset lineage (SageMaker Model Registry, ECR scans, Azure ML registries, MLflow), or match AI-BOM coverage.
+
+| Rule | What it checked | Fact it needs |
+|---|---|---|
+| AGCF-AWS-056, AGCF-AZR-058 | Deployed model has no signature or attestation | `provenance.model_signature_attestation_present` |
+| AGCF-AWS-057, AGCF-AZR-059 | Deployed model has no approved registry lineage | `provenance.model_approved_registry_lineage` |
+| AGCF-AWS-058, AGCF-AZR-060 | Deployed model has no AI-BOM or SBOM coverage | `provenance.model_sbom_coverage_present` |
+| AGCF-AWS-059 | Model-serving artifact has high or critical vulnerabilities | `provenance.model_vulnerability_baseline_pass` |
+| AGCF-AZR-061 | Deployment image has high or critical vulnerabilities | `provenance.deployment_image_vulnerability_baseline_pass` |
+| AGCF-AWS-060, AGCF-AZR-062 | Training or retrieval dataset version or checksum is not pinned | `provenance.dataset_version_checksum_pinned` |
+| AGCF-AWS-061 | Dataset provenance or ingestion lineage is missing | `provenance.dataset_lineage_present` |
+| AGCF-AZR-063 | MLflow or dataset lineage is missing | `provenance.mlflow_dataset_lineage_present` |
+| AGCF-AWS-062 | Dataset changed after its approved ingestion | `provenance.dataset_changed_after_approval` |
+
+**MCP and bot endpoints.** A connector would probe or read endpoint exposure, authentication strength and TLS settings.
+
+| Rule | What it checked | Fact it needs |
+|---|---|---|
+| AGCF-AWS-063 | AgentCore or MCP endpoint is public without adequate authentication | `mcp.endpoint_public_without_adequate_auth` |
+| AGCF-AWS-064 | MCP endpoint fails the TLS baseline | `mcp.endpoint_tls_baseline_pass` |
+| AGCF-AZR-066 | Bot endpoint is public without strong authentication | `mcp.bot_public_without_strong_auth` |
+| AGCF-AZR-068 | Bot endpoint fails the TLS baseline | `mcp.bot_tls_baseline_pass` |
+| AGCF-AZR-069 | Foundry MCP has no required private endpoint | `mcp.foundry_private_endpoint_configured` |
+
+**SageMaker and Azure ML.** The SageMaker collector reads models and notebooks but not storage keys or images; the Azure collector does not read workspace network isolation or deployment egress.
+
+| Rule | What it checked | Fact it needs |
+|---|---|---|
+| AGCF-AWS-066 | SageMaker storage has no required customer-managed key | `model.sagemaker_storage_customer_managed_key` |
+| AGCF-AWS-068 | SageMaker image integrity or vulnerability baseline fails | `model.sagemaker_image_baseline_pass` |
+| AGCF-AZR-064 | Azure ML workspace has no managed network | `model.azure_ml_managed_network_enabled` |
+| AGCF-AZR-065 | Azure ML deployment has unrestricted outbound traffic | `model.azure_ml_outbound_egress_restricted` |
+| AGCF-AZR-025 | Azure ML job or pipeline ended in a failed state | `resource.status_observed` on `AZURE_ML_JOBS` / `AZURE_ML_PIPELINES`; the rule named no resource kind, and discovery removes both families from every scan (`AzureAiDiscoveryService`, `AiSecurityAzureConnectorService`) |
+
+**Azure AI Search authorization.** The Search collector reads services and data sources from the control plane; these need index definitions and connection settings.
+
+| Rule | What it checked | Fact it needs |
+|---|---|---|
+| AGCF-AZR-041 | Search connection has no required customer-managed key | `search.connection_customer_managed_key` |
+| AGCF-AZR-042 | Search index has no permission filtering | `search.permission_filtering_configured` |
+| AGCF-AZR-043 | Search index has no document-level authorization | `search.document_authorization_configured` |
+| AGCF-AZR-044 | Search index has no tenant partitioning | `search.tenant_partitioning_configured` |
+| AGCF-AZR-045 | Search retrieval mode is outside the approved baseline | `search.retrieval_mode_approved` |
+| AGCF-AZR-046 | Search service or object has no required customer-managed key | `search.encryption_customer_managed_key` |
+| AGCF-AZR-047 | Search has no outbound shared private link | `search.outbound_shared_private_link_configured` |
+
+**Authoritative exposure and sensitivity (DSPM, ASM).** These needed a classification or exposure decision from an external tool, beyond the S3 and Azure settings the collectors read.
+
+| Rule | What it checked | Fact it needs |
+|---|---|---|
+| AGCF-AWS-070 | Confirmed sensitive data plus authoritative effective public content access | `data.s3_effective_public_content_access` |
+| AGCF-AZR-071 | Authoritative private-path requirement with effective private-endpoint evidence | `network.effective_private_endpoint_requirement` |
+| AGCF-AZR-075 | Authoritative sensitivity state with explicit unknown, failed or stale handling | `data.authoritative_sensitivity_state` |
+
+**Attack paths with no correlation handler.** These Phase 2 correlation rules named correlation IDs `XSP-007` to `XSP-012`, which `AiGridExposureService` does not handle; the live AGCF-XSP-001 to 006 handle the same paths with today's evidence.
+
+| Rule | What it checked |
+|---|---|
+| AGCF-XSP-007 | Effective public entry point reaches an authoritatively confirmed sensitive store |
+| AGCF-XSP-008 | Effective consequential tool permission reaches an authoritative sensitive-data path |
+| AGCF-XSP-009 | Effective IAM or RBAC decision reaches a high-impact agent tool |
+| AGCF-XSP-010 | Authoritatively unapproved or external MCP path reaches sensitive data through the agent |
+| AGCF-XSP-011 | Secret-safe MCP authentication classification plus effective high-impact tool permissions |
+| AGCF-XSP-012 | Search ACL, tenant isolation, retrieval mode and sensitive-data evidence validate the retrieval path |
 
 ### Operations: Budget, Cadence, and Retention
 

@@ -234,6 +234,19 @@ class AzureRuleSettingsTest {
         return values.get("dataSourceKeyLogin");
     }
 
+    @Test
+    void anMlEndpointRoutesTrafficOnlyWhenADeploymentHasWeight() throws Exception {
+        RoleEvidence none = new RoleEvidence(Map.of(), Map.of());
+        assertEquals(true, attributes("AZURE_ML_ENDPOINTS", resource("e", "{\"traffic\":{\"blue\":90,\"green\":10}}", "{}"), none)
+                .get("routesTraffic"));
+        assertEquals(false, attributes("AZURE_ML_ENDPOINTS", resource("e", "{\"traffic\":{\"blue\":0}}", "{}"), none)
+                .get("routesTraffic"));
+        assertEquals(false, attributes("AZURE_ML_ENDPOINTS", resource("e", "{\"authMode\":\"aadToken\",\"traffic\":{}}", "{}"), none)
+                .get("routesTraffic"));
+        // A denied read returns no settings, so nothing is known about traffic.
+        assertNull(attributes("AZURE_ML_ENDPOINTS", resource("e", "{}", "{}"), none).get("routesTraffic"));
+    }
+
     private static Object tool(String type, AzureResource connection) {
         return AzureAiDiscoveryService.mcpServerSettings("https://mcp.example.com", type, connection).get("foundryAuthAuthoritative");
     }

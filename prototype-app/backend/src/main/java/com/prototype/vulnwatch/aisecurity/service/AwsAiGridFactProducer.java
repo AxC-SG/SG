@@ -14,6 +14,11 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
         // The provider-neutral state that AGCF-SVC-001 and AGCF-GRD-001 read; Azure reports its provisioning state.
         AiGridFactProducerSupport.copyStatus(input, "status", "resource.state_observed", facts);
         AiGridFactProducerSupport.copy(input, "guardrailAttached", "bedrock.agent.guardrail_attached_configured", facts);
+        // Provider-neutral guardrail (AGCF-AGT-003); Azure reports the deployment's content filter policy.
+        AiGridFactProducerSupport.copy(input, "guardrailAttached", "guardrail.attached_configured", facts);
+        // Provider-neutral store setting (AGCF-DAT-006); Azure reports Storage public blob access.
+        AiGridFactProducerSupport.copy(input, "s3EffectiveBlockPublicAccessIncomplete",
+                "data.public_access_allowed_configured", facts);
         // Bedrock discovery exposes this as guardrailMinimumStrength.  Keep the
         // normalized minimumStrength alias for package-driven inputs, but prefer
         // the connector field so existing observations remain evaluable.
@@ -33,6 +38,10 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
             AiGridFactProducerSupport.copy(input, "lambdaUrlAuthType", "compute.lambda_url_auth_type_configured", facts);
         }
         AiGridFactProducerSupport.copy(input, "foundationModel", "model.foundation_identifier_configured", facts);
+        // Provider-neutral agent model (AGCF-AGT-004); Azure reports the Foundry model deployment name.
+        if ("AI_AGENT".equals(input.artifactType())) {
+            AiGridFactProducerSupport.copy(input, "foundationModel", "agent.model_configured", facts);
+        }
         AiGridFactProducerSupport.copy(input, "lambdaArn", "compute.lambda_target_arn_configured", facts);
         String[][] iamPatterns = {
                 {"iamWildcardResources", "identity.wildcard_resource_pattern_observed"},

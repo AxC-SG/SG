@@ -46,9 +46,18 @@ public class AiGridPolicyShippingStatusService {
                     "digest", entry.getValue())) == 1).count();
             long pending = count("select count(*) from platform.ai_grid_policy_rollout_tasks where status in ('PENDING','PROCESSING','WAITING_FOR_SNAPSHOT','FAILED')", Map.of());
             List<String> blockers = new java.util.ArrayList<>();
-            if (expected != 152) blockers.add("Expected 152 bundled policies but found " + expected);
+            if (expected != 62) blockers.add("Expected 62 bundled policies but found " + expected);
             if (installed != expected) blockers.add("Bundled catalog is not fully installed");
             if (digestMatched != expected) blockers.add("One or more bundled package digests are missing or invalid");
+            // An approval that names no answer-key run and no precision review was written by a migration or a
+            // compiler, not reviewed by a person through the governance flow.
+            long unreviewed = count("""
+                    select count(*) from platform.ai_grid_policy_distribution d
+                      join platform.ai_grid_policy_release_decisions r on r.id=d.release_decision_id
+                     where d.available and r.decision='APPROVED' and r.revoked_at is null
+                       and r.answer_key_run_id is null and r.precision_review_id is null
+                    """, Map.of());
+            if (unreviewed > 0) blockers.add(unreviewed + " available rules have an approval with no answer-key run or precision review");
             return new ShippingStatus(expected, installed, published, distributed, digestMatched, pending, List.copyOf(blockers));
         });
     }
@@ -60,10 +69,9 @@ public class AiGridPolicyShippingStatusService {
 
     private Map<String, String> bundledManifest() {
         Map<String, String> result = new HashMap<>();
-        for (String resource : List.of("ai-grid/phase-1-manifest.json", "ai-grid/phase-2-manifest.json")) {
+        for (String resource : List.of("ai-grid/phase-1-manifest.json")) {
             try (InputStream input = getClass().getClassLoader().getResourceAsStream(resource)) {
                 if (input == null) {
-                    if (resource.endsWith("phase-2-manifest.json")) continue;
                     throw new IllegalStateException("Bundled AI Grid shipping manifest is missing: " + resource);
                 }
                 JsonNode policies = mapper.readTree(new InputStreamReader(input, StandardCharsets.UTF_8)).path("policies");

@@ -89,10 +89,10 @@ class AiSecurityObservationPostgresIntegrationTest {
     @MockitoBean private IngestionJobWorkerService ingestionJobWorkerService;
     @MockitoBean private FindingDeltaQueueService findingDeltaQueueService;
 
-    /** Loads three test-only example rules (copies of legacy rules platform V41 deleted) to exercise the engine. */
+    /** Loads three test-only example AGCF rules to exercise the engine. */
     @org.junit.jupiter.api.BeforeEach
     void loadExampleRules() throws java.io.IOException {
-        String sql = new String(getClass().getResourceAsStream("/ai-grid/example-legacy-rules.sql").readAllBytes(),
+        String sql = new String(getClass().getResourceAsStream("/ai-grid/example-rules.sql").readAllBytes(),
                 java.nio.charset.StandardCharsets.UTF_8);
         com.prototype.vulnwatch.service.TenantContext.runAsPlatform(() -> jdbc.getJdbcOperations().execute(sql));
     }
@@ -429,12 +429,14 @@ class AiSecurityObservationPostgresIntegrationTest {
                     workflow_class, default_selection, artifact_types_json, required_capabilities_json,
                     required_relationships_json, required_resource_families_json, required_facts_json, predicate_json,
                     reason_code, remediation, framework_mappings_json, native_kinds_json, scope_resolution, package_digest,
-                    provider)
+                    provider, evaluation_mode, evaluation_definition_json, release_family)
                 select policy_id, :version, name, description, severity, 'VALIDATED', workflow_class, 'PREVIEW',
                     '["AI_AGENT"]', '[]', '[]', '[]',
                     '[{"factKey":"model.foundation_identifier_configured","valueType":"STRING","evidenceClasses":["CONFIGURATION"],"maxAgeSeconds":86400}]',
                     cast(:predicate as jsonb), 'PREVIEW_TEST', remediation, framework_mappings_json,
-                    '["AWS_BEDROCK_AGENT"]', 'STATIC', 'preview-test-' || :version, 'AWS'
+                    '["AWS_BEDROCK_AGENT"]', 'STATIC', 'preview-test-' || :version, 'AWS', 'ARTIFACT_FACTS',
+                    jsonb_build_object('mode', 'ARTIFACT_FACTS', 'artifactFacts', jsonb_build_object('predicate', cast(:predicate as jsonb))),
+                    'AGCF_PHASE_1'
                   from platform.ai_grid_policy_versions where policy_id=:id order by created_at limit 1
                 """, Map.of("id", policyId, "version", version, "predicate", predicate)));
     }
@@ -776,7 +778,8 @@ class AiSecurityObservationPostgresIntegrationTest {
                     "select count(*) from ai_grid_snapshot_bodies",
                     Map.of(), Integer.class),
                     "the same guardrail evidence in two manifests must reuse one content-addressed body");
-            assertEquals(4, jdbc.queryForObject(
+            // guardrailAttached also gives the provider-neutral guardrail.attached_configured.
+            assertEquals(5, jdbc.queryForObject(
                     "select count(*) from ai_grid_facts where run_id = :runId",
                     Map.of("runId", runId), Integer.class));
             assertEquals("UNKNOWN", jdbc.queryForObject(
@@ -944,14 +947,16 @@ class AiSecurityObservationPostgresIntegrationTest {
                     default_selection, artifact_types_json, required_capabilities_json,
                     required_relationships_json, required_resource_families_json, required_facts_json,
                     predicate_json, reason_code, remediation, framework_mappings_json,
-                    parameter_definitions_json, native_kinds_json, scope_resolution, package_digest, published_at)
+                    parameter_definitions_json, native_kinds_json, scope_resolution, package_digest, published_at,
+                    provider, evaluation_mode, evaluation_definition_json, release_family, release_wave)
                 select 'AI_GRID_COVERAGE_OMISSION_TEST', '1.0.0', 'Coverage omission test', description,
                        severity, 'VALIDATED', workflow_class, 'PREVIEW', artifact_types_json,
                        required_capabilities_json, required_relationships_json,
                        required_resource_families_json, required_facts_json, predicate_json,
                        'AI_GRID_COVERAGE_OMISSION', remediation, framework_mappings_json,
                        parameter_definitions_json, native_kinds_json, scope_resolution,
-                       'integration-test-coverage-omission-digest', null
+                       'integration-test-coverage-omission-digest', null,
+                       provider, evaluation_mode, evaluation_definition_json, release_family, release_wave
                   from platform.ai_grid_policy_versions
                  where policy_id = 'EXAMPLE_WEAK_GUARDRAIL' and version = '2.0.0'
                 on conflict do nothing

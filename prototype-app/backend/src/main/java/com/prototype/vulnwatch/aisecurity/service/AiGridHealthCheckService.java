@@ -14,7 +14,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class AiGridHealthCheckService {
     /** AGCF-GRD-001 and AGCF-MDL-002 stay findings: a failed guardrail or an unsupported model can be a real risk. */
-    static final Set<String> RULES = Set.of("AGCF-SVC-001", "AGCF-AZR-023", "AGCF-AZR-025");
+    static final Set<String> RULES = Set.of("AGCF-SVC-001", "AGCF-SVC-012");
     private final NamedParameterJdbcTemplate jdbc;
     private final TenantSchemaExecutionService tenantExecution;
 

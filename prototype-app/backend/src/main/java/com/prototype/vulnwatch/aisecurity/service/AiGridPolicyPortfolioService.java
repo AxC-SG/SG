@@ -149,30 +149,10 @@ public class AiGridPolicyPortfolioService {
                         effective, rs.getLong("applicable_count"), rs.getLong("decision_ready_count"), blockers,
                         mappingDetails(rs.getString("mapping_details")));
             });
-            LegacyCompatibility legacy = jdbc.queryForObject("""
-                    select count(distinct p.policy_id) total,
-                           count(distinct p.policy_id) filter (where platform.ai_grid_policy_visible_to_tenant(
-                               d.available,d.rollout_stage,d.canary_tenant_ids_json,cast(:tenantId as uuid))) distributed,
-                           count(distinct p.policy_id) filter (where case when s.configuration_source='TENANT_OVERRIDE' then s.selection else d.default_selection end='REQUIRED'
-                               and platform.ai_grid_policy_visible_to_tenant(
-                                   d.available,d.rollout_stage,d.canary_tenant_ids_json,cast(:tenantId as uuid))) required,
-                           count(distinct p.policy_id) filter (where case when s.configuration_source='TENANT_OVERRIDE' then s.selection else d.default_selection end='ENABLED'
-                               and platform.ai_grid_policy_visible_to_tenant(
-                                   d.available,d.rollout_stage,d.canary_tenant_ids_json,cast(:tenantId as uuid))) enabled,
-                           count(distinct p.policy_id) filter (where case when s.configuration_source='TENANT_OVERRIDE' then s.selection else d.default_selection end='PREVIEW'
-                               and platform.ai_grid_policy_visible_to_tenant(
-                                   d.available,d.rollout_stage,d.canary_tenant_ids_json,cast(:tenantId as uuid))) preview
-                      from platform.ai_grid_policy_versions p
-                      join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id
-                      left join ai_grid_policy_selections s on s.policy_id=p.policy_id
-                     where p.release_family is null
-                    """, Map.of("tenantId", tenant.getId()), (rs, row) -> new LegacyCompatibility(
-                    rs.getLong("total"), rs.getLong("distributed"), rs.getLong("required"),
-                    rs.getLong("enabled"), rs.getLong("preview")));
             return new FrameworkCoverage(framework, version, epoch, runId, tenantSchemaReady,
                     !tenantSchemaReady ? List.of("TENANT_SCHEMA_VERSION_UNAVAILABLE")
                             : epoch == null ? List.of("NO_COVERAGE_EPOCH") : List.of(),
-                    controls, legacy);
+                    controls);
         });
     }
 
@@ -218,8 +198,7 @@ public class AiGridPolicyPortfolioService {
     }
     public record FrameworkCoverage(String framework, String frameworkVersion, UUID coverageEpochId, UUID runId,
                                     boolean tenantSchemaReady, List<String> blockers,
-                                    List<ControlCoverage> controls, LegacyCompatibility legacyCompatibility) {}
-    public record LegacyCompatibility(long policies, long distributed, long required, long enabled, long preview) {}
+                                    List<ControlCoverage> controls) {}
     public record ControlCoverage(String controlId, String name, String coverageStatus, long mappedPolicies,
                                   long distributedPolicies, long selectedPolicies, long previewPolicies,
                                   long previewDecisionReadyPolicies, long effectivePolicies,

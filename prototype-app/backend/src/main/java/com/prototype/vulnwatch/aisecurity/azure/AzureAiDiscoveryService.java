@@ -610,6 +610,16 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
         return values;
     }
 
+    /** True when an ML online endpoint sends some traffic to at least one deployment. */
+    static boolean routesTraffic(JsonNode traffic) {
+        if (!traffic.isObject()) return false;
+        var weights = traffic.elements();
+        while (weights.hasNext()) {
+            if (weights.next().asDouble(0) > 0) return true;
+        }
+        return false;
+    }
+
     /** The subscription listing has no settings, so a resource whose own read was denied has none here. */
     private static boolean wasRead(AzureResource resource) {
         return resource.properties().isObject() && !resource.properties().isEmpty();
@@ -810,6 +820,8 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
             values.put("authMode", nullToEmpty(authMode));
             values.put("mlLocalAuthEnabled", authMode == null ? null : "key".equalsIgnoreCase(authMode));
             values.put("traffic", toMap(resource.properties().path("traffic")));
+            // The traffic map is keyed by deployment name, which storage does not keep, so its meaning is kept here.
+            values.put("routesTraffic", wasRead(resource) ? routesTraffic(resource.properties().path("traffic")) : null);
         }
         if ("AZURE_ML_DEPLOYMENTS".equals(family)) {
             values.put("instanceType", nullToEmpty(text(resource.properties().path("instanceType"))));

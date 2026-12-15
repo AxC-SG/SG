@@ -46,7 +46,6 @@ function buildPolicy(overrides: Partial<AiSecurityPolicy> = {}): AiSecurityPolic
     requiredResourceFamilies: ['AZURE_BOT_SERVICES'],
     description: 'A bot service exposes a public messaging endpoint without network restrictions.',
     remediation: 'Restrict the endpoint to private networking or add authentication.',
-    controlMappings: {},
     available: true,
     enabled: true,
     openFindings: 1,

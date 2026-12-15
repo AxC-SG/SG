@@ -1,0 +1,109 @@
+{
+  "policyId": "AGCF-DAT-002",
+  "version": "1.0.0",
+  "name": "AI data store is open to the public",
+  "description": "The bucket policy or access list lets the public in and no public-access block stops it. Covers S3 buckets that AI resources use.",
+  "securityIntent": "Prevent the risk condition described by AGCF-DAT-002.",
+  "remediationIntent": "Turn on all four S3 Block Public Access settings for the bucket or account. Remove the bucket policy statement or access-list grant that names everyone. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "PUBLISHED",
+  "releaseStatus": "GENERAL_AVAILABILITY",
+  "controlObjectiveId": "AGCF-OBJ-DAT-002",
+  "provider": "AWS",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "data.s3_effective_public_access",
+        "eq": true
+      },
+      "coveredBy": [
+        {
+          "policyId": "AGCF-DAT-004",
+          "when": {
+            "all": [
+              {
+                "fact": "data.s3_effective_public_access",
+                "eq": true
+              },
+              {
+                "fact": "data.source_sensitivity",
+                "eq": "SENSITIVE_CONFIRMED"
+              }
+            ]
+          },
+          "requiredFacts": [
+            {
+              "factKey": "data.s3_effective_public_access",
+              "valueType": "BOOLEAN",
+              "evidenceClasses": [
+                "CONFIGURATION"
+              ],
+              "maxAgeSeconds": 86400
+            },
+            {
+              "factKey": "data.source_sensitivity",
+              "valueType": "STRING",
+              "evidenceClasses": [
+                "CONFIGURATION"
+              ],
+              "maxAgeSeconds": 86400
+            }
+          ]
+        }
+      ],
+      "listAgents": true
+    }
+  },
+  "baseEvidenceTiers": [
+    "E0"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "REQUIRED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "DATA_STORE"
+  ],
+  "nativeKinds": [
+    "AWS_S3_BUCKET"
+  ],
+  "requiredCapabilities": [
+    "AWS_LINKED_DATA_STORES"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "data.s3_effective_public_access",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM02",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM09",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "packageSourceRef": "policy-packages/agcf/AGCF-DAT-002/1.0.0.json",
+  "trueMeans": "The bucket policy or access list lets the public in and no public-access block stops it.",
+  "falseMeans": "Every public route was read and is closed.",
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null
+}

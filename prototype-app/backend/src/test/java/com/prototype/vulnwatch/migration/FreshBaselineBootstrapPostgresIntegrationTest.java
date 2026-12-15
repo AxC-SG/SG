@@ -41,7 +41,7 @@ class FreshBaselineBootstrapPostgresIntegrationTest {
                 select count(*) from platform.ai_grid_release_manifest_items
                  where release_id='R2' and subject_type='CORRELATION' and subject_version='1.0.0'
                 """));
-        assertEquals(1, queryForInt(DATABASE, "select count(*) from platform.ai_grid_policy_versions where policy_id='AGCF-AWS-004'"));
+        assertEquals(1, queryForInt(DATABASE, "select count(*) from platform.ai_grid_policy_versions where policy_id='AGCF-AGT-009'"));
         assertEquals(1, queryForInt(DATABASE, "select count(*) from platform.ai_grid_capability_definitions where capability_id='COPILOT_STUDIO_METADATA'"));
         assertEquals(0, queryForInt(DATABASE, """
                 select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace

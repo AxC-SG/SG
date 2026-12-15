@@ -65,7 +65,7 @@ public final class AiSecurityFieldContract {
             "highImpactWildcardPermission", "privateEndpointApproved", "privilegedRole", "privilegedRoleScopes", "privilegedRoleScopesComplete",
             "storagePrivateNetworkBoundary", "storagePublicBlobAccess", "storageSharedKeyAccess",
             "promptLength", "promptType", "roleArn", "routedVersions", "runtimeId", "sagemakerNetworkIsolationEnabled", "sagemakerRootAccessEnabled", "scaleType", "scopeKey", "searchLocalAuthEnabled", "sensitivity", "sensitiveRegexCount", "signature", "source", "state", "trustConditionsPresent", "type",
-            "sourceType", "stableMembershipObserved", "stableRuntimeArnObserved", "status", "storeType", "tags", "toolType", "traffic", "updatedAt", "version",
+            "sourceType", "stableMembershipObserved", "stableRuntimeArnObserved", "status", "storeType", "tags", "toolType", "traffic", "routesTraffic", "updatedAt", "version",
             "versionUpgradeOption", "vpcId", "vectorStorePublicNetworkAccess", "aclSupport",
             // Standard SBOM/CycloneDX component metadata surfaced on an AI-BOM's declared
             // resources (AiBomDeclaredResourceService). Not secrets: these are the same

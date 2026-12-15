@@ -17,23 +17,22 @@ public class AwsPolicyPermissionMatrix {
             "iam:CreateAccessKey", "iam:UpdateAccessKey", "iam:DeleteAccessKey",
             "iam:PassRole", "cloudformation:*", "cloudtrail:PutEventSelectors",
             "logs:Put*", "s3:Put*", "s3:Delete*", "xray:Put*");
+    /** The catalog rules each capability feeds: the AWS resource kinds of every catalog (1.0.0) rule and their capabilities. */
     private static final Map<String, List<String>> POLICIES_BY_CAPABILITY = Map.ofEntries(
-            Map.entry("BEDROCK_GUARDRAILS", List.of("AGCF-AWS-013", "AGCF-AWS-014", "AGCF-AWS-015", "AGCF-AWS-016",
-                    "AGCF-DAT-001", "AGCF-GRD-001", "AGCF-GRD-002", "AGCF-GRD-003")),
-            Map.entry("BEDROCK_AGENTS", List.of("AGCF-AGT-003", "AGCF-AGT-008", "AGCF-AWS-004", "AGCF-AWS-005",
-                    "AGCF-AWS-021", "AGCF-AWS-022", "AGCF-SVC-001")),
-            Map.entry("BEDROCK_PROMPTS_TOOLS", List.of("AGCF-SVC-001")),
-            Map.entry("IAM_ROLE_POLICIES", List.of("AGCF-AGT-005", "AGCF-AWS-004", "AGCF-AWS-005")),
-            Map.entry("LAMBDA_URLS", List.of("AGCF-AGT-002", "AGCF-AWS-006", "AGCF-AWS-008")),
-            Map.entry("BEDROCK_MODELS_JOBS", List.of("AGCF-AGT-004", "AGCF-AWS-009", "AGCF-DAT-001", "AGCF-MDL-001",
-                    "AGCF-MDL-002", "AGCF-SVC-001")),
+            Map.entry("AGENTCORE_GATEWAYS_TARGETS", List.of("AGCF-AGT-001", "AGCF-MCP-001", "AGCF-SVC-001")),
+            Map.entry("AWS_LINKED_DATA_STORES", List.of("AGCF-DAT-002", "AGCF-DAT-004", "AGCF-DAT-005", "AGCF-DAT-006", "AGCF-DAT-009")),
+            Map.entry("AWS_MODEL_DATA_PROVENANCE", List.of("AGCF-MDL-004")),
+            Map.entry("AWS_VECTOR_STORES", List.of("AGCF-DAT-010")),
+            Map.entry("BEDROCK_AGENTS", List.of("AGCF-AGT-003", "AGCF-AGT-008", "AGCF-AGT-009", "AGCF-SVC-001")),
+            Map.entry("BEDROCK_GUARDRAILS", List.of("AGCF-DAT-001", "AGCF-GRD-001", "AGCF-GRD-002", "AGCF-GRD-003", "AGCF-GRD-005", "AGCF-GRD-006", "AGCF-GRD-007", "AGCF-GRD-010")),
             Map.entry("BEDROCK_INVOCATION_LOGGING", List.of("AGCF-SVC-003")),
-            Map.entry("BEDROCK_KNOWLEDGE_BASES", List.of("AGCF-AWS-017", "AGCF-AWS-020", "AGCF-AWS-023",
-                    "AGCF-AWS-024", "AGCF-SVC-001")),
-            Map.entry("AGENTCORE_GATEWAYS_TARGETS", List.of("AGCF-AGT-001", "AGCF-AWS-034", "AGCF-MCP-001",
-                    "AGCF-SVC-001")),
-            Map.entry("SAGEMAKER_DOMAINS_MODELS_ENDPOINTS", List.of("AGCF-AWS-035", "AGCF-AWS-037",
-                    "AGCF-SVC-001")));
+            Map.entry("BEDROCK_KNOWLEDGE_BASES", List.of("AGCF-DAT-003", "AGCF-DAT-007", "AGCF-DAT-008", "AGCF-SVC-001")),
+            Map.entry("BEDROCK_MODELS_JOBS", List.of("AGCF-AGT-004", "AGCF-DAT-001", "AGCF-MDL-001", "AGCF-MDL-002", "AGCF-SVC-001")),
+            Map.entry("BEDROCK_PROMPTS_TOOLS", List.of("AGCF-SVC-001")),
+            Map.entry("IAM_ROLE_POLICIES", List.of("AGCF-AGT-005", "AGCF-AGT-012", "AGCF-AGT-013")),
+            Map.entry("LAMBDA_URLS", List.of("AGCF-AGT-002", "AGCF-AGT-011")),
+            Map.entry("MACIE_CLASSIFICATION", List.of("AGCF-DAT-005")),
+            Map.entry("SAGEMAKER_DOMAINS_MODELS_ENDPOINTS", List.of("AGCF-SVC-001", "AGCF-SVC-008", "AGCF-SVC-009", "AGCF-SVC-010")));
 
     private final Map<String, FamilyPermission> families = build();
 

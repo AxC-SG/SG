@@ -17,7 +17,6 @@ function buildPolicy(overrides: Partial<AiSecurityPolicy> = {}): AiSecurityPolic
     requiredResourceFamilies: ['BEDROCK_KNOWLEDGE_BASES', 'S3_EXPOSURE'],
     description: 'A Bedrock knowledge base uses an S3 data source that is publicly accessible.',
     remediation: 'Block public access and restrict the bucket policy to the knowledge-base execution role.',
-    controlMappings: { NIST_AI_RMF: 'GOVERN-1.1' },
     available: true,
     enabled: true,
     openFindings: 1,
@@ -82,7 +81,7 @@ describe('AiPolicyDetailPage', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders policy metadata, control mappings and required evidence in the overview tab', async () => {
+  it('renders policy metadata and required evidence in the overview tab', async () => {
     vi.spyOn(api, 'getAiGridPolicyDetail').mockResolvedValue(buildPolicy());
     vi.spyOn(api, 'listAiSecurityFindings').mockResolvedValue({ items: [buildFinding()], page: 0, size: 200, total: 1 });
     renderWithProviders(<AiPolicyDetailPage policyId="AWS_BEDROCK_PUBLIC_KB_S3" />);
@@ -91,8 +90,6 @@ describe('AiPolicyDetailPage', () => {
     expect(screen.getByText('Block public access and restrict the bucket policy to the knowledge-base execution role.')).toBeInTheDocument();
     expect(screen.getByText('Bedrock Knowledge Bases')).toBeInTheDocument();
     expect(screen.getByText('S3 Exposure')).toBeInTheDocument();
-    expect(screen.getByText('NIST_AI_RMF')).toBeInTheDocument();
-    expect(screen.getByText('GOVERN-1.1')).toBeInTheDocument();
   });
 
   it.each([

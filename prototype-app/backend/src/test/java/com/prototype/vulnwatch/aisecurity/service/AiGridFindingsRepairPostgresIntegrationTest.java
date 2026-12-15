@@ -43,18 +43,10 @@ class AiGridFindingsRepairPostgresIntegrationTest {
     @Autowired AiGridCoverageService coverage;
     @Autowired AiSecurityDigestBaselineService baselines;
 
-    @Test void allSeededVersionMismatchesResolveToTheDistributedVersion() {
+    @Test void unpublishedPreviewsNeverDisplaceThePinnedLiveVersion() {
         Tenant tenant=tenant();
-        // Platform V35 hides these rules, so put their original pins back while checking version resolution.
-        String seeded=" where policy_id in (select policy_id from platform.ai_grid_policy_versions where version='1.0.1' and lifecycle='VALIDATED' and policy_id like 'AGCF-%')";
-        assertEquals(16,TenantContext.runAsPlatform(() -> jdbc.update("update platform.ai_grid_policy_distribution set available=true,rollout_stage='GENERAL_AVAILABILITY',pinned_version='1.0.0'"+seeded,Map.of())));
-        try { assertSeededPinsResolve(tenant); } finally {
-            TenantContext.runAsPlatform(() -> jdbc.update("update platform.ai_grid_policy_distribution set available=false,rollout_stage='PAUSED',pinned_version=null"+seeded,Map.of()));
-        }
-    }
-
-    private void assertSeededPinsResolve(Tenant tenant) {
         execution.run(tenant,() -> {
+            // The newest version of these live rules is a VALIDATED 2.0.0 preview (platform V42); the 1.0.0 stays live.
             List<String> mismatches=jdbc.query("""
                     select d.policy_id from platform.ai_grid_policy_distribution d
                       join lateral (select version from platform.ai_grid_policy_versions v where v.policy_id=d.policy_id
@@ -62,19 +54,18 @@ class AiGridFindingsRepairPostgresIntegrationTest {
                      where d.available and d.rollout_stage='GENERAL_AVAILABILITY' and old.version<>d.pinned_version
                        and d.policy_id not like 'RESOLUTION_%'
                     """,(rs,row) -> rs.getString(1));
-            Integer proven=jdbc.queryForObject("select count(*) from platform.ai_grid_policy_versions v join platform.ai_grid_policy_distribution d"
-                    + " on d.policy_id=v.policy_id where v.release_wave='PROVEN_RULES_1' and d.available and d.rollout_stage='GENERAL_AVAILABILITY'"
-                    + " and d.pinned_version<>v.version and v.policy_id not in (:seeded)",Map.of("seeded",jdbc.queryForList(
-                    "select policy_id from platform.ai_grid_policy_versions where version='1.0.1' and lifecycle='VALIDATED' and policy_id like 'AGCF-%'",Map.of(),String.class)),Integer.class);
-            assertEquals(16+proven,mismatches.size(),"Seeded unpublished replacements previously displaced sixteen pins");
+            assertEquals(java.util.Set.of("AGCF-AGT-003","AGCF-AGT-004","AGCF-AGT-005","AGCF-AGT-008","AGCF-MCP-002",
+                    "AGCF-SVC-001","AGCF-SVC-002","AGCF-SVC-005","AGCF-SVC-006","AGCF-SVC-007"),new java.util.HashSet<>(mismatches));
             Map<String,String> resolved=new java.util.HashMap<>();
             jdbc.query("select policy_id,version from "+AiGridPolicyResolution.versions(":tenantId")+" p",
                     Map.of("tenantId",tenant.getId()),rs -> { resolved.put(rs.getString(1),rs.getString(2)); });
             for (String id:mismatches) {
                 String pin=jdbc.queryForObject("select pinned_version from platform.ai_grid_policy_distribution where policy_id=:id",Map.of("id",id),String.class);
+                assertEquals("1.0.0",pin,id);
                 assertEquals(pin,resolved.get(id),id);
                 assertEquals(pin,api.policies(tenant).stream().filter(policy -> policy.policyId().equals(id)).findFirst().orElseThrow().version());
             }
+            return null;
         });
     }
 
@@ -213,9 +204,11 @@ class AiGridFindingsRepairPostgresIntegrationTest {
         TenantContext.runAsPlatform(() -> {
             jdbc.update("""
                     insert into platform.ai_grid_policy_versions(policy_id,version,name,description,severity,lifecycle,workflow_class,
-                        default_selection,artifact_types_json,required_resource_families_json,required_facts_json,predicate_json,reason_code,remediation)
+                        default_selection,artifact_types_json,required_resource_families_json,required_facts_json,predicate_json,reason_code,remediation,
+                        provider,evaluation_mode,evaluation_definition_json,release_family)
                     select policy_id,'2.0.0',name,description,severity,'VALIDATED',workflow_class,default_selection,
-                        artifact_types_json,required_resource_families_json,required_facts_json,predicate_json,reason_code,remediation
+                        artifact_types_json,required_resource_families_json,required_facts_json,predicate_json,reason_code,remediation,
+                        provider,evaluation_mode,evaluation_definition_json,release_family
                       from platform.ai_grid_policy_versions where policy_id=:id and version='1.0.0'
                     """,Map.of("id",id));
             jdbc.getJdbcTemplate().execute("alter table platform.ai_grid_policy_distribution disable trigger trg_ai_grid_distribution_approval");
@@ -281,11 +274,14 @@ class AiGridFindingsRepairPostgresIntegrationTest {
             jdbc.update("""
                     insert into platform.ai_grid_policy_versions(policy_id,version,name,description,severity,lifecycle,workflow_class,
                       default_selection,artifact_types_json,native_kinds_json,required_resource_families_json,required_facts_json,
-                      predicate_json,reason_code,remediation,published_at)
+                      predicate_json,reason_code,remediation,published_at,provider,evaluation_mode,evaluation_definition_json,release_family)
                     values (:id,'1.0.0','Repair policy','Test','HIGH','PUBLISHED','POSTURE_FINDING','ENABLED',
                       '["AI_AGENT"]'::jsonb,'[]'::jsonb,'[]'::jsonb,
                       '[{"factKey":"test.failure","valueType":"BOOLEAN","evidenceClasses":["CONFIGURATION"],"maxAgeSeconds":3600}]'::jsonb,
-                      cast(:predicate as jsonb),'TEST_FAILURE','Fix',now())
+                      cast(:predicate as jsonb),'TEST_FAILURE','Fix',now(),'AWS','ARTIFACT_FACTS',
+                      jsonb_build_object('mode','ARTIFACT_FACTS','artifactFacts',jsonb_build_object('predicate',cast(:predicate as jsonb))),
+                      -- A governed family without a package file, so the test rule needs no package digest or approval.
+                      'AGCF_PHASE_2')
                     """,Map.of("id",id,"predicate",predicate));
             jdbc.update("insert into platform.ai_grid_policy_distribution(policy_id,available,default_selection,pinned_version) values (:id,true,'ENABLED','1.0.0')",Map.of("id",id));
         });

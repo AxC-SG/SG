@@ -32,7 +32,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
-/** Runs the live rules that platform V40 corrected. Unread, old or denied data must never pass or fail. */
+/** Runs the live rules (corrected in platform V40, merged in V41 and V42). Unread, old or denied data must never pass or fail. */
 @PostgresIntegrationTest
 @TestPropertySource(properties = "spring.main.allow-circular-references=true")
 class AiGridCorrectedRulesPostgresIntegrationTest {
@@ -68,15 +68,15 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
                 new Fixture("AGT-003", "BEDROCK_AGENTS", "AI_AGENT", "AWS_BEDROCK_AGENT", "guardrailAttached", false, true, null),
                 new Fixture("GRD-003", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "minimumStrength", "MEDIUM", "HIGH", "EXTREME"),
                 new Fixture("SVC-001", "BEDROCK_AGENTS", "AI_AGENT", "AWS_BEDROCK_AGENT", "status", "FAILED", "DELETING", "NEW_STATE"),
-                new Fixture("AWS-004", "BEDROCK_AGENTS", "AI_AGENT", "AWS_BEDROCK_AGENT", "executionRoleArn", "", "arn:aws:iam::1:role/r", null),
+                new Fixture("AGT-009", "BEDROCK_AGENTS", "AI_AGENT", "AWS_BEDROCK_AGENT", "executionRoleArn", "", "arn:aws:iam::1:role/r", null),
                 new Fixture("GRD-001", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "status", "FAILED", "READY", "NEW_STATE"),
                 new Fixture("DAT-001", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "kmsKeyArn", "", "arn:aws:kms:k", null),
-                new Fixture("AWS-014", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "contextualGroundingFilterCount", 0, 1, null),
-                new Fixture("AWS-015", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "deniedTopicCount", 0, 1, null),
+                new Fixture("GRD-005", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "contextualGroundingFilterCount", 0, 1, null),
+                new Fixture("GRD-006", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "deniedTopicCount", 0, 1, null),
                 new Fixture("SVC-001", "BEDROCK_KNOWLEDGE_BASES", "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE", "status", "UPDATE_UNSUCCESSFUL", "ACTIVE", "NEW_STATE"),
                 new Fixture("SVC-001", "BEDROCK_DATA_SOURCES", "DATA_SOURCE", "AWS_BEDROCK_DATA_SOURCE", "status", "FAILED", "AVAILABLE", "NEW_STATE"),
-                new Fixture("AWS-020", "BEDROCK_KNOWLEDGE_BASES", "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE", "dataSourceCount", 0, 1, null),
-                new Fixture("AWS-024", "S3_EXPOSURE", "DATA_STORE", "AWS_S3_BUCKET", "effectivePublicAccess", true, false, null),
+                new Fixture("DAT-003", "BEDROCK_KNOWLEDGE_BASES", "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE", "dataSourceCount", 0, 1, null),
+                new Fixture("DAT-004", "S3_EXPOSURE", "DATA_STORE", "AWS_S3_BUCKET", "effectivePublicAccess", true, false, null),
                 new Fixture("DAT-001", models, "AI_MODEL", "AWS_BEDROCK_CUSTOM_MODEL", "modelKmsKeyArn", "", "arn:aws:kms:k", null),
                 new Fixture("DAT-001", models, "AI_MODEL", "AWS_BEDROCK_IMPORTED_MODEL", "modelKmsKeyArn", "", "arn:aws:kms:k", null),
                 new Fixture("MDL-002", models, "AI_MODEL", "AWS_BEDROCK_MODEL", "modelLifecycleStatus", "LEGACY", "ACTIVE", "NEW_STATE"),
@@ -101,7 +101,7 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
                 new Fixture("SVC-003", "BEDROCK_INVOCATION_LOGGING", "ACCOUNT_CONFIGURATION", "AWS_BEDROCK_INVOCATION_LOGGING", "invocationLoggingEnabled", false, true, null),
                 new Fixture("AGT-005", "IAM_GLOBAL", "SUPPORTING_RESOURCE", "AWS_IAM_ROLE", "iamWildcardActions", true, false, null),
                 new Fixture("AGT-008", "BEDROCK_AGENTS", "AI_AGENT", "AWS_BEDROCK_AGENT", "status", "NOT_PREPARED", "PREPARED", "NEW_STATE"),
-                new Fixture("AWS-017", "S3_EXPOSURE", "DATA_STORE", "AWS_S3_BUCKET", "effectivePublicAccess", true, false, null)))
+                new Fixture("DAT-002", "S3_EXPOSURE", "DATA_STORE", "AWS_S3_BUCKET", "effectivePublicAccess", true, false, null)))
             check(tenant, fixture);
     }
 
@@ -132,6 +132,10 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
             check(tenant, fixture);
     }
 
+    private static final Map<String, Object> TAGGED = Map.of("Owner", "team", "environment", "prod", "criticality", "high");
+    /** Rules that decide nothing until the tenant sets their lists. */
+    private static final Map<String, String> LISTS = Map.of("MDL-001", "{\"approvedModels\":[\"good.model\"]}");
+
     private void check(Tenant tenant, Fixture f) {
         String name = f.rule() + " " + f.kind() + " " + f.setting();
         Map<String, Object> base = switch (f.rule()) {
@@ -147,9 +151,9 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
             default -> Map.of();
         };
         select(tenant, f.rule());
-        if ("MDL-001".equals(f.rule())) {
+        if (LISTS.containsKey(f.rule())) {
             assertEquals("UNKNOWN", run(tenant, f, with(base, f.setting(), f.good()), Instant.now(), ScopeStatus.COMPLETE), name + " no list");
-            parameter(tenant, f.rule(), "approvedModels", "[\"good.model\"]");
+            parameters(tenant, f.rule(), LISTS.get(f.rule()));
         }
         assertEquals("FAIL", run(tenant, f, with(base, f.setting(), f.bad()), Instant.now(), ScopeStatus.COMPLETE), name);
         assertEquals("PASS", run(tenant, f, with(base, f.setting(), f.good()), Instant.now(), ScopeStatus.COMPLETE), name);
@@ -162,7 +166,7 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
         if ("AZURE_SEARCH_SERVICES".equals(f.kind())) return;
         run(tenant, f, with(base, f.setting(), f.good()), Instant.now(), ScopeStatus.COMPLETE);
         assertEquals("UNKNOWN", run(tenant, f, with(base, f.setting(), null), Instant.now(), ScopeStatus.PARTIAL), name + " denied");
-        if ("MDL-001".equals(f.rule())) parameter(tenant, f.rule(), "approvedModels", "[]");
+        if (LISTS.containsKey(f.rule())) parameters(tenant, f.rule(), "{}");
     }
 
     @Test
@@ -183,9 +187,9 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
                 new Fixture("AGT-003", "BEDROCK_AGENTS", "AI_AGENT", "AWS_BEDROCK_AGENT", "", null, null, null), Map.of("guardrailAttached", false),
                 new Fixture("GRD-003", "BEDROCK_GUARDRAILS", "AI_GUARDRAIL", "AWS_BEDROCK_GUARDRAIL", "", null, null, null),
                 Map.of("minimumStrength", "LOW", "contentFilterCount", 2),
-                new Fixture("AWS-017", "S3_EXPOSURE", "DATA_STORE", "AWS_S3_BUCKET", "", null, null, null), Map.of("effectivePublicAccess", true),
+                new Fixture("DAT-002", "S3_EXPOSURE", "DATA_STORE", "AWS_S3_BUCKET", "", null, null, null), Map.of("effectivePublicAccess", true),
                 new Fixture("SVC-002", "AZURE_AI_ACCOUNTS", OTHER, "AZURE_AI_ACCOUNTS", "", null, null, null),
-                Map.of("localAuthEnabled", true, "diagnosticLoggingEnabled", true, "tags", Map.of("owner", "t")),
+                Map.of("localAuthEnabled", true, "diagnosticLoggingEnabled", true, "tags", TAGGED),
                 new Fixture("GRD-004", "AZURE_RAI_POLICIES", "AI_GUARDRAIL", "AZURE_RAI_POLICIES", "", null, null, null),
                 Map.of("raiFilterEvidenceComplete", true, "raiNonBlockingFilterObserved", true, "raiFilterCount", 1));
         faults.forEach((f, settings) -> {
@@ -194,7 +198,7 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
         });
         Fixture account = new Fixture("SVC-003", "AZURE_AI_ACCOUNTS", OTHER, "AZURE_AI_ACCOUNTS", "", null, null, null);
         run(tenant, account, Map.of("localAuthEnabled", false, "diagnosticLoggingEnabled", false, "customerManagedKey", true,
-                "tags", Map.of("owner", "t")), Instant.now(), ScopeStatus.COMPLETE);
+                "tags", TAGGED), Instant.now(), ScopeStatus.COMPLETE);
         assertEquals(List.of("AGCF-SVC-003"), open(tenant, account.kind()));
     }
 
@@ -220,6 +224,17 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
                 Instant.now(), ScopeStatus.COMPLETE));
         assertEquals(List.of(), open(tenant, role.kind()));
     }
+
+    @Test
+    void anOpenServiceIsReportedOnce() {
+        Tenant tenant = provision("Corrected Network Co", "corrected-network-co");
+        select(tenant, "SVC-007");
+        Fixture account = new Fixture("SVC-006", "AZURE_AI_ACCOUNTS", OTHER, "AZURE_AI_ACCOUNTS", "", null, null, null);
+        run(tenant, account, Map.of("effectivePublicNetworkExposure", true, "privateEndpointApproved", false), Instant.now(), ScopeStatus.COMPLETE);
+        assertEquals("FAIL", latest(tenant, "SVC-006", account.kind()));
+        assertEquals("NOT_APPLICABLE", latest(tenant, "SVC-007", account.kind()));
+    }
+
 
     private List<String> open(Tenant tenant, String kind) {
         return tenantExecution.run(tenant, () -> jdbc.queryForList("""
@@ -247,7 +262,7 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
             String scopeRegion = aws ? ("IAM_GLOBAL".equals(family) ? "GLOBAL" : region)
                     : family.endsWith("_GLOBAL") || family.startsWith("AZURE_BOT") ? "GLOBAL" : region;
             String scope = provider + ":" + account + ":" + scopeRegion + ":" + family;
-            String pii = "AWS_S3_BUCKET".equals(f.kind()) ? ("AWS-024".equals(f.rule()) ? "SCANNED_PII_FOUND" : "SCANNED_CLEAN") : null;
+            String pii = "AWS_S3_BUCKET".equals(f.kind()) ? ("DAT-004".equals(f.rule()) ? "SCANNED_PII_FOUND" : "SCANNED_CLEAN") : null;
             observations.ingest(tenant, new ObservationEnvelopeV1(AiSecurityObservationService.CONTRACT_VERSION, run, connector,
                     tenant.getId(), provider, aws ? account : "azure-test-tenant", account, scopeRegion, family, scope, 0, 1,
                     run + ":" + scope + ":0", family + run, observedAt, subject ? status : ScopeStatus.COMPLETE,
@@ -278,11 +293,15 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
     }
 
     private void parameter(Tenant tenant, String rule, String key, String value) {
+        parameters(tenant, rule, "{\"" + key + "\":" + value + "}");
+    }
+
+    private void parameters(Tenant tenant, String rule, String json) {
         tenantExecution.run(tenant, () -> jdbc.update("""
                 insert into ai_grid_policy_parameters (tenant_id,policy_id,parameters_json,updated_by)
                 values (:tenant,:rule,cast(:json as jsonb),'test')
                 on conflict (policy_id) do update set parameters_json=excluded.parameters_json
-                """, Map.of("tenant", tenant.getId(), "rule", "AGCF-" + rule, "json", "{\"" + key + "\":" + value + "}")));
+                """, Map.of("tenant", tenant.getId(), "rule", "AGCF-" + rule, "json", json)));
     }
 
     private UUID connector(Tenant tenant, String provider, String account, String region) {

@@ -1,0 +1,87 @@
+{
+  "policyId": "AGCF-AGT-010",
+  "version": "1.0.0",
+  "name": "AI bot uses a channel you did not approve",
+  "description": "The bot is connected to a channel that is not on your approved list (Direct Line unless you set others). Covers Azure Bot channels.",
+  "securityIntent": "Prevent the risk condition described by AGCF-AGT-010.",
+  "remediationIntent": "Remove the channel from the bot, or add it to your list after review. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "PUBLISHED",
+  "releaseStatus": "GENERAL_AVAILABILITY",
+  "controlObjectiveId": "AGCF-OBJ-AGT-010",
+  "provider": "AZURE",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "not": {
+          "fact": "bot.channel_type_configured",
+          "in": {
+            "parameter": "approvedBotChannels"
+          }
+        }
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "DISABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [],
+  "nativeKinds": [
+    "AZURE_BOT_CHANNELS"
+  ],
+  "requiredCapabilities": [
+    "BOT_CONFIGURATION"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "bot.channel_type_configured",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM04",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [
+    {
+      "key": "approvedBotChannels",
+      "type": "STRING_LIST",
+      "defaultValue": [
+        "DirectLineChannel"
+      ]
+    }
+  ],
+  "certificationParameterProfile": {
+    "immutable": true,
+    "pass": {
+      "approvedBotChannels": [
+        "DirectLineChannel"
+      ]
+    },
+    "fail": {
+      "approvedBotChannels": []
+    },
+    "invalid": {}
+  },
+  "packageSourceRef": "policy-packages/agcf/AGCF-AGT-010/1.0.0.json",
+  "trueMeans": "The channel is not approved.",
+  "falseMeans": "The channel is approved."
+}

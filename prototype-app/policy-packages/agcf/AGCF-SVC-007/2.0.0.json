@@ -1,0 +1,100 @@
+{
+  "policyId": "AGCF-SVC-007",
+  "version": "2.0.0",
+  "name": "AI service has no approved private endpoint",
+  "description": "No private endpoint connection to the service is approved, so it is reached only over public networks. When the service is open to the whole internet, AGCF-SVC-006 reports it instead. Covers Azure AI accounts, ML workspaces and AI Search services.",
+  "securityIntent": "Reach AI services over private networks.",
+  "remediationIntent": "Create a private endpoint for the service and approve its connection. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-SVC-007",
+  "provider": "AZURE",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "network.private_endpoint_approved",
+        "eq": false
+      },
+      "coveredBy": [
+        {
+          "policyId": "AGCF-SVC-006",
+          "when": {
+            "fact": "network.effective_public_network_exposure",
+            "eq": true
+          },
+          "requiredFacts": [
+            {
+              "factKey": "network.effective_public_network_exposure",
+              "valueType": "BOOLEAN",
+              "evidenceClasses": [
+                "CONFIGURATION"
+              ],
+              "maxAgeSeconds": 86400
+            }
+          ]
+        }
+      ],
+      "capabilitiesByNativeKind": {
+        "AZURE_AI_ACCOUNTS": [
+          "AI_ACCOUNTS"
+        ],
+        "AZURE_ML_WORKSPACES": [
+          "ML_WORKSPACES_ENDPOINTS"
+        ],
+        "AZURE_SEARCH_SERVICES": [
+          "SEARCH_CONTROL_PLANE"
+        ]
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "PREVIEW",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "OTHER_AI_ARTIFACT"
+  ],
+  "nativeKinds": [
+    "AZURE_AI_ACCOUNTS",
+    "AZURE_ML_WORKSPACES",
+    "AZURE_SEARCH_SERVICES"
+  ],
+  "requiredCapabilities": [
+    "AI_ACCOUNTS",
+    "ML_WORKSPACES_ENDPOINTS",
+    "SEARCH_CONTROL_PLANE"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "network.private_endpoint_approved",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM02",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-SVC-007/2.0.0.json",
+  "trueMeans": "No private endpoint is approved.",
+  "falseMeans": "A private endpoint is approved."
+}

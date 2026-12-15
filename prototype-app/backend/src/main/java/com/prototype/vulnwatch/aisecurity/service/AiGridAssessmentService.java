@@ -87,7 +87,7 @@ public class AiGridAssessmentService {
                           join ai_security_artifacts a on a.id=m.artifact_id
                           join %s p on p.policy_id=:policyId
                          where (:current or m.run_id=:runId)
-                           and (p.provider is null or p.provider in ('','ANY','MULTI_CLOUD') or p.provider=a.provider)
+                           and (p.provider='MULTI_CLOUD' or p.provider=a.provider)
                            and (jsonb_array_length(p.artifact_types_json)=0
                                 or jsonb_exists(p.artifact_types_json,b.content_json->>'artifactType'))
                            and (jsonb_array_length(p.native_kinds_json)=0
@@ -360,8 +360,11 @@ public class AiGridAssessmentService {
             return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
         }
         Map<String, Fact> availableFacts = cache.facts().getOrDefault(artifact.id(), Map.of());
-        // A collector sets this marker even when it cannot read anything else about the resource.
-        String onlyWith = rule.path("onlyWithFact").asText("");
+        // A collector sets this marker even when it cannot read anything else about the resource. A rule that covers
+        // several kinds may name the marker per kind; a kind it does not name has no marker.
+        JsonNode marker = rule.path("onlyWithFact");
+        String onlyWith = marker.isObject() ? marker.path(artifact.nativeKind() == null ? "" : artifact.nativeKind()).asText("")
+                : marker.asText("");
         if (!onlyWith.isEmpty() && !availableFacts.containsKey(onlyWith)) {
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf, policy, artifact,
                     selection, "NOT_APPLICABLE", "READY", "NOT_APPLICABLE", "OUTSIDE_RULE_SCOPE", List.of(), Map.of());
@@ -699,7 +702,7 @@ public class AiGridAssessmentService {
                   from %s p
                   join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id and d.available=true
                 where p.policy_id in (:policyIds)
-                   and (p.release_family is null or p.release_family in ('AGCF_PHASE_1','AGCF_PHASE_2'))
+                   and p.release_family in ('AGCF_PHASE_1','AGCF_PHASE_2')
                    and p.lifecycle in ('VALIDATED', 'APPROVED', 'PUBLISHED', 'CANARY')
                    and platform.ai_grid_policy_visible_to_tenant(
                            d.available, d.rollout_stage, d.canary_tenant_ids_json, cast(:tenantId as uuid))
@@ -744,12 +747,7 @@ public class AiGridAssessmentService {
         });
     }
     private boolean providerMatches(String policyProvider, String artifactProvider) {
-        // Policies authored before the Phase 1 catalog did not declare a provider.  They
-        // remain provider-unscoped while the Phase 1 catalog is paused, preserving their
-        // pre-catalog evaluation behavior.
-        return policyProvider == null || policyProvider.isBlank()
-                || "ANY".equals(policyProvider) || "MULTI_CLOUD".equals(policyProvider)
-                || policyProvider.equalsIgnoreCase(artifactProvider);
+        return "MULTI_CLOUD".equals(policyProvider) || (policyProvider != null && policyProvider.equalsIgnoreCase(artifactProvider));
     }
 
     private Map<String, ScopeConfig> loadScopes(Set<String> policyIds) {

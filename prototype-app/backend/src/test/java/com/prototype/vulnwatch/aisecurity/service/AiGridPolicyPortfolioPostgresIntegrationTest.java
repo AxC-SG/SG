@@ -81,7 +81,11 @@ class AiGridPolicyPortfolioPostgresIntegrationTest {
                             or not platform.ai_grid_approved_decision_matches(d.policy_id, d.pinned_version,
                                 d.approved_package_digest, d.release_decision_id))
                     """, Map.of(), Integer.class));
-            assertEquals(152, new AiGridPolicyShippingStatusService(jdbc, new ObjectMapper()).status().digestMatchedPolicies());
+            var shipping = new AiGridPolicyShippingStatusService(jdbc, new ObjectMapper()).status();
+            assertEquals(62, shipping.digestMatchedPolicies());
+            // Every live approval so far came from a migration or the package compiler, so release stays blocked.
+            assertEquals(java.util.List.of("41 available rules have an approval with no answer-key run or precision review"),
+                    shipping.blockers());
             var withoutEpoch = service.frameworkCoverage(tenant, "OWASP_GENAI_LLM_TOP_10", "2026", null);
             assertEquals(java.util.List.of("NO_COVERAGE_EPOCH"), withoutEpoch.blockers());
             assertTrue(withoutEpoch.controls().stream().filter(control -> control.mappedPolicies() > 0)

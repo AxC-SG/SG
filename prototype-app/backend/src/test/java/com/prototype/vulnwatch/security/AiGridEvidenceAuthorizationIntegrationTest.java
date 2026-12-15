@@ -102,8 +102,7 @@ class AiGridEvidenceAuthorizationIntegrationTest {
         when(policyPortfolioService.frameworkCoverage(eq(tenant), eq("OWASP_AGENTIC_TOP_10"), eq("2026"),
                 org.mockito.ArgumentMatchers.isNull()))
                 .thenReturn(new AiGridPolicyPortfolioService.FrameworkCoverage(
-                        "OWASP_AGENTIC_TOP_10", "2026", null, null, true, List.of(), List.of(),
-                        new AiGridPolicyPortfolioService.LegacyCompatibility(21, 21, 13, 0, 8)));
+                        "OWASP_AGENTIC_TOP_10", "2026", null, null, true, List.of(), List.of()));
 
         mockMvc.perform(get("/api/ai-framework-coverage")
                         .queryParam("framework", "OWASP_AGENTIC_TOP_10")
