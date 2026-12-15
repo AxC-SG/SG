@@ -5,7 +5,6 @@ import static org.mockito.Mockito.mock;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.aisecurity.policy.AiGridPredicateEngine;
-import com.prototype.vulnwatch.aisecurity.policy.AiSecurityResourceFamilyCatalogue;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -17,7 +16,7 @@ class AiGridAssessmentServiceTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final AiGridAssessmentService service = new AiGridAssessmentService(
             mock(NamedParameterJdbcTemplate.class), mapper, new AiGridPredicateEngine(),
-            new AiSecurityResourceFamilyCatalogue(), mock(AiGridFindingService.class),
+            mock(AiGridFindingService.class),
             mock(AiGridSnapshotService.class), mock(AiGridCapabilityService.class),
             mock(AiGridGraphEvidenceResolver.class));
 

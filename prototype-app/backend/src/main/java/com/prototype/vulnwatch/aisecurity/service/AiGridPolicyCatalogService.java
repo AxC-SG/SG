@@ -88,7 +88,8 @@ public class AiGridPolicyCatalogService {
                     bad("Unknown or inactive fact: " + key);
                 }
             });
-            validateCatalogReferences(families, CatalogReference.RESOURCE_FAMILY);
+            // Rules name the connector capabilities they need; resource-family scope gates are not evaluated.
+            if (!families.isEmpty()) bad("requiredResourceFamilies must be empty; name requiredCapabilities instead");
             validateCatalogReferences(capabilities, CatalogReference.CAPABILITY);
             validateCatalogReferences(relationships, CatalogReference.RELATIONSHIP);
             String digest = digest(command.digestMaterial());

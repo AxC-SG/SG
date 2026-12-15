@@ -301,44 +301,6 @@ class AiSecurityObservationPostgresIntegrationTest {
     }
 
     @Test
-    void requiresRegionalAgentAndAccountGlobalIamScopesBeforePolicyDecision() {
-        Tenant tenant = provision("Scope Semantics Co", "scope-semantics-co");
-        UUID connectorId = connectorService.save(
-                tenant,
-                new AiSecurityAwsConnectorService.ConnectorConfigRequest(
-                        "123456789012", "arn:aws:iam::123456789012:role/NoScanPilotReadOnly", null, List.of("us-east-1"), true)
-        ).id();
-        UUID runId = syncRunFacade.start(tenant).getId();
-        ArtifactObservation agent = new ArtifactObservation(
-                "arn:aws:bedrock:us-east-1:123456789012:agent/scope-agent",
-                "AI_AGENT",
-                "AWS_BEDROCK_AGENT",
-                "Scope agent",
-                Map.of("iamWildcardActions", true));
-
-        observationService.ingest(
-                tenant,
-                evidenceEnvelope(
-                        tenant, connectorId, runId, "us-east-1", "BEDROCK_AGENTS", "agent-scope", List.of(agent)));
-        assertEquals("NO_DECISION", wildcardRoleOutcome(tenant, runId));
-
-        observationService.ingest(
-                tenant,
-                evidenceEnvelope(
-                        tenant, connectorId, runId, "us-east-1", "IAM_GLOBAL", "mis-tagged-iam", List.of()));
-        assertEquals(
-                "NO_DECISION",
-                wildcardRoleOutcome(tenant, runId),
-                "regional IAM evidence must not satisfy an account-global requirement");
-
-        observationService.ingest(
-                tenant,
-                evidenceEnvelope(
-                        tenant, connectorId, runId, "GLOBAL", "IAM_GLOBAL", "global-iam", List.of(agent)));
-        assertEquals("FAIL", wildcardRoleOutcome(tenant, runId));
-    }
-
-    @Test
     void aBucketSettingThatBecomesUnreadableIsNotReusedFromTheLastRun() {
         Tenant tenant = provision("Bucket Evidence Co", "bucket-evidence-co");
         UUID connectorId = awsConnector(tenant);
@@ -751,11 +713,10 @@ class AiSecurityObservationPostgresIntegrationTest {
         var wildcard = readiness.stream()
                 .filter(item -> "EXAMPLE_WILDCARD_AGENT_ROLE".equals(item.policyId()))
                 .findFirst().orElseThrow();
-        assertEquals("BLOCKED", wildcard.readiness());
-        assertTrue(wildcard.missingEvidenceJson().contains("IAM_GLOBAL"));
+        // Rules name connector capabilities, not scan scopes, so a rule with none is not held back by a scope.
+        assertTrue(!wildcard.missingEvidenceJson().contains("IAM_GLOBAL"), wildcard.missingEvidenceJson());
 
         var actions = aiGridApiService.setupActions(tenant);
-        assertTrue(actions.stream().anyMatch(action -> "RESTORE_SCOPE_ACCESS".equals(action.actionCode())));
         for (int index = 1; index < actions.size(); index++) {
             assertTrue(actions.get(index - 1).priority() <= actions.get(index).priority());
         }
@@ -1519,15 +1480,6 @@ class AiSecurityObservationPostgresIntegrationTest {
                 "select count(*) from ai_security_artifacts where active = true",
                 Map.of(),
                 Integer.class));
-    }
-
-    private String wildcardRoleOutcome(Tenant tenant, UUID runId) {
-        return tenantExecution.run(tenant, () -> jdbc.queryForObject("""
-                select decision
-                  from ai_grid_assessments
-                 where run_id = :runId
-                   and policy_id = 'EXAMPLE_WILDCARD_AGENT_ROLE'
-                """, Map.of("runId", runId), String.class));
     }
 
     private ObservationEnvelopeV1 evidenceEnvelope(

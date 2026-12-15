@@ -1,6 +1,7 @@
 package com.prototype.vulnwatch.aisecurity.service;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -24,15 +25,15 @@ class AiGridPolicyCatalogServiceTest {
             new AiGridPredicateEngine(), mock(AuditEventService.class));
 
     @Test
-    void rejectsAResourceFamilyThatIsNotInTheGovernedCatalog() {
-        when(jdbc.queryForObject(anyString(), any(Map.class), org.mockito.ArgumentMatchers.eq(Integer.class)))
-                .thenAnswer(invocation -> invocation.getArgument(0, String.class).contains("resource_family_definitions") ? 0 : 1);
+    void rejectsAPackageThatNamesAResourceFamily() {
+        when(jdbc.queryForObject(anyString(), any(Map.class), org.mockito.ArgumentMatchers.eq(Integer.class))).thenReturn(1);
 
-        assertThrows(ResponseStatusException.class, () -> service.importDraft(command(), "test-actor"));
+        ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> service.importDraft(command(), "test-actor"));
 
-        verify(jdbc).queryForObject(contains("ai_grid_resource_family_definitions"),
-                org.mockito.ArgumentMatchers.eq(Map.of("value", "UNRECOGNIZED_FAMILY")),
-                org.mockito.ArgumentMatchers.eq(Integer.class));
+        assertTrue(error.getReason().contains("requiredResourceFamilies must be empty"), error.getReason());
+        // Resource-family scope gates are not evaluated, so the family is not even looked up.
+        verify(jdbc, org.mockito.Mockito.never()).queryForObject(contains("ai_grid_resource_family_definitions"),
+                any(Map.class), org.mockito.ArgumentMatchers.eq(Integer.class));
     }
 
     @Test
@@ -206,7 +207,7 @@ class AiGridPolicyCatalogServiceTest {
                         "{\"AWS_BEDROCK_GUARDRAIL\":[\"BEDROCK_GUARDRAILS\"],\"AZURE_AI_ACCOUNTS\":[\"AI_ACCOUNTS\"]}"),
                 "test-actor"));
         org.junit.jupiter.api.Assertions.assertFalse(later.getReason().contains("capabilitiesByNativeKind"),
-                "A complete map passes this check; the test command fails later on its unknown resource family");
+                "A complete map passes this check; the test command fails later on its resource family");
     }
 
     private AiGridPolicyCatalogService.PolicyPackageCommand multiProviderCommand(String kinds, String capabilities, String byKind) {

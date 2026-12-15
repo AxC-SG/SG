@@ -198,6 +198,29 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
         assertEquals(List.of("AGCF-SVC-003"), open(tenant, account.kind()));
     }
 
+    @Test
+    void aPartialOrDeniedIamScanNeverPassesAndNeverClosesAnOpenFinding() {
+        Tenant tenant = provision("Partial Scan Co", "partial-scan-co");
+        Fixture role = new Fixture("AGT-005", "IAM_GLOBAL", "SUPPORTING_RESOURCE", "AWS_IAM_ROLE", "", null, null, null);
+        assertEquals("FAIL", run(tenant, role, Map.of("iamEvidenceAvailable", true, "iamWildcardActions", true),
+                Instant.now(), ScopeStatus.COMPLETE));
+        assertEquals(List.of("AGCF-AGT-005"), open(tenant, role.kind()));
+
+        // The role's policies could not be read.
+        assertEquals("UNKNOWN", run(tenant, role, Map.of("iamEvidenceAvailable", false), Instant.now(), ScopeStatus.PARTIAL));
+        assertEquals(List.of("AGCF-AGT-005"), open(tenant, role.kind()), "A denied read must not close the finding");
+
+        // The IAM scan stopped early: this role reads as fixed, but the scan that read it is incomplete.
+        assertEquals("UNKNOWN", run(tenant, role, Map.of("iamEvidenceAvailable", true, "iamWildcardActions", false),
+                Instant.now(), ScopeStatus.PARTIAL));
+        assertEquals(List.of("AGCF-AGT-005"), open(tenant, role.kind()), "A partial scan must not close the finding");
+
+        // Only a complete scan confirms the fix.
+        assertEquals("PASS", run(tenant, role, Map.of("iamEvidenceAvailable", true, "iamWildcardActions", false),
+                Instant.now(), ScopeStatus.COMPLETE));
+        assertEquals(List.of(), open(tenant, role.kind()));
+    }
+
     private List<String> open(Tenant tenant, String kind) {
         return tenantExecution.run(tenant, () -> jdbc.queryForList("""
                 select f.policy_id from findings f join finding_subjects s on s.finding_id=f.id
