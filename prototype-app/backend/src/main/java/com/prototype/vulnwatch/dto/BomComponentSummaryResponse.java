@@ -28,7 +28,8 @@ public record BomComponentSummaryResponse(
         // WITHDRAWN or LEGACY_UNKNOWN. Distinct from its ACTIVE/RETIRED status, which is
         // presence itself. CONFLICTING in particular needs a human to adjudicate, so it has
         // to be visible.
-        String bomEvidenceState
+        String bomEvidenceState,
+        List<String> directDependencyKeys
  ) {
     /** A document advisory reference alone does not establish applicability. */
     @com.fasterxml.jackson.annotation.JsonProperty("vulnerable")

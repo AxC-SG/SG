@@ -333,6 +333,12 @@ export function pathForInventoryViewWithSearch(
   return appendSearchToPath(pathForInventoryView(view), values);
 }
 
+export function pathForInventoryApplication(assetId: string, returnTo?: string): string {
+  const path = `/inventory/applications/${encodeURIComponent(assetId)}`;
+  if (!returnTo?.trim()) return path;
+  return `${path}?${new URLSearchParams({ returnTo: returnTo.trim() }).toString()}`;
+}
+
 export function pathForInventoryHostAsset(assetId: string, returnTo?: string): string {
   const encodedAssetId = encodeURIComponent(assetId);
   if (!returnTo || returnTo.trim().length === 0) {

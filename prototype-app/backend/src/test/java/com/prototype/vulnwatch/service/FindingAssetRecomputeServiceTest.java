@@ -65,7 +65,7 @@ class FindingAssetRecomputeServiceTest {
     private FindingCorrelationMutationService findingCorrelationMutationService;
 
     @Mock
-    private FindingUpsertService findingUpsertService;
+    private SoftwareFindingCreationService softwareFindingCreation;
 
     private FindingAssetRecomputeService findingAssetRecomputeService;
 
@@ -84,9 +84,10 @@ class FindingAssetRecomputeServiceTest {
                 orgCveRecordService,
                 findingCorrelationAnalysisService,
                 findingCorrelationMutationService,
-                findingUpsertService
+                softwareFindingCreation
         );
         findingAssetRecomputeService.setSuppressionMutations(TestSuppressionMutations.create());
+        org.springframework.test.util.ReflectionTestUtils.setField(findingAssetRecomputeService,"applicationComponentFindings",org.mockito.Mockito.mock(ApplicationComponentFindingService.class));
     }
 
     @Test
@@ -127,4 +128,31 @@ class FindingAssetRecomputeServiceTest {
         );
         verify(findingRepository).saveAll(existingFindings);
     }
+    @Test
+    void policyControlledObservedFindingIsNotClosedWhileCreationIsDeferred() {
+        var tenant=new Tenant();tenant.setId(UUID.randomUUID());tenant.setName("tenant");
+        var asset=new Asset();asset.setTenant(tenant);asset.setType(com.prototype.vulnwatch.domain.AssetType.HOST);asset.setState(AssetState.ACTIVE);asset.setIdentifier("host");
+        var component=new com.prototype.vulnwatch.domain.InventoryComponent();component.setTenant(tenant);component.setAsset(asset);component.setPackageName("library");
+        org.springframework.test.util.ReflectionTestUtils.setField(component,"id",UUID.randomUUID());
+        var vulnerability=new com.prototype.vulnwatch.domain.Vulnerability();vulnerability.setExternalId("CVE-2099-1234");
+        org.springframework.test.util.ReflectionTestUtils.setField(vulnerability,"id",UUID.randomUUID());
+        var finding=new Finding();finding.setTenant(tenant);finding.setAsset(asset);finding.setComponent(component);finding.setVulnerability(vulnerability);finding.setStatus(FindingStatus.OPEN);
+        var policy=new RiskPolicy();
+        var target=new com.prototype.vulnwatch.domain.VulnerabilityTarget();target.setVulnerability(vulnerability);
+        var decision=new PrecedenceResolverService.CandidateDecision(target,"PURL",1,.99,java.util.Map.of(),new ApplicabilityDecisionService.ApplicabilityDecision(ApplicabilityDecisionService.ApplicabilityResult.TRUE,"confirmed",java.util.Map.of()));
+        var resolution=new PrecedenceResolverService.PrecedenceResolution(PrecedenceResolverService.FinalState.AFFECTED,decision,"confirmed",List.of(),List.of(),java.util.Map.of());
+        var assessment=new ImpactEvaluationService.ImpactAssessment(com.prototype.vulnwatch.domain.ApplicabilityState.APPLICABLE,"confirmed","confirmed",com.prototype.vulnwatch.domain.ImpactState.IMPACTED,"confirmed","confirmed",true,FindingDecisionState.AFFECTED);
+        var automation=org.mockito.Mockito.mock(com.prototype.vulnwatch.automation.FindingAutomationStore.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(findingAssetRecomputeService,"findingAutomation",automation);
+        when(automation.controlled(tenant,component)).thenReturn(true);
+        when(inventoryComponentRepository.findByAssetAndComponentStatus(asset,InventoryComponentStatus.ACTIVE)).thenReturn(List.of(component));
+        when(findingRepository.findByAsset(asset)).thenReturn(List.of(finding));when(riskPolicyService.getOrCreate(tenant)).thenReturn(policy);
+        when(findingCorrelationAnalysisService.buildCandidateDecisionsByVulnerability(org.mockito.ArgumentMatchers.eq(component),org.mockito.ArgumentMatchers.anyList(),org.mockito.ArgumentMatchers.eq(policy))).thenReturn(java.util.Map.of(vulnerability.getId(),List.of(decision)));
+        when(precedenceResolverService.resolve(List.of(decision))).thenReturn(resolution);
+        when(impactEvaluationService.evaluate(org.mockito.ArgumentMatchers.eq(resolution),org.mockito.ArgumentMatchers.eq(decision),org.mockito.ArgumentMatchers.any())).thenReturn(assessment);
+        assertEquals(1,findingAssetRecomputeService.recomputeForAsset(tenant,asset));assertEquals(FindingStatus.OPEN,finding.getStatus());
+        org.mockito.Mockito.verifyNoInteractions(softwareFindingCreation);
+        verify(automation).triggered(tenant,com.prototype.vulnwatch.automation.FindingAutomationPolicy.Trigger.INVENTORY_EVALUATED);
+    }
+
 }

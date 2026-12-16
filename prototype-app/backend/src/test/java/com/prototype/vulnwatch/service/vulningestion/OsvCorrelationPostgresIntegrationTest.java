@@ -34,6 +34,43 @@ class OsvCorrelationPostgresIntegrationTest {
     @Autowired BomInventoryReadService read;
     @Test void reviewedPackageRangesMatchAffectedVersionsAndExcludePatchedVersions() throws Exception { verifySource("OSV"); }
     @Test void githubReviewedOsvFormatArchivePublishesThroughTheSamePipeline() throws Exception { verifySource("GHSA"); }
+    @Test void legacyNullAffectedSnapshotPublishesWithoutRewritingTheReviewedRow() {
+        TenantContext.runAsPlatform(()->{
+            var run=runs.createRunningRun("OSV");
+            UUID id=UUID.randomUUID();
+            var payload=new LinkedHashMap<String,Object>();
+            payload.put("id",id);payload.put("osv_id","OSV-no-affected-fixture");
+            payload.put("ecosystem","UNKNOWN");payload.put("package_name","OSV-no-affected-fixture");
+            payload.put("summary",null);payload.put("affected_ranges",null);
+            payload.put("osv_data",Map.of("id","OSV-no-affected-fixture"));payload.put("source","osv");
+            try {
+                context.getBean(IntelligenceStagingService.class).append("OSV","OSV-no-affected-fixture",null,"osv",payload,"VALID");
+                var pkg=com.prototype.vulnwatch.client.http.OsvApiClient.OsvPackage.builder()
+                        .ecosystem("Registry"+"x".repeat(73)).name("p".repeat(281)).build();
+                var affected=new com.prototype.vulnwatch.client.http.OsvApiClient.OsvAffected();affected.setPackage_info(pkg);
+                var range=new com.prototype.vulnwatch.client.http.OsvApiClient.OsvRange();range.setType("SEMVER");
+                range.setEvents(List.of(new com.prototype.vulnwatch.client.http.OsvApiClient.OsvEvent("0",null,null),
+                        new com.prototype.vulnwatch.client.http.OsvApiClient.OsvEvent(null,"1.2.0",null)));
+                affected.setRanges(List.of(range));
+                var record=com.prototype.vulnwatch.client.http.OsvApiClient.OsvVulnerability.builder()
+                        .id("OSV-long-fields-fixture").summary("Source title ".repeat(100)).affected(List.of(affected))
+                        .severity(List.of(new com.prototype.vulnwatch.client.http.OsvApiClient.OsvSeverity("CVSS_V3","CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H")))
+                        .modified(java.time.Instant.parse("2026-12-01T00:00:00Z")).build();
+                osv.saveOsvAdvisory(pkg.getEcosystem(),pkg.getName(),record);
+                runs.completeRun(run,"completed",2,2,0,0,null);
+            } finally {IntelligenceWriteContext.endRun(run.getId());}
+            String frozen=jdbc.queryForObject("select payload::text from platform.intelligence_staged_records where sync_run_id=? and kind='OSV' and external_id='OSV-no-affected-fixture'",String.class,run.getId());
+            ReviewedIntelligenceTestSupport.publishAll(context);
+            assertEquals("[]",jdbc.queryForObject("select affected_ranges::text from platform.osv_advisories where id=?",String.class,id));
+            assertEquals("OSV-no-affected-fixture",jdbc.queryForObject("select summary from platform.osv_advisories where id=?",String.class,id));
+            assertEquals(frozen,jdbc.queryForObject("select payload::text from platform.intelligence_staged_records where sync_run_id=? and kind='OSV' and external_id='OSV-no-affected-fixture'",String.class,run.getId()));
+            assertEquals("Source title ".repeat(100).trim(),jdbc.queryForObject("select o.title from platform.vulnerability_intel_observations o join platform.vulnerabilities v on v.id=o.vulnerability_id where v.external_id='OSV-LONG-FIELDS-FIXTURE'",String.class));
+            assertEquals("Source title ".repeat(100).substring(0,500),jdbc.queryForObject("select title from platform.vulnerabilities where external_id='OSV-LONG-FIELDS-FIXTURE'",String.class));
+            assertEquals(281,jdbc.queryForObject("select length(package_name) from platform.vulnerability_targets t join platform.vulnerabilities v on v.id=t.vulnerability_id where v.external_id='OSV-LONG-FIELDS-FIXTURE'",Integer.class));
+            assertEquals(9.8,jdbc.queryForObject("select cvss_v3_score from platform.osv_advisories where osv_id='OSV-long-fields-fixture'",Double.class));
+            return null;
+        });
+    }
     @Test
     @org.springframework.security.test.context.support.WithMockUser(roles="PLATFORM_OWNER")
     void malformedTailRetainsOnlyCommittedBatchesAndNeverCompletesTheRun() throws Exception {

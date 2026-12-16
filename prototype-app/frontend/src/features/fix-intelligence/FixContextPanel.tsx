@@ -1,5 +1,5 @@
 import React from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQueries } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { AsyncSection } from '../../components/AsyncSection';
 import { formatTimestamp } from '../../lib/time';
@@ -8,35 +8,36 @@ import { fixTypeLabel, providerLabel, severityClass, titleCase } from './format'
 
 type Props = {
   cveId?: string | null;
+  cveIds?: string[];
   assetId?: string | null;
+  embedded?: boolean;
 };
 
 /**
  * Patches, workarounds and controls that apply to a CVE and/or an asset, with the asset's
  * deployment state. Context only: nothing here changes a finding's status.
  */
-export function FixContextPanel({ cveId, assetId }: Props): React.ReactElement | null {
-  const enabled = Boolean(cveId || assetId);
-  const contextQuery = useQuery({
-    queryKey: ['fix-intelligence', 'context', cveId ?? null, assetId ?? null],
-    queryFn: () => fixIntelligenceApi.context({ cveId, assetId }),
-    enabled
-  });
-  if (!enabled) return null;
-
-  const fixes = contextQuery.data?.fixes ?? [];
-  return (
-    <section className="panel fi-context ui2-fix-family" aria-label="Remediation options">
-      <h2>Remediation options</h2>
+export function FixContextPanel({ cveId, cveIds, assetId, embedded = false }: Props): React.ReactElement | null {
+  const ids = cveIds ? [...new Set(cveIds)].sort() : cveId ? [cveId] : assetId ? [null] : [];
+  const queries = useQueries({ queries: ids.map(id => ({
+    queryKey: ['fix-intelligence', 'context', id, assetId ?? null],
+    queryFn: () => fixIntelligenceApi.context({ cveId: id, assetId }),
+  })) });
+  if (!ids.length) return null;
+  const fixes = [...new Map(queries.flatMap(query => query.data?.fixes ?? []).map(fix => [fix.fixId, fix])).values()];
+  const pending = queries.some(query => query.isPending);
+  const failed = queries.some(query => query.isError);
+  if (embedded && !pending && !failed && fixes.length === 0) return null;
+  const content = <>
       <AsyncSection
-        state={!contextQuery.data ? (contextQuery.isError ? 'error' : 'pending') : fixes.length === 0 ? 'empty' : 'ready'}
+        state={fixes.length ? 'ready' : pending ? 'pending' : failed ? 'error' : 'empty'}
         loadingLabel="Loading fixes…"
-        emptyMessage={`No patch, workaround or compensating control is recorded for this ${assetId && !cveId ? 'asset' : 'CVE'}.`}
+        emptyMessage={`No patch, workaround or compensating control is recorded for this ${cveIds ? 'finding’s CVEs' : assetId && !cveId ? 'asset' : 'CVE'}.`}
         errorMessage="Fix Intelligence is unavailable right now."
-        refreshError={contextQuery.isError && contextQuery.data ? 'Remediation options could not be refreshed; showing the last loaded fixes.' : undefined}
-        onRetry={() => void contextQuery.refetch()}
+        refreshError={failed && fixes.length ? 'Some remediation options could not be loaded; showing available fixes.' : undefined}
+        onRetry={() => void Promise.all(queries.map(query => query.refetch()))}
         retryLabel="Retry remediation options"
-        retrying={contextQuery.isFetching}
+        retrying={queries.some(query => query.isFetching)}
       >
         <ul>
           {fixes.map((fix) => (
@@ -58,6 +59,6 @@ export function FixContextPanel({ cveId, assetId }: Props): React.ReactElement |
         </ul>
       </AsyncSection>
       <p className="panel-caption">Fix status is shown for context and does not change finding status.</p>
-    </section>
-  );
+  </>;
+  return embedded ? content : <section className="panel fi-context ui2-fix-family" aria-label="Remediation options"><h2>Remediation options</h2>{content}</section>;
 }

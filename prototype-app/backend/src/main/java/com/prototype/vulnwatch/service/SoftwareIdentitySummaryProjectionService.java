@@ -14,6 +14,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class SoftwareIdentitySummaryProjectionService {
 
+    private final java.util.concurrent.ConcurrentMap<UUID, Boolean> installedScopeInitialized = new java.util.concurrent.ConcurrentHashMap<>();
+
     private static final int NEAR_EOL_THRESHOLD_DAYS = EolConstants.NEAR_EOL_THRESHOLD_DAYS;
 
     private final TenantRepository tenantRepository;
@@ -90,6 +92,11 @@ public class SoftwareIdentitySummaryProjectionService {
         if (tenant == null || tenant.getId() == null) {
             return;
         }
+        // Rebuild once per tenant/node after this read-model scope change.
+        installedScopeInitialized.computeIfAbsent(tenant.getId(), ignored -> {
+            refreshTenant(tenant);
+            return true;
+        });
         tenantSchemaExecutionService.run(tenant, () -> {
             MapSqlParameterSource params = new MapSqlParameterSource().addValue("tenantId", tenant.getId());
             Long summaryCount = jdbcTemplate.queryForObject(
@@ -102,9 +109,10 @@ public class SoftwareIdentitySummaryProjectionService {
             }
             Long activeInventoryCount = jdbcTemplate.queryForObject("""
                     SELECT COUNT(*)
-                    FROM inventory_components
-                    WHERE component_status = 'ACTIVE'
-                      AND software_identity_id IS NOT NULL
+                    FROM inventory_components ic
+                    WHERE ic.component_status = 'ACTIVE'
+                    """ + InstalledSoftwareScope.and("ic") + """
+                      AND ic.software_identity_id IS NOT NULL
                     """, params, Long.class);
             if (activeInventoryCount != null && activeInventoryCount > 0L) {
                 refreshTenant(tenant);
@@ -215,6 +223,8 @@ public class SoftwareIdentitySummaryProjectionService {
                     LIMIT 1
                 ) mapping ON true
                 WHERE ic.component_status = 'ACTIVE'
+                """ + InstalledSoftwareScope.and("ic") + """
+
                   AND ic.software_identity_id IS NOT NULL
                 """ + filterClause + """
 

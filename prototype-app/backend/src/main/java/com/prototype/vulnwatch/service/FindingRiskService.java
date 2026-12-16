@@ -25,6 +25,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class FindingRiskService {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.prototype.vulnwatch.repo.FindingExposureRepository exposures;
     private final FindingsScoreService scores;
     private final FindingRiskContext context;
     private final FindingSlaService sla;
@@ -52,6 +54,19 @@ public class FindingRiskService {
 
     /** Evaluates with {@code vulnerability} in place of the finding's own (approved effective intelligence). */
     public Evaluation evaluate(Finding finding, Vulnerability vulnerability, RiskPolicy policy, Instant now) {
+        if (finding.getPackageIdentityKey()!=null && exposures!=null) {
+            Evaluation strongest = null;
+            for (var exposure : exposures.findByTenantIdAndFinding_Id(finding.getTenant().getId(),finding.getId())) {
+                if (!"AFFECTED".equals(exposure.getState())) continue;
+                Finding scoped = new Finding();
+                org.springframework.beans.BeanUtils.copyProperties(finding,scoped);
+                scoped.setPackageIdentityKey(null);scoped.setComponent(exposure.getComponent());scoped.setVulnerability(exposure.getVulnerability());
+                scoped.setIntelligenceSeverity(exposure.getSeverity());scoped.setIntelligenceInKev(exposure.getVulnerability().isInKev());scoped.setIntelligenceEpss(exposure.getVulnerability().getEpssScore());
+                Evaluation evaluated = evaluate(scoped,exposure.getVulnerability(),policy,now);
+                if (strongest==null || evaluated.score()>strongest.score()) strongest=evaluated;
+            }
+            if (strongest!=null) return strongest;
+        }
         FindingRiskContext.Resolved resolved = context.resolve(finding, vulnerability, now);
         FindingRisk risk = scores.score(policy.getFindingsScoreConfig(), resolved.attributes());
         return new Evaluation(risk, json(risk), policy.getFindingsScoreVersion(), resolved.contextValidUntil(),

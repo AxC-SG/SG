@@ -1,5 +1,7 @@
 package com.prototype.vulnwatch.service.cbom;
 
+import com.prototype.vulnwatch.service.FindingIdentity;
+import com.prototype.vulnwatch.service.FindingCreationService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.BomEvidenceState;
 import com.prototype.vulnwatch.domain.CbomComponent;
@@ -50,6 +52,8 @@ public class CbomFindingMirrorService implements com.prototype.vulnwatch.service
     private static final Logger LOG = LoggerFactory.getLogger(CbomFindingMirrorService.class);
 
     private final CbomRiskFindingRepository cbomFindings;
+    @org.springframework.beans.factory.annotation.Autowired
+    private FindingCreationService creation;
     private final FindingRepository findings;
     private final FindingWorkflowService workflow;
     private final FindingRiskService risks;
@@ -138,11 +142,17 @@ public class CbomFindingMirrorService implements com.prototype.vulnwatch.service
     private boolean mirror(Tenant tenant, CbomRiskFinding source) {
         CbomComponent asset = source.getComponent();
         Instant now = Instant.now();
-        Finding existing = findings.findByFingerprint(fingerprint(source)).orElse(null);
         if (source.getStatus() == CbomFindingStatus.OPEN
                 && asset.isActive() && source.getEvidenceState() != BomEvidenceState.WITHDRAWN) {
-            return openOrRefresh(tenant, source, existing, now);
+            var result=creation.upsert(tenant,FindingIdentity.crypto(tenant.getId(),source.getId()),()->newFinding(tenant,source,now),existing ->
+                openOrRefresh(tenant,source,existing,now) ? FindingCreationService.UpsertAction.UPDATED : FindingCreationService.UpsertAction.UNCHANGED);
+            if(result.action()==FindingCreationService.UpsertAction.CREATED) {
+                workflow.appendEvent(result.finding(),"CREATED_BY_CBOM_EVALUATION","cbom-risk-engine",
+                    "Crypto finding created from a CBOM risk evaluation",Map.of("cbomFindingId",source.getId().toString()));
+            }
+            return result.action()!=FindingCreationService.UpsertAction.UNCHANGED;
         }
+        Finding existing=creation.find(tenant,FindingIdentity.crypto(tenant.getId(),source.getId())).orElse(null);
         if (existing == null) {
             return false;
         }
@@ -164,9 +174,8 @@ public class CbomFindingMirrorService implements com.prototype.vulnwatch.service
         return true;
     }
 
-    private boolean openOrRefresh(Tenant tenant, CbomRiskFinding source, Finding existing, Instant now) {
-        Instant observedAt = source.getLastSeenAt() == null ? now : source.getLastSeenAt();
-        if (existing == null) {
+    private Finding newFinding(Tenant tenant,CbomRiskFinding source,Instant now) {
+        Instant observedAt=source.getLastSeenAt()==null ? now : source.getLastSeenAt();
             Finding finding = new Finding();
             finding.setTenant(tenant);
             finding.setFindingKind(KIND);
@@ -180,12 +189,11 @@ public class CbomFindingMirrorService implements com.prototype.vulnwatch.service
             finding.setFirstObservedAt(observedAt);
             apply(tenant, finding, source, now);
             workflow.markObserved(finding, observedAt, null);
-            finding = findings.saveAndFlush(finding);
-            workflow.appendEvent(finding, "CREATED_BY_CBOM_EVALUATION", "cbom-risk-engine",
-                    "Crypto finding created from a CBOM risk evaluation",
-                    Map.of("cbomFindingId", source.getId().toString()));
-            return true;
-        }
+        return finding;
+    }
+
+    private boolean openOrRefresh(Tenant tenant, CbomRiskFinding source, Finding existing, Instant now) {
+        Instant observedAt = source.getLastSeenAt() == null ? now : source.getLastSeenAt();
         String previousSeverity = existing.getSeverityOverride();
         boolean observedAgain = existing.getLastObservedAt() == null || observedAt.isAfter(existing.getLastObservedAt());
         boolean suppressionActive = existing.getStatus() == FindingStatus.SUPPRESSED
@@ -198,11 +206,9 @@ public class CbomFindingMirrorService implements com.prototype.vulnwatch.service
                 suppressionMutations.reopen(existing, "cbom-delta", "SUPPRESSION_REOPENED_SEVERITY_ESCALATION",
                         "CRYPTO suppression reopened because severity rose to critical");
                 workflow.markObserved(existing, observedAt, null);
-                findings.save(existing);
                 return true;
             }
             existing.touch();
-            findings.save(existing);
             return !sameSeverity(previousSeverity, existing.getSeverityOverride());
         }
         if (existing.getStatus() == FindingStatus.OPEN) {
@@ -220,7 +226,6 @@ public class CbomFindingMirrorService implements com.prototype.vulnwatch.service
         }
         apply(tenant, existing, source, now);
         existing.touch();
-        findings.save(existing);
         return true;
     }
 

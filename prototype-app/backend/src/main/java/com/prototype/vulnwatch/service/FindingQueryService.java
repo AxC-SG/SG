@@ -69,6 +69,17 @@ public class FindingQueryService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.prototype.vulnwatch.service.ownership.OwnershipPrincipalService principals;
 
+    public java.util.Optional<UUID> resolveReference(Tenant tenant, String reference) {
+        if (reference == null || reference.isBlank()) return java.util.Optional.empty();
+        try {
+            return java.util.Optional.of(UUID.fromString(reference));
+        } catch (IllegalArgumentException ignored) {
+            return tenantSchemaExecutionService.run(tenant, () ->
+                    findingRepository.findByTenant_IdAndDisplayId(tenant.getId(), reference)
+                            .map(Finding::getId));
+        }
+    }
+
     @org.springframework.transaction.annotation.Transactional(readOnly=true)
     public java.util.Optional<FindingResponse> history(Tenant tenant,UUID id) {
         return tenantSchemaExecutionService.run(tenant,() -> {
@@ -329,7 +340,7 @@ public class FindingQueryService {
                         ? finding.getSeverityOverride()
                         : finding.getIntelligenceSeverity() != null ? finding.getIntelligenceSeverity() : vulnerability != null ? vulnerability.getSeverity() : null,
                 finding.getIntelligenceInKev() != null ? finding.getIntelligenceInKev() : vulnerability != null && vulnerability.isInKev(),
-                finding.getIntelligenceRevision() > 0 ? finding.getIntelligenceEpss() : vulnerability != null ? vulnerability.getEpssScore() : null,
+                (finding.getIntelligenceRevision() > 0 || finding.getPackageIdentityKey()!=null) ? finding.getIntelligenceEpss() : vulnerability != null ? vulnerability.getEpssScore() : null,
                 finding.getRiskScore(),
                 finding.getConfidenceScore(),
                 finding.getMatchedBy(),

@@ -140,6 +140,8 @@ public class SoftwareIdentityReadService {
                     FROM inventory_components ic
                     LEFT JOIN sbom_uploads u ON u.id = ic.sbom_upload_id
                     WHERE ic.component_status = 'ACTIVE'
+                """ + InstalledSoftwareScope.and("ic") + """
+
                       AND ic.software_identity_id IS NOT NULL
                 ),
                 vulnerable_software AS (
@@ -508,7 +510,11 @@ public class SoftwareIdentityReadService {
                 join platform.package_evidence_snapshots package_snapshot on package_snapshot.id=package_publication.snapshot_id
                 where ic_package.tenant_id=:tenantId and ic_package.software_identity_id=sis.software_identity_id
                 and ic_package.component_status='ACTIVE' and ic_package.purl=mapping.original_purl
-                and exists(select 1 from jsonb_array_elements_text(package_policy.public_purl_prefixes) prefix where starts_with(ic_package.purl,prefix))
+                """).append(InstalledSoftwareScope.and("ic_package")).append("""
+
+                and exists(select 1 from package_assessments allowed_assessment where allowed_assessment.tenant_id=ic_package.tenant_id
+                    and allowed_assessment.component_id=ic_package.id and allowed_assessment.policy_revision=package_policy.revision
+                    and allowed_assessment.snapshot_id=package_publication.snapshot_id)
                 """).append(packageCondition).append(")");
         }
         if (normalizedCoverage != null) {
@@ -521,6 +527,8 @@ public class SoftwareIdentityReadService {
                                ON cvs_cov.component_id = ic_cov.id
                               AND cvs_cov.impact_state = 'IMPACTED'
                              WHERE ic_cov.component_status = 'ACTIVE'
+                """ + InstalledSoftwareScope.and("ic_cov") + """
+
                                AND ic_cov.software_identity_id = sis.software_identity_id
                          )
                         """;
@@ -532,6 +540,8 @@ public class SoftwareIdentityReadService {
                                ON f_cov.component_id = ic_cov.id
                               AND f_cov.status = 'OPEN'
                              WHERE ic_cov.component_status = 'ACTIVE'
+                """ + InstalledSoftwareScope.and("ic_cov") + """
+
                                AND ic_cov.software_identity_id = sis.software_identity_id
                          )
                         """;
@@ -563,6 +573,8 @@ public class SoftwareIdentityReadService {
                          JOIN cis ci_os
                            ON ci_os.asset_id = a_os.id
                          WHERE ic_os.component_status = 'ACTIVE'
+                """ + InstalledSoftwareScope.and("ic_os") + """
+
                            AND ic_os.software_identity_id = sis.software_identity_id
                            AND NOT EXISTS (
                                SELECT 1
@@ -627,6 +639,8 @@ public class SoftwareIdentityReadService {
                 .addValue("softwareIdentityId", softwareIdentityId);
         return new SqlFilters("""
                 WHERE ic.component_status = 'ACTIVE'
+                """ + InstalledSoftwareScope.and("ic") + """
+
                   AND ic.software_identity_id = :softwareIdentityId
                 """, params);
     }
@@ -664,11 +678,15 @@ public class SoftwareIdentityReadService {
                 LEFT JOIN inventory_components exposure_ic
                     ON exposure_ic.asset_id = ic.asset_id
                    AND exposure_ic.component_status = 'ACTIVE'
+                """ + InstalledSoftwareScope.and("exposure_ic") + """
+
                 """ : "") + """
                 LEFT JOIN component_vulnerability_states cvs
                     ON cvs.component_id = """ + (assetScopedVulnerabilities ? "exposure_ic.id" : "ic.id") + """
 
                 WHERE ic.component_status = 'ACTIVE'
+                """ + InstalledSoftwareScope.and("ic") + """
+
                   AND ic.software_identity_id IN (:softwareIdentityIds)
                 GROUP BY ic.software_identity_id
                 """, params, (ResultSet rs) -> {

@@ -798,7 +798,7 @@ public class BomIngestionOrchestrator {
             comp.setScope(blankToNull(node.path("scope").asText(null)));
             comp.setSwid(resolveSwid(node));
             comp.setHashes(writeJson(node.path("hashes")));
-            comp.setProperties(writeJson(node.path("properties")));
+            comp.setProperties(writeJson(com.prototype.vulnwatch.packageintel.PublicPackageEligibility.retainProvenance(objectMapper,node)));
             comp.setExternalReferences(resolveExternalReferences(node));
             comp.setCategory(category);
             comp.setActive(true);
@@ -860,6 +860,7 @@ public class BomIngestionOrchestrator {
                 bomComp.setScope(blankToNull(comp.getAttribute("scope")));
                 bomComp.setSwid(resolveXmlSwid(comp));
                 bomComp.setHashes(extractXmlHashes(comp));
+                bomComp.setProperties(extractXmlProvenanceProperties(comp));
                 bomComp.setExternalReferences(extractXmlExternalReferences(comp));
                 bomComp.setCategory(category);
                 bomComp.setActive(true);
@@ -1463,6 +1464,22 @@ public class BomIngestionOrchestrator {
             return tagId;
         }
         return blankToNull(BomInputLimits.xmlText(swid));
+    }
+
+    private String extractXmlProvenanceProperties(Element component) {
+        var properties=objectMapper.createArrayNode();
+        Element source=sbomParserService.xmlFirstChild(component,"properties");
+        if(source!=null) {
+            NodeList entries=source.getChildNodes();
+            for(int i=0;i<entries.getLength();i++) {
+                if(entries.item(i) instanceof Element entry) properties.addObject().put("name",entry.getAttribute("name")).put("value",entry.getTextContent());
+            }
+        }
+        Element pedigree=sbomParserService.xmlFirstChild(component,"pedigree");
+        if(pedigree!=null && pedigree.hasChildNodes()) properties.addObject().put("name","scoutgrid:internal-fork-or-modification").put("value","true");
+        Element modified=sbomParserService.xmlFirstChild(component,"modified");
+        if(modified!=null && "true".equalsIgnoreCase(modified.getTextContent().trim())) properties.addObject().put("name","scoutgrid:internal-fork-or-modification").put("value","true");
+        return writeJson(properties);
     }
 
     private String extractXmlHashes(Element componentElement) {

@@ -56,7 +56,7 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
     @Test
     void everyAvailableRuleHasCollectedEvidenceAndAHandler() throws Exception {
         database = LocalPostgresTestDatabase.provision("ai_grid_rule_integrity");
-        flyway("34").migrate();
+        flyway("40").migrate();
         Map<String, String> before = unwiredRules();
         assertEquals(89, before.size(), () -> "Unwired rules on the V34 catalog: " + before);
         assertTrue(before.keySet().containsAll(Set.of("AGCF-AWS-023", "AGCF-AWS-024", "AGCF-AWS-065",
@@ -67,13 +67,13 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
         String versionsBefore = text("select md5(string_agg((to_jsonb(v) - 'framework_mappings_json' - 'package_digest')::text, '' order by policy_id, version))"
                 + " from platform.ai_grid_policy_versions v where release_wave is distinct from 'PROVEN_RULES_1'");
 
-        flyway("39").migrate();
+        flyway("45").migrate();
         String attackPaths = text(ATTACK_PATHS);
         String severities = text(SEVERITIES);
         assertEquals(versionsBefore, text("select md5(string_agg((to_jsonb(v) - 'framework_mappings_json' - 'package_digest')::text, '' order by policy_id, version))"
                 + " from platform.ai_grid_policy_versions v where release_wave is distinct from 'PROVEN_RULES_1'"), "Immutable package versions must not change");
 
-        flyway("40").migrate();
+        flyway("46").migrate();
 
         assertEquals(attackPaths, text(ATTACK_PATHS), "Attack-path rules must not change");
         assertEquals(severities, text(SEVERITIES), "Severities and default selections must not change");
@@ -130,7 +130,7 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
                 .collect(Collectors.joining(","));
         String catalogCount = "select count(*) from platform.ai_grid_policy_distribution";
         assertEquals("180", text(catalogCount));
-        flyway("41").migrate();
+        flyway("48").migrate();
         assertEquals("152", text(catalogCount));
         for (String table : List.of("distribution", "versions", "release_decisions")) {
             assertEquals("0", text("select count(*) from platform.ai_grid_policy_" + table
@@ -157,7 +157,7 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
         // Platform V42 deletes the paused duplicates and the rules no collector can feed, folds others into
         // provider-neutral rules, and gives every remaining provider-specific rule a generic name and ID. Live logic
         // does not change; the upgrade keeps what the operator did.
-        flyway("42").migrate();
+        flyway("49").migrate();
         assertEquals("62", text(catalogCount));
         Map<String, String> renamed = Map.ofEntries(Map.entry("AGCF-AWS-004", "AGCF-AGT-009"),
                 Map.entry("AGCF-AWS-014", "AGCF-GRD-005"), Map.entry("AGCF-AWS-015", "AGCF-GRD-006"),
@@ -194,7 +194,7 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
         // Platform V43 adds seven paused hardening rules; nothing that was there changes.
         String distributionBefore = text("select md5(string_agg(to_jsonb(d)::text, '' order by policy_id)) from platform.ai_grid_policy_distribution d");
         Set<String> availableBefore = availableRules();
-        flyway("43").migrate();
+        flyway("50").migrate();
         Set<String> added = Set.of("AGCF-DAT-013", "AGCF-DAT-014", "AGCF-DAT-015", "AGCF-MDL-005", "AGCF-SVC-013",
                 "AGCF-SVC-014", "AGCF-SVC-015");
         String addedIds = added.stream().map(id -> "'" + id + "'").collect(Collectors.joining(","));
@@ -313,7 +313,7 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
     @Test
     void everyAvailableAwsRuleNamesTheTypeItsCollectorCreates() throws Exception {
         database = LocalPostgresTestDatabase.provision("ai_grid_rule_types");
-        flyway("37").migrate();
+        flyway("43").migrate();
         // AGCF-AWS-005, 006, 009 and 019 were also mistyped at V37, but their kinds came only from their packages,
         // which platforms V41 and V42 delete.
         assertEquals(Set.of("AGCF-AWS-008", "AGCF-AWS-013", "AGCF-AWS-021",

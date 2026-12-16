@@ -23,6 +23,7 @@ class BomEvaluationPostgresIntegrationTest {
         r.add("DB_URL",DB::url);r.add("DB_USERNAME",DB::username);r.add("DB_PASSWORD",DB::password);
     }
     @Autowired BomEvaluationService service;
+    @Autowired BomInventoryReadService reads;
     @Autowired TenantService tenants;
     @Autowired TenantSchemaExecutionService schemas;
     @Autowired BomIngestionRecordRepository boms;
@@ -97,6 +98,33 @@ class BomEvaluationPostgresIntegrationTest {
         });
     }
 
+    @Test void completedEmptyCandidateChecksShowNoMatchWhileStaleOrMissingInputsDoNot() {
+        var tenant=tenants.getDefaultTenant();
+        schemas.run(tenant,() -> {
+            Asset asset=new Asset();asset.setTenant(tenant);asset.setName("status fixture");asset.setIdentifier(UUID.randomUUID().toString());asset.setType(AssetType.APPLICATION);asset=assets.save(asset);
+            SbomUpload upload=new SbomUpload();upload.setTenant(tenant);upload.setAsset(asset);upload.setFormat(SbomFormat.CYCLONEDX);upload.setOriginalFilename("status.json");upload=uploads.save(upload);
+            InventoryComponent c=new InventoryComponent();c.setTenant(tenant);c.setAsset(asset);c.setSbomUpload(upload);c.setPackageName("status-fixture");c.setPurl("pkg:npm/status-fixture@1.0.0");c.setVersion("1.0.0");c.setEcosystem("npm");c=components.save(c);
+            UUID component=c.getId();var bom=bom(tenant,upload.getId());
+            assertEquals("NOT_EVALUATED",reads.getComponentDetail(tenant,component).correlationState());
+            var job=service.enqueueSoftwareReassessment(tenant,bom.getId(),"test");service.batch(tenant);
+            assertEquals("SUCCEEDED",jdbc.queryForObject("select status from bom_evaluation_jobs where id=?",String.class,job.id()));
+            assertEquals("NO_MATCH",jdbc.queryForObject("select outcome from bom_evaluation_items where job_id=?",String.class,job.id()));
+            assertEquals("NO_MATCH",reads.getComponentDetail(tenant,component).correlationState());
+            String fingerprint=jdbc.queryForObject("select input_fingerprint from bom_evaluation_items where job_id=?",String.class,job.id());
+            assertTrue(fingerprint.startsWith("software-correlation-v2:"));
+            jdbc.update("update inventory_components set last_observed_at=now(),license='MIT',is_eol=true,eol_checked_at=now(),support_phase='unsupported' where id=?",component);
+            assertEquals("NO_MATCH",reads.getComponentDetail(tenant,component).correlationState());
+            assertEquals(fingerprint,jdbc.queryForObject("select "+BomCorrelationStatus.fingerprintSql("c")+" from inventory_components c where id=?",String.class,component));
+            jdbc.update("update bom_evaluation_items set outcome='UNKNOWN' where job_id=?",job.id());
+            assertEquals("NO_MATCH",reads.getComponentDetail(tenant,component).correlationState());
+            jdbc.update("update inventory_components set version='2.0.0' where id=?",component);
+            assertEquals("NOT_EVALUATED",reads.getComponentDetail(tenant,component).correlationState());
+            jdbc.update("update inventory_components set purl='pkg:generic/status-fixture@2.0.0' where id=?",component);
+            jdbc.update("update bom_evaluation_items set input_fingerprint=(select "+BomCorrelationStatus.fingerprintSql("c")+" from inventory_components c where id=?) where job_id=?",component,job.id());
+            assertEquals("UNKNOWN",reads.getComponentDetail(tenant,component).correlationState());
+        });
+    }
+
     @Test void failedBatchRollsBackItsCheckpointAndRetainsPendingWork() {
         var tenant=tenants.getDefaultTenant();
         schemas.run(tenant,() -> {
@@ -132,7 +160,8 @@ class BomEvaluationPostgresIntegrationTest {
             service.batch(tenant);
             var done=service.list(tenant,bom.getId()).get(0);
             assertEquals(26,((Number)done.get("processed")).intValue());assertEquals("SUCCEEDED",done.get("status"));
-            assertEquals(26,((Number)done.get("warnings")).intValue());
+            assertEquals(0,((Number)done.get("warnings")).intValue());
+            assertEquals(26,jdbc.queryForObject("select count(*) from bom_evaluation_items where job_id=? and outcome='NO_MATCH'",Integer.class,accepted.id()));
             UUID selected=jdbc.queryForObject("select unit_id from bom_evaluation_items where job_id=? order by unit_id limit 1",UUID.class,accepted.id());
             var scoped=service.enqueueScope(tenant,new BomEvaluationService.ScopeRequest("COMPONENT",selected,"ALL"),"test");
             assertEquals(1,scoped.size());

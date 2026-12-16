@@ -1000,3 +1000,54 @@ Two nav items shown: `pipeline` and `platform-health`. The `quality` view key re
 `AiBomDeclaredResourceDetailPage` shows current ordered dependency paths, unresolved gaps/remediation, retained uncertain support, and a separate retired-history view. Evidence pages use the additive detail `correlation` field and the paginated `/bom/declared-resources/{resourceId}/correlation` API. Legacy associations awaiting path backfill are explicitly qualified. Active support does not imply an OPEN finding, proven deployment, or exploitability; finding status remains visible separately.
 
 Loading, failed requests, empty results, gaps, pagination, reactivation history, and retired support have distinct states and tests. Empty findings/evidence do not assert absence of risk. Upload success states that ingestion completed and that software assessment/finding creation and later AI-resource linking run asynchronously. No queue-derived assessment COMPLETE claim is rendered. See the archived release evidence (`Other Docs/Archive/ai-bom-correlation-release-evidence.md`) for browser screenshots and test results.
+
+### Unified BOM component page
+
+Software components use one versionless package reference, preserving ecosystem, namespace,
+qualifiers and subpath. Unresolved declarations and cryptographic assets retain their own
+identities rather than merging by display name. No new database table or migration is used.
+The single-version page flow and its application-to-single-component-ID fallback are removed.
+
+The page defaults to all observed versions. A top-level Version filter scopes the page to a
+specific version, while All versions restores the combined view. Version links open that same page and preset the
+evaluation target; they do not narrow the overview. The Versions attribute always lists the package's observed versions. Applications and
+vulnerability applicability remain explicit application/version records. Advisory summary
+counts deduplicate applicable advisory IDs, and findings deduplicate canonical finding IDs.
+Failures loading a member's details prevent partial aggregate actions.
+
+Imported dependency graphs retain a separate source node for every application/version and
+resolve targets only within that application. Their list view includes all returned edges,
+even when the graph preview is bounded. Needs Attention and Remediation recommendation aggregate the selected versions and label
+issues without repeating affected-version or application labels; the top-level filter controls their scope. Identical repository checks, advisory
+references and upgrade candidates are deduplicated without losing their source versions.
+Pending, unavailable and policy-excluded enrichment coverage remain explicit. Additional
+details combines metadata across all versions, deduplicating only identical evidence and
+showing no version/application footers. The top-level version filter scopes these details. Assessment differences, provenance,
+candidate evidence, release history and snapshots retain their
+source records. Repository & assessment and Build provenance each share a single table, deduplicating identical rows while retaining different scores, assessment dates, attestations and commits. Evidence records share one table of distinct coverage, provider, retrieval/assessment dates, snapshot and source-link rows, without version/application labels. Dependency declarations share one compact table of distinct package/requirement/scope rows, without version labels. Low-scoring repository checks stay in Needs Attention. Advisory references appear once under Review upstream advisories, with deduplicated links
+and no affected-version labels. The Version evidence selector stays removed. Exact
+version/application evaluation selection remains inside Evaluate
+this component and controls both evaluation and matching explanations. Enrichment eligibility remains tenant- and component-
+scoped; grouping does not authorize external lookups.
+
+Finding creation resolves each selected advisory independently to selected component IDs
+whose assessment is APPLICABLE. Unknown or not-applicable records are never included by
+falling back to a representative version. Application details and nested dependency pages
+preserve the parent page's tab, expanded details and graph/list selection when returning.
+
+Relevant checks: the inventory component and application tests, component identity and
+dependency mapping tests, package intelligence and graph tests, and `npm run build`.
+The synthetic browser journey can be run from `prototype-app/frontend` with
+`PLAYWRIGHT_CHANNEL=chrome node e2e/unified-component-journey.mjs` while Vite is running.
+
+Grouped application/component findings reuse the component intelligence remediation widget for the exact active/unknown version exposures in the finding. A single Remediation options widget combines upstream upgrade candidates, lifecycle/deprecation guidance and recorded fixes. Repository-practices and replacement-provenance recommendations are omitted from the finding view. Recorded remediation options aggregate every covered CVE and deduplicate shared fixes; upstream candidates remain labelled as unconfirmed fixes. Grouped findings show the complete version/CVE exposure list instead of a representative vulnerability panel or representative-only AI guidance.
+
+Finding affected-asset links route APPLICATION assets to `/inventory/applications/:assetId`, which reuses ApplicationDetailPanel and the application-risk API. Host assets retain the host route, and crypto assets retain their CBOM component route. The application route carries returnTo for returning to the finding and never requests host-only details.
+
+The BOM component grid uses four top scorecards (Inventory Components, Unmapped Inventory, Vulnerable, EOL Components). Mapped and BOM-type counts remain in the distribution widget. Correlation, BOM Evidence and EOL use the existing multi-select column filters, with No match covering both completed no-match and not-applicable results. Filters combine with toolbar facets and reset through Clear filters. The package-intelligence toggle/optional grid column are removed; intelligence remains on component details.
+
+
+Finding Automation uses server policies and durable runs through `/api/finding-automation`. The former local-storage rules, CVE paging, browser investigation/create loops and ServiceNow rule options are removed. The existing configuration page now offers policy scope previews, direct/investigate modes, event/schedule triggers, server save/enable/delete/execute controls, and polling run history with inline group results and retry. React Query keys include the active tenant and switching tenants unmounts drafts and selections. Browser storage contains no finding automation rule state.
+
+
+The New Auto Investigation Rule form restores independent Run investigation/Create findings controls, a typed CVE condition builder, software and asset selectors, and additional application/SBOM source selectors. The form uses server-provided tenant scope options and blocks saving selected scopes with no selected IDs. Inventory scopes can be combined; turning a scope off clears its hidden selections. Rules show scope/condition summaries and preview typed asset or application groups. Execution still queues backend jobs; investigation-only runs retain evidence in run history without creating work items.

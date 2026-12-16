@@ -1,3 +1,4 @@
+import { packageIntelligence } from '../features/package-intelligence/api';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -83,6 +84,21 @@ describe('FindingDetailPage', () => {
 
     expect(screen.getByText('Finding not available')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Back to Findings/ })).toBeInTheDocument();
+  });
+
+  it('uses component intelligence and the full exposure list instead of a representative CVE panel for grouped findings', async () => {
+    vi.spyOn(api,'listAssets').mockResolvedValue([]);
+    vi.spyOn(api,'getBomComponentDetail').mockResolvedValue({componentId:'cmp-1',assetId:'app',packageName:'glob',version:'1.0',cves:[],isEol:false} as unknown as apiClient.BomComponentDetail);
+    vi.spyOn(fixIntelligenceApi,'context').mockResolvedValue({cveId:null,assetId:null,fixes:[]});
+    vi.spyOn(packageIntelligence,'read').mockResolvedValue([]);
+    const cve=vi.spyOn(cveWorkbenchApi,'getCveDetail');
+    const ai=vi.spyOn(cveWorkbenchApi,'getSavedAiSolution');
+    renderWithFinding({...FINDING, scope:'APPLICATION_COMPONENT', exposures:[{componentId:'cmp-1',version:'1.0',purl:null,vulnerabilityId:'v1',externalId:'CVE-2026-1234',severity:'HIGH',state:'AFFECTED',lastEvaluatedAt:null}]});
+    expect(await screen.findByText('Version / CVE exposures',{exact:true})).toBeInTheDocument();
+    expect(screen.queryByText('Reference vulnerability',{exact:true})).not.toBeInTheDocument();
+    expect(screen.queryByText('Vulnerability',{exact:true})).not.toBeInTheDocument();
+    expect(cve).not.toHaveBeenCalled();expect(ai).not.toHaveBeenCalled();
+    expect(await screen.findByRole('region',{name:'Remediation options'})).toBeInTheDocument();
   });
 
   it('renders core finding details when navigated with a finding in location state', async () => {
@@ -593,6 +609,17 @@ describe('FindingDetailPage', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument());
   });
 
+  it('opens an application finding’s affected asset through application inventory without loading host details', async () => {
+    vi.spyOn(api,'listAssets').mockResolvedValue([{id:'kanra-app',name:'kanra',identifier:'urn:kanra',type:'APPLICATION',businessCriticality:'HIGH',state:'ACTIVE'}]);
+    const host=vi.spyOn(api,'getHostAssetDetail');
+    vi.spyOn(cveWorkbenchApi,'getCveDetail').mockRejectedValue(new Error('No CVE context required'));
+    vi.spyOn(cveWorkbenchApi,'getSavedAiSolution').mockResolvedValue(null as never);
+    renderWithFinding({...FINDING,assetType:'APPLICATION',assetName:'kanra',assetIdentifier:'urn:kanra'});
+    fireEvent.click(await screen.findByRole('button',{name:/Affected Assets/}));
+    expect(await screen.findByRole('link',{name:'kanra'})).toHaveAttribute('href','/inventory/applications/kanra-app?returnTo=%2Ffindings%2FF-001');
+    expect(host).not.toHaveBeenCalled();
+  });
+
   it('opens the CBOM component page from a crypto finding\'s affected asset instead of a host page', async () => {
     vi.spyOn(api, 'listAssets').mockResolvedValue([]);
     vi.spyOn(api, 'listFindingSuppressionRequests').mockResolvedValue([]);
@@ -667,7 +694,8 @@ describe('FindingDetailPage', () => {
         .mockResolvedValue({} as never);
       vi.spyOn(api, 'getFinding').mockResolvedValue({ ...FINDING, incidentId: 'INC-9' });
       renderWithFinding(FINDING);
-      fireEvent.click(await screen.findByRole('button', { name: 'Create ticket' }));
+      expect(screen.queryByRole('button', { name: 'Create ticket' })).not.toBeInTheDocument();
+      fireEvent.click(await screen.findByRole('button', { name: /\+ Create Incident/ }));
       const dialog = await screen.findByRole('dialog', { name: 'Create ticket' });
       expect(await within(dialog).findByText('SN-PAY')).toBeInTheDocument();
       fireEvent.click(within(dialog).getByRole('button', { name: 'Create ticket' }));

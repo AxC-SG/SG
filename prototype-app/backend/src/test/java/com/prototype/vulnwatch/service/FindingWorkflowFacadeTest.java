@@ -72,6 +72,8 @@ class FindingWorkflowFacadeTest {
 
     @BeforeEach
     void setUp() {
+        var creationJdbc=org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        org.mockito.Mockito.lenient().when(creationJdbc.queryForObject(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq(Boolean.class),org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.any())).thenReturn(true);
         facade = new FindingWorkflowFacade(
                 findingRepository,
                 componentVulnerabilityStateRepository,
@@ -82,7 +84,7 @@ class FindingWorkflowFacadeTest {
                 orgCveRecordService,
                 new ObjectMapper().registerModule(new JavaTimeModule()),
                 tenantSchemaExecutionService,
-                new FindingUpsertService(findingRepository)
+                new SoftwareFindingCreationService(new FindingCreationService(findingRepository,creationJdbc))
         );
         facade.setSuppressionMutations(TestSuppressionMutations.create());
         doAnswer(invocation -> invocation.getArgument(1, java.util.function.Supplier.class).get())
@@ -696,9 +698,9 @@ class FindingWorkflowFacadeTest {
                 .thenReturn(states);
         when(findingRepository.findByVulnerability_Id(vulnerabilityId))
                 .thenReturn(existing);
-        when(findingRepository.findFirstByComponent_IdAndVulnerability_Id(any(), any())).thenAnswer(invocation -> {
-            UUID componentId = invocation.getArgument(0);
-            UUID scopedVulnerabilityId = invocation.getArgument(1);
+        when(findingRepository.findSoftwareIdentity(any(), any(), any())).thenAnswer(invocation -> {
+            UUID componentId = invocation.getArgument(1);
+            UUID scopedVulnerabilityId = invocation.getArgument(2);
             return existing.stream()
                     .filter(finding -> finding.getComponent() != null
                             && Objects.equals(finding.getComponent().getId(), componentId)
@@ -739,8 +741,11 @@ class FindingWorkflowFacadeTest {
             String version
     ) {
         Asset asset = new Asset();
+        asset.setTenant(tenant);
+        setField(asset,"id",UUID.randomUUID());
         asset.setName(assetName);
         InventoryComponent component = new InventoryComponent();
+        component.setTenant(tenant);
         setField(component, "id", UUID.randomUUID());
         component.setAsset(asset);
         component.setPackageName(packageName);
@@ -761,8 +766,11 @@ class FindingWorkflowFacadeTest {
 
     private InventoryComponent uncorrelatedComponent() {
         Asset asset = new Asset();
+        asset.setTenant(tenant);
+        setField(asset,"id",UUID.randomUUID());
         asset.setName("manual-asset");
         InventoryComponent component = new InventoryComponent();
+        component.setTenant(tenant);
         setField(component, "id", UUID.randomUUID());
         component.setAsset(asset);
         component.setPackageName("manual-pkg");
@@ -778,6 +786,7 @@ class FindingWorkflowFacadeTest {
         f.setComponent(component);
         f.setVulnerability(vulnerability);
         f.setStatus(status);
+        f.setFingerprint(FindingIdentity.software(tenant.getId(), component.getAsset().getId(), component.getId(), vulnerability.getId()).fingerprint());
         f.setFirstObservedAt(Instant.now().minusSeconds(86400));
         return f;
     }

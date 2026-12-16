@@ -1,6 +1,6 @@
+import { FindingComponentRemediation } from '../features/findings/FindingComponentRemediation';
 import { SUPPRESSION_KIND_LABEL, hasExpiry, suppressionKind } from '../features/findings/suppressionKind';
 import { CryptoTicketAttempts } from '../features/findings/CryptoTicketAttempts';
-import { FindingCreateTicketAction } from '../features/findings/FindingCreateTicketAction';
 import { FindingTicketDialog } from '../features/findings/FindingTicketDialog';
 import { canCreateFindingTicket } from '../features/findings/ticketRouting';
 import { OwnerChangedSinceTicketNote } from '../features/findings/OwnerChangedSinceTicketNote';
@@ -12,7 +12,7 @@ import React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { ExceptionType, Finding } from '../features/findings/types';
-import { pathForCbomComponent, pathForVulnRepoView, pathForInventoryHostAsset, pathForInventoryViewWithSearch, type VulnerabilityIntelRouteView } from '../app/routes';
+import { pathForCbomComponent, pathForVulnRepoView, pathForInventoryHostAsset, pathForInventoryApplication, pathForInventoryViewWithSearch, type VulnerabilityIntelRouteView } from '../app/routes';
 import { ApiError, apiRequest, api } from '../api/client';
 import { AsyncSection } from '../components/AsyncSection';
 import { Dialog } from '../components/Dialog';
@@ -206,7 +206,7 @@ function isAccessOrMissing(error: unknown): boolean {
 }
 
 // findingRef is the route identifier. Router state still supplies the record when present; otherwise the
-// record is looked up directly. The lookup accepts UUIDs today; display-ID lookup is owned by N01.
+// record is looked up directly. The tenant-scoped lookup accepts UUIDs and display IDs.
 export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) {
   const actor = useActor();
   const navigate = useNavigate();
@@ -290,9 +290,10 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
     enabled: Boolean((isCryptoFinding || exceptionState === 'REQUESTED' || policyRequest) && currentFinding?.id && canMutateFinding),
   });
   // A crypto finding's vulnerabilityId is a CBOM rule id, so it must not drive CVE lookups.
-  const findingVulnId = isCryptoFinding ? undefined : currentFinding?.vulnerabilityId;
+  const findingVulnId = isCryptoFinding || currentFinding?.scope === 'APPLICATION_COMPONENT' ? undefined : currentFinding?.vulnerabilityId;
   const findingAssetIdentifier = currentFinding?.assetIdentifier;
   const findingAssetName = currentFinding?.assetName;
+  const findingAssetType = currentFinding?.assetType;
 
   async function onVerificationCompleted(message: string) {
     if (!currentFinding) return;
@@ -330,6 +331,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
       );
       if (match) {
         setHostAssetId(match.id);
+        if (findingAssetType === 'APPLICATION' || match.type === 'APPLICATION') return;
         try {
           const detail = await api.getHostAssetDetail(match.id);
           setHostAsset(detail.host);
@@ -342,7 +344,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
     }).finally(() => {
       setLoadingHostContext(false);
     });
-  }, [findingAssetIdentifier, findingAssetName]);
+  }, [findingAssetIdentifier, findingAssetName, findingAssetType]);
 
   if (!currentFinding) {
     const lookupError = lookupQuery.error;
@@ -653,6 +655,9 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
 
   // ─── render ────────────────────────────────────────────────────────────────
 
+  const affectedAssetPath = (id: string, type?: string) => type === 'APPLICATION'
+    ? pathForInventoryApplication(id, `${location.pathname}${location.search}`)
+    : pathForInventoryHostAsset(id, `${location.pathname}${location.search}`);
   const cve = currentFinding.vulnerabilityId;
   const ownership = currentFinding.ownership;
 
@@ -661,6 +666,8 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
     try { return JSON.parse(currentFinding.evidence ?? '{}') as Record<string, unknown>; }
     catch { return {} as Record<string, unknown>; }
   })();
+  const componentExposures = currentFinding.exposures ?? [];
+  const isComponentFinding = currentFinding.scope === 'APPLICATION_COMPONENT';
   const isGroupedFinding = Boolean(evidencePayload.groupedFinding);
   const affectedAssetsFromEvidence = (Array.isArray(evidencePayload.affectedAssets)
     ? evidencePayload.affectedAssets
@@ -748,13 +755,6 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
 
       <FindingTicketDialog findingId={currentFinding.id} isOpen={ticketDialogOpen} onClose={() => setTicketDialogOpen(false)}
         onCreated={() => void api.getFinding(currentFinding.id).then(setCurrentFinding)} />
-
-      <FindingCreateTicketAction
-        findingId={currentFinding.id}
-        status={currentFinding.status}
-        incidentId={currentFinding.incidentId}
-        onCreated={() => void api.getFinding(currentFinding.id).then(setCurrentFinding)}
-      />
 
       {currentFinding.incidentId && <OwnerChangedSinceTicketNote findingId={currentFinding.id} ownership={currentFinding.ownership} />}
 
@@ -954,7 +954,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                   )}
                 </KVRow>
                 <KVRow label="Version">
-                  <span className="mono">{currentFinding.packageVersion || '—'}</span>
+                  <span className="mono">{isComponentFinding ? [...new Set(componentExposures.filter(e => e.state === 'AFFECTED').map(e => e.version))].join(', ') || '—' : currentFinding.packageVersion || '—'}</span>
                 </KVRow>
                 {relevantFix?.softwareEntities?.[0]?.ecosystem && (
                   <KVRow label="Vendor / Ecosystem">
@@ -1123,11 +1123,14 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
             {currentFinding.malicious ? (
               <MaliciousPackagePanel finding={currentFinding} canAttest={canMutateFinding} onClosed={setCurrentFinding}
                 onTicketCreated={() => void api.getFinding(currentFinding.id).then(setCurrentFinding)} />
+            ) : isComponentFinding ? (
+              <FindingComponentRemediation finding={currentFinding} assetId={hostAssetId} />
             ) : (
               <FixContextPanel cveId={currentFinding.vulnerabilityId} assetId={hostAssetId} />
             )}
 
-            <Panel title="Vulnerability">
+            {isComponentFinding && <Panel title="Version / CVE exposures"><div className="table-scroll"><table className="data-table"><thead><tr><th>Version</th><th>CVE</th><th>Severity</th><th>Status</th></tr></thead><tbody>{componentExposures.map(e => <tr key={`${e.componentId}:${e.vulnerabilityId}`}><td>{e.version || '—'}</td><td><button type="button" className="btn-link" onClick={() => navigate(pathForVulnRepoView('org-cves', e.externalId))}>{e.externalId}</button></td><td>{e.severity}</td><td>{e.state}</td></tr>)}</tbody></table></div></Panel>}
+            {!isComponentFinding && <Panel title="Vulnerability">
               <div className="fd3-kv-table">
                 <KVRow label="CVE ID">
                   <button className="fd3-cve-link" onClick={() => navigate(pathForVulnRepoView('org-cves' as VulnerabilityIntelRouteView, cve))}>
@@ -1158,10 +1161,10 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                   <KVRow label="Last Modified">{fmtDate(cveDetail.summary.modifiedAt)}</KVRow>
                 )}
               </div>
-            </Panel>
+            </Panel>}
             </>)}
 
-            {aiSolution?.data && (
+            {!isComponentFinding && aiSolution?.data && (
               <Panel title="Remediation Guidance">
                 {aiSolution.data.bottom_line && (
                   <div className="fd3-solution-summary">
@@ -1223,7 +1226,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                 <thead>
                   <tr style={{ background: 'var(--dp-surface-2)', borderBottom: '2px solid var(--dp-border)' }}>
                     <th style={{ padding: '8px 16px', textAlign: 'left', fontWeight: 600, fontSize: 11, color: 'var(--dp-text-2)', letterSpacing: '0.06em' }}>ASSET ID</th>
-                    <th style={{ padding: '8px 16px', textAlign: 'left', fontWeight: 600, fontSize: 11, color: 'var(--dp-text-2)', letterSpacing: '0.06em' }}>HOST NAME</th>
+                    <th style={{ padding: '8px 16px', textAlign: 'left', fontWeight: 600, fontSize: 11, color: 'var(--dp-text-2)', letterSpacing: '0.06em' }}>ASSET NAME</th>
                     <th style={{ padding: '8px 16px', textAlign: 'left', fontWeight: 600, fontSize: 11, color: 'var(--dp-text-2)', letterSpacing: '0.06em' }}>SOFTWARE</th>
                     <th style={{ padding: '8px 16px', textAlign: 'left', fontWeight: 600, fontSize: 11, color: 'var(--dp-text-2)', letterSpacing: '0.06em' }}>VERSION</th>
                     <th style={{ padding: '8px 16px', textAlign: 'left', fontWeight: 600, fontSize: 11, color: 'var(--dp-text-2)', letterSpacing: '0.06em' }}>TYPE</th>
@@ -1233,12 +1236,12 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                   {isGroupedFinding && affectedAssetsFromEvidence.length > 0
                     ? affectedAssetsFromEvidence.map((a, i) => (
                         <tr key={i} style={{ borderBottom: '1px solid var(--dp-border)', cursor: a.assetId ? 'pointer' : 'default' }}
-                          onClick={() => a.assetId && navigate(pathForInventoryHostAsset(a.assetId))}>
+                          onClick={() => a.assetId && navigate(affectedAssetPath(a.assetId, a.assetType ?? currentFinding.assetType))}>
                           <td style={{ padding: '10px 16px', fontFamily: 'monospace', fontSize: 11, color: 'var(--dp-text-2)' }}>
                             {a.assetIdentifier || (a.componentId ? a.componentId.slice(0, 8).toUpperCase() : '—')}
                           </td>
                           <td style={{ padding: '10px 16px', fontWeight: 500, color: a.assetId ? 'var(--dp-accent)' : 'var(--dp-text)' }}>
-                            {a.assetName || '—'}
+                            {a.assetId ? <Link className="fd3-asset-link" to={affectedAssetPath(a.assetId, a.assetType ?? currentFinding.assetType)} onClick={event => event.stopPropagation()}>{a.assetName || '—'}</Link> : a.assetName || '—'}
                           </td>
                           <td style={{ padding: '10px 16px', fontFamily: 'monospace', fontSize: 12 }}>{a.packageName || '—'}</td>
                           <td style={{ padding: '10px 16px', fontFamily: 'monospace', fontSize: 12 }}>{a.version || '—'}</td>
@@ -1249,13 +1252,13 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                         <tr style={{ borderBottom: '1px solid var(--dp-border)', cursor: (cbomComponentId || hostAssetId) ? 'pointer' : 'default' }}
                           onClick={() => {
                             if (cbomComponentId) navigate(pathForCbomComponent(cbomComponentId, `${location.pathname}${location.search}`));
-                            else if (hostAssetId) navigate(pathForInventoryHostAsset(hostAssetId));
+                            else if (hostAssetId) navigate(affectedAssetPath(hostAssetId, currentFinding.assetType));
                           }}>
                           <td style={{ padding: '10px 16px', fontFamily: 'monospace', fontSize: 11, color: 'var(--dp-text-2)' }}>
                             {currentFinding.assetIdentifier || '—'}
                           </td>
                           <td style={{ padding: '10px 16px', fontWeight: 500, color: hostAssetId && !cbomComponentId ? 'var(--dp-accent)' : 'var(--dp-text)' }}>
-                            {currentFinding.assetName || '—'}
+                            {hostAssetId && !cbomComponentId ? <Link className="fd3-asset-link" to={affectedAssetPath(hostAssetId, currentFinding.assetType)} onClick={event => event.stopPropagation()}>{currentFinding.assetName || '—'}</Link> : currentFinding.assetName || '—'}
                           </td>
                           <td style={{ padding: '10px 16px', fontFamily: 'monospace', fontSize: 12 }}>
                             {cbomComponentId ? (
@@ -1265,7 +1268,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                               </Link>
                             ) : (currentFinding.packageName || '—')}
                           </td>
-                          <td style={{ padding: '10px 16px', fontFamily: 'monospace', fontSize: 12 }}>{currentFinding.packageVersion || '—'}</td>
+                          <td style={{ padding: '10px 16px', fontFamily: 'monospace', fontSize: 12 }}>{isComponentFinding ? [...new Set(componentExposures.filter(e => e.state === 'AFFECTED').map(e => e.version))].join(', ') || '—' : currentFinding.packageVersion || '—'}</td>
                           <td style={{ padding: '10px 16px', color: 'var(--dp-text-2)', fontSize: 12 }}>{fmt(currentFinding.assetType)}</td>
                         </tr>
                       )

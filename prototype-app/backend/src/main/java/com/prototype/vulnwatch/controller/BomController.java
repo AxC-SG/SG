@@ -71,6 +71,22 @@ public class BomController {
         this.bomSourceReadService = bomSourceReadService;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.prototype.vulnwatch.service.ApplicationComponentFindingCommands componentFindingCommands;
+
+    @PostMapping("/component-findings/preview")
+    @PreAuthorize("hasAnyRole('TENANT_ADMIN','SECURITY_ANALYST')")
+    public com.prototype.vulnwatch.service.ApplicationComponentFindingCommands.Preview previewComponentFindings(
+            @RequestBody com.prototype.vulnwatch.service.ApplicationComponentFindingCommands.Request request) {
+        return componentFindingCommands.preview(workspaceService.getWorkspace(),request);
+    }
+    @PostMapping("/component-findings")
+    @PreAuthorize("hasAnyRole('TENANT_ADMIN','SECURITY_ANALYST')")
+    public com.prototype.vulnwatch.service.ApplicationComponentFindingCommands.Result createComponentFindings(
+            @RequestBody com.prototype.vulnwatch.service.ApplicationComponentFindingCommands.Request request) {
+        return componentFindingCommands.create(workspaceService.getWorkspace(),request,requestActorService.currentActor().userId());
+    }
+
     /**
      * POST /api/bom/fetch
      * Fetch a BOM from a remote URL and ingest it.

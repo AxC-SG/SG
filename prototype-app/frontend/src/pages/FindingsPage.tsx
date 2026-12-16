@@ -6,7 +6,7 @@ import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import ReactDOM from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
-import { pathForFindingDetail, pathForConnectView, pathForVulnRepoView } from '../app/routes';
+import { pathForFindingDetail, pathForConnectView } from '../app/routes';
 import { DEFAULT_EXPIRING_SOON_DAYS } from '../features/findings/types';
 import type {
   ExceptionState,
@@ -54,7 +54,6 @@ const COL_VIS_KEY = 'findings-col-vis-v2';
 
 const ALL_COLUMNS = [
   { key: 'findingId',      label: 'Finding ID',    alwaysVisible: true  },
-  { key: 'cveId',          label: 'CVE ID',         alwaysVisible: true  },
   { key: 'asset',          label: 'Asset',          alwaysVisible: false },
   { key: 'owner',          label: 'Owner',          alwaysVisible: false },
   { key: 'ownershipStatus', label: 'Ownership Status', alwaysVisible: false },
@@ -77,7 +76,7 @@ const ALL_COLUMNS = [
 type ColKey = typeof ALL_COLUMNS[number]['key'];
 
 const DEFAULT_VISIBLE: ColKey[] = [
-  'findingId', 'cveId', 'asset', 'owner', 'ownershipStatus', 'supportGroup', 'package',
+  'findingId', 'asset', 'owner', 'ownershipStatus', 'supportGroup', 'package',
   'severity', 'status', 'creationSource', 'risk', 'priority', 'assignedTo', 'dueDate', 'incidentId',
 ];
 
@@ -612,7 +611,6 @@ function PerSourceFindingsPage() {
     if (key==='status')   return colFilters.status.length>0;
     if (key==='creationSource') return colFilters.creationSource.length>0;
     if (key==='findingId') return !!colFilters.findingId;
-    if (key==='cveId')    return !!colFilters.cveId;
     if (key==='asset')    return !!colFilters.asset;
     if (key==='owner')    return !!colFilters.owner;
     if (key==='package')  return !!colFilters.package;
@@ -627,7 +625,6 @@ function PerSourceFindingsPage() {
     else if (key==='status') setColFilter('status',[]);
     else if (key==='creationSource') setColFilter('creationSource',[]);
     else if (key==='findingId') setColFilter('findingId','');
-    else if (key==='cveId')  setColFilter('cveId','');
     else if (key==='asset')  setColFilter('asset','');
     else if (key==='owner') setColFilter('owner','');
     else if (key==='package') setColFilter('package','');
@@ -853,11 +850,11 @@ function PerSourceFindingsPage() {
           <ApplicationPrincipalPicker label="Assigned to" value={colFilters.assignee || null}
             onChange={(id) => setColFilter('assignee', id ?? '')} />
         )}
-        {(['findingId','cveId','asset','owner','package','incidentId'] as readonly string[]).includes(colKey) && (
+        {(['findingId','asset','owner','package','incidentId'] as readonly string[]).includes(colKey) && (
           <input autoFocus className="fpl-col-filter-input"
             placeholder={`Search ${columns.find(c=>c.key===colKey)?.label}…`}
             value={(colFilters as unknown as Record<string,string>)[colKey] ?? ''}
-            onChange={e=>setColFilter(colKey as 'findingId'|'cveId'|'asset'|'owner'|'package'|'incidentId', e.target.value)}
+            onChange={e=>setColFilter(colKey as 'findingId'|'asset'|'owner'|'package'|'incidentId', e.target.value)}
           />
         )}
         {colKey==='risk' && (
@@ -925,11 +922,6 @@ function PerSourceFindingsPage() {
         {row.findingKind === 'CRYPTO' && <> <span className="status-badge status-badge--cbom" title="Cryptographic finding from a CBOM">Crypto</span></>}
       </>
     );
-    // A crypto finding carries its rule id here; there is no CVE record to open.
-    if (key==='cveId' && row.findingKind === 'CRYPTO') return <span className="mono fpl-cve-text">{row.vulnerabilityId || '—'}</span>;
-    if (key==='cveId') return row.vulnerabilityId
-      ? <Link to={pathForVulnRepoView('org-cves', row.vulnerabilityId)} className="fpl-cve-link">{row.vulnerabilityId}</Link>
-      : <span className="mono fpl-cve-text">—</span>;
     if (key==='asset') return <div><div className="fpl-cell-main">{row.assetName}</div><div className="fpl-cell-sub">{fmt(row.assetType)}</div></div>;
     if (key==='owner') return (
       <div>
@@ -946,7 +938,8 @@ function PerSourceFindingsPage() {
     if (key==='supportGroup') return ownershipSupportGroup(row)
       ? <span className="fpl-assigned">{ownershipSupportGroup(row)}</span>
       : <span className="fpl-empty">—</span>;
-    if (key==='package') return <div><div className="fpl-cell-main">{row.packageName}</div><div className="fpl-cell-sub mono">{row.packageVersion}</div></div>;
+
+    if (key==='package') return <div><div className="fpl-cell-main">{row.packageName}</div><div className="fpl-cell-sub mono">{row.scope === 'APPLICATION_COMPONENT' ? [...new Set(row.exposures?.filter(e => e.state === 'AFFECTED').map(e => e.version))].join(', ') : row.packageVersion}</div></div>;
     if (key==='severity') return (
       <span className="cve-source-badges">
         <span className={severityClass(row.severity)}>{row.severity}</span>
@@ -1407,7 +1400,7 @@ function PerSourceFindingsPage() {
                   </td>
                   {visColDefs.map(c=>(
                     <td key={c.key} className="fpl-td"
-                      onClick={c.key==='findingId'||c.key==='cveId'?e=>e.stopPropagation():undefined}>
+                      onClick={c.key==='findingId'?e=>e.stopPropagation():undefined}>
                       {renderCell(row,c.key)}
                     </td>
                   ))}

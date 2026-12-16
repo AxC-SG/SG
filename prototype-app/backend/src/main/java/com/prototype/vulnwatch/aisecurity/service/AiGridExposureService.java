@@ -188,10 +188,7 @@ public class AiGridExposureService {
         for (Candidate candidate:candidates.values()) {
             String group=candidate.template().id()+"|"+candidate.rootCause();
             UUID findingId=sharedFindings.get(group);
-            if (findingId==null) findingId=jdbc.query("select f.id from findings f join finding_subjects fs on fs.finding_id=f.id "
-                    + "where f.finding_kind='AI_EXPOSURE' and f.policy_id=:policyId and fs.subject_type='ARTIFACT' "
-                    + "and fs.subject_role='ROOT_CAUSE' and fs.subject_id=:root order by f.created_at,f.id limit 1",
-                    Map.of("policyId",candidate.template().id(),"root",candidate.rootCause()),rs -> rs.next() ? rs.getObject(1,UUID.class) : null);
+            if (findingId==null) findingId=findingService.findForRoot(tenant,candidate.template().id(),candidate.rootCause());
             if (findingId!=null) findingService.attachPath(tenant,findingId,candidate.finding(persistedPaths.get(candidate.fingerprint())));
         }
         int closed=closeAbsentFromCompleteRun(tenant,runId,epochId,asOf,observed,authoritative);

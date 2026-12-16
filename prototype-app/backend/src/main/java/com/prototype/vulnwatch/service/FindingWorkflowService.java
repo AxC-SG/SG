@@ -709,6 +709,7 @@ public class FindingWorkflowService {
 
         List<Finding> toPersist = new ArrayList<>();
         for (Finding finding : findings) {
+            if (ApplicationComponentFindingService.grouped(finding)) continue;
             if (finding.getConsecutiveMisses() < policy.getAutoCloseRequiredConsecutiveMisses()) {
                 continue;
             }

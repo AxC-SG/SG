@@ -598,6 +598,8 @@ export function connectFixtureFor(rawUrl, method = 'GET', body = null) {
   if (feedTrigger) return trigger(`sync-run-vi-${feedTrigger[1].toLowerCase()}-new`, `${feedTrigger[1]} staging queued (fixture).`);
 
   // Configurations: risk policy, ownership, suppression
+  if (isGet && path === '/finding-automation/scope-options') return ok({ assets: [], applications: [], software: [], bomSources: [] });
+  if (isGet && ['/finding-automation/policies', '/finding-automation/runs'].includes(path)) return ok([]);
   if (path === '/risk-policy') return ok(isGet ? riskPolicy : { ...riskPolicy, ...json });
   if (path === '/risk-policy/recompute-findings-scores') return ok({ queued: 1284 });
   if (path === '/risk-policy/auto-close/execute-now') return ok({ updated: 17 });

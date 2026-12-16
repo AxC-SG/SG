@@ -14,6 +14,8 @@ import org.springframework.http.HttpStatus;
 /** Durable, tenant-scoped work snapshots. Each batch commits its results and checkpoint together. */
 @Service
 public class BomEvaluationService {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.prototype.vulnwatch.automation.FindingAutomationStore findingAutomation;
     private final JdbcTemplate jdbc;
     private final BomIngestionRecordRepository boms;
     private final FindingComponentRecomputeService software;
@@ -66,12 +68,12 @@ public class BomEvaluationService {
             // Use persisted source contributions; never correlate an unrelated application by package name.
             jdbc.update("""
                 insert into bom_evaluation_items(tenant_id,job_id,unit_kind,unit_id,input_fingerprint)
-                select distinct ?,?,'SOFTWARE',c.id,md5(to_jsonb(c)::text)
+                select distinct ?,?,'SOFTWARE',c.id,%s
                 from inventory_components c where c.tenant_id=? and c.component_status='ACTIVE' and (
                     c.sbom_upload_id=(select sbom_upload_id from bom_ingestion_records where id=? and tenant_id=?)
                     or exists(select 1 from bom_component_contributions x where x.tenant_id=? and x.bom_id=?
                         and x.inventory_component_id=c.id and x.contribution_state='SUPPORTED'))
-                """,tenant.getId(),id,tenant.getId(),bomId,tenant.getId(),tenant.getId(),bomId);
+                """.formatted(BomCorrelationStatus.fingerprintSql("c")),tenant.getId(),id,tenant.getId(),bomId,tenant.getId(),tenant.getId(),bomId);
             jdbc.update("""
                 insert into bom_evaluation_items(tenant_id,job_id,unit_kind,unit_id,input_fingerprint)
                 select ?,?,'CRYPTO',id,component_fingerprint from cbom_components
@@ -97,7 +99,7 @@ public class BomEvaluationService {
                         where j.tenant_id=current.tenant_id and j.bom_id=current.bom_id and j.status='SUCCEEDED'
                         and j.context_fingerprint=current.context_fingerprint and previous.unit_kind=i.unit_kind
                         and previous.unit_id=i.unit_id and previous.input_fingerprint=i.input_fingerprint
-                        and previous.status='DONE' and previous.outcome in ('APPLICABLE','NOT_APPLICABLE'))
+                        and previous.status='DONE' and previous.outcome in ('APPLICABLE','NOT_APPLICABLE','NO_MATCH'))
                     """,id);
                 jdbc.update("update bom_evaluation_jobs set processed=? where id=?",skipped,id);
                 event(tenant,id,"INFO","INCREMENTAL_SCOPE",skipped+" unchanged, conclusive software results reused. Unknown, AI and time-sensitive crypto evidence is re-evaluated.");
@@ -113,6 +115,20 @@ public class BomEvaluationService {
             event(tenant,id,"INFO","QUEUED","Evaluation queued; source evidence and analyst decisions are preserved.");
             if(gaps!=null && gaps>0) event(tenant,id,"WARNING","UNMAPPED_COMPONENTS",gaps+" document entries have no resolved inventory identity; applicability remains unknown.");
             return new Accepted(id,bomId);
+        });
+    }
+
+    /** Administrative software-only recovery; leaves AI declarations and crypto policy evaluations untouched. */
+    public Accepted enqueueSoftwareReassessment(Tenant tenant,UUID bomId,String actor) {
+        return tx.execute(status -> {
+            jdbc.queryForObject("select pg_advisory_xact_lock(hashtextextended(?,0))",Object.class,tenant.getId()+":"+bomId);
+            if(Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from bom_evaluation_jobs where tenant_id=? and bom_id=? and status in ('QUEUED','RUNNING'))",Boolean.class,tenant.getId(),bomId)))
+                throw new ResponseStatusException(HttpStatus.CONFLICT,"An evaluation is already active for this BOM");
+            Accepted accepted=enqueue(tenant,bomId,"ALL",actor,"MANUAL");
+            jdbc.update("delete from bom_evaluation_items where tenant_id=? and job_id=? and unit_kind<>'SOFTWARE'",tenant.getId(),accepted.id());
+            jdbc.update("update bom_evaluation_jobs set total=(select count(*) from bom_evaluation_items where job_id=?) where tenant_id=? and id=?",accepted.id(),tenant.getId(),accepted.id());
+            event(tenant,accepted.id(),"INFO","SOFTWARE_REASSESSMENT","Software correlation inputs are being reassessed; AI and crypto units are excluded.");
+            return accepted;
         });
     }
 
@@ -266,10 +282,14 @@ public class BomEvaluationService {
                     String outcome="AI".equals(kind)?(aiWritesEnabled?"DECLARATION_RECONCILED":"NOT_EVALUATED"):"POLICY_EVALUATED";
                     if("AI".equals(kind) && aiWritesEnabled && Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from ai_bom_correlation_gaps where tenant_id=? and declared_resource_id=? and resolved_at is null)",Boolean.class,tenant.getId(),unit))) outcome="UNKNOWN";
                     if("SOFTWARE".equals(kind)) {
-                        outcome=jdbc.queryForObject("select case when count(*) filter(where applicability_state='APPLICABLE')>0 then 'APPLICABLE' when count(*)=0 then 'UNKNOWN' when bool_and(applicability_state='NOT_APPLICABLE') then 'NOT_APPLICABLE' else 'UNKNOWN' end from component_vulnerability_states where tenant_id=? and component_id=?",String.class,tenant.getId(),unit);
+                        outcome=jdbc.queryForObject("select case when count(*) filter(where applicability_state='APPLICABLE')>0 then 'APPLICABLE' when count(*)=0 then 'NO_MATCH' when bool_and(applicability_state='NOT_APPLICABLE') then 'NOT_APPLICABLE' else 'UNKNOWN' end from component_vulnerability_states where tenant_id=? and component_id=?",String.class,tenant.getId(),unit);
+                    }
+                    if("NO_MATCH".equals(outcome)) {
+                        String purl=jdbc.queryForObject("select purl from inventory_components where tenant_id=? and id=?",String.class,tenant.getId(),unit);
+                        if(!BomCorrelationStatus.exactPackage(purl)) outcome="UNKNOWN";
                     }
                     if("UNKNOWN".equals(outcome)||"NOT_EVALUATED".equals(outcome)) unknownCount++;
-                    if("SOFTWARE".equals(kind)) jdbc.update("update bom_evaluation_items set input_fingerprint=(select md5(to_jsonb(c)::text) from inventory_components c where c.id=? and c.tenant_id=?) where job_id=? and unit_kind=? and unit_id=?",unit,tenant.getId(),id,kind,unit);
+                    if("SOFTWARE".equals(kind)) jdbc.update("update bom_evaluation_items set input_fingerprint=(select "+BomCorrelationStatus.fingerprintSql("c")+" from inventory_components c where c.id=? and c.tenant_id=?) where job_id=? and unit_kind=? and unit_id=?",unit,tenant.getId(),id,kind,unit);
                     jdbc.update("update bom_evaluation_items set status='DONE',outcome=?,evaluated_at=clock_timestamp() where job_id=? and unit_kind=? and unit_id=?",outcome,id,kind,unit);
                 }
                 long[] softwareCounts=changedFindings(tenant,"findings","component_id","updated_at",softwareIds,batchStarted);
@@ -282,6 +302,7 @@ public class BomEvaluationService {
                 if(pending!=null && pending==0) {
                     jdbc.update("update bom_evaluation_jobs set status='SUCCEEDED',phase='COMPLETED',completed_at=clock_timestamp(),updated_at=clock_timestamp() where id=?",id);
                     event(tenant,id,"SUCCESS","COMPLETED","Evaluation completed. Unknown applicability and evidence gaps are not a clean security result.");
+                    if(findingAutomation!=null)findingAutomation.triggered(tenant,com.prototype.vulnwatch.automation.FindingAutomationPolicy.Trigger.SBOM_EVALUATED);
                 }
             });
         } catch(RuntimeException failure) {
@@ -330,7 +351,7 @@ public class BomEvaluationService {
         String inputs=jdbc.queryForObject("select coalesce(required_revision::text,'0') from platform.tenant_intelligence_processing where tenant_id=?",String.class,tenant.getId());
         String policy=jdbc.queryForObject("select md5(coalesce(string_agg(to_jsonb(p)::text,',' order by p.id),'')) from risk_policies p where tenant_id=?",String.class,tenant.getId());
         var rules=rulePackages.effective(tenant);
-        return "bom-evaluator-1:"+revision+":"+inputs+":"+policy+":"+rules.digest()+":"+rules.parametersJson()+":"+java.time.LocalDate.now(java.time.ZoneOffset.UTC);
+        return "bom-evaluator-2:"+revision+":"+inputs+":"+policy+":"+rules.digest()+":"+rules.parametersJson()+":"+java.time.LocalDate.now(java.time.ZoneOffset.UTC);
     }
 
     private void event(Tenant tenant,UUID job,String level,String code,String message) {

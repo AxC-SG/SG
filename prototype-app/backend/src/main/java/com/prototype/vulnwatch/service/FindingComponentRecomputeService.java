@@ -37,6 +37,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class FindingComponentRecomputeService {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.prototype.vulnwatch.automation.FindingAutomationStore findingAutomation;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ApplicationComponentFindingService applicationComponentFindings;
 
     private final FindingRepository findingRepository;
     private final ComponentVulnerabilityStateRepository componentVulnerabilityStateRepository;
@@ -55,7 +59,7 @@ public class FindingComponentRecomputeService {
     private final VulnerabilitySourceFilterConfigService vulnerabilitySourceFilterConfigService;
     private final VulnerabilityIntelSummarySourceRepository vulnerabilityIntelSummarySourceRepository;
     private final TenantSchemaExecutionService tenantSchemaExecutionService;
-    private final FindingUpsertService findingUpsertService;
+    private final SoftwareFindingCreationService softwareFindingCreation;
     private CanonicalSuppressionMutationService suppressionMutations;
 
     public FindingComponentRecomputeService(
@@ -76,7 +80,7 @@ public class FindingComponentRecomputeService {
             VulnerabilitySourceFilterConfigService vulnerabilitySourceFilterConfigService,
             VulnerabilityIntelSummarySourceRepository vulnerabilityIntelSummarySourceRepository,
             TenantSchemaExecutionService tenantSchemaExecutionService,
-            FindingUpsertService findingUpsertService
+            SoftwareFindingCreationService softwareFindingCreation
     ) {
         this.findingRepository = findingRepository;
         this.componentVulnerabilityStateRepository = componentVulnerabilityStateRepository;
@@ -95,7 +99,7 @@ public class FindingComponentRecomputeService {
         this.vulnerabilitySourceFilterConfigService = vulnerabilitySourceFilterConfigService;
         this.vulnerabilityIntelSummarySourceRepository = vulnerabilityIntelSummarySourceRepository;
         this.tenantSchemaExecutionService = tenantSchemaExecutionService;
-        this.findingUpsertService = findingUpsertService;
+        this.softwareFindingCreation = softwareFindingCreation;
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -190,6 +194,7 @@ public class FindingComponentRecomputeService {
                 touchedVulnerabilityIds.addAll(result.touchedVulnerabilityIds());
             }
             entityManager.flush();
+            if(findingAutomation!=null)findingAutomation.triggered(tenantId,com.prototype.vulnwatch.automation.FindingAutomationPolicy.Trigger.INVENTORY_EVALUATED);
             if (!touchedVulnerabilityIds.isEmpty() && (inventoryRollups == null
                     || !inventoryRollups.enqueueOrgCveRollups(tenantId, touchedVulnerabilityIds))) {
                 orgCveRecordService.refreshForTenantAndVulnerabilities(tenantId, touchedVulnerabilityIds);
@@ -210,7 +215,7 @@ public class FindingComponentRecomputeService {
             List<Finding> prefetchedFindings,
             List<ComponentVulnerabilityState> prefetchedStates
     ) {
-        List<Finding> existing = prefetchedFindings == null ? findingRepository.findByComponent(component) : prefetchedFindings;
+        List<Finding> existing = (prefetchedFindings == null ? findingRepository.findByComponent(component) : prefetchedFindings).stream().filter(f -> !ApplicationComponentFindingService.grouped(f) && f.getIntelligenceMergedIntoId()==null).toList();
         List<ComponentVulnerabilityState> existingStates = prefetchedStates == null
                 ? tenantSchemaExecutionService.run(tenant, () -> componentVulnerabilityStateRepository.findByComponent(component))
                 : prefetchedStates;
@@ -220,6 +225,7 @@ public class FindingComponentRecomputeService {
                 || component.getComponentStatus() != InventoryComponentStatus.ACTIVE) {
             resolveInactiveComponentAssessments(existingStates, now);
             resolveInactiveComponentFindings(existing, policy, component, now);
+            applicationComponentFindings.reconcileComponent(tenant, component);
             return new ComponentRecomputeResult(0, touchedVulnerabilityIds);
         }
 
@@ -322,6 +328,8 @@ public class FindingComponentRecomputeService {
             final PrecedenceResolverService.CandidateDecision selectedForUpsert = findingSelected;
             final String evidenceForUpsert = evidence;
 
+            // Policy-controlled findings are created by durable jobs; retain observed exposure and lifecycle evidence.
+            if(findingAutomation!=null && !MaliciousAdvisories.isMalicious(vulnerability) && findingAutomation.controlled(tenant,component)) { activeVulnerabilityIds.add(vulnerability.getId()); continue; }
             Finding candidate = findingCorrelationMutationService.createFinding(
                     tenant,
                     component.getAsset(),
@@ -339,7 +347,7 @@ public class FindingComponentRecomputeService {
             candidate.setIntelligenceInKev(effective.isInKev());
             evaluationFence.stamp(candidate);
             String nextPrecedenceTrace = toJson(resolution.precedenceTrace());
-            FindingUpsertService.UpsertResult upsertResult = findingUpsertService.upsert(candidate, existingFinding -> {
+            FindingCreationService.UpsertResult upsertResult = softwareFindingCreation.upsert(candidate, existingFinding -> {
                 boolean returningToEligibility=!"ELIGIBLE".equals(existingFinding.getIntelligenceEligibility());
                 boolean reopened = !returningToEligibility && (existingFinding.getStatus() == FindingStatus.RESOLVED
                         || existingFinding.getStatus() == FindingStatus.AUTO_CLOSED);
@@ -385,7 +393,7 @@ public class FindingComponentRecomputeService {
                 }
 
                 if (!changed) {
-                    return FindingUpsertService.UpsertAction.UNCHANGED;
+                    return FindingCreationService.UpsertAction.UNCHANGED;
                 }
                 existingFinding.setDecisionState(nextDecisionState);
                 existingFinding.setMatchedBy(nextMatchedBy);
@@ -394,12 +402,12 @@ public class FindingComponentRecomputeService {
                 findingCorrelationMutationService.setEvidenceWithVex(existingFinding, evidenceForUpsert);
                 existingFinding.setPrecedenceTrace(nextPrecedenceTrace);
                 existingFinding.touch();
-                return reopened ? FindingUpsertService.UpsertAction.REOPENED : FindingUpsertService.UpsertAction.UPDATED;
+                return reopened ? FindingCreationService.UpsertAction.REOPENED : FindingCreationService.UpsertAction.UPDATED;
             });
             finding = upsertResult.finding();
             existingByVulnerability.put(vulnerability.getId(), finding);
             activeVulnerabilityIds.add(vulnerability.getId());
-            if (upsertResult.action() == FindingUpsertService.UpsertAction.CREATED) {
+            if (upsertResult.action() == FindingCreationService.UpsertAction.CREATED) {
                 createdFindings.add(finding);
             }
         }
@@ -484,6 +492,7 @@ public class FindingComponentRecomputeService {
                     )
             );
         }
+        applicationComponentFindings.reconcileComponent(tenant, component);
         return new ComponentRecomputeResult(activeVulnerabilityIds.size(), touchedVulnerabilityIds);
     }
 

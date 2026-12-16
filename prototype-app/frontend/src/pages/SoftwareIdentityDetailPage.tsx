@@ -1,4 +1,3 @@
-import { PackageIntelligencePanel } from '../features/package-intelligence/PackageIntelligencePanel';
 import { Pager } from '../components/QueueControls';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import React from 'react';
@@ -20,15 +19,14 @@ type Props = {
   softwareIdentityId: string;
 };
 
-type DetailTab = 'versions' | 'assets' | 'vulnerabilities' | 'findings' | 'fixes';
+type DetailTab = 'overview' | 'assets' | 'vulnerabilities' | 'findings' | 'fixes';
 
 const VERSION_COLUMNS: DataTableColumn[] = [
   { id: 'version', label: 'Version', header: 'Version', initialSize: 180 },
-  { id: 'hosts', label: 'Installed Hosts', header: 'Installed Hosts', initialSize: 140 },
   { id: 'assets', label: 'Assets', header: 'Assets', initialSize: 110 },
-  { id: 'rows', label: 'Rows', header: 'Rows', initialSize: 90 },
   { id: 'cves', label: 'CVEs', header: 'CVEs', initialSize: 90 },
   { id: 'findings', label: 'Findings', header: 'Findings', initialSize: 100 },
+  { id: 'eolDate', label: 'EOL Date', header: 'EOL Date', initialSize: 140 },
   { id: 'lifecycle', label: 'Lifecycle', header: 'Lifecycle', initialSize: 150 },
   { id: 'lastObserved', label: 'Last Observed', header: 'Last Observed', initialSize: 170 }
 ];
@@ -203,7 +201,11 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
   const navigate = useNavigate();
   const [findingPagination, setFindingPagination] = React.useState({ identity: softwareIdentityId, page: 0 });
   const findingsPage = findingPagination.identity === softwareIdentityId ? findingPagination.page : 0;
-  const [activeTab, setActiveTab] = React.useState<DetailTab>('versions');
+  const [assetFilter, setAssetFilter] = React.useState({ identity: softwareIdentityId, version: '', search: '' });
+  const assetVersion = assetFilter.identity === softwareIdentityId ? assetFilter.version : '';
+  const assetSearch = assetFilter.identity === softwareIdentityId ? assetFilter.search : '';
+  const assetListRef = React.useRef<HTMLDivElement>(null);
+  const [activeTab, setActiveTab] = React.useState<DetailTab>('overview');
   const [findingMessage, setFindingMessage] = React.useState('');
   const [metadata, setMetadata] = React.useState<SoftwareIdentityMetadata>(() => defaultMetadata(softwareIdentityId));
   const [draftMetadata, setDraftMetadata] = React.useState<SoftwareIdentityMetadata>(() => defaultMetadata(softwareIdentityId));
@@ -234,7 +236,7 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
   });
 
   const detail = detailQuery.data ?? null;
-  usePageHeader(detail ? { title: detail.displayName } : null);
+  usePageHeader({ title: 'Inventory' });
   const vulnerabilities = React.useMemo(
     () => vulnerabilitiesQuery.data?.items ?? [],
     [vulnerabilitiesQuery.data?.items]
@@ -438,14 +440,21 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
     });
   }, []);
 
-  const allAssetIds = React.useMemo(() => (detail?.assets ?? []).map((a) => a.componentId), [detail?.assets]);
+  const visibleAssets = React.useMemo(() => (detail?.assets ?? []).filter(asset =>
+    (!assetVersion || (asset.version || 'unknown-version') === assetVersion) &&
+    (!assetSearch.trim() || [asset.assetName, asset.assetIdentifier, asset.packageName, asset.version, asset.assetType, asset.sourceSystem]
+      .some(value => value?.toLowerCase().includes(assetSearch.trim().toLowerCase())))
+  ), [detail?.assets, assetVersion, assetSearch]);
+  const allAssetIds = React.useMemo(() => visibleAssets.map(a => a.componentId), [visibleAssets]);
   const allAssetsSelected = allAssetIds.length > 0 && allAssetIds.every((id) => selectedComponentIds.has(id));
   const someAssetsSelected = !allAssetsSelected && allAssetIds.some((id) => selectedComponentIds.has(id));
 
   const toggleAllAssets = React.useCallback(() => {
     setSelectedComponentIds((current) => {
       const allSelected = allAssetIds.every((id) => current.has(id));
-      return allSelected ? new Set() : new Set(allAssetIds);
+      const next = new Set(current);
+      allAssetIds.forEach(id => { if (allSelected) next.delete(id); else next.add(id); });
+      return next;
     });
   }, [allAssetIds]);
 
@@ -469,9 +478,11 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
     id: version.version || 'unknown-version',
     cells: {
       version: { content: version.version || '-' },
-      hosts: { content: version.assetCount.toLocaleString() },
-      assets: { content: version.assetCount.toLocaleString() },
-      rows: { content: version.componentCount.toLocaleString() },
+      assets: { content: <button type="button" className="btn-link" aria-label={`Show assets for version ${version.version || 'unknown'}`} onClick={() => {
+        setAssetFilter({ identity: softwareIdentityId, version: version.version || 'unknown-version', search: '' });
+        assetListRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      }}>{version.assetCount.toLocaleString()}</button> },
+      eolDate: { content: version.eolDate || '—' },
       cves: { content: version.openVulnerabilityCount.toLocaleString() },
       findings: { content: version.openFindingCount.toLocaleString() },
       lifecycle: {
@@ -485,9 +496,9 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
       },
       lastObserved: { content: formatDateTime(version.lastObservedAt) }
     }
-  })), [detail?.versions]);
+  })), [detail?.versions, softwareIdentityId]);
 
-  const assetRows = React.useMemo<DataTableRow[]>(() => (detail?.assets ?? []).map((asset) => ({
+  const assetRows = React.useMemo<DataTableRow[]>(() => visibleAssets.map((asset) => ({
     id: asset.componentId,
     cells: {
       select: {
@@ -522,7 +533,7 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
       findings: { content: asset.openFindingCount.toLocaleString() },
       lastObserved: { content: formatDateTime(asset.lastObservedAt) }
     }
-  })), [detail?.assets, navigate, selectedComponentIds, softwareIdentityId, toggleComponent]);
+  })), [visibleAssets, navigate, selectedComponentIds, softwareIdentityId, toggleComponent]);
 
   const vulnerabilityRows = React.useMemo<DataTableRow[]>(() => vulnerabilities.map((item) => ({
     id: item.recordId,
@@ -648,7 +659,7 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
       key: 'eol-versions',
       title: 'Update EOL versions',
       description: `${eolVersionCount.toLocaleString()} version${eolVersionCount !== 1 ? 's are' : ' is'} end-of-life or approaching EOL.`,
-      onClick: () => setActiveTab('versions'),
+      onClick: () => setActiveTab('assets'),
     });
   }
   if (criticalAssets.length > 0 && vulnerabilities.length > 0) {
@@ -660,74 +671,68 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
     });
   }
 
-  const tabLabel = activeTab === 'versions' ? 'Versions'
-    : activeTab === 'assets' ? 'Installed Assets'
+  const tabLabel = activeTab === 'assets' ? 'Installed Assets'
     : activeTab === 'vulnerabilities' ? 'CVEs'
     : activeTab === 'findings' ? 'Findings'
     : 'Fixes';
 
   return (
     <section className="inventory-page-shell software-detail-page ui2-inventory-family">
-      <PageFreshnessStatus
-        updatedAt={latestDataUpdate}
-        isRefreshing={detailRefreshing}
-        refreshLabel="Refreshing software identity details while keeping current context visible…"
-      />
-
-      <button type="button" className="btn-link sdi-back-link" onClick={() => navigate(pathForInventoryView('software-identities'))}>
-        ← Back to Software Entities
-      </button>
-
-      <div className="fd3-topbar">
-        <span aria-hidden="true">📦</span>
-        <span className="fd3-finding-id mono">
-          {detail.vendor && detail.product && detail.vendor.toLowerCase() !== detail.product.toLowerCase() ? (
-            <>
-              <span className="sdi-title-vendor">{detail.vendor}</span>
-              <span className="sdi-title-sep">/</span>
-              <span className="sdi-title-product">{detail.product}</span>
-            </>
-          ) : (
-            <span className="sdi-title-product">{detail.displayName}</span>
-          )}
-        </span>
-        <span className="panel-caption">
-          {detail.versionCount.toLocaleString()} {detail.versionCount === 1 ? 'version' : 'versions'} observed
-          {detail.lastObservedAt ? <> · last seen <strong>{timeAgo(detail.lastObservedAt)}</strong></> : null}
-          {detail.sourceSystems.length > 0 ? <> · discovered via <strong>{detail.sourceSystems[0]}</strong></> : null}
-        </span>
-        <div style={{ flex: 1 }} />
-        <div className="fd3-actions">
-          {detail.ecosystems[0] ? <span className="cvd-signal-pill">{detail.ecosystems[0]}</span> : null}
-          <span className={`sdi-hero-pill ${eolVersionCount > 0 ? 'sdi-hero-pill--danger' : detail.nearEolComponentCount > 0 ? 'sdi-hero-pill--warn' : 'sdi-hero-pill--ok'}`}>
-            {lifecycleLabel(detail.eolComponentCount, detail.nearEolComponentCount, detail.unknownEolComponentCount)}
-          </span>
+      <div className="software-component-back">
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate(pathForInventoryView('software-identities'))}>
+          ← Back to Installed Software
+        </button>
+      </div>
+      <div className="panel software-component-hero">
+        <div className="software-component-heading">
+          <h2>{detail.displayName}</h2>
+          {detail.versionCount === 1 && detail.versions[0]?.version ? <span className="software-component-version">{detail.versions[0].version}</span> : null}
+          <span className={_lifecycleClassName(detail)}>{lifecycleLabel(detail.eolComponentCount, detail.nearEolComponentCount, detail.unknownEolComponentCount)}</span>
+          <div className="mono panel-caption software-component-identity">{detail.purl || detail.cpe23 || detail.canonicalKey}</div>
+          <div className="software-component-badges">
+            {detail.ecosystems.map(value => <span key={value} className="status-pill status-auto_closed">{value}</span>)}
+            {detail.sourceSystems.map(value => <span key={value} className="status-pill status-suppressed">{value}</span>)}
+            <span className="panel-caption">Last observed {timeAgo(detail.lastObservedAt)}</span>
+          </div>
+        </div>
+        <div className="software-component-stats">
+          {([
+            ['Versions', detail.versionCount, 'assets'],
+            ['Installed Assets', detail.assetCount, 'assets'],
+            ['Total CVEs', detail.openVulnerabilityCount, 'vulnerabilities'],
+            ['EOL Releases', detail.versions.filter(version => version.isEol).length, 'assets'],
+          ] as const).map(([label, value, tab]) => (
+            <button key={label} type="button" className="panel software-component-stat" aria-label={`${value.toLocaleString()} ${label}`} onClick={() => setActiveTab(tab)}>
+              <strong>{value.toLocaleString()}</strong><span className="panel-caption">{label}</span>
+            </button>
+          ))}
         </div>
       </div>
+      <PageFreshnessStatus updatedAt={latestDataUpdate} isRefreshing={detailRefreshing} refreshLabel="Refreshing software identity details while keeping current context visible…" />
 
-      <div className="fd3-tab-bar" role="tablist" aria-label="Software identity sections">
-        {(['versions', 'assets', 'vulnerabilities', 'findings', 'fixes'] as DetailTab[]).map((tab) => (
+      <div className="software-component-tabs" role="group" aria-label="Software identity sections">
+        {(['overview', 'assets', 'vulnerabilities', 'findings', 'fixes'] as DetailTab[]).map((tab) => (
           <button
             key={tab}
             type="button"
-            className={`fd3-tab${activeTab === tab ? ' fd3-tab--active' : ''}`}
+            className={`software-component-tab${activeTab === tab ? ' is-active' : ''}`}
+            aria-pressed={activeTab === tab}
             onClick={() => setActiveTab(tab)}
           >
-            {tab === 'versions' ? 'Versions'
+            {tab === 'overview' ? 'Overview'
               : tab === 'assets' ? 'Installed Assets'
               : tab === 'vulnerabilities' ? 'CVEs'
               : tab === 'findings' ? 'Findings'
               : 'Fixes'}
-            <span className="fd3-tab-count">
-              {tab === 'versions' ? versionRows.length
-                : tab === 'assets' ? assetRows.length
+            {tab !== 'overview' && <span className="software-component-tab-count">
+              {tab === 'assets' ? detail.assetCount
                 : tab === 'vulnerabilities' ? vulnerabilityRows.length
                 : tab === 'findings' ? (findingsQuery.data?.totalItems ?? detail.openFindingCount ?? 0)
                 : fixRecordsQuery.data?.length ?? 0}
-            </span>
+            </span>}
           </button>
         ))}
-        <div className="fd3-tab-spacer" />
+        <div className="software-component-tab-spacer" />
         <button
           type="button"
           className="btn btn-primary software-detail-create-findings-btn"
@@ -741,15 +746,47 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
         </button>
       </div>
 
-      {activeTab === 'versions' ? <PackageIntelligencePanel subjectId={softwareIdentityId} kind="software" /> : null}
 
-      <div className="fd3-body">
-        <div className="fd3-col fd3-col-right">
-          <Panel title={tabLabel}>
-            {activeTab === 'versions' ? (
-              <TableOrEmpty rows={versionRows} columns={VERSION_COLUMNS} storageKey={`software-identity-versions:v2:${softwareIdentityId}`} empty="No versions are currently associated with this software identity." />
-            ) : activeTab === 'assets' ? (
-              <TableOrEmpty rows={assetRows} columns={assetColumns} storageKey={`software-identity-assets:v5:${softwareIdentityId}`} empty="No assets are currently associated with this software identity." />
+
+      <div className={`software-component-body${activeTab === 'overview' ? ' software-component-body--overview' : ''}`}>
+        <div className="software-component-content">
+          {activeTab === 'overview' ? (
+            <div className="software-component-overview">
+              <Panel title="Details">
+                {[
+                  ['Name', detail.displayName], ['Vendor', detail.vendor], ['Product', detail.product],
+                  ['Versions', detail.versionCount.toLocaleString()], ['Installed assets', detail.assetCount.toLocaleString()],
+                  ['Software rows', detail.componentCount.toLocaleString()], ['Identity', detail.purl || detail.cpe23 || detail.canonicalKey],
+                  ['Last observed', formatDateTime(detail.lastObservedAt)],
+                ].map(([label, value]) => <div className="software-component-detail-row" key={label}><span>{label}</span><span>{value || '—'}</span></div>)}
+              </Panel>
+              <Panel title="EOL & Lifecycle">
+                {[
+                  ['Status', lifecycleLabel(detail.eolComponentCount, detail.nearEolComponentCount, detail.unknownEolComponentCount)],
+                  ['EOL software rows', detail.eolComponentCount.toLocaleString()], ['Near EOL software rows', detail.nearEolComponentCount.toLocaleString()],
+                  ['Unknown lifecycle rows', detail.unknownEolComponentCount.toLocaleString()], ['EOL product', detail.eolSlug],
+                ].map(([label, value]) => <div className="software-component-detail-row" key={label}><span>{label}</span><span>{value || '—'}</span></div>)}
+              </Panel>
+            </div>
+          ) : <Panel title={tabLabel}>
+            {activeTab === 'assets' ? (
+              <>
+                <h5>Version breakdown</h5>
+                <TableOrEmpty rows={versionRows} columns={VERSION_COLUMNS} storageKey={`software-identity-versions:v3:${softwareIdentityId}`} empty="No versions are currently associated with this software identity." />
+                <div ref={assetListRef}>
+                <h5>Installed assets</h5>
+                <div className="button-row" style={{ flexWrap: 'wrap', marginBottom: 12 }}>
+                  <label>Version <select aria-label="Filter assets by version" value={assetVersion} onChange={event => setAssetFilter({ identity: softwareIdentityId, version: event.target.value, search: assetSearch })}>
+                    <option value="">All versions</option>
+                    {detail.versions.map(version => <option key={version.version || 'unknown-version'} value={version.version || 'unknown-version'}>{version.version || 'Unknown'}</option>)}
+                  </select></label>
+                  <input aria-label="Search installed assets" placeholder="Search installed assets…" value={assetSearch} onChange={event => setAssetFilter({ identity: softwareIdentityId, version: assetVersion, search: event.target.value })} />
+                  {(assetVersion || assetSearch) && <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAssetFilter({ identity: softwareIdentityId, version: '', search: '' })}>Clear asset filters</button>}
+                </div>
+                <p className="panel-caption" role="status">Showing {visibleAssets.length} of {detail.assets.length} loaded installations{assetVersion ? ` · Version ${assetVersion === 'unknown-version' ? 'unknown' : assetVersion}` : ''}</p>
+                <TableOrEmpty rows={assetRows} columns={assetColumns} storageKey={`software-identity-assets:v5:${softwareIdentityId}`} empty={assetVersion || assetSearch ? "No installed assets match these filters." : "No assets are currently associated with this software identity."} />
+                </div>
+              </>
             ) : activeTab === 'vulnerabilities' ? (
               vulnerabilitiesQuery.isLoading ? (
                 <div className="notice">Loading CVEs...</div>
@@ -790,10 +827,10 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
             ) : (
               <SoftwareFixRecordsTable fixes={fixRecordsQuery.data} />
             )}
-          </Panel>
+          </Panel>}
         </div>
 
-        <div className="fd3-col fd3-col-left">
+        {activeTab === 'overview' && <div className="software-component-support">
           {needsAttention.length > 0 && (
             <div className="fd3-panel">
               <div className="fd3-panel-title">Needs Attention</div>
@@ -1013,7 +1050,7 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
               )}
             </Panel>
           )}
-        </div>
+        </div>}
       </div>
 
       {showFindingConfig ? (
@@ -1131,9 +1168,9 @@ function KVRow({ label, children }: { label: string; children: React.ReactNode }
 
 function Panel({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="fd3-panel">
-      <div className="fd3-panel-title">{title}</div>
-      <div className="fd3-panel-body">{children}</div>
+    <div className="panel software-component-panel">
+      <h4>{title}</h4>
+      <div>{children}</div>
     </div>
   );
 }

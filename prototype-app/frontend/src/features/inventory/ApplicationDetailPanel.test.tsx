@@ -17,7 +17,7 @@ describe('Application detail interactions', () => {
     vi.spyOn(api, 'listBomComponents').mockResolvedValue(rows);
     vi.spyOn(api, 'getApplicationCves').mockResolvedValue([]);
     vi.spyOn(api, 'listAiBomDeclaredResources').mockResolvedValue([{ id: 'model-1', bomComponentId: 'ai-model', name: 'GPT fixture', resourceKind: 'MODEL', deploymentState: 'UNVERIFIED', version: '1' } as AiBomDeclaredResource]);
-    vi.spyOn(api, 'getApplicationFindings').mockResolvedValue({ items: [{ id: 'f', displayId: 'FND-123', packageName: 'vulnerable-lib', packageVersion: '1', severity: 'HIGH', status: 'OPEN', source: 'CVE-2099-1', firstObservedAt: '2026-12-01T00:00:00Z' } as Finding], page: 0, size: 50, totalItems: 1, totalPages: 1 });
+    vi.spyOn(api, 'getApplicationFindings').mockResolvedValue({ items: [{ id: 'f', displayId: 'FND-123', packageName: 'vulnerable-lib', packageVersion: '1', severity: 'HIGH', status: 'OPEN', source: 'NVD', vulnerabilityId: 'CVE-2099-1', firstObservedAt: '2026-12-01T00:00:00Z' } as Finding], page: 0, size: 50, totalItems: 1, totalPages: 1 });
   });
   afterEach(() => vi.restoreAllMocks());
   it('opens the vulnerable subset from counts and opens the selected software component', async () => {
@@ -77,10 +77,24 @@ describe('Application detail interactions', () => {
     expect(screen.getAllByRole('button', { name: 'Vulnerable: 3' })).toHaveLength(2);
   });
 
+  it('shows all affected versions without a CVE column', async () => {
+    const exposure = (version: string, externalId: string, state = 'AFFECTED') => ({ componentId: version, version, externalId, state });
+    vi.mocked(api.getApplicationFindings).mockResolvedValue({ items: [{ id: 'group', displayId: 'F-GROUP', packageName: 'lib', packageVersion: '1.0', source: 'NVD', severity: 'HIGH', status: 'OPEN', firstObservedAt: '2026-12-01T00:00:00Z', exposures: [exposure('1.0', 'CVE-2099-1001'), exposure('2.0', 'CVE-2099-1001'), exposure('2.0', 'CVE-2099-1002'), exposure('0.1', 'CVE-2099-1000', 'CLEARED')] } as Finding], page: 0, size: 50, totalItems: 1, totalPages: 1 });
+    renderWithProviders(<ApplicationDetailPanel app={app} onBack={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Software findings: 1' }));
+    const row = (await screen.findByRole('link', { name: 'F-GROUP' })).closest('tr')!;
+    expect(screen.queryByRole('columnheader', { name: /CVE/ })).not.toBeInTheDocument();
+    expect(within(row).getByText('1.0, 2.0')).toBeInTheDocument();
+    expect(within(row).queryByText('NVD')).not.toBeInTheDocument();
+    expect(within(row).queryByText(/CVE-2099-1000/)).not.toBeInTheDocument();
+  });
+
   it('opens software findings from the count and links each finding to its detail page', async () => {
     renderWithProviders(<ApplicationDetailPanel app={app} onBack={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Software findings: 1' }));
     expect(await screen.findByRole('link', { name: 'FND-123' })).toHaveAttribute('href', expect.stringContaining('FND-123'));
+    expect(screen.queryByText('CVE-2099-1')).not.toBeInTheDocument();
+    expect(screen.queryByText('NVD')).not.toBeInTheDocument();
     expect(api.getApplicationFindings).toHaveBeenCalledWith('app', 0, 50);
   });
 });

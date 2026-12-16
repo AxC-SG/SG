@@ -31,6 +31,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class FindingAssetRecomputeService {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.prototype.vulnwatch.automation.FindingAutomationStore findingAutomation;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ApplicationComponentFindingService applicationComponentFindings;
 
     private static final Logger LOG = LoggerFactory.getLogger(FindingAssetRecomputeService.class);
 
@@ -46,7 +50,7 @@ public class FindingAssetRecomputeService {
     private final OrgCveRecordService orgCveRecordService;
     private final FindingCorrelationAnalysisService findingCorrelationAnalysisService;
     private final FindingCorrelationMutationService findingCorrelationMutationService;
-    private final FindingUpsertService findingUpsertService;
+    private final SoftwareFindingCreationService softwareFindingCreation;
     private CanonicalSuppressionMutationService suppressionMutations;
 
     public FindingAssetRecomputeService(
@@ -62,7 +66,7 @@ public class FindingAssetRecomputeService {
             OrgCveRecordService orgCveRecordService,
             FindingCorrelationAnalysisService findingCorrelationAnalysisService,
             FindingCorrelationMutationService findingCorrelationMutationService,
-            FindingUpsertService findingUpsertService
+            SoftwareFindingCreationService softwareFindingCreation
     ) {
         this.findingRepository = findingRepository;
         this.inventoryComponentRepository = inventoryComponentRepository;
@@ -76,7 +80,7 @@ public class FindingAssetRecomputeService {
         this.orgCveRecordService = orgCveRecordService;
         this.findingCorrelationAnalysisService = findingCorrelationAnalysisService;
         this.findingCorrelationMutationService = findingCorrelationMutationService;
-        this.findingUpsertService = findingUpsertService;
+        this.softwareFindingCreation = softwareFindingCreation;
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -91,7 +95,7 @@ public class FindingAssetRecomputeService {
                 InventoryComponentStatus.ACTIVE
         );
         RiskPolicy policy = riskPolicyService.getOrCreate(tenant);
-        List<Finding> existing = findingRepository.findByAsset(asset);
+        List<Finding> existing = findingRepository.findByAsset(asset).stream().filter(f -> !ApplicationComponentFindingService.grouped(f) && f.getIntelligenceMergedIntoId()==null).toList();
 
         if (asset.getState() != AssetState.ACTIVE) {
             for (Finding finding : existing) {
@@ -259,6 +263,7 @@ public class FindingAssetRecomputeService {
                 if (finding == null && !isAutomaticFindingGenerationEnabled(policy)) {
                     continue;
                 }
+                if(findingAutomation!=null && !MaliciousAdvisories.isMalicious(vulnerability) && findingAutomation.controlled(tenant,component)) { activeKeys.add(key); continue; }
                 Finding candidate = findingCorrelationMutationService.createFinding(
                         tenant,
                         asset,
@@ -272,7 +277,7 @@ public class FindingAssetRecomputeService {
                         policy
                 );
                 String nextPrecedenceTrace = toJson(resolution.precedenceTrace());
-                FindingUpsertService.UpsertResult upsertResult = findingUpsertService.upsert(candidate, existingFinding -> {
+                FindingCreationService.UpsertResult upsertResult = softwareFindingCreation.upsert(candidate, existingFinding -> {
                     boolean reopened = false;
                     boolean changed = false;
                     if (MaliciousAdvisories.awaitingRotation(existingFinding)) {
@@ -328,7 +333,7 @@ public class FindingAssetRecomputeService {
                     }
 
                     if (!changed) {
-                        return FindingUpsertService.UpsertAction.UNCHANGED;
+                        return FindingCreationService.UpsertAction.UNCHANGED;
                     }
                     existingFinding.setDecisionState(impactAssessment.findingDecisionState());
                     existingFinding.setMatchedBy(selectedForUpsert.matchedBy());
@@ -338,12 +343,12 @@ public class FindingAssetRecomputeService {
                     existingFinding.setPrecedenceTrace(nextPrecedenceTrace);
                     existingFinding.setLastObservedAt(now);
                     existingFinding.touch();
-                    return reopened ? FindingUpsertService.UpsertAction.REOPENED : FindingUpsertService.UpsertAction.UPDATED;
+                    return reopened ? FindingCreationService.UpsertAction.REOPENED : FindingCreationService.UpsertAction.UPDATED;
                 });
                 finding = upsertResult.finding();
                 existingByKey.put(key, finding);
                 activeKeys.add(key);
-                if (upsertResult.action() == FindingUpsertService.UpsertAction.CREATED) {
+                if (upsertResult.action() == FindingCreationService.UpsertAction.CREATED) {
                     createdFindings.add(finding);
                 }
             }
@@ -404,6 +409,8 @@ public class FindingAssetRecomputeService {
                 underInvestigationSignals,
                 precedenceReasonCounts
         );
+        components.forEach(component -> applicationComponentFindings.reconcileComponent(tenant, component));
+        if(findingAutomation!=null)findingAutomation.triggered(tenant,com.prototype.vulnwatch.automation.FindingAutomationPolicy.Trigger.INVENTORY_EVALUATED);
         return activeKeys.size();
     }
 

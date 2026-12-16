@@ -21,6 +21,14 @@ class IntelligencePublicationArtifactCacheTest {
             mock(ObservationIngestionService.class),mock(VexAssertionService.class),entities,
             BackgroundTaskExecutionPolicy.allowAll(),mock(PlatformTransactionManager.class));
 
+    @Test void legacyOsvNullsAdaptToStorageWithoutChangingReviewedEvidence() {
+        String original="{\"osv_id\":\"ALEA-2021:4152\",\"summary\":null,\"affected_ranges\":null,\"osv_data\":{\"affected\":null}}";
+        Map<String,Object> row=new HashMap<>();row.put("kind","OSV");row.put("payload",original);
+        com.fasterxml.jackson.databind.JsonNode payload=ReflectionTestUtils.invokeMethod(service,"preparedPayload",row,null);
+        assertTrue(payload.path("affected_ranges").isArray());assertEquals(0,payload.path("affected_ranges").size());
+        assertEquals("ALEA-2021:4152",payload.path("summary").asText());
+        assertTrue(payload.path("osv_data").path("affected").isNull());assertEquals(original,row.get("payload"));
+    }
     @Test void consecutiveArtifactKindsShareResolutionAndKeepEveryOrderedWriteAndFlush() {
         when(jdbc.queryForList(REDIRECT,UUID.class,original)).thenReturn(List.of(canonical));
         var kinds=List.of("TARGET","RULE","CONFIG","OSV","EQUIVALENCE");
@@ -60,8 +68,14 @@ class IntelligencePublicationArtifactCacheTest {
         verify(jdbc,never()).queryForList(eq(REDIRECT),eq(UUID.class),any());
         verify(jdbc).update(startsWith("insert into platform.osv_advisories "),contains("\"vulnerability_id\":\"unchanged\""));
     }
-    @Test void invalidColumnsStillFailBeforeWriting() {
-        var row=row(1,"TARGET",original);row.put("payload","{\"bad-column\":1}");page(0,List.of(row));
+    @Test void realOsvCvssColumnWithDigitIsPublishable() {
+        var row=row(1,"OSV",null);row.put("payload","{\"id\":\""+UUID.randomUUID()+"\",\"cvss_v3_score\":7.5}");page(0,List.of(row));apply();
+        verify(jdbc).update(contains("\"cvss_v3_score\"=excluded.\"cvss_v3_score\""),contains("7.5"));
+    }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"bad-column","3bad","bad\"column","bad;delete"})
+    void invalidColumnsStillFailBeforeWriting(String column) {
+        var row=row(1,"TARGET",original);row.put("payload",new ObjectMapper().createObjectNode().put(column,1).toString());page(0,List.of(row));
         assertThrows(IllegalStateException.class,this::apply);
         verify(jdbc,never()).update(anyString(),any(Object.class));
     }

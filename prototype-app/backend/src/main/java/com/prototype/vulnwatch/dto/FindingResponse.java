@@ -95,4 +95,11 @@ public record FindingResponse(
         /** {@code AiSoftwareCatalog} class of the component (for example AI_GATEWAY), or null when not AI software. */
         String aiSoftwareClass
 ) {
+    @com.fasterxml.jackson.annotation.JsonProperty("exposures")
+    public com.fasterxml.jackson.databind.JsonNode exposures() {
+        try { return new com.fasterxml.jackson.databind.ObjectMapper().readTree(evidence == null ? "{}" : evidence).path("exposures"); }
+        catch (Exception ignored) { return com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode(); }
+    }
+    @com.fasterxml.jackson.annotation.JsonProperty("scope")
+    public String scope() { return exposures().isArray() ? "APPLICATION_COMPONENT" : "EXPOSURE"; }
 }

@@ -36,6 +36,24 @@ class FindingQueryServiceTest {
     private AiBomAffectedResourceSummaryService affectedResourceSummaryService;
 
     @Test
+    void displayReferenceLookupUsesRequestedTenantAndUuidReferencesRemainSupported() {
+        Tenant tenant = new Tenant(); tenant.setId(UUID.randomUUID());
+        Finding finding = new Finding(); org.springframework.test.util.ReflectionTestUtils.setField(finding, "id", UUID.randomUUID());
+        when(findingRepository.findByTenant_IdAndDisplayId(tenant.getId(), "F-6420090A6102"))
+                .thenReturn(java.util.Optional.of(finding));
+        doAnswer(call -> call.getArgument(1, java.util.function.Supplier.class).get())
+                .when(tenantSchemaExecutionService).run(any(Tenant.class),
+                        org.mockito.ArgumentMatchers.<java.util.function.Supplier<Object>>any());
+        FindingQueryService service = new FindingQueryService(findingRepository, new ObjectMapper(),
+                tenantSchemaExecutionService, findingListProjectionService, affectedResourceSummaryService);
+        assertEquals(java.util.Optional.of(finding.getId()), service.resolveReference(tenant, "F-6420090A6102"));
+        assertEquals(java.util.Optional.of(finding.getId()), service.resolveReference(tenant, finding.getId().toString()));
+        Tenant other = new Tenant(); other.setId(UUID.randomUUID());
+        assertTrue(service.resolveReference(other, "F-6420090A6102").isEmpty());
+        assertTrue(service.resolveReference(tenant, "missing").isEmpty());
+    }
+
+    @Test
     void historicalRuntimeFindingDoesNotResolveThroughCustomerDetailLookup() {
         Tenant tenant = new Tenant();
         UUID id = UUID.randomUUID();

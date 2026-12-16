@@ -246,7 +246,10 @@ public class FindingProjectionQueryService {
             where.append(" AND confidence_score >= :minConfidence");
             params.addValue("minConfidence", filter.minConfidence());
         }
-        appendEqualsIgnoreCase(where, params, "vulnerabilityId", "vulnerability_id", filter.vulnerabilityId(), true);
+        if (filter.vulnerabilityId()!=null && !filter.vulnerabilityId().isBlank()) {
+            where.append(" AND (upper(vulnerability_id)=upper(:vulnerabilityId) OR EXISTS (select 1 from finding_exposures e join vulnerabilities v on v.id=e.vulnerability_id where e.finding_id=finding_list_projection.finding_id and upper(v.external_id)=upper(:vulnerabilityId)))");
+            params.addValue("vulnerabilityId",filter.vulnerabilityId().trim());
+        }
         appendEqualsIgnoreCase(where, params, "packageName", "package_name", filter.packageName(), false);
         appendEqualsIgnoreCase(where, params, "ecosystem", "ecosystem", filter.ecosystem(), false);
         if (filter.assigneePrincipalId() != null) {

@@ -135,6 +135,9 @@ public class TicketRoutingService {
      * and create both run this, so their hashes agree.
      */
     public Plan plan(Tenant tenant, List<UUID> findingIds, Choice choice) {
+        return plan(tenant,findingIds,choice,null,false);
+    }
+    public Plan plan(Tenant tenant,List<UUID> findingIds,Choice choice,TicketingSystem provider,boolean includeTicketed) {
         validate(choice);
         List<Map<String, Object>> rows = rows(findingIds);
         if (rows.size() != findingIds.stream().distinct().count()) {
@@ -147,13 +150,14 @@ public class TicketRoutingService {
         List<Map<String, Object>> eligible = new ArrayList<>();
         for (Map<String, Object> row : rows) {
             String reason = exclusion(row);
+            if(includeTicketed && "ALREADY_TICKETED".equals(reason))reason=null;
             if (reason != null) {
                 excluded.add(new Excluded((UUID) row.get("id"), (String) row.get("display_id"), reason));
             } else {
                 eligible.add(row);
             }
         }
-        return plan(tenant, choice, eligible, excluded);
+        return plan(tenant, choice, eligible, excluded,provider);
     }
 
     /** Why a finding gets no ticket ({@code CLOSED} or {@code ALREADY_TICKETED}), or null when it is eligible. */
@@ -177,8 +181,8 @@ public class TicketRoutingService {
                 """, array(findingIds));
     }
 
-    private Plan plan(Tenant tenant, Choice choice, List<Map<String, Object>> eligible, List<Excluded> excluded) {
-        String tenantDefault = tenantDefaultGroup(tenant);
+    private Plan plan(Tenant tenant, Choice choice, List<Map<String, Object>> eligible, List<Excluded> excluded,TicketingSystem provider) {
+        String tenantDefault = provider==null?tenantDefaultGroup(tenant):tenantDefaultGroup(tenant,provider);
 
         Map<UUID, Target> targets = new LinkedHashMap<>();
         for (Map<String, Object> row : eligible) {
@@ -265,6 +269,9 @@ public class TicketRoutingService {
     /** The explicit default group on the active connector configuration, or null. */
     public String tenantDefaultGroup(Tenant tenant) {
         TicketingSystem active = registry.activeProvider(tenant).map(TicketingProvider::system).orElse(null);
+        return tenantDefaultGroup(tenant,active);
+    }
+    public String tenantDefaultGroup(Tenant tenant,TicketingSystem active) {
         if (active == null) return null;
         String table = active == TicketingSystem.JIRA ? "jira_ticketing_configs" : "servicenow_cmdb_configs";
         List<String> values = jdbc.queryForList("SELECT default_assignment_group FROM " + table

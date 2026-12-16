@@ -65,6 +65,9 @@ public class Finding {
     @Column(name = "fingerprint", length = 64)
     private String fingerprint;
 
+    @Column(name="package_identity_key", length=1400)
+    private String packageIdentityKey;
+
     @Column(name = "workflow_class", length = 32)
     private String workflowClass;
 
@@ -355,6 +358,9 @@ public class Finding {
     public void setAssigneePrincipalId(UUID assigneePrincipalId) { this.assigneePrincipalId = assigneePrincipalId; }
     public String getFindingKind() { return findingKind; }
     public void setFindingKind(String findingKind) { this.findingKind = findingKind; }
+    public String getPackageIdentityKey() { return packageIdentityKey; }
+    public void setPackageIdentityKey(String value) { packageIdentityKey=value; }
+
     public String getFingerprint() { return fingerprint; }
     public void setFingerprint(String fingerprint) { this.fingerprint = fingerprint; }
     public String getWorkflowClass() { return workflowClass; }

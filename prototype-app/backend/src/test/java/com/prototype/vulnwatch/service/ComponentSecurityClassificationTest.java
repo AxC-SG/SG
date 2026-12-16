@@ -5,7 +5,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 class ComponentSecurityClassificationTest {
     private BomComponentSummaryResponse row(int cves,int findings,String state) {
-        return new BomComponentSummaryResponse("id","component",null,null,"AI/ML",null,"app","app",List.of("AI_BOM"),false,null,0,0,0,0,cves,state,"UNKNOWN",findings,0,0,null);
+        return new BomComponentSummaryResponse("id","component",null,null,"AI/ML",null,"app","app",List.of("AI_BOM"),false,null,0,0,0,0,cves,state,"UNKNOWN",findings,0,0,null,List.of());
     }
     @Test void includesConfirmedSoftwareVulnerabilitiesAndOpenFindingsAcrossTypes() throws Exception {
         assertTrue(row(1,0,"APPLICABLE").vulnerable());

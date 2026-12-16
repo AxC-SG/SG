@@ -18,7 +18,7 @@ export type PackageEvidence = {
     graphContext?: string;
   };
 };
-export type PackagePolicy = { enabled: boolean; publicPurlPrefixes: string[]; revision: number };
+export type PackagePolicy = { enabled: boolean; publicPurlPrefixes: string[]; revision: number; automaticPublic?: boolean; excludedPurlPrefixes?: string[] };
 export type PackageHealth = { installed: boolean; enabled: boolean; graphEnabled?: boolean; published?: number; jobs: { state: string; count: number }[] };
 export type PackageStatus = { componentId: string; state: string; checkedAt: string | null; deprecated: boolean; provenanceAvailable: boolean; licenseDifference: boolean };
 export type PlatformPackage = { id: string; system: string; name: string; version: string; snapshot_id: string | null; withdrawn: boolean | null; state: string | null; checked_at: string | null };

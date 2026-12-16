@@ -37,10 +37,18 @@ class PackageIntelligencePostgresIntegrationTest {
     @Autowired org.springframework.test.web.servlet.MockMvc http;
     @Autowired com.fasterxml.jackson.databind.ObjectMapper mapper;
     UUID component(Tenant tenant) throws Exception {return component(tenant,"example","1");}
-    UUID component(Tenant tenant,String packageName,String version) throws Exception {
+    UUID component(Tenant tenant,String packageName,String version) throws Exception { return component(tenant,packageName,version,false); }
+    UUID component(Tenant tenant,String packageName,String version,boolean fork) throws Exception {
         var binding=applications.bind(tenant,new BomApplicationService.Selection(null,UUID.randomUUID(),"Package test",BomType.SBOM,"frontend","repo"));
         String json="{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\",\"version\":1,\"components\":[{\"type\":\"library\",\"name\":\"example\",\"version\":\"1\",\"purl\":\"pkg:npm/example@1\"}]}";
         json=json.replace("example",packageName).replace("\"1\"", "\""+version+"\"").replace("@1\"","@"+version+"\"");
+        if(fork) {
+            var root=(com.fasterxml.jackson.databind.node.ObjectNode)mapper.readTree(json);
+            var node=(com.fasterxml.jackson.databind.node.ObjectNode)root.path("components").get(0);
+            node.putObject("pedigree").putArray("ancestors").addObject().put("name",packageName);
+            node.putArray("externalReferences").addObject().put("type","distribution").put("url","https://registry.npmjs.org/"+packageName+"/-/"+packageName+"-"+version+".tgz");
+            json=mapper.writeValueAsString(root);
+        }
         final byte[] content=json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         work.runScopedChecked(tenant,() -> ingestion.ingestFromUpload(tenant,BomType.SBOM,AssetType.APPLICATION,binding.assetName(),binding.assetIdentifier(),"fixture",content,"test.json",new com.prototype.vulnwatch.dto.BomSourceSelector(binding.sourceId(),null,BomSourceCompleteness.PARTIAL,Set.of(),"test")));
         return work.runScoped(tenant,()->jdbc.queryForObject("select id from inventory_components where tenant_id=? and asset_id=?",UUID.class,tenant.getId(),binding.applicationId()));
@@ -74,6 +82,38 @@ class PackageIntelligencePostgresIntegrationTest {
         assertFalse(service.hasDemand(tenant,workItem.packageId()));
         assertEquals("UNSUPPORTED",service.component(tenant,component,false).state());
         assertThrows(org.springframework.web.server.ResponseStatusException.class,()->service.policy(tenant,allowed,"stale writer"));
+    }
+    @Test void automaticRegistryProvenanceAllowsPublicPackagesButExclusionsAndForksRevokeDemand() throws Exception {
+        Tenant tenant=TenantContext.runAsPlatform(()->{
+            var created=tenants.createTenant("Automatic package tenant","auto-"+UUID.randomUUID().toString().substring(0,8),"ENTERPRISE",null);
+            provisioning.provisionNewTenant(created);return created;
+        });
+        UUID component=component(tenant,"auto-public-fixture","1.0.0");
+        work.runScoped(tenant,()->jdbc.update("""
+            update bom_components set external_references='[{"type":"distribution","url":"https://registry.npmjs.org/auto-public-fixture/-/auto-public-fixture-1.0.0.tgz"}]'::jsonb
+            where tenant_id=? and id in(select bom_component_id from bom_component_contributions where tenant_id=? and inventory_component_id=?)
+            """,tenant.getId(),tenant.getId(),component));
+        var previous=service.policy(tenant);
+        var policy=service.policy(tenant,new TenantPackageIntelligenceService.Policy(true,List.of(),previous.revision(),true,List.of()),"test");
+        platform.settings(true,false,"test");
+        assertEquals("PENDING",service.component(tenant,component,true).state());
+        UUID packageId=work.runScoped(tenant,()->jdbc.queryForObject("select package_id from component_package_mappings where tenant_id=? and component_id=?",UUID.class,tenant.getId(),component));
+        assertTrue(service.hasDemand(tenant,packageId));
+        work.runScoped(tenant,()->jdbc.update("""
+            update bom_components set properties='[{"name":"internal:fork","value":"true"}]'::jsonb
+            where tenant_id=? and id in(select bom_component_id from bom_component_contributions where tenant_id=? and inventory_component_id=?)
+            """,tenant.getId(),tenant.getId(),component));
+        assertFalse(service.hasDemand(tenant,packageId));
+        assertEquals("UNSUPPORTED",service.component(tenant,component,true).state());
+        assertEquals("UNSUPPORTED",service.statuses(tenant,List.of(component)).get(0).state());
+        work.runScoped(tenant,()->jdbc.update("update bom_components set properties='[]'::jsonb where tenant_id=?",tenant.getId()));
+        assertTrue(service.hasDemand(tenant,packageId));
+        var denied=service.policy(tenant,new TenantPackageIntelligenceService.Policy(true,List.of("pkg:npm/auto-public-fixture@"),policy.revision(),true,List.of("pkg:npm/auto-public-fixture@")),"test");
+        UUID fork=component(tenant,"auto-fork-fixture","1.0.0",true);
+        assertEquals("UNSUPPORTED",service.component(tenant,fork,true).state());
+        assertTrue(denied.automaticPublic());
+        assertFalse(service.hasDemand(tenant,packageId));
+        assertEquals("UNSUPPORTED",service.component(tenant,component,true).state());
     }
     @Test void scopeRefreshSnapshotsMembershipDeduplicatesAndSupportsCancellation() throws Exception {
         Tenant tenant=tenants.getDefaultTenant();UUID component=component(tenant);

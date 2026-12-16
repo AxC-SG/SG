@@ -207,10 +207,12 @@ public class FindingController {
     }
 
     @GetMapping("/{findingId}")
-    public ResponseEntity<FindingResponse> getById(@PathVariable UUID findingId,@RequestParam(defaultValue="false") boolean includeInactive) {
+    public ResponseEntity<FindingResponse> getById(@PathVariable String findingId,@RequestParam(defaultValue="false") boolean includeInactive) {
         Tenant tenant = workspaceService.getWorkspace();
-        if (includeInactive) return findingQueryService.history(tenant,findingId).map(ResponseEntity::ok).orElse(ResponseEntity.notFound().build());
-        return findingQueryService.listEntitiesByTenantAndIds(tenant, List.of(findingId))
+        UUID resolvedId = findingQueryService.resolveReference(tenant, findingId).orElse(null);
+        if (resolvedId == null) return ResponseEntity.notFound().build();
+        if (includeInactive) return findingQueryService.history(tenant,resolvedId).map(ResponseEntity::ok).orElse(ResponseEntity.notFound().build());
+        return findingQueryService.listEntitiesByTenantAndIds(tenant, List.of(resolvedId))
                 .stream()
                 .findFirst()
                 .map(f -> ResponseEntity.ok(findingQueryService.toResponse(f)))

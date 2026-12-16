@@ -22,6 +22,9 @@ import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface FindingRepository extends JpaRepository<Finding, UUID>, JpaSpecificationExecutor<Finding> {
+    @Query("select distinct e.finding from FindingExposure e where e.tenantId = :tenantId and e.component.id in :componentIds and e.finding.status in (com.prototype.vulnwatch.domain.FindingStatus.OPEN, com.prototype.vulnwatch.domain.FindingStatus.SUPPRESSED)")
+    List<Finding> findGroupedByComponents(@Param("tenantId") UUID tenantId,@Param("componentIds") Collection<UUID> componentIds);
+
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @Query("select f from Finding f where f.incidentId is not null order by f.id")
     List<Finding> findForIncidentSync();
@@ -44,9 +47,11 @@ public interface FindingRepository extends JpaRepository<Finding, UUID>, JpaSpec
         long getFindingCount();
     }
 
+    Optional<Finding> findByTenant_IdAndAsset_IdAndPackageIdentityKey(UUID tenantId, UUID assetId, String packageIdentityKey);
     List<Finding> findAllByOrderByUpdatedAtDesc();
+    Optional<Finding> findByTenant_IdAndDisplayId(UUID tenantId, String displayId);
+
     Optional<Finding> findByTenantAndFingerprint(Tenant tenant, String fingerprint);
-    Optional<Finding> findByFingerprint(String fingerprint);
     @Query("""
             select f
             from Finding f
@@ -100,7 +105,8 @@ public interface FindingRepository extends JpaRepository<Finding, UUID>, JpaSpec
             @Param("tenantId") UUID tenantId,
             @Param("componentIds") Collection<UUID> componentIds
     );
-    java.util.Optional<Finding> findFirstByComponent_IdAndVulnerability_Id(UUID componentId, UUID vulnerabilityId);
+    @Query("select f from Finding f where f.tenant.id=:tenantId and f.component.id=:componentId and f.vulnerability.id=:vulnerabilityId and f.findingKind='VULNERABILITY' and f.packageIdentityKey is null and f.intelligenceMergedIntoId is null")
+    Optional<Finding> findSoftwareIdentity(@Param("tenantId") UUID tenantId,@Param("componentId") UUID componentId,@Param("vulnerabilityId") UUID vulnerabilityId);
     List<Finding> findByVulnerability_Id(UUID vulnerabilityId);
     List<Finding> findByTenant_IdAndVulnerability_Id(UUID tenantId, UUID vulnerabilityId);
     List<Finding> findByTenant_IdAndVulnerability_IdIn(UUID tenantId, Collection<UUID> vulnerabilityIds);

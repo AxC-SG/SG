@@ -131,6 +131,7 @@ public class TicketingService {
             recordFailures(List.of(attempt), null, context, unavailable);
             throw unavailable;
         }
+        lockTickets(tenant,List.of(findingId));
         Finding finding = findingRepository.findById(findingId)
                 .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Finding not found"));
         TicketingProvider active = configured.get();
@@ -175,6 +176,49 @@ public class TicketingService {
         }
     }
 
+    public static class AutomationPreflightFailure extends RuntimeException {
+        public AutomationPreflightFailure(String code){super(code);}
+    }
+    private void lockTickets(Tenant tenant,List<UUID> ids) {
+        if(jdbc!=null)for(UUID id:ids.stream().distinct().sorted().toList())jdbc.queryForObject("select pg_advisory_xact_lock(hashtextextended(?,0))",Object.class,"ticket|"+tenant.getId()+"|"+id);
+    }
+    /** Explicit ServiceNow delivery uses normal owner/default routing, with no user overrides or provider fallbacks. */
+    @Transactional
+    public TicketRef createServiceNowAutomationTicket(Tenant tenant,UUID findingId,boolean reopened,boolean recoveryOnly) {
+        lockTickets(tenant,List.of(findingId));
+        Finding finding=findingRepository.findById(findingId).filter(f->f.getTenant()!=null && tenant.getId().equals(f.getTenant().getId()))
+            .orElseThrow(()->new AutomationPreflightFailure("FINDING_NOT_FOUND"));
+        if(finding.getStatus()!=FindingStatus.OPEN)throw new AutomationPreflightFailure("FINDING_NOT_OPEN");
+        boolean linked=finding.getIncidentId()!=null && !finding.getIncidentId().isBlank();
+        if(linked && owningSystem(finding).orElse(TicketingSystem.SERVICENOW)!=TicketingSystem.SERVICENOW)throw new AutomationPreflightFailure("OTHER_TICKET_PROVIDER");
+        TicketingProvider provider;
+        try {
+            provider=registry.providerFor(TicketingSystem.SERVICENOW).filter(p->p.isConfigured(tenant))
+                .orElseThrow(()->new AutomationPreflightFailure("SERVICENOW_NOT_CONFIGURED"));
+        } catch(com.prototype.vulnwatch.service.CredentialEncryptionService.CredentialDecryptionException error) {
+            // Configuration failure occurs before any provider request; it is safe to retry after repairing credentials.
+            throw new AutomationPreflightFailure("SERVICENOW_CREDENTIALS_UNAVAILABLE");
+        }
+        TicketContext context=new TicketContext("finding-automation","DEFAULT",null,Choice.none());
+        Attempt attempt=new Attempt(UUID.randomUUID(),findingId,null,null,null,RoutingSource.LEGACY,null);
+        try {
+            Plan plan=routing.plan(tenant,List.of(findingId),Choice.none(),TicketingSystem.SERVICENOW,linked);
+            if(plan.preview().batches().size()!=1 || !plan.preview().unroutable().isEmpty())throw new AutomationPreflightFailure("SERVICENOW_ROUTING_UNAVAILABLE");
+            Batch batch=plan.preview().batches().get(0);context=new TicketContext("finding-automation","DEFAULT",plan.preview().routingHash(),Choice.none());
+            routing.requireCurrent(tenant,plan,context.routingHash(),Choice.none());
+            attempt=attemptFor(plan.targets().get(findingId),batch,attempt.batchId(),Choice.none());
+            TicketRef ref=linked?new TicketRef(TicketingSystem.SERVICENOW,finding.getIncidentId(),null,null,finding.getIncidentStatus(),"Existing ServiceNow incident")
+                :provider.createOrRecoverForFinding(tenant,finding,withBatch(TicketRequest.empty(),batch),"scout:"+tenant.getId()+":"+findingId,recoveryOnly);
+            if(ref.system()!=TicketingSystem.SERVICENOW)throw new IllegalStateException("Unexpected incident provider");
+            if(reopened) {
+                if(!provider.pushFindingStatus(tenant,ref.externalKey(),TicketPush.reopen("Finding reopened by tenant automation")))
+                    throw new com.prototype.vulnwatch.service.ServiceNowIncidentService.IncidentBeforeSendFailure("SERVICENOW_REOPEN_FAILED",null);
+                ref=new TicketRef(ref.system(),ref.externalKey(),ref.externalId(),ref.url(),"In Progress",ref.message());
+            }
+            link(finding,ref);findingRepository.saveAndFlush(finding);recordAttempt(attempt,"servicenow",context,"SUCCEEDED",ref.externalKey(),null);return ref;
+        }catch(RuntimeException failure){recordFailures(List.of(attempt),"servicenow",context,failure);throw failure;}
+    }
+
     // ------------------------------------------------------------------ CVE
 
     /**
@@ -189,6 +233,7 @@ public class TicketingService {
         TicketingProvider provider = activeProvider(tenant);
         List<TicketAsset> assets = request.safeAssets();
         List<UUID> findingIds = findingIdsForCve(cveId, assets.stream().map(TicketAsset::componentId).toList());
+        lockTickets(tenant,findingIds);
         Plan plan = routing.plan(tenant, findingIds, context.safeChoice());
         routing.requireCurrent(tenant, plan, context.routingHash(), context.safeChoice());
         if (plan.preview().batches().isEmpty()) {

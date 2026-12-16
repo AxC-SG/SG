@@ -78,6 +78,10 @@ class BomInventoryReadServicePostgresIntegrationTest {
     @Autowired
     private BomInventoryReadService bomInventoryReadService;
 
+    @Autowired private com.prototype.vulnwatch.repo.BomIngestionRecordRepository bomRecords;
+    @Autowired private com.prototype.vulnwatch.repo.BomComponentRepository bomComponents;
+    @Autowired private com.prototype.vulnwatch.repo.BomComponentRelationshipRepository relationships;
+
     @BeforeEach
     void clearFixtures() {
         jdbcTemplate.execute("TRUNCATE TABLE tenant_default.assets CASCADE");
@@ -138,6 +142,131 @@ class BomInventoryReadServicePostgresIntegrationTest {
         assertEquals(1, affectedSummary.criticalFindingCount());
         assertEquals(0, unaffectedSummary.findingCount());
         assertEquals(0, unaffectedSummary.criticalFindingCount());
+    }
+
+    @Test
+    void summariesCountDistinctDirectDependenciesOnlyFromActiveBoms() {
+        Tenant tenant = tenantService.getDefaultTenant();
+        Asset app = createApplicationAsset(tenant, "dependency-app");
+        var bom = new com.prototype.vulnwatch.domain.BomIngestionRecord();
+        bom.setTenant(tenant); bom.setAssetId(app.getId());
+        bom.setBomType(com.prototype.vulnwatch.domain.BomType.SBOM);
+        bom.setFormat(SbomFormat.CYCLONEDX);
+        bom = bomRecords.save(bom);
+        var source = dependencyComponent(tenant, bom.getId(), "source", "pkg:npm/source@1");
+        var target = dependencyComponent(tenant, bom.getId(), "target", "pkg:npm/target@1");
+        var duplicate = dependencyComponent(tenant, bom.getId(), "target-copy", "pkg:npm/target@1");
+        for (var item : List.of(target, duplicate)) {
+            var edge = new com.prototype.vulnwatch.domain.BomComponentRelationship();
+            edge.setTenantId(tenant.getId()); edge.setBomId(bom.getId());
+            edge.setSourceRef(source.getName()); edge.setTargetRef(item.getName());
+            edge.setSourceComponentId(source.getId()); edge.setTargetComponentId(item.getId());
+            edge.setRelationshipType("DEPENDS_ON"); relationships.save(edge);
+        }
+        var summary = bomInventoryReadService.getBomComponentSummaries(tenant, 0, 50).stream()
+                .filter(item -> item.componentId().equals(source.getId().toString())).findFirst().orElseThrow();
+        assertEquals(List.of("pkg:npm/target@1"), summary.directDependencyKeys());
+        bom.setStatus(com.prototype.vulnwatch.domain.BomStatus.SUPERSEDED); bomRecords.save(bom);
+        assertEquals(0, bomInventoryReadService.getBomComponentSummaries(tenant, 0, 50).size());
+    }
+
+    private com.prototype.vulnwatch.domain.BomComponent dependencyComponent(Tenant tenant, UUID bomId, String name, String purl) {
+        var component = new com.prototype.vulnwatch.domain.BomComponent();
+        component.setTenant(tenant); component.setBomId(bomId); component.setName(name);
+        component.setVersion("1"); component.setCpe(""); component.setPurl(purl);
+        return bomComponents.save(component);
+    }
+
+    @Autowired private TenantSchemaExecutionService groupSchemas;
+    @Autowired private ApplicationComponentFindingCommands groupedCommands;
+    @Autowired private ApplicationComponentFindingService groupedService;
+    @Autowired private com.prototype.vulnwatch.repo.ComponentVulnerabilityStateRepository assessmentRepository;
+    @Autowired private org.springframework.transaction.PlatformTransactionManager transactionManager;
+
+    @Test
+    void groupsApplicableVersionsPerAppAndSkipsAppsWithoutCves() {
+        Tenant tenant=tenantService.getDefaultTenant();
+        Asset kanra=createApplicationAsset(tenant,"kanra-group"), sgrid=createApplicationAsset(tenant,"sgrid-group");
+        var first=createActiveComponent(tenant,kanra,createSbom(tenant,kanra,"group1"),"same-package");
+        var second=createActiveComponent(tenant,kanra,createSbom(tenant,kanra,"group2"),"second-record");
+        second.setPackageName(first.getPackageName());second.setVersion("2.0.0");second.setPurl("pkg:maven/bom-it/same-package@2.0.0");inventoryComponentRepository.save(second);
+        var third=createActiveComponent(tenant,sgrid,createSbom(tenant,sgrid,"group3"),"third-record");
+        third.setPackageName(first.getPackageName());third.setPurl(first.getPurl());inventoryComponentRepository.save(third);
+        var cve=createVulnerability("CVE-2099-GROUP-1","HIGH");
+        for (var component:List.of(first,second)) {
+            var state=new com.prototype.vulnwatch.domain.ComponentVulnerabilityState();state.setTenant(tenant);state.setComponent(component);state.setVulnerability(cve);state.setApplicabilityState(com.prototype.vulnwatch.domain.ApplicabilityState.APPLICABLE);state.setEligibleForFinding(true);assessmentRepository.save(state);
+        }
+        var request=new ApplicationComponentFindingCommands.Request(first.getId(),List.of(kanra.getId(),sgrid.getId()),List.of(first.getId(),second.getId(),third.getId()),"Upgrade package","HIGH",null,List.of("patching"),"Group regression");
+        var preview=groupedCommands.preview(tenant,request);
+        assertEquals(1,preview.findingCount());assertEquals(2,preview.exposureCount());assertEquals(2,preview.applications().get(0).affectedVersions().size());
+        var result=groupedCommands.create(tenant,request,"test");assertEquals(1,result.createdCount());assertEquals(1,result.skippedApplications().size());
+        assertEquals(1,groupedCommands.create(tenant,request,"test").updatedCount());
+        assertEquals(2,jdbcTemplate.queryForObject("select count(*) from tenant_default.finding_exposures",Integer.class));
+        assertEquals(1,jdbcTemplate.queryForObject("select count(*) from tenant_default.findings where package_identity_key is not null",Integer.class));
+        assertEquals(result.findingIds().get(0),bomInventoryReadService.getComponentFindings(tenant,second.getId()).get(0).getId());
+        groupSchemas.run(tenant,() -> new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+            var state=assessmentRepository.findByTenant_IdAndComponent_Id(tenant.getId(),first.getId()).get(0);state.setApplicabilityState(com.prototype.vulnwatch.domain.ApplicabilityState.NOT_APPLICABLE);state.setEligibleForFinding(false);assessmentRepository.saveAndFlush(state);
+            groupedService.reconcileComponent(tenant,first);
+        }));
+        assertEquals("OPEN",jdbcTemplate.queryForObject("select status from tenant_default.findings where package_identity_key is not null",String.class));
+        var sgridState=new com.prototype.vulnwatch.domain.ComponentVulnerabilityState();sgridState.setTenant(tenant);sgridState.setComponent(third);sgridState.setVulnerability(cve);sgridState.setApplicabilityState(com.prototype.vulnwatch.domain.ApplicabilityState.APPLICABLE);sgridState.setEligibleForFinding(true);assessmentRepository.save(sgridState);
+        var both=groupedCommands.create(tenant,request,"test");assertEquals(1,both.createdCount());assertEquals(1,both.updatedCount());assertEquals(2,both.findingIds().size());
+
+    }
+
+    @Test
+    void findingCreationHonorsSelectedVersionRowsAndAddsLaterSelectionsToTheSameFinding() {
+        Tenant tenant=tenantService.getDefaultTenant();
+        Asset app=createApplicationAsset(tenant,"selected-versions");
+        var first=createActiveComponent(tenant,app,createSbom(tenant,app,"selected1"),"selected-package");
+        var second=createActiveComponent(tenant,app,createSbom(tenant,app,"selected2"),"different-record");
+        second.setPackageName(first.getPackageName());second.setVersion("2.0.0");second.setPurl("pkg:maven/bom-it/selected-package@2.0.0");inventoryComponentRepository.save(second);
+        for(var component:List.of(first,second)) {
+            var vulnerability=createVulnerability("CVE-2099-SELECT-"+component.getVersion(),"HIGH");
+            var state=new com.prototype.vulnwatch.domain.ComponentVulnerabilityState();state.setTenant(tenant);state.setComponent(component);state.setVulnerability(vulnerability);state.setApplicabilityState(com.prototype.vulnwatch.domain.ApplicabilityState.APPLICABLE);state.setEligibleForFinding(true);assessmentRepository.save(state);
+        }
+        var selected=new ApplicationComponentFindingCommands.Request(first.getId(),List.of(app.getId()),List.of(first.getId()),"Selected version","HIGH",null,List.of(),null);
+        var preview=groupedCommands.preview(tenant,selected);
+        assertEquals(List.of("1.0.0"),preview.applications().get(0).affectedVersions());
+        assertEquals(List.of("CVE-2099-SELECT-1.0.0"),preview.applications().get(0).cves());
+        var created=groupedCommands.create(tenant,selected,"test");assertEquals(1,created.createdCount());
+        assertEquals(List.of(first.getId()),jdbcTemplate.queryForList("select component_id from tenant_default.finding_exposures",UUID.class));
+        var invalid=new ApplicationComponentFindingCommands.Request(first.getId(),List.of(app.getId()),List.of(UUID.randomUUID()),"Invalid","HIGH",null,List.of(),null);
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,() -> groupedCommands.preview(tenant,invalid));
+        var later=new ApplicationComponentFindingCommands.Request(second.getId(),List.of(app.getId()),List.of(second.getId()),"Add second version","HIGH",null,List.of(),null);
+        assertEquals(List.of("2.0.0"),groupedCommands.preview(tenant,later).applications().get(0).affectedVersions());
+        var updated=groupedCommands.create(tenant,later,"test");assertEquals(1,updated.updatedCount());assertEquals(created.findingIds(),updated.findingIds());
+        assertEquals(2,jdbcTemplate.queryForObject("select count(*) from tenant_default.finding_exposures",Integer.class));
+    }
+
+    @Autowired private FindingCreationService commonCreation;
+
+    @Test
+    void commonCreationSerializesConcurrentGridRequestsAndRejectsForeignSubjects() throws Exception {
+        Tenant tenant=tenantService.getDefaultTenant();
+        Asset host=createApplicationAsset(tenant,"common-host");host.setType(AssetType.HOST);assetRepository.save(host);
+        var component=createActiveComponent(tenant,host,createSbom(tenant,host,"common-host-bom"),"common-host-package");
+        var vulnerability=createVulnerability("CVE-2099-COMMON","HIGH");
+        var identity=FindingIdentity.software(tenant.getId(),host.getId(),component.getId(),vulnerability.getId());
+        var ready=new java.util.concurrent.CountDownLatch(2);var start=new java.util.concurrent.CountDownLatch(1);
+        var factories=new java.util.concurrent.atomic.AtomicInteger();
+        var executor=java.util.concurrent.Executors.newFixedThreadPool(2);
+        java.util.concurrent.Callable<FindingCreationService.UpsertResult> request=()->groupSchemas.run(tenant,()->new org.springframework.transaction.support.TransactionTemplate(transactionManager).execute(tx->{
+            ready.countDown();try {if(!start.await(10,java.util.concurrent.TimeUnit.SECONDS))throw new IllegalStateException("start timeout");}catch(InterruptedException error){Thread.currentThread().interrupt();throw new IllegalStateException(error);}
+            return commonCreation.upsert(tenant,identity,()->{
+                factories.incrementAndGet();Finding candidate=new Finding();candidate.setTenant(tenant);candidate.setAsset(host);candidate.setComponent(component);candidate.setVulnerability(vulnerability);candidate.setStatus(FindingStatus.OPEN);candidate.setMatchedBy("common-concurrency-test");return candidate;
+            },existing->FindingCreationService.UpsertAction.UNCHANGED);
+        }));
+        try {
+            var first=executor.submit(request);var second=executor.submit(request);
+            org.junit.jupiter.api.Assertions.assertTrue(ready.await(10,java.util.concurrent.TimeUnit.SECONDS));start.countDown();
+            var a=first.get(20,java.util.concurrent.TimeUnit.SECONDS);var b=second.get(20,java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(a.finding().getId(),b.finding().getId());assertEquals(1,factories.get());
+            assertEquals(1,java.util.stream.Stream.of(a,b).filter(result->result.action()==FindingCreationService.UpsertAction.CREATED).count());
+        } finally {start.countDown();executor.shutdownNow();}
+        assertEquals(1,jdbcTemplate.queryForObject("select count(*) from tenant_default.findings where component_id=?",Integer.class,component.getId()));
+        var foreign=FindingIdentity.software(tenant.getId(),host.getId(),UUID.randomUUID(),vulnerability.getId());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,()->groupSchemas.run(tenant,()->commonCreation.upsert(tenant,foreign,()->{throw new AssertionError("Foreign subject factory must not run");},existing->FindingCreationService.UpsertAction.UNCHANGED)));
     }
 
     private Asset createApplicationAsset(Tenant tenant, String name) {

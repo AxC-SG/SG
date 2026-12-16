@@ -37,6 +37,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Service
 public class FindingDeltaQueueService {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.prototype.vulnwatch.automation.FindingAutomationStore findingAutomation;
 
     private static final Logger LOG = LoggerFactory.getLogger(FindingDeltaQueueService.class);
     private static final String INTERRUPTED_PROCESSING_MESSAGE =
@@ -499,10 +501,11 @@ public class FindingDeltaQueueService {
                                 ? findingRecomputeService.refreshLifecycleForComponents(tenantId, componentIds)
                                 : findingRecomputeService.recomputeOnSoftwareDeltaBatch(tenantId, componentIds)
                 );
-                markDone(chunk.stream().map(FindingDeltaQueueEntry::getId).toList(), affected);
                 if (!lifecycleOnly) {
                     enqueueNoiseReductionRefresh(tenantId, "software-delta");
+                    if(findingAutomation!=null)runInTenantSchema(tenantId,()->{findingAutomation.triggered(tenantId,com.prototype.vulnwatch.automation.FindingAutomationPolicy.Trigger.INTELLIGENCE_UPDATED);return 0;});
                 }
+                markDone(chunk.stream().map(FindingDeltaQueueEntry::getId).toList(), affected);
             } catch (RuntimeException ex) {
                 LOG.warn("Failed processing {} component delta entries for tenant {}: {}",
                         lifecycleOnly ? "lifecycle" : "software", tenantId, ex.getMessage(), ex);
@@ -527,6 +530,8 @@ public class FindingDeltaQueueService {
                         .distinct()
                         .toList();
                 int affected = processor.apply(vulnerabilityIds);
+                if(findingAutomation!=null)for(UUID tenantId:componentVulnerabilityStateRepository.findDistinctTenantIdsByVulnerabilityIds(vulnerabilityIds))
+                    runInTenantSchema(tenantId,()->{findingAutomation.triggered(tenantId,com.prototype.vulnwatch.automation.FindingAutomationPolicy.Trigger.INTELLIGENCE_UPDATED);return 0;});
                 markDone(chunk.stream().map(FindingDeltaQueueEntry::getId).toList(), affected);
                 enqueueNoiseReductionRefreshForTenants(
                         componentVulnerabilityStateRepository.findDistinctTenantIdsByVulnerabilityIds(vulnerabilityIds),

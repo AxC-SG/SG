@@ -1,14 +1,13 @@
-import { packageStateClass } from '../package-intelligence/presentation';
-import { usePackageStatuses } from '../package-intelligence/usePackageStatuses';
 import { isVulnerableComponent } from './componentSecurity';
 import React from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { componentIdentity } from './componentIdentity';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ApplicationRiskSummary, type BomComponentSummaryItem } from '../../api/client';
 import { AsyncSection } from '../../components/AsyncSection';
 import { FindingSeverityChips } from '../findings/components/FindingSeverityChips';
 import { BomComponentDetailPanel } from './BomComponentDetailPanel';
 import { CbomComponentDetailPanel } from '../cbom/CbomComponentDetailPanel';
-import { ApplicationDetailPanel } from './ApplicationDetailPanel';
+import { ApplicationDetailPanel, ColumnFilter } from './ApplicationDetailPanel';
 
 const PAGE_SIZE = 100;
 // Rows the server adds for a CBOM's cryptographic assets. Their componentId is the CBOM component id,
@@ -57,14 +56,25 @@ function CorrelationPill({ state }: { state: BomComponentSummaryItem['correlatio
     NOT_APPLICABLE: 'status-pill status-suppressed',
     UNKNOWN:        'status-pill status-unknown',
     UNCHECKED:      'status-pill status-auto_closed',
+    NO_MATCH: 'status-pill status-suppressed',
+    NOT_EVALUATED: 'status-pill status-auto_closed',
   };
   const label: Record<string, string> = {
     APPLICABLE:     'APPLICABLE',
-    NOT_APPLICABLE: 'NOT APPLICABLE',
+    NOT_APPLICABLE: 'No match',
     UNKNOWN:        'UNKNOWN',
-    UNCHECKED:      'UNCHECKED',
+    UNCHECKED:      'Not evaluated',
+    NOT_EVALUATED: 'Not evaluated',
+    NO_MATCH: 'No match',
   };
-  return <span className={map[state] ?? 'status-pill'}>{label[state] ?? state}</span>;
+  const descriptions: Record<string, string> = {
+    NOT_APPLICABLE: 'Matched advisories were evaluated as not applicable. See evaluation details.',
+    NO_MATCH: 'No advisory match in the intelligence used by the completed evaluation.',
+    NOT_EVALUATED: 'No completed evaluation for the current component inputs.',
+    UNCHECKED: 'No completed evaluation for the current component inputs.',
+    UNKNOWN: 'Available evidence does not establish vulnerability applicability.',
+  };
+  return <span className={map[state] ?? 'status-pill'} title={descriptions[state]}>{label[state] ?? state}</span>;
 }
 
 /**
@@ -97,7 +107,17 @@ function EvidencePill({ state }: { state: BomComponentSummaryItem['bomEvidenceSt
   return <span className={map[state] ?? 'status-pill'} title={title[state] ?? ''}>{label[state] ?? state}</span>;
 }
 
-type WidgetFilter = 'all' | 'bom_mapped' | 'unmapped' | 'vulnerable' | 'eol' | 'ai_bom' | 'cbom';
+function correlationLabel(state: string): string {
+  return ({ APPLICABLE: 'Applicable', NO_MATCH: 'No match', NOT_APPLICABLE: 'No match', UNCHECKED: 'Not evaluated', NOT_EVALUATED: 'Not evaluated', UNKNOWN: 'Unknown', DOCUMENT_LINK: 'Document link' } as Record<string,string>)[state] ?? state;
+}
+function evidenceLabel(state: BomComponentSummaryItem['bomEvidenceState']): string {
+  return ({ SUPPORTED: 'Supported', CONFLICTING: 'Conflicting', WITHDRAWN: 'Withdrawn' } as Record<string,string>)[state ?? ''] ?? 'Unknown';
+}
+function eolLabel(component: BomComponentSummaryItem): string {
+  return component.isEol ? 'EOL' : component.eolDate ? 'Not EOL' : 'Unknown';
+}
+
+type WidgetFilter = 'all' | 'unmapped' | 'vulnerable' | 'eol';
 
 function WidgetRow({
   items,
@@ -112,22 +132,17 @@ function WidgetRow({
   const eol = items.filter((c) => c.isEol).length;
   const bomMapped = items.filter((c) => c.bomTypes.length > 0).length;
   const unmapped = items.length - bomMapped;
-  const aiBom = items.filter((c) => c.bomTypes.includes('AI_BOM')).length;
-  const cbom = items.filter((c) => c.bomTypes.includes('CBOM')).length;
   const apps = new Set(items.map((c) => c.assetName)).size;
 
   const stats: { key: WidgetFilter; label: string; value: React.ReactNode; sub: string; color: string; clickable: boolean }[] = [
     { key: 'all',        label: 'Inventory Components', value: items.length.toLocaleString(), sub: `across ${apps} applications`,                                       color: 'var(--dp-text)', clickable: true },
-    { key: 'bom_mapped', label: 'BOM-mapped Components', value: bomMapped.toLocaleString(),   sub: 'linked to active BOM records',                                      color: '#2563eb', clickable: true },
     { key: 'unmapped',   label: 'Unmapped Inventory',    value: unmapped.toLocaleString(),     sub: 'active rows without BOM type',                                      color: '#d88f3d', clickable: true },
     { key: 'vulnerable', label: 'Vulnerable',            value: vulnerable,                    sub: `${items.filter(c => c.criticalCveCount > 0).length} with critical CVEs`, color: 'var(--dp-critical)', clickable: true },
     { key: 'eol',        label: 'EOL Components',        value: eol,                           sub: 'past end-of-life',                                                  color: '#d88f3d', clickable: true },
-    { key: 'ai_bom',     label: 'AI/ML Libraries',       value: aiBom,                         sub: 'from AI BOMs',                                                      color: '#7c3aed', clickable: true },
-    { key: 'cbom',       label: 'Crypto Libraries',      value: cbom,                          sub: 'from CBOMs',                                                        color: '#0891b2', clickable: true },
   ];
 
   return (
-    <div className="inventory-component-stats">
+    <div className="inventory-component-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
       {stats.map(({ key, label, value, sub, color, clickable }, idx) => {
         const isActive = activeFilter === key && key !== 'all';
         return (
@@ -298,17 +313,51 @@ type BomView = 'list' | 'component-detail' | 'app-detail' | 'cbom-detail';
 export function BomComponents() {
   const [view, setView] = React.useState<BomView>('list');
   const [selectedComponent, setSelectedComponent] = React.useState<BomComponentSummaryItem | null>(null);
+  const [initialComponentVersion, setInitialComponentVersion] = React.useState<string | undefined>();
+  const [componentFromDependencies, setComponentFromDependencies] = React.useState(false);
+  const openComponent = (component: BomComponentSummaryItem, fromDependencies = false, filterVersion = false) => {
+    setComponentFromDependencies(fromDependencies);
+    setInitialComponentVersion(filterVersion || fromDependencies ? component.version ?? undefined : undefined);
+    setSelectedComponent(component);
+    setView(isCrypto(component) ? 'cbom-detail' : 'component-detail');
+  };
   const [selectedApp, setSelectedApp] = React.useState<ApplicationRiskSummary | null>(null);
+  const [applicationReturnView, setApplicationReturnView] = React.useState<BomView>('component-detail');
+  const queryClient = useQueryClient();
+  const openApplication = useMutation({
+    mutationFn: async (assetId: string) => {
+      const applications = await queryClient.fetchQuery({ queryKey: ['application-risk'], queryFn: () => api.getApplicationRisk(), staleTime: 60_000 });
+      const application = applications.find(app => app.assetId === assetId);
+      if (!application) throw new Error('Application details are unavailable. Refresh the list and try again.');
+      return application;
+    },
+    onSuccess: application => {
+      setSelectedApp(application);
+      setApplicationReturnView('list');
+      setView('app-detail');
+    },
+  });
   const [query, setQuery] = React.useState('');
   const [ecosystemFilter, setEcosystemFilter] = React.useState('');
   const [riskFilter, setRiskFilter] = React.useState('');
   const [bomTypeFilter, setBomTypeFilter] = React.useState('');
   const [licenseFilter, setLicenseFilter] = React.useState<string | null>(null);
-  const [showPackageIntelligence, setShowPackageIntelligence] = React.useState(false);
-  const [enrichmentFilter, setEnrichmentFilter] = React.useState('');
-  const [packageSignalFilter, setPackageSignalFilter] = React.useState('');
+  const [correlations, setCorrelations] = React.useState<string[]>([]);
+  const [evidenceStates, setEvidenceStates] = React.useState<string[]>([]);
+  const [eolStates, setEolStates] = React.useState<string[]>([]);
   const [widgetFilter, setWidgetFilter] = React.useState<WidgetFilter>('all');
   const [page, setPage] = React.useState(0);
+  const [countSelection, setCountSelection] = React.useState<{ kind: 'applications' | 'dependencies'; name: string; members: BomComponentSummaryItem[] } | null>(null);
+  const [countQuery, setCountQuery] = React.useState('');
+  const countListRef = React.useRef<HTMLDivElement>(null);
+  const showCountList = (kind: 'applications' | 'dependencies', members: BomComponentSummaryItem[]) => {
+    setCountSelection({ kind, name: members[0].packageName, members });
+    setCountQuery('');
+    openApplication.reset();
+  };
+  React.useEffect(() => {
+    if (view === 'list' && countSelection) countListRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }, [countSelection, view]);
 
   const componentsQuery = useQuery({
     queryKey: ['bom-components'],
@@ -326,53 +375,43 @@ export function BomComponents() {
 
   const items = React.useMemo(() => data ?? [], [data]);
 
-  const packageStatuses = usePackageStatuses(items.map(item => item.componentId), showPackageIntelligence);
-
-  // Build application count per package name+version
-  const appCountMap = React.useMemo(() => {
-    const m = new Map<string, Set<string>>();
-    for (const c of items) {
-      const key = `${c.packageName}@${c.version ?? ''}`;
-      if (!m.has(key)) m.set(key, new Set());
-      m.get(key)!.add(c.assetId);
-    }
-    return m;
-  }, [items]);
 
   const ecosystems = [...new Set(items.map((c) => (c.ecosystem ?? '').toLowerCase()).filter(Boolean))].sort();
 
   const filtered = items.filter((c) => {
-    const packageStatus = packageStatuses.data?.[c.componentId];
-    if (showPackageIntelligence && enrichmentFilter && (packageStatus?.state ?? 'UNSUPPORTED') !== enrichmentFilter) return false;
-    if (showPackageIntelligence && packageSignalFilter === 'deprecated' && !packageStatus?.deprecated) return false;
-    if (showPackageIntelligence && packageSignalFilter === 'provenance' && !packageStatus?.provenanceAvailable) return false;
-    if (showPackageIntelligence && packageSignalFilter === 'license' && !packageStatus?.licenseDifference) return false;
+    if (correlations.length && !correlations.includes(correlationLabel(c.correlationState))) return false;
+    if (evidenceStates.length && !evidenceStates.includes(evidenceLabel(c.bomEvidenceState))) return false;
+    if (eolStates.length && !eolStates.includes(eolLabel(c))) return false;
     if (query && !(c.packageName ?? '').toLowerCase().includes(query.toLowerCase())) return false;
     if (ecosystemFilter && (c.ecosystem ?? '').toLowerCase() !== ecosystemFilter) return false;
     if (riskFilter && c.riskLevel !== riskFilter) return false;
     if (licenseFilter !== null && (c.license?.trim() ?? '') !== licenseFilter) return false;
     if (bomTypeFilter && !c.bomTypes.includes(bomTypeFilter)) return false;
-    if (widgetFilter === 'bom_mapped' && c.bomTypes.length === 0) return false;
     if (widgetFilter === 'unmapped' && c.bomTypes.length > 0) return false;
     if (widgetFilter === 'vulnerable' && !isVulnerableComponent(c)) return false;
     if (widgetFilter === 'eol' && !c.isEol) return false;
-    if (widgetFilter === 'ai_bom' && !c.bomTypes.includes('AI_BOM')) return false;
-    if (widgetFilter === 'cbom' && !c.bomTypes.includes('CBOM')) return false;
     return true;
   });
 
-  const totalPages = Math.ceil(filtered.length / PAGE_SIZE);
-  const paginated = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  // Group only within an ecosystem: identical names in npm and Maven are distinct packages.
+  const groups = new Map<string, BomComponentSummaryItem[]>();
+  for (const component of filtered) {
+    const key = componentIdentity(component);
+    groups.set(key, [...(groups.get(key) ?? []), component]);
+  }
+  const grouped = [...groups.values()];
+  const totalPages = Math.ceil(grouped.length / PAGE_SIZE);
+  const paginated = grouped.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
-  const hasFilters = enrichmentFilter || packageSignalFilter || query || ecosystemFilter || riskFilter || bomTypeFilter || licenseFilter !== null || widgetFilter !== 'all';
+  const hasFilters = correlations.length > 0 || evidenceStates.length > 0 || eolStates.length > 0 || query || ecosystemFilter || riskFilter || bomTypeFilter || licenseFilter !== null || widgetFilter !== 'all';
 
   const resetPage = () => setPage(0);
 
-  if (view === 'app-detail' && selectedApp) {
+  if (view === 'app-detail' && selectedApp && applicationReturnView !== 'component-detail') {
     return (
       <ApplicationDetailPanel
         app={selectedApp}
-        onBack={() => { setSelectedApp(null); setView('component-detail'); }}
+        onBack={() => { setSelectedApp(null); setView(applicationReturnView); }}
       />
     );
   }
@@ -381,30 +420,27 @@ export function BomComponents() {
     return (
       <div className="page-grid ui2-inventory-family">
         <CbomComponentDetailPanel componentId={selectedComponent.componentId} applicationName={selectedComponent.assetName}
+          backLabel={componentFromDependencies ? '← Back to dependency list' : undefined}
           onClose={() => { setSelectedComponent(null); setView('list'); }} />
       </div>
     );
   }
 
-  if (view === 'component-detail' && selectedComponent) {
-    const packageKey = `${selectedComponent.packageName}@${selectedComponent.version ?? ''}`;
-    const relatedAssetIds = [...(appCountMap.get(packageKey) ?? new Set<string>())];
-    // Build assetId → componentId map for all instances of this package across apps
-    const assetIdToComponentId: Record<string, string> = {};
-    for (const c of items) {
-      if (c.packageName === selectedComponent.packageName && c.version === selectedComponent.version) {
-        assetIdToComponentId[c.assetId] = c.componentId;
-      }
-    }
+  if ((view === 'component-detail' || (view === 'app-detail' && applicationReturnView === 'component-detail')) && selectedComponent) {
     return (
+      <>
+      <div style={{ display: view === 'app-detail' ? 'none' : undefined }}>
       <BomComponentDetailPanel
         componentId={selectedComponent.componentId}
         seed={selectedComponent}
-        relatedAssetIds={relatedAssetIds}
-        assetIdToComponentId={assetIdToComponentId}
+        backLabel={componentFromDependencies ? '← Back to dependency list' : undefined}
+        initialVersion={initialComponentVersion}
         onClose={() => { setSelectedComponent(null); setView('list'); }}
-        onSelectApp={(app) => { setSelectedApp(app); setView('app-detail'); }}
+        onSelectApp={(app) => { setSelectedApp(app); setApplicationReturnView('component-detail'); setView('app-detail'); }}
       />
+      </div>
+      {view === 'app-detail' && selectedApp && <ApplicationDetailPanel app={selectedApp} onBack={() => { setSelectedApp(null); setView('component-detail'); }} />}
+      </>
     );
   }
 
@@ -441,7 +477,7 @@ export function BomComponents() {
           // facet filters (ecosystem/risk/BOM-type/search) so a stale facet selection can't
           // silently intersect with the widget's filter and make the click look like a no-op.
           setWidgetFilter(f);
-          setEnrichmentFilter(''); setPackageSignalFilter('');
+          setCorrelations([]); setEvidenceStates([]); setEolStates([]);
           setLicenseFilter(null);
           setEcosystemFilter('');
           setRiskFilter('');
@@ -453,7 +489,7 @@ export function BomComponents() {
 
       <div className="inventory-component-breakdowns">
         <LicenseBreakdown items={items} activeLicense={licenseFilter} onLicenseFilter={license => {
-          setLicenseFilter(license); setEnrichmentFilter(''); setPackageSignalFilter(''); setWidgetFilter('all'); setEcosystemFilter(''); setRiskFilter('');
+          setLicenseFilter(license); setCorrelations([]); setEvidenceStates([]); setEolStates([]); setWidgetFilter('all'); setEcosystemFilter(''); setRiskFilter('');
           setBomTypeFilter(''); setQuery(''); resetPage();
         }} />
         <EcosystemBreakdown
@@ -485,7 +521,7 @@ export function BomComponents() {
             placeholder="Filter component name…"
             value={query}
             onChange={(e) => { setQuery(e.target.value); resetPage(); }}
-            style={{ flex: '1 1 180px', minWidth: 140 }}
+            style={{ flex: '0 1 280px', width: 280, minWidth: 180, maxWidth: '100%' }}
           />
           <select className="filter-input" style={{ width: 'auto' }} value={ecosystemFilter}
             onChange={(e) => { setEcosystemFilter(e.target.value); resetPage(); }}>
@@ -516,28 +552,14 @@ export function BomComponents() {
           </button>}
           {hasFilters && (
             <button type="button" className="btn btn-secondary btn-sm"
-              onClick={() => { setQuery(''); setEcosystemFilter(''); setRiskFilter(''); setBomTypeFilter(''); setLicenseFilter(null); setWidgetFilter('all'); setEnrichmentFilter(''); setPackageSignalFilter(''); resetPage(); }}>
+              onClick={() => { setQuery(''); setEcosystemFilter(''); setRiskFilter(''); setBomTypeFilter(''); setLicenseFilter(null); setWidgetFilter('all'); setCorrelations([]); setEvidenceStates([]); setEolStates([]); resetPage(); }}>
               Clear filters
             </button>
           )}
         </div>
 
-        <div className="filter-row">
-          <label><input type="checkbox" checked={showPackageIntelligence} onChange={event => { setShowPackageIntelligence(event.target.checked); setEnrichmentFilter(''); setPackageSignalFilter(''); resetPage(); }} /> Show package intelligence</label>
-          {showPackageIntelligence ? <>
-            <select className="filter-input" aria-label="Package enrichment status" value={enrichmentFilter} disabled={!packageStatuses.isSuccess} onChange={event => { setEnrichmentFilter(event.target.value); resetPage(); }}>
-              <option value="">All enrichment states</option>{['PENDING', 'ENRICHED', 'PARTIAL', 'STALE', 'UNSUPPORTED', 'FAILED'].map(state => <option key={state} value={state}>{state.toLowerCase()}</option>)}
-            </select>
-            <select className="filter-input" aria-label="Package evidence signal" value={packageSignalFilter} disabled={!packageStatuses.isSuccess} onChange={event => { setPackageSignalFilter(event.target.value); resetPage(); }}>
-              <option value="">All package signals</option><option value="deprecated">Deprecated</option><option value="provenance">Provenance available</option><option value="license">License declaration difference</option>
-            </select>
-            {packageStatuses.isFetching ? <span role="status">Loading stored package coverage…</span> : null}
-            {packageStatuses.isError ? <span role="alert">Package coverage unavailable; existing component results are retained.</span> : null}
-          </> : null}
-        </div>
-
         <div className="panel-caption" style={{ padding: '0 0 8px', fontSize: 11 }}>
-          Showing {Math.min(page * PAGE_SIZE + 1, filtered.length)}–{Math.min((page + 1) * PAGE_SIZE, filtered.length)} of {filtered.length} components
+          Showing {Math.min(page * PAGE_SIZE + 1, grouped.length)}–{Math.min((page + 1) * PAGE_SIZE, grouped.length)} of {grouped.length} components
         </div>
 
         {items.length === 0 ? (
@@ -546,84 +568,130 @@ export function BomComponents() {
           </div>
         ) : (
           <div className="table-scroll">
-            <table className="data-table">
+            <table className="data-table bom-components-table" style={{ tableLayout: 'auto', minWidth: 1500 }}>
               <thead>
                 <tr>
                   <th>Component</th>
                   <th>Version</th>
                   <th>Ecosystem</th>
                   <th>BOM Types</th>
-                  <th>Application</th>
+                  <th>Applications</th>
+                  <th title="Distinct direct dependencies declared in active BOMs">Dependencies</th>
                   <th>Risk</th>
                   <th>CVEs</th>
                   <th>Findings</th>
-                  <th>Correlation</th>
-                  <th>BOM Evidence</th>
-                  <th>EOL</th>
+                  <th><ColumnFilter label="Correlation" options={['Applicable','No match','Not evaluated','Unknown','Document link']} selected={correlations} onChange={values => { setCorrelations(values); resetPage(); }} /></th>
+                  <th><ColumnFilter label="BOM Evidence" options={['Supported','Conflicting','Withdrawn','Unknown']} selected={evidenceStates} onChange={values => { setEvidenceStates(values); resetPage(); }} /></th>
+                  <th><ColumnFilter label="EOL" options={['EOL','Not EOL','Unknown']} selected={eolStates} onChange={values => { setEolStates(values); resetPage(); }} /></th>
                   <th>License</th>
-                  {showPackageIntelligence ? <th>Package evidence</th> : null}
                 </tr>
               </thead>
               <tbody>
-                {paginated.map((c) => {
-                  const appCount = appCountMap.get(`${c.packageName}@${c.version ?? ''}`)?.size ?? 1;
+                {paginated.map((members) => {
+                  const rank = (level: string) => ['NONE', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].indexOf(level);
+                  const representative = members.reduce((left, right) => rank(right.riskLevel) > rank(left.riskLevel) ? right : left);
+                  const maximum = (key: 'totalCveCount' | 'criticalCveCount' | 'highCveCount' | 'findingCount' | 'criticalFindingCount' | 'highFindingCount') => Math.max(...members.map(member => member[key]));
+                  const correlationPriority = ['APPLICABLE', 'UNKNOWN', 'NOT_EVALUATED', 'UNCHECKED', 'DOCUMENT_LINK', 'NOT_APPLICABLE', 'NO_MATCH'];
+                  const c = { ...representative,
+                    bomTypes: [...new Set(members.flatMap(member => member.bomTypes))],
+                    license: [...new Set(members.map(member => member.license).filter(Boolean))].join(', ') || null,
+                    isEol: members.some(member => member.isEol),
+                    eolDate: members.some(member => member.isEol) ? members.filter(member => member.isEol && member.eolDate).map(member => member.eolDate!).sort()[0] ?? null : members.every(member => eolLabel(member) === 'Not EOL') ? members.map(member => member.eolDate!).sort()[0] ?? null : null,
+                    bomEvidenceState: members.find(member => member.bomEvidenceState === 'CONFLICTING')?.bomEvidenceState ?? (new Set(members.map(member => member.bomEvidenceState)).size === 1 ? representative.bomEvidenceState : 'LEGACY_UNKNOWN'),
+                    correlationState: [...members].sort((a, b) => correlationPriority.indexOf(a.correlationState) - correlationPriority.indexOf(b.correlationState))[0].correlationState,
+                    totalCveCount: maximum('totalCveCount'), criticalCveCount: maximum('criticalCveCount'), highCveCount: maximum('highCveCount'),
+                    findingCount: maximum('findingCount'), criticalFindingCount: maximum('criticalFindingCount'), highFindingCount: maximum('highFindingCount'),
+                  };
+                  const versions = [...new Map(members.map(member => [member.purl ?? member.version ?? member.componentId, member])).values()];
+                  const appCount = new Set(members.map(member => member.assetId).filter(Boolean)).size;
+                  const dependencies = new Set(members.flatMap(member => member.directDependencyKeys ?? []));
                   return (
-                    <tr
-                      key={c.componentId}
-                      style={{ cursor: 'pointer' }}
-                      onClick={() => { setSelectedComponent(c); setView(isCrypto(c) ? 'cbom-detail' : 'component-detail'); }}
-                    >
-                      <td>
-                        <div style={{ fontWeight: 600 }}>{c.packageName}</div>
-                        {c.purl && <div className="panel-caption mono" style={{ fontSize: 10 }}>{c.purl}</div>}
-                      </td>
-                      <td className="mono">{c.version ?? '—'}</td>
-                      <td>
-                        {c.ecosystem
-                          ? <span className="status-pill status-auto_closed">{c.ecosystem}</span>
-                          : <span className="panel-caption">—</span>}
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                          {c.bomTypes.length > 0
-                            ? c.bomTypes.map((t) => <BomTypeTag key={t} type={t} />)
-                            : <BomTypeTag type="UNMAPPED" />}
-                        </div>
-                      </td>
-                      <td>
-                        <div style={{ fontWeight: 600 }}>{c.assetName}</div>
-                        {appCount > 1 && (
-                          <div className="panel-caption" style={{ fontSize: 10 }}>
-                            +{appCount - 1} other {appCount - 1 === 1 ? 'application' : 'applications'}
+                    <React.Fragment key={c.componentId}>
+                      <tr
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => { openComponent(representative); }}
+                      >
+                        <td>
+                          <button type="button" className="btn-link" style={{ fontWeight: 600 }} onClick={event => { event.stopPropagation(); openComponent(representative); }}>{c.packageName}</button>
+                          {versions.length === 1 && c.purl && <div className="panel-caption mono" style={{ fontSize: 10 }}>{c.purl}</div>}
+                        </td>
+                        <td className="mono">{versions.map(version => <div key={version.componentId}><button type="button" className="btn-link" onClick={event => { event.stopPropagation(); openComponent(version, false, true); }}>{version.version ?? '—'}</button></div>)}</td>
+                        <td>
+                          {c.ecosystem
+                            ? <span className="status-pill status-auto_closed">{c.ecosystem}</span>
+                            : <span className="panel-caption">—</span>}
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                            {c.bomTypes.length > 0
+                              ? c.bomTypes.map((t) => <BomTypeTag key={t} type={t} />)
+                              : <BomTypeTag type="UNMAPPED" />}
                           </div>
-                        )}
-                      </td>
-                      <td><RiskPill level={c.riskLevel} /></td>
-                      <td>
-                        {c.totalCveCount > 0
-                          ? <span style={{ fontWeight: 600, color: c.criticalCveCount > 0 ? 'var(--dp-critical)' : c.highCveCount > 0 ? 'var(--dp-high)' : 'var(--dp-text)' }}>{c.totalCveCount}</span>
-                          : <span className="panel-caption">—</span>}
-                      </td>
-                      <td>
-                        <FindingSeverityChips
-                          critical={c.criticalFindingCount}
-                          high={c.highFindingCount}
-                          other={Math.max(0, c.findingCount - c.criticalFindingCount - c.highFindingCount)}
-                        />
-                      </td>
-                      <td><CorrelationPill state={c.correlationState} /></td>
-                      <td><EvidencePill state={c.bomEvidenceState} /></td>
-                      <td>
-                        {c.isEol ? (
-                          <div>
-                            <span className="status-pill status-failure">EOL</span>
-                            {c.eolDate && <div className="panel-caption" style={{ fontSize: 10 }}>{c.eolDate}</div>}
+                        </td>
+                        <td title={[...new Set(members.map(member => member.assetName))].join(', ')}><button type="button" className="btn-link" aria-label={`Show ${appCount} applications for ${c.packageName}`} onClick={event => { event.stopPropagation(); showCountList('applications', members); }}>{appCount}</button></td>
+                        <td title="Distinct direct dependencies declared in active BOMs">{members.every(member => member.directDependencyKeys !== undefined) ? <button type="button" className="btn-link" aria-label={`Show ${dependencies.size} dependencies for ${c.packageName}`} onClick={event => { event.stopPropagation(); showCountList('dependencies', members); }}>{dependencies.size}</button> : '—'}</td>
+                        <td><RiskPill level={c.riskLevel} /></td>
+                        <td title="Highest applicable CVE count among the grouped versions and applications">
+                          {c.totalCveCount > 0
+                            ? <span style={{ fontWeight: 600, color: c.criticalCveCount > 0 ? 'var(--dp-critical)' : c.highCveCount > 0 ? 'var(--dp-high)' : 'var(--dp-text)' }}>{c.totalCveCount}</span>
+                            : <span className="panel-caption">—</span>}
+                        </td>
+                        <td title="Highest finding counts among the grouped versions and applications">
+                          <FindingSeverityChips
+                            critical={c.criticalFindingCount}
+                            high={c.highFindingCount}
+                            other={Math.max(0, ...members.map(member => member.findingCount - member.criticalFindingCount - member.highFindingCount))}
+                          />
+                        </td>
+                        <td><CorrelationPill state={c.correlationState} /></td>
+                        <td><EvidencePill state={c.bomEvidenceState} /></td>
+                        <td>
+                          {c.isEol ? (
+                            <div>
+                              <span className="status-pill status-failure">EOL</span>
+                              {c.eolDate && <div className="panel-caption" style={{ fontSize: 10 }}>{c.eolDate}</div>}
+                            </div>
+                          ) : <span className="panel-caption">{eolLabel(c)}</span>}
+                        </td>
+                        <td>{c.license ?? '—'}</td>
+                      </tr>
+                      {countSelection && members.some(member => countSelection.members.some(selected => selected.componentId === member.componentId)) && (() => {
+                        const members = countSelection.members;
+                        const search = countQuery.trim().toLowerCase();
+                        const applications = [...new Map(members.filter(member => member.assetId).map(member => [member.assetId, member])).values()];
+                        const dependencies = [...new Set(members.flatMap(member => member.directDependencyKeys ?? []))].map(key => {
+                          const sources = members.filter(member => member.directDependencyKeys?.includes(key));
+                          const component = items.find(item => (item.purl === key || item.componentId === key) && sources.some(source => source.assetId === item.assetId));
+                          return { key, component, sources };
+                        });
+                        const applicationRows = applications.filter(app => `${app.assetName} ${app.assetId}`.toLowerCase().includes(search));
+                        const dependencyRows = dependencies.filter(({ key, component }) => `${component?.packageName ?? ''} ${component?.version ?? ''} ${key}`.toLowerCase().includes(search));
+                        const isApplications = countSelection.kind === 'applications';
+                        const total = isApplications ? applications.length : dependencies.length;
+                        const count = isApplications ? applicationRows.length : dependencyRows.length;
+                        return <tr><td colSpan={13}><section className="panel" ref={countListRef} aria-label={`${isApplications ? 'Applications' : 'Dependencies'} for ${countSelection.name}`} style={{ margin: 0, scrollMarginTop: 100 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                            <h3>{isApplications ? 'Applications' : 'Dependencies'} — {countSelection.name}</h3>
+                            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setCountSelection(null)}>Close list</button>
                           </div>
-                        ) : <span className="panel-caption">—</span>}
-                      </td>
-                      <td>{c.license ?? '—'}</td>
-                      {showPackageIntelligence ? <td><button type="button" className="btn-link" onClick={event => { event.stopPropagation(); setSelectedComponent(c); setView(isCrypto(c) ? 'cbom-detail' : 'component-detail'); }}><span className={packageStateClass(packageStatuses.data?.[c.componentId]?.state ?? 'PENDING')}>{packageStatuses.isError ? 'unavailable' : packageStatuses.data?.[c.componentId]?.state.toLowerCase() ?? (packageStatuses.isFetching ? 'loading' : 'unsupported')}</span></button></td> : null}
-                    </tr>
+                          <input className="filter-input" aria-label={isApplications ? 'Filter selected applications' : 'Filter selected dependencies'} placeholder={isApplications ? 'Filter applications…' : 'Filter dependencies…'} value={countQuery} onChange={event => setCountQuery(event.target.value)} />
+                          {isApplications && openApplication.isPending && <p className="panel-caption" role="status">Loading application details…</p>}
+                          {isApplications && openApplication.isError && <p role="alert">{openApplication.error instanceof Error ? openApplication.error.message : 'Unable to load application details. Try again.'}</p>}
+                          <p className="panel-caption">Showing {count} of {total} {isApplications ? 'applications' : 'direct dependencies'}</p>
+                          <div className="table-scroll"><table className="data-table">
+                            <thead><tr>{isApplications ? <><th>Application</th><th>Versions</th><th>BOM Types</th></> : <><th>Component</th><th>Version</th><th>Used by versions</th></>}</tr></thead>
+                            <tbody>{isApplications ? applicationRows.map(app => {
+                              const appMembers = members.filter(member => member.assetId === app.assetId);
+                              return <tr key={app.assetId}><td><button type="button" className="btn-link" disabled={openApplication.isPending} onClick={() => openApplication.mutate(app.assetId)}>{app.assetName}</button></td><td>{[...new Set(appMembers.map(member => member.version ?? '—'))].join(', ')}</td><td>{[...new Set(appMembers.flatMap(member => member.bomTypes))].map(type => <BomTypeTag key={type} type={type} />)}</td></tr>;
+                            }) : dependencyRows.map(({ key, component, sources }) => <tr key={key}>
+                              <td style={{ overflowWrap: 'anywhere' }}>{component ? <button type="button" className="btn-link" onClick={() => { openComponent(component, true); }}>{component.packageName}</button> : key}</td>
+                              <td>{component?.version ?? '—'}</td><td>{[...new Set(sources.map(source => source.version ?? '—'))].join(', ')}</td>
+                            </tr>)}</tbody>
+                          </table></div>
+                          {count === 0 && <p className="panel-caption">{search ? 'No results match this filter.' : isApplications ? 'No applications recorded.' : 'No direct dependencies declared in active BOMs.'}</p>}
+                        </section></td></tr>;
+                      })()}
+                    </React.Fragment>
                   );
                 })}
               </tbody>

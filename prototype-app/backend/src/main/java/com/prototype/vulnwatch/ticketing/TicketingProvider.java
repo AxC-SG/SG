@@ -31,6 +31,11 @@ public interface TicketingProvider {
      */
     TicketRef createForFinding(Tenant tenant, Finding finding, TicketRequest request);
 
+    /** Idempotent automation delivery. Recovery must not POST when an earlier outcome is uncertain. */
+    default TicketRef createOrRecoverForFinding(Tenant tenant,Finding finding,TicketRequest request,String correlationId,boolean recoveryOnly) {
+        throw new UnsupportedOperationException("Provider does not support correlated automation delivery");
+    }
+
     /**
      * Creates one ticket covering a CVE and a group of affected assets.
      *

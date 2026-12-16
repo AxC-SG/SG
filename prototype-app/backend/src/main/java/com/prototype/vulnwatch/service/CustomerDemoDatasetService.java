@@ -67,6 +67,11 @@ public class CustomerDemoDatasetService {
                     "aws", "AWS Systems Manager", "i-0a11b22c33d44e504", "us-west-2", "us-west-2a", "c6i.xlarge")
     );
 
+    @org.springframework.beans.factory.annotation.Autowired private FindingCreationService findingCreation;
+    @org.springframework.beans.factory.annotation.Autowired private jakarta.persistence.EntityManager entities;
+    @org.springframework.beans.factory.annotation.Autowired private com.prototype.vulnwatch.repo.FindingExposureRepository findingExposures;
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.transaction.PlatformTransactionManager transactions;
+    @org.springframework.beans.factory.annotation.Autowired private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
     private final TenantSchemaExecutionService tenantSchemaExecutionService;
 
@@ -79,7 +84,7 @@ public class CustomerDemoDatasetService {
     }
 
     public DemoDatasetSummary seed(Tenant tenant) {
-        return tenantSchemaExecutionService.run(tenant, () -> seedInTenantSchema(tenant));
+        return tenantSchemaExecutionService.run(tenant, () -> new org.springframework.transaction.support.TransactionTemplate(transactions).execute(status -> seedInTenantSchema(tenant)));
     }
 
     public boolean needsRepair(Tenant tenant) {
@@ -178,29 +183,14 @@ public class CustomerDemoDatasetService {
                 if (slot < 3) {
                     UUID vulnerabilityId = vulnerabilityIds.get(componentIndex);
                     DemoVulnerability vulnerability = VULNERABILITIES.get(componentIndex);
-                    UUID findingId = stableId(tenantId, "finding:" + asset.identifier() + ":" + vulnerability.externalId());
-                    findingIds.add(findingId);
                     String status = findingStatus(assetIndex, slot);
                     String decision = "RESOLVED".equals(status) ? "FIXED"
                             : "SUPPRESSED".equals(status) ? "NOT_AFFECTED" : slot == 2 ? "UNDER_INVESTIGATION" : "AFFECTED";
                     double risk = Math.max(20.0, vulnerability.cvss() * 10.0 - assetIndex * 3.0 - slot);
-                    jdbcTemplate.update("""
-                            INSERT INTO findings
-                                (id, tenant_id, asset_id, component_id, vulnerability_id, display_id,
-                                 status, decision_state, creation_source, matched_by, risk_score,
-                                 confidence_score, first_observed_at,
-                                 last_observed_at, created_at, updated_at, due_at, evidence)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'AUTOMATIC', 'PURL', ?, 0.96,
-                                    ?, ?, ?, ?, ?, ?::jsonb)
-                            ON CONFLICT (id) DO NOTHING
-                            """, findingId, tenantId, assetId, componentId, vulnerabilityId,
-                            displayId(findingId), status, decision, risk,
-                            ts(now.minus(45L - assetIndex * 3L, ChronoUnit.DAYS)),
-                            ts(now.minus(assetIndex + 1L, ChronoUnit.HOURS)),
-                            ts(now.minus(45L - assetIndex * 3L, ChronoUnit.DAYS)),
-                            ts(now.minus(slot, ChronoUnit.DAYS)),
-                            ts(now.plus(7L + assetIndex * 3L, ChronoUnit.DAYS)),
-                            "{\"source\":\"customer-demo\",\"match\":\"" + component.purl() + "\"}");
+                    UUID findingId=seedCanonicalFinding(tenantId,componentId,vulnerabilityId,status,decision,risk,0.96,
+                            now.minus(45L-assetIndex*3L,ChronoUnit.DAYS),now.minus(assetIndex+1L,ChronoUnit.HOURS),
+                            now.plus(7L+assetIndex*3L,ChronoUnit.DAYS),"customer-demo",component.purl());
+                    findingIds.add(findingId);
                     seedFindingHistory(tenantId, findingId, asset, vulnerability, status, now, assetIndex, slot);
                 }
             }
@@ -215,6 +205,38 @@ public class CustomerDemoDatasetService {
                 componentIds.size() + hostSummary.components(), findingIds.size() + hostSummary.findings(),
                 VULNERABILITIES.size(), 2, bomSummary.aiBoms(), bomSummary.aiComponents(),
                 bomSummary.aiFindings(), bomSummary.cboms(), bomSummary.cbomComponents(), bomSummary.cbomFindings());
+    }
+
+    private UUID seedCanonicalFinding(UUID tenantId,UUID componentId,UUID vulnerabilityId,String status,String decision,
+            double risk,double confidence,Instant first,Instant last,Instant due,String source,String purl) {
+        var tenant=entities.find(Tenant.class,tenantId);
+        var component=entities.find(com.prototype.vulnwatch.domain.InventoryComponent.class,componentId);
+        var vulnerability=entities.find(com.prototype.vulnwatch.domain.Vulnerability.class,vulnerabilityId);
+        boolean application=component.getAsset().getType()==com.prototype.vulnwatch.domain.AssetType.APPLICATION;
+        String packageIdentity=application?ApplicationComponentFindingService.identity(component):null;
+        var identity=application?FindingIdentity.application(tenantId,component.getAsset().getId(),packageIdentity)
+                :FindingIdentity.software(tenantId,component.getAsset().getId(),componentId,vulnerabilityId);
+        var result=findingCreation.upsert(tenant,identity,()->{
+            var finding=new com.prototype.vulnwatch.domain.Finding();finding.setTenant(tenant);finding.setAsset(component.getAsset());finding.setComponent(component);finding.setVulnerability(vulnerability);
+            finding.setPackageIdentityKey(packageIdentity);finding.setStatus(com.prototype.vulnwatch.domain.FindingStatus.valueOf(status));finding.setDecisionState(com.prototype.vulnwatch.domain.FindingDecisionState.valueOf(decision));
+            finding.setMatchedBy("PURL");finding.setRiskScore(risk);finding.setConfidenceScore(confidence);finding.setFirstObservedAt(first);finding.setLastObservedAt(last);finding.setDueAt(due);
+            try {
+                var evidence=objectMapper.createObjectNode();evidence.put("source",source);evidence.put("match",purl);
+                if(application) {
+                    evidence.put("scope","APPLICATION_COMPONENT");evidence.put("packageIdentity",packageIdentity);evidence.put("applicationId",component.getAsset().getId().toString());evidence.put("applicationName",component.getAsset().getName());
+                    var value=evidence.putArray("exposures").addObject();value.put("componentId",componentId.toString());value.put("version",component.getVersion());value.put("purl",purl);value.put("vulnerabilityId",vulnerabilityId.toString());value.put("externalId",vulnerability.getExternalId());value.put("severity",vulnerability.getSeverity());value.put("state",demoExposureState(decision));
+                }
+                finding.setEvidence(objectMapper.writeValueAsString(evidence));
+            }catch(java.io.IOException error){throw new IllegalStateException("Cannot serialize demo evidence",error);}
+            return finding;
+        },existing->FindingCreationService.UpsertAction.UNCHANGED);
+        if(application && result.action()==FindingCreationService.UpsertAction.CREATED) {
+            var exposure=new com.prototype.vulnwatch.domain.FindingExposure();exposure.setTenantId(tenantId);exposure.setFinding(result.finding());exposure.setComponent(component);exposure.setVulnerability(vulnerability);exposure.setState(demoExposureState(decision));exposure.setSeverity(vulnerability.getSeverity());exposure.setRiskScore(risk);exposure.setConfidenceScore(confidence);exposure.setFirstObservedAt(first);exposure.setLastObservedAt(last);exposure.setLastEvaluatedAt(last);findingExposures.saveAndFlush(exposure);
+        }
+        return result.finding().getId();
+    }
+    private String demoExposureState(String decision) {
+        return switch(decision) {case "FIXED","NOT_AFFECTED" -> "CLEARED";case "UNDER_INVESTIGATION","NEEDS_REVIEW" -> "UNKNOWN";default -> "AFFECTED";};
     }
 
     private void repairDemoCorrelationStates(UUID tenantId) {
@@ -340,27 +362,13 @@ public class CustomerDemoDatasetService {
 
                 if (slot < 2) {
                     DemoVulnerability vulnerability = VULNERABILITIES.get(componentIndex);
-                    UUID findingId = stableId(tenantId,
-                            "finding:" + host.identifier() + ":" + vulnerability.externalId());
                     String status = hostIndex == 3 && slot == 1 ? "RESOLVED" : "OPEN";
                     String decision = "RESOLVED".equals(status) ? "FIXED"
                             : slot == 1 ? "UNDER_INVESTIGATION" : "AFFECTED";
                     double risk = Math.max(35.0, vulnerability.cvss() * 10.0 - hostIndex * 2.0 - slot);
-                    jdbcTemplate.update("""
-                            INSERT INTO findings
-                                (id, tenant_id, asset_id, component_id, vulnerability_id, display_id,
-                                 status, decision_state, creation_source, matched_by, risk_score,
-                                 confidence_score, first_observed_at,
-                                 last_observed_at, created_at, updated_at, due_at, evidence)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'AUTOMATIC', 'PURL', ?, 0.98,
-                                    ?, ?, ?, ?, ?, ?::jsonb)
-                            ON CONFLICT (id) DO NOTHING
-                            """, findingId, tenantId, assetId, componentId, vulnerabilityIds.get(componentIndex),
-                            displayId(findingId), status, decision, risk,
-                            ts(now.minus(25L - hostIndex * 2L, ChronoUnit.DAYS)), ts(observedAt),
-                            ts(now.minus(25L - hostIndex * 2L, ChronoUnit.DAYS)), ts(observedAt),
-                            ts(now.plus(5L + hostIndex * 2L, ChronoUnit.DAYS)),
-                            "{\"source\":\"customer-demo-host-inventory\",\"match\":\"" + component.purl() + "\"}");
+                    UUID findingId=seedCanonicalFinding(tenantId,componentId,vulnerabilityIds.get(componentIndex),status,decision,risk,0.98,
+                            now.minus(25L-hostIndex*2L,ChronoUnit.DAYS),observedAt,
+                            now.plus(5L+hostIndex*2L,ChronoUnit.DAYS),"customer-demo-host-inventory",component.purl());
                     seedFindingHistory(tenantId, findingId, findingAsset, vulnerability, status,
                             now, ASSETS.size() + hostIndex, slot);
                     findingCount++;
@@ -936,10 +944,6 @@ public class CustomerDemoDatasetService {
             return "RESOLVED";
         }
         return "OPEN";
-    }
-
-    private String displayId(UUID id) {
-        return "DEM-" + id.toString().substring(0, 8).toUpperCase();
     }
 
     private UUID stableId(UUID tenantId, String key) {

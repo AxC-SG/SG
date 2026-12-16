@@ -77,6 +77,66 @@ describe('SoftwareIdentityDetailPage', () => {
     localStorage.clear();
   });
 
+  it('opens the overview and navigates from summary cards', async () => {
+    vi.spyOn(api, 'getSoftwareIdentityDetail').mockResolvedValue(buildDetail({ unknownEolComponentCount: 2 }));
+    mockSupportingQueries();
+    renderWithProviders(<SoftwareIdentityDetailPage softwareIdentityId="si-1" />);
+    expect(await screen.findByRole('heading', { name: 'Details' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'EOL & Lifecycle' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Overview' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getAllByText('2 unknown lifecycle')[0]).toHaveClass('status-unknown');
+    fireEvent.click(screen.getByRole('button', { name: '0 Total CVEs' }));
+    expect(await screen.findByText('No CVEs are currently matched to this software identity.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '1 Versions' }));
+    expect(await screen.findByText('No versions are currently associated with this software identity.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Installed Assets/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: /^Versions/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Version breakdown' })).toBeInTheDocument();
+    expect(screen.getByText('No assets are currently associated with this software identity.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '← Back to Installed Software' })).toHaveClass('btn-secondary');
+  });
+
+  it('keeps overview widgets out of all other tabs and removes package intelligence', async () => {
+    vi.spyOn(api, 'getSoftwareIdentityDetail').mockResolvedValue(buildDetail({ openFindingCount: 8 }));
+    mockSupportingQueries();
+    renderWithProviders(<SoftwareIdentityDetailPage softwareIdentityId="si-1" />);
+    expect(await screen.findByRole('heading', { name: 'Details' })).toBeInTheDocument();
+    const sidebar = screen.getByRole('heading', { name: 'Remediation recommendation' }).closest('.software-component-support');
+    expect(sidebar).toHaveTextContent('Needs Attention');
+    expect(sidebar).toHaveTextContent('Ownership and Publisher');
+    expect(sidebar).not.toHaveTextContent('EOL & Lifecycle');
+    expect(screen.queryByText('Package intelligence')).not.toBeInTheDocument();
+    for (const tab of ['Installed Assets', 'CVEs', 'Findings', 'Fixes']) {
+      fireEvent.click(screen.getByRole('button', { name: new RegExp('^' + tab) }));
+      expect(screen.queryByRole('heading', { name: 'Details' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'EOL & Lifecycle' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Needs Attention')).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Remediation recommendation' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Ownership and Publisher')).not.toBeInTheDocument();
+    }
+  });
+
+  it('filters installed assets by a clickable version count and supports searching and clearing', async () => {
+    const version = (value: string) => ({ version: value, assetCount: 1, componentCount: 1, openFindingCount: 0, openVulnerabilityCount: 0, eolDate: '2026-11-01', isEol: true });
+    const asset = (id: string, value: string) => ({ componentId: id, assetId: id, assetName: `host-${id}`, assetIdentifier: id, packageName: 'chrome', version: value, assetType: 'HOST', sourceSystem: 'servicenow', openFindingCount: 0, openVulnerabilityCount: 0 });
+    vi.spyOn(api, 'getSoftwareIdentityDetail').mockResolvedValue(buildDetail({ versions: [version('1.0.0'), version('2.0.0')], assets: [asset('a', '1.0.0'), asset('b', '2.0.0')] }));
+    mockSupportingQueries();
+    renderWithProviders(<SoftwareIdentityDetailPage softwareIdentityId="si-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Installed Assets/ }));
+    expect(screen.queryByText('Installed Hosts')).not.toBeInTheDocument();
+    expect(screen.queryByText('Rows')).not.toBeInTheDocument();
+    expect(screen.getByText('EOL Date')).toBeInTheDocument();
+    expect(screen.getAllByText('2026-11-01')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Show assets for version 1.0.0' }));
+    expect(screen.getByRole('button', { name: 'host-a' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'host-b' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search installed assets' }), { target: { value: 'no-match' } });
+    expect(screen.getByText('No installed assets match these filters.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear asset filters' }));
+    expect(screen.getByRole('button', { name: 'host-b' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Installed Assets/ })).toHaveTextContent('2');
+  });
+
   it('loads real findings by identity ID when product is missing', async () => {
     vi.spyOn(api, 'getSoftwareIdentityDetail').mockResolvedValue(buildDetail({ displayName: 'node-forge (npm)', product: null, openFindingCount: 9 }));
     mockSupportingQueries();
@@ -130,7 +190,7 @@ describe('SoftwareIdentityDetailPage', () => {
     renderWithProviders(<SoftwareIdentityDetailPage softwareIdentityId="si-1" />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Gateway timeout');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByRole('button', { name: '← Back to Software Entities' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '← Back to Installed Software' })).toBeInTheDocument();
     expect(load).toHaveBeenCalledTimes(2);
   });
 
@@ -148,7 +208,7 @@ describe('SoftwareIdentityDetailPage', () => {
     mockSupportingQueries();
     renderWithProviders(<SoftwareIdentityDetailPage softwareIdentityId="si-1" />);
     await waitFor(() =>
-      expect(screen.getByText('lodash')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'lodash', level: 2 })).toBeInTheDocument()
     );
     expect(screen.getByText(/Last updated/i)).toBeInTheDocument();
   });
@@ -205,7 +265,7 @@ describe('SoftwareIdentityDetailPage', () => {
     vi.spyOn(api, 'getSoftwareIdentityDetail').mockResolvedValue(buildDetail());
     mockSupportingQueries();
     renderWithProviders(<SoftwareIdentityDetailPage softwareIdentityId="si-1" />);
-    await waitFor(() => expect(screen.getByText('lodash')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'lodash', level: 2 })).toBeInTheDocument());
     expect(screen.queryByText('Owner teams')).not.toBeInTheDocument();
   });
 

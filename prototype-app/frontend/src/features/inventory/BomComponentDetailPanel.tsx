@@ -1,10 +1,12 @@
-import { PackageIntelligencePanel } from '../package-intelligence/PackageIntelligencePanel';
 import React from 'react';
+import { ComponentAdditionalDetails } from './ComponentAdditionalDetails';
+import { ComponentSecuritySummary } from './ComponentSecuritySummary';
+import { UnifiedComponentDependencies } from './UnifiedComponentDependencies';
+import { allBomComponents, componentIdentity } from './componentIdentity';
 import { BomEvaluationPanel } from './BomEvaluationPanel';
 import { Link } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ApplicationRiskSummary, type BomComponentDetail, type BomComponentSummaryItem } from '../../api/client';
-import { cveWorkbenchApi } from '../cve-workbench/api';
 import type { Finding } from '../findings/types';
 import { timeAgo } from '../../lib/time';
 import { pathForVulnRepoView, pathForFindingDetail } from '../../app/routes';
@@ -59,7 +61,7 @@ function ApplicabilityPill({ state }: { state: string }) {
     UNKNOWN:        'status-pill status-unknown',
   };
   const label: Record<string, string> = {
-    APPLICABLE: 'APPLICABLE', NOT_APPLICABLE: 'NOT APPLICABLE', UNKNOWN: 'UNKNOWN',
+    APPLICABLE: 'APPLICABLE', NOT_APPLICABLE: 'NOT APPLICABLE', UNKNOWN: 'UNKNOWN', NO_MATCH: 'No match', NOT_EVALUATED: 'Not evaluated',
   };
   return <span className={map[state] ?? 'status-pill'}>{label[state] ?? state}</span>;
 }
@@ -76,7 +78,7 @@ function StatusPill({ status }: { status: string }) {
 
 // ── Tab bar ──────────────────────────────────────────────────────────────────
 
-type Tab = 'overview' | 'applications' | 'vulnerabilities' | 'lifecycle' | 'findings';
+type Tab = 'overview' | 'applications' | 'vulnerabilities' | 'findings';
 
 function TabBar({ active, tabs, onSelect }: {
   active: Tab;
@@ -131,303 +133,59 @@ function StatCard({ label, value, color }: { label: string; value: React.ReactNo
 
 // ── Overview tab ─────────────────────────────────────────────────────────────
 
-function OverviewTab({ d }: { d: BomComponentDetail }) {
-  return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-      <div className="panel" style={{ padding: 16 }}>
-        <h4 style={{ margin: '0 0 12px' }}>Details</h4>
-        <DetailRow label="Name">{d.packageName}</DetailRow>
-        {d.packageGroup && <DetailRow label="Group">{d.packageGroup}</DetailRow>}
-        <DetailRow label="Version">{d.version ?? '—'}</DetailRow>
-        <DetailRow label="Ecosystem">
-          {d.ecosystem ? <span className="status-pill status-auto_closed">{d.ecosystem}</span> : '—'}
-        </DetailRow>
-        <DetailRow label="License">{d.license ?? '—'}</DetailRow>
-        <DetailRow label="Scope">{d.scope ?? '—'}</DetailRow>
-        {d.purl && (
-          <DetailRow label="PURL">
-            <span className="mono" style={{ fontSize: 11, wordBreak: 'break-all' }}>{d.purl}</span>
-          </DetailRow>
-        )}
-        <DetailRow label="BOM types">
-          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-            {d.bomTypes.length > 0 ? d.bomTypes.map(t => <BomTypeTag key={t} type={t} />) : '—'}
-          </div>
-        </DetailRow>
-        <DetailRow label="Ingested">{timeAgo(d.ingestedAt)}</DetailRow>
-        <DetailRow label="Last observed">{timeAgo(d.lastObservedAt)}</DetailRow>
-      </div>
-
-      <div className="panel" style={{ padding: 16 }}>
-        <h4 style={{ margin: '0 0 12px' }}>EOL &amp; Lifecycle</h4>
-        <DetailRow label="Is EOL">
-          {d.isEol
-            ? <span className="status-pill status-failure">EOL</span>
-            : <span className="status-pill status-suppressed">Active</span>}
-        </DetailRow>
-        <DetailRow label="EOL date">{d.eolDate ?? '—'}</DetailRow>
-        <DetailRow label="Support ends">{d.eolSupportEndDate ?? '—'}</DetailRow>
-        <DetailRow label="Support phase">{d.supportPhase ?? '—'}</DetailRow>
-        <DetailRow label="EOL slug">{d.eolSlug ?? '—'}</DetailRow>
-        <DetailRow label="EOL cycle">{d.eolCycle ?? '—'}</DetailRow>
-        <DetailRow label="EOL checked">{d.eolCheckedAt ? timeAgo(d.eolCheckedAt) : '—'}</DetailRow>
-      </div>
-    </div>
-  );
+function OverviewTab({ details, versions }: { details: BomComponentDetail[]; versions: string[] }) {
+  const first = details[0];
+  return <section className="panel" style={{ padding: 16 }} aria-label="Component details" id="bom-component-details">
+    <h4 style={{ margin: '0 0 12px' }}>Details</h4>
+    <DetailRow label="Name">{first.packageName}</DetailRow>
+    {first.packageGroup && <DetailRow label="Group">{first.packageGroup}</DetailRow>}
+    <DetailRow label="Versions">{versions.join(', ') || 'Unversioned'}</DetailRow>
+    <DetailRow label="Ecosystem">{first.ecosystem ?? '—'}</DetailRow>
+    <DetailRow label="Applications">{new Set(details.map(item => item.assetId)).size}</DetailRow>
+    <DetailRow label="BOM types"><div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>{[...new Set(details.flatMap(item => item.bomTypes))].map(type => <BomTypeTag key={type} type={type} />)}</div></DetailRow>
+    <DetailRow label="Last observed">{timeAgo(details.map(item => item.lastObservedAt).sort().slice(-1)[0] ?? first.lastObservedAt)}</DetailRow>
+  </section>;
 }
 
 // ── Applications tab ─────────────────────────────────────────────────────────
 
-function CveBar({ critical, high, medium, low, total }: {
-  critical: number; high: number; medium: number; low: number; total: number;
-}) {
-  if (total === 0) return <span className="panel-caption">—</span>;
-  return (
-    <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
-      {critical > 0 && <span style={{ fontWeight: 700, color: 'var(--dp-critical)', fontSize: 12 }}>{critical}C</span>}
-      {high > 0     && <span style={{ fontWeight: 700, color: 'var(--dp-high)',     fontSize: 12 }}>{high}H</span>}
-      {medium > 0   && <span style={{ fontWeight: 700, color: '#d88f3d',         fontSize: 12 }}>{medium}M</span>}
-      {low > 0      && <span style={{ fontWeight: 700, color: 'var(--dp-text-2)',     fontSize: 12 }}>{low}L</span>}
-    </div>
-  );
-}
-
-function RiskBar({ score, level }: { score: number; level: string }) {
-  const color = level === 'CRITICAL' ? 'var(--dp-critical)'
-    : level === 'HIGH' ? 'var(--dp-high)'
-    : level === 'MEDIUM' ? '#d88f3d'
-    : level === 'LOW' ? 'var(--dp-accent)'
-    : 'var(--dp-border)';
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-      <div style={{ flex: 1, height: 6, borderRadius: 999, background: 'var(--dp-border)', overflow: 'hidden', minWidth: 60 }}>
-        <div style={{ height: '100%', borderRadius: 999, width: `${Math.min(100, score * 10)}%`, background: color }} />
-      </div>
-      <span style={{ fontSize: 11, fontWeight: 700, color, minWidth: 30 }}>{score.toFixed(1)}</span>
-    </div>
-  );
-}
-
-function ApplicationsTab({ d, relatedAssetIds, assetIdToComponentId, onSelectApp }: { d: BomComponentDetail; relatedAssetIds: string[]; assetIdToComponentId: Record<string, string>; onSelectApp?: (app: ApplicationRiskSummary) => void }) {
-  const [selectedAssetIds, setSelectedAssetIds] = React.useState<Set<string>>(new Set());
+function ApplicationsTab({ details, onSelectApp }: { details: BomComponentDetail[]; onSelectApp?: (app: ApplicationRiskSummary) => void }) {
+  const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [showCreateModal, setShowCreateModal] = React.useState(false);
-  const [createdMessage, setCreatedMessage] = React.useState<string | null>(null);
-
-  const appRiskQuery = useQuery({
-    queryKey: ['application-risk'],
-    queryFn: () => api.getApplicationRisk(),
-    staleTime: 60_000,
-  });
-  const { data: appRisk, isPending, isError } = appRiskQuery;
-
-  // Show all applications that contain a component with the same package (relatedAssetIds includes all assetIds for this purl)
-  const relatedSet = new Set(relatedAssetIds.length > 0 ? relatedAssetIds : [d.assetId]);
-  const apps = appRisk?.filter(a => relatedSet.has(a.assetId)) ?? [];
-  // Fallback: always include the owning asset if nothing else matched
-  const app = apps.length > 0 ? null : appRisk?.find(a => a.assetId === d.assetId);
-
-  if (isPending) {
-    return (
-      <div className="panel" style={{ padding: 40, textAlign: 'center' }}>
-        <div className="loading-spinner" />
-        <p className="panel-caption" style={{ marginTop: 12 }}>Loading application details…</p>
-      </div>
-    );
-  }
-  if (isError) {
-    return (
-      <div className="panel" style={{ padding: 32 }}>
-        <AsyncSection
-          state="error"
-          errorMessage="Could not load application details."
-          onRetry={() => void appRiskQuery.refetch()}
-          retryLabel="Retry application details"
-          retrying={appRiskQuery.isFetching}
-        />
-      </div>
-    );
-  }
-
-  const rows = apps.length > 0 ? apps : (app ? [app] : []);
-
-  if (rows.length === 0) {
-    return (
-      <div className="panel" style={{ padding: 32 }}>
-        <p className="panel-caption">No application data available.</p>
-      </div>
-    );
-  }
-
-  const allSelected = rows.length > 0 && rows.every(r => selectedAssetIds.has(r.assetId));
-
-  const toggleAll = () => {
-    setSelectedAssetIds(() => {
-      if (allSelected) return new Set();
-      return new Set(rows.map(r => r.assetId));
-    });
-  };
-
-  const toggleRow = (assetId: string) => {
-    setSelectedAssetIds(prev => {
-      const next = new Set(prev);
-      if (next.has(assetId)) next.delete(assetId); else next.add(assetId);
-      return next;
-    });
-  };
-
-  const selectedApps = rows.filter(r => selectedAssetIds.has(r.assetId));
-
-  return (
-    <>
-      {createdMessage && <div className="notice success" role="status" style={{ marginBottom: 12 }}>{createdMessage}</div>}
-      <div className="panel">
-        {/* Selection toolbar */}
-        {selectedAssetIds.size > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 16px', borderBottom: '1px solid var(--dp-border)', background: 'color-mix(in srgb, var(--dp-accent) 6%, transparent)' }}>
-            <span style={{ fontSize: 13, color: 'var(--dp-accent)', fontWeight: 600 }}>
-              {selectedAssetIds.size} application{selectedAssetIds.size !== 1 ? 's' : ''} selected
-            </span>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedAssetIds(new Set())}>
-                Clear
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => setShowCreateModal(true)}
-                disabled={d.totalCveCount === 0}
-              >
-                Create Findings for {selectedAssetIds.size} app{selectedAssetIds.size !== 1 ? 's' : ''}
-              </button>
-            </div>
-          </div>
-        )}
-        <div className="table-scroll">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th style={{ width: 36 }}>
-                  <input
-                    type="checkbox"
-                    checked={allSelected}
-                    onChange={toggleAll}
-                    style={{ cursor: 'pointer', accentColor: 'var(--dp-accent)' }}
-                    title="Select all"
-                    aria-label="Select all applications"
-                  />
-                </th>
-                <th>Application</th>
-                <th>BOM types</th>
-                <th>Criticality</th>
-                <th>Components</th>
-                <th>Vulnerable</th>
-                <th>EOL</th>
-                <th>CVEs</th>
-                <th>Risk score</th>
-                <th>Ingested</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr
-                  key={row.assetId}
-                  style={{
-                    cursor: 'pointer',
-                    background: selectedAssetIds.has(row.assetId)
-                      ? 'color-mix(in srgb, var(--dp-accent) 6%, transparent)'
-                      : undefined,
-                  }}
-                  onClick={() => toggleRow(row.assetId)}
-                >
-                  <td onClick={e => e.stopPropagation()}>
-                    <input
-                      type="checkbox"
-                      checked={selectedAssetIds.has(row.assetId)}
-                      onChange={() => toggleRow(row.assetId)}
-                      style={{ cursor: 'pointer', accentColor: 'var(--dp-accent)' }}
-                      aria-label={`Select ${row.assetName}`}
-                    />
-                  </td>
-                  <td>
-                    {onSelectApp ? (
-                      <button
-                        type="button"
-                        className="btn-link"
-                        style={{ fontWeight: 600 }}
-                        onClick={e => { e.stopPropagation(); onSelectApp(row); }}
-                      >{row.assetName}</button>
-                    ) : (
-                      <div style={{ fontWeight: 600 }}>{row.assetName}</div>
-                    )}
-                    <div className="mono panel-caption" style={{ fontSize: 10 }}>{row.assetIdentifier}</div>
-                  </td>
-                  <td>
-                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                      {row.bomTypes.length > 0
-                        ? row.bomTypes.map(t => <BomTypeTag key={t} type={t} />)
-                        : <span className="panel-caption">—</span>}
-                    </div>
-                  </td>
-                  <td>
-                    <span className="status-pill status-auto_closed">{row.businessCriticality}</span>
-                  </td>
-                  <td style={{ fontWeight: 600 }}>{row.totalComponents}</td>
-                  <td>
-                    {row.vulnerableComponents > 0
-                      ? <span style={{ fontWeight: 700, color: 'var(--dp-high)' }}>{row.vulnerableComponents}</span>
-                      : <span className="panel-caption">0</span>}
-                  </td>
-                  <td>
-                    {row.eolComponents > 0
-                      ? <span style={{ fontWeight: 700, color: '#d88f3d' }}>{row.eolComponents}</span>
-                      : <span className="panel-caption">0</span>}
-                  </td>
-                  <td>
-                    <CveBar
-                      critical={row.criticalCveCount}
-                      high={row.highCveCount}
-                      medium={row.mediumCveCount}
-                      low={row.lowCveCount}
-                      total={row.totalCveCount}
-                    />
-                  </td>
-                  <td style={{ minWidth: 130 }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      <RiskPill level={row.riskLevel} />
-                      <RiskBar score={row.riskScore} level={row.riskLevel} />
-                    </div>
-                  </td>
-                  <td className="panel-caption" style={{ whiteSpace: 'nowrap', fontSize: 11 }}>
-                    {row.lastIngestedAt ? timeAgo(row.lastIngestedAt) : '—'}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {showCreateModal && (
-        <FindingConfigModal
-          d={d}
-          selectedApps={selectedApps}
-          assetIdToComponentId={assetIdToComponentId}
-          onClose={() => setShowCreateModal(false)}
-          onCreated={(message) => {
-            setCreatedMessage(message ?? null);
-            setShowCreateModal(false);
-          }}
-        />
-      )}
-    </>
-  );
+  const [message, setMessage] = React.useState('');
+  const apps = useQuery({ queryKey: ['application-risk'], queryFn: () => api.getApplicationRisk(), staleTime: 60_000 });
+  const selectedDetails = details.filter(item => selected.has(item.componentId));
+  const selectedAppCount = new Set(selectedDetails.map(item => item.assetId)).size;
+  return <>
+    {message && <p role="status">{message}</p>}
+    {apps.isError && <AsyncSection state="error" errorMessage="Failed to load application details." onRetry={() => void apps.refetch()} retryLabel="Retry applications" />}
+    {selectedDetails.length > 0 && <div className="panel" style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+      <span>{selectedDetails.length} application/version records selected</span>
+      <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowCreateModal(true)}>Create Findings for {selectedAppCount} app{selectedAppCount === 1 ? '' : 's'}</button>
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelected(new Set())}>Clear</button>
+    </div>}
+    <div className="table-scroll"><table className="data-table"><thead><tr>
+      <th><input type="checkbox" aria-label="Select all application versions" checked={details.length > 0 && details.every(item => selected.has(item.componentId))} onChange={event => setSelected(event.target.checked ? new Set(details.map(item => item.componentId)) : new Set())} /></th>
+      <th>Application</th><th>Version</th><th>BOM types</th><th>Applicable CVEs</th><th>Lifecycle</th>
+    </tr></thead><tbody>{details.map(item => {
+      const app = apps.data?.find(app => app.assetId === item.assetId);
+      return <tr key={item.componentId}>
+        <td><input type="checkbox" aria-label={details.length === 1 ? `Select ${item.assetName}` : `Select ${item.assetName} ${item.version ?? 'unversioned'}`} checked={selected.has(item.componentId)} onChange={event => setSelected(previous => { const next = new Set(previous); if (event.target.checked) next.add(item.componentId); else next.delete(item.componentId); return next; })} /></td>
+        <td>{app && onSelectApp ? <button type="button" className="btn-link" onClick={() => onSelectApp(app)}>{item.assetName}</button> : item.assetName}</td>
+        <td>{item.version ?? '—'}</td><td>{item.bomTypes.map(type => <BomTypeTag key={type} type={type} />)}</td>
+        <td>{new Set(item.cves.filter(cve => cve.applicabilityState === 'APPLICABLE').map(cve => cve.externalId)).size}</td>
+        <td>{item.isEol ? 'EOL' : item.eolCheckedAt && item.eolSlug ? 'Active' : 'Unknown'}</td>
+      </tr>;
+    })}</tbody></table></div>
+    {showCreateModal && <FindingConfigModal details={selectedDetails} onClose={() => setShowCreateModal(false)} onCreated={result => { setMessage(result ?? ''); setShowCreateModal(false); }} />}
+  </>;
 }
 
 // ── Vulnerabilities tab ───────────────────────────────────────────────────────
 
-function VulnerabilitiesTab({ d }: { d: BomComponentDetail }) {
+function VulnerabilitiesTab({ details }: { details: BomComponentDetail[] }) {
   const severityOrder: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
-  const sorted = [...d.cves].sort((a, b) =>
+  const sorted = details.flatMap(d => d.cves.map(cve => ({ ...cve, component: d }))).sort((a, b) =>
     (severityOrder[a.severity ?? ''] ?? 9) - (severityOrder[b.severity ?? ''] ?? 9)
   );
 
@@ -440,7 +198,7 @@ function VulnerabilitiesTab({ d }: { d: BomComponentDetail }) {
       <table className="data-table">
         <thead>
           <tr>
-            <th>CVE ID</th>
+            <th>CVE ID</th><th>Version</th><th>Application</th>
             <th>Severity</th>
             <th>CVSS</th>
             <th>EPSS</th>
@@ -450,10 +208,11 @@ function VulnerabilitiesTab({ d }: { d: BomComponentDetail }) {
         </thead>
         <tbody>
           {sorted.map(cve => (
-            <tr key={cve.cveId}>
+            <tr key={`${cve.component.componentId}:${cve.cveId}`}>
               <td className="mono" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
                 <Link to={pathForVulnRepoView('org-cves', cve.externalId)}>{cve.externalId}</Link>
               </td>
+              <td>{cve.component.version ?? '—'}</td><td>{cve.component.assetName}</td>
               <td><SeverityPill severity={cve.severity} /></td>
               <td>{cve.cvssScore != null ? cve.cvssScore.toFixed(1) : '—'}</td>
               <td>{cve.epssScore != null ? `${(cve.epssScore * 100).toFixed(2)}%` : '—'}</td>
@@ -469,84 +228,36 @@ function VulnerabilitiesTab({ d }: { d: BomComponentDetail }) {
   );
 }
 
-// ── EOL Lifecycle tab ─────────────────────────────────────────────────────────
-
-function LifecycleTab({ d }: { d: BomComponentDetail }) {
-  if (!d.eolSlug) {
-    return (
-      <div className="empty-state">
-        <p>No EOL lifecycle data — <code>eolSlug</code> not resolved for this component.</p>
-        <p className="panel-caption" style={{ marginTop: 4 }}>
-          EOL mapping is resolved automatically by the nightly EOL pipeline.
-        </p>
-      </div>
-    );
-  }
-
-  if (d.eolReleases.length === 0) {
-    return (
-      <div className="empty-state">
-        <p>EOL slug <code>{d.eolSlug}</code> is mapped but no release cycles were found.</p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="table-scroll">
-      <table className="data-table">
-        <thead>
-          <tr>
-            <th>Cycle</th>
-            <th>Release date</th>
-            <th>Latest version</th>
-            <th>Latest release</th>
-            <th>Support ends</th>
-            <th>EOL date</th>
-            <th>Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          {d.eolReleases.map(r => (
-            <tr key={r.cycle} style={r.cycle === d.eolCycle ? { background: 'color-mix(in srgb, var(--dp-accent) 8%, transparent)' } : {}}>
-              <td style={{ fontWeight: r.cycle === d.eolCycle ? 700 : 500 }}>
-                {r.cycle}
-                {r.cycle === d.eolCycle && (
-                  <span className="status-pill status-auto_closed" style={{ marginLeft: 6, fontSize: 9 }}>current</span>
-                )}
-                {r.isLts && (
-                  <span className="status-pill" style={{ marginLeft: 4, fontSize: 9, background: '#14532d22', color: '#16a34a', border: '1px solid #16a34a40' }}>LTS</span>
-                )}
-              </td>
-              <td>{r.releaseDate ?? '—'}</td>
-              <td>{r.latestVersion ?? '—'}</td>
-              <td>{r.latestReleaseDate ?? '—'}</td>
-              <td>{r.supportEndDate ?? '—'}</td>
-              <td>{r.eolDate ?? '—'}</td>
-              <td>
-                {r.isEol
-                  ? <span className="status-pill status-failure">EOL</span>
-                  : <span className="status-pill status-suppressed">Active</span>}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function EvaluateComponent({ componentId }: { componentId: string }) {
+function EvaluationRun({ componentId }: { componentId: string }) {
   const [selected, setSelected] = React.useState(0);
   const start = useMutation({ mutationFn: () => api.startBomEvaluationScope({ scope: 'COMPONENT', targetId: componentId, mode: 'ALL' }) });
   const jobs = start.data ?? [];
   const chosen = jobs[selected] ?? jobs[0];
-  return <details className="panel" style={{padding:16}}><summary>Evaluate this component</summary>
+  return <>
     <p>Evaluate only this component in its associated active BOMs. Existing analyst decisions and source documents are retained.</p>
     <button disabled={start.isPending} onClick={() => start.mutate()}>Evaluate selected component</button>
     {start.isError && <p role="alert">{start.error instanceof Error ? start.error.message : 'Component evaluation could not be queued.'}</p>}
     {start.isSuccess && jobs.length === 0 && <p>No active BOM scope was found for this component. Its source mapping needs review.</p>}
     {jobs.length > 1 && <label>Associated BOM evaluation <select value={selected} onChange={event => setSelected(Number(event.target.value))}>{jobs.map((j,index) => <option key={j.id} value={index}>{j.bomId}</option>)}</select></label>}
     {chosen && <BomEvaluationPanel key={chosen.bomId} bomId={chosen.bomId} componentId={componentId} />}
+  </>;
+}
+
+function ComponentEvaluation({ details, initialComponentId, initialVersion }: { details: BomComponentDetail[]; initialComponentId: string; initialVersion?: string }) {
+  const fieldId = React.useId();
+  const initial = details.find(item => item.componentId === initialComponentId && (!initialVersion || item.version === initialVersion)) ?? details.find(item => initialVersion && item.version === initialVersion) ?? details[0];
+  const [selected, setSelected] = React.useState(initial.componentId);
+  const target = details.find(item => item.componentId === selected) ?? initial;
+  return <details className="panel" style={{ padding: 16 }} aria-label="Component evaluation">
+    <summary>Evaluate this component</summary>
+    <div className="unified-component-toolbar" style={{ marginTop: 12 }}><label htmlFor={`${fieldId}-version`}>Evaluation version</label>
+      <select id={`${fieldId}-version`} className="filter-input" aria-label="Evaluation version" value={target.componentId} onChange={event => setSelected(event.target.value)}>
+        {details.map(item => <option key={item.componentId} value={item.componentId}>{item.version ?? 'Unversioned'} · {item.assetName}</option>)}
+      </select>
+    </div>
+    <p className="panel-caption">Evaluation and matching evidence: {target.version ?? 'Unversioned'} · {target.assetName}</p>
+    <EvaluationRun key={`evaluation:${target.componentId}`} componentId={target.componentId} />
+    <CorrelationEvidence key={`correlation:${target.componentId}`} componentId={target.componentId} />
   </details>;
 }
 
@@ -565,17 +276,13 @@ function CorrelationEvidence({ componentId }: { componentId: string }) {
 
 // ── Findings tab ─────────────────────────────────────────────────────────────
 
-function FindingsTab({ d, onCountLoaded }: { d: BomComponentDetail; onCountLoaded?: (count: number) => void }) {
-  const findingsQuery = useQuery({
-    queryKey: ['findings', 'component', d.componentId],
-    queryFn: () => api.getBomComponentFindings(d.componentId),
-  });
-
-  const { data, isPending, isError } = findingsQuery;
-  React.useEffect(() => {
-    if (data) onCountLoaded?.(data.length);
-  }, [data, onCountLoaded]);
-
+function FindingsTab({ details }: { details: BomComponentDetail[] }) {
+  const queries = useQueries({ queries: details.map(d => ({ queryKey: ['findings', 'component', d.componentId], queryFn: () => api.getBomComponentFindings(d.componentId) })) });
+  const isPending = queries.some(query => query.isPending);
+  const isError = queries.some(query => query.isError);
+  const findingsQuery = { refetch: () => Promise.all(queries.map(query => query.refetch())), isFetching: queries.some(query => query.isFetching) };
+  const data = [...new Map(queries.flatMap(query => query.data ?? []).map(finding => [finding.id, finding])).values()];
+  const d = details[0];
   if (isPending) {
     return (
       <div className="panel" style={{ padding: 40, textAlign: 'center' }}>
@@ -626,7 +333,7 @@ function FindingsTab({ d, onCountLoaded }: { d: BomComponentDetail; onCountLoade
               <th>ID</th>
               <th>Severity</th>
               <th>CVE</th>
-              <th>Asset</th>
+              <th>Asset</th><th>Version</th>
               <th>Status</th>
               <th>CVSS / EPSS</th>
               <th>First seen</th>
@@ -647,12 +354,12 @@ function FindingsTab({ d, onCountLoaded }: { d: BomComponentDetail; onCountLoade
                 </td>
                 <td><SeverityPill severity={f.severity} /></td>
                 <td className="mono" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
-                  {f.source ?? '—'}
+                  {f.exposures?.length ? [...new Set(f.exposures.filter(e => e.state === 'AFFECTED').map(e => e.externalId))].join(', ') : f.vulnerabilityId ?? '—'}
                 </td>
                 <td style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {f.assetName}
                 </td>
-                <td><StatusPill status={f.status} /></td>
+                <td>{f.exposures?.length ? [...new Set(f.exposures.filter(e => e.state === 'AFFECTED').map(e => e.version))].join(', ') : f.packageVersion ?? details.find(item => item.componentId === f.componentId)?.version ?? '—'}</td><td><StatusPill status={f.status} /></td>
                 <td>
                   <span style={{ fontSize: 11 }}>
                     {f.riskScore != null ? f.riskScore.toFixed(1) : '—'}
@@ -677,88 +384,31 @@ function FindingsTab({ d, onCountLoaded }: { d: BomComponentDetail; onCountLoade
 
 // ── Finding Configuration Modal ───────────────────────────────────────────────
 
-function FindingConfigModal({
-  d,
-  selectedApps,
-  assetIdToComponentId = {},
-  onClose,
-  onCreated,
-}: {
-  d: BomComponentDetail;
-  selectedApps?: ApplicationRiskSummary[];
-  assetIdToComponentId?: Record<string, string>;
+function FindingConfigModal({ details, onClose, onCreated }: {
+  details: BomComponentDetail[];
   onClose: () => void;
   onCreated: (msg?: string) => void;
 }) {
+  const d = details[0];
   const [title, setTitle] = React.useState(`${d.packageName} remediation`);
   const [priority, setPriority] = React.useState('MEDIUM');
   const [dueDate, setDueDate] = React.useState('');
   const [tags, setTags] = React.useState('');
   const [notes, setNotes] = React.useState('');
-  const [selectedCveIds, setSelectedCveIds] = React.useState<Set<string>>(
-    () => new Set(d.cves.map(c => c.externalId))
-  );
+  const applicationIds = [...new Set(details.map(item => item.assetId))].sort();
+  const componentIds = [...new Set(details.map(item => item.componentId))].sort();
+  const scope = { componentId: d.componentId, applicationIds, componentIds };
+  const preview = useQuery({ queryKey: ['component-finding-preview', d.componentId, applicationIds, componentIds], queryFn: () => api.previewComponentFindings(scope) });
   const queryClient = useQueryClient();
   const fieldId = React.useId();
-
-  const severityOrder: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
-  const sortedCves = [...d.cves].sort((a, b) =>
-    (severityOrder[a.severity ?? ''] ?? 9) - (severityOrder[b.severity ?? ''] ?? 9)
-  );
-
-  const toggleCve = (externalId: string) => {
-    setSelectedCveIds(prev => {
-      const next = new Set(prev);
-      if (next.has(externalId)) next.delete(externalId); else next.add(externalId);
-      return next;
-    });
-  };
-
   const mutation = useMutation({
-    mutationFn: async () => {
-      const cvesToCreate = sortedCves.filter(c => selectedCveIds.has(c.externalId));
-      if (cvesToCreate.length === 0) throw new Error('Select at least one CVE.');
-      const justification = [
-        title.trim() ? `Title: ${title.trim()}` : null,
-        `Priority: ${priority}`,
-        dueDate ? `Due date: ${dueDate}` : null,
-        tags.trim() ? `Tags: ${tags.trim()}` : null,
-        notes.trim() ? `Notes: ${notes.trim()}` : null,
-        `Created from BOM component: ${d.packageName} ${d.version ?? ''}`.trim(),
-        selectedApps && selectedApps.length > 0
-          ? `Applications in scope: ${selectedApps.map(a => a.assetName).join(', ')}`
-          : null,
-      ].filter(Boolean).join('\n');
-      // Resolve component IDs for all selected apps; fall back to the single componentId
-      const scopedComponentIds = selectedApps && selectedApps.length > 0
-        ? selectedApps.map(a => assetIdToComponentId[a.assetId] ?? d.componentId)
-        : [d.componentId];
-      const applicabilityDecisions = Object.fromEntries(
-        scopedComponentIds.map(id => [id, 'APPLICABLE' as const])
-      );
-      const analystDispositions = Object.fromEntries(
-        scopedComponentIds.map(id => [id, 'IMPACTED' as const])
-      );
-      const results = await Promise.all(
-        cvesToCreate.map(cve =>
-          cveWorkbenchApi.createManualFindings(cve.externalId, {
-            justification,
-            componentIds: scopedComponentIds,
-            componentApplicabilityDecisions: applicabilityDecisions,
-            componentAnalystDispositions: analystDispositions,
-          })
-        )
-      );
-      return results;
-    },
-    onSuccess: (results) => {
-      const created = results.reduce((s, r) => s + r.createdCount + r.reopenedCount, 0);
-      const already = results.reduce((s, r) => s + r.alreadyOpenCount, 0);
-      void queryClient.invalidateQueries({ queryKey: ['findings', 'component'] });
-      onCreated(created > 0
-        ? `Created or reopened ${created} finding(s).${already > 0 ? ` ${already} already open.` : ''}`
-        : `${already} finding(s) already open — nothing new to create.`
-      );
+    mutationFn: () => api.createComponentFindings({ ...scope, title: title.trim(), priority,
+      dueAt: dueDate ? new Date(`${dueDate}T23:59:59`).toISOString() : undefined,
+      tags: tags.split(',').map(tag => tag.trim()).filter(Boolean), notes: notes.trim() }),
+    onSuccess: result => {
+      void queryClient.invalidateQueries({ queryKey: ['findings'] });
+      void queryClient.invalidateQueries({ queryKey: ['component-finding-preview'] });
+      onCreated(`${result.createdCount} created, ${result.updatedCount} updated, ${result.reopenedCount} reopened.${result.skippedApplications.length ? ` ${result.skippedApplications.length} application(s) skipped: no applicable CVEs.` : ''}`);
       onClose();
     },
   });
@@ -810,29 +460,12 @@ function FindingConfigModal({
             </div>
           )}
 
-          {/* Applications in scope */}
-          {selectedApps && selectedApps.length > 0 && (
-            <div>
-              <div className="cw-label" style={{ marginBottom: 8 }}>Applications in scope</div>
-              <div style={{ border: '1px solid var(--dp-border)', borderRadius: 10, overflow: 'hidden', background: 'var(--dp-surface)' }}>
-                {selectedApps.map((a, i) => (
-                  <div
-                    key={a.assetId}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 10, padding: '8px 14px',
-                      borderBottom: i < selectedApps.length - 1 ? '1px solid var(--dp-border)' : 'none',
-                    }}
-                  >
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontWeight: 600, fontSize: 13 }}>{a.assetName}</div>
-                      <div className="mono panel-caption" style={{ fontSize: 10 }}>{a.assetIdentifier}</div>
-                    </div>
-                    <RiskPill level={a.riskLevel} />
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          <p className="panel-caption">One finding per application for this component, combining only the checked versions and their applicable CVEs.</p>
+          {preview.isPending && <p role="status">Checking application scope…</p>}
+          {preview.isError && <div role="alert">Unable to load finding scope. <button type="button" className="btn btn-secondary" onClick={() => void preview.refetch()}>Retry scope</button></div>}
+          {preview.data && <div className="table-scroll"><table className="data-table"><thead><tr><th>Application</th><th>Affected versions</th><th>CVEs</th><th>Action</th></tr></thead><tbody>
+            {preview.data.applications.map(app => <tr key={app.applicationId}><td>{app.applicationName}</td><td>{app.affectedVersions.join(', ') || '—'}</td><td><details><summary>{app.cves.length}</summary>{app.cves.join(', ') || 'None'}</details></td><td>{app.skippedReason ? `Skipped — ${app.skippedReason}` : app.existingFindingId ? 'Update finding' : 'Create finding'}</td></tr>)}
+          </tbody></table></div>}
 
           {/* Finding title — full width */}
           <div className="cw-field">
@@ -863,37 +496,6 @@ function FindingConfigModal({
             <input id={`${fieldId}-tags`} className="cw-input" placeholder="e.g. internet-facing, patching" value={tags} onChange={e => setTags(e.target.value)} />
           </div>
 
-          {/* CVEs */}
-          {sortedCves.length > 0 && (
-            <div>
-              <div className="cw-label" style={{ marginBottom: 8 }}>CVEs — all selected by default</div>
-              <div style={{ border: '1px solid var(--dp-border)', borderRadius: 10, overflow: 'hidden', background: 'var(--dp-surface)' }}>
-                {sortedCves.map((cve, i) => (
-                  <label
-                    key={cve.externalId}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px',
-                      cursor: 'pointer',
-                      borderBottom: i < sortedCves.length - 1 ? '1px solid var(--dp-border)' : 'none',
-                      background: selectedCveIds.has(cve.externalId)
-                        ? 'color-mix(in srgb, var(--dp-accent) 6%, transparent)'
-                        : 'transparent',
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={selectedCveIds.has(cve.externalId)}
-                      onChange={() => toggleCve(cve.externalId)}
-                      style={{ cursor: 'pointer', accentColor: 'var(--dp-accent)' }}
-                    />
-                    <span className="mono" style={{ fontWeight: 600, flex: 1, fontSize: 13 }}>{cve.externalId}</span>
-                    <SeverityPill severity={cve.severity} />
-                  </label>
-                ))}
-              </div>
-            </div>
-          )}
-
           {/* Notes */}
           <div className="cw-field">
             <label className="cw-label" htmlFor={`${fieldId}-notes`}>Notes</label>
@@ -916,10 +518,10 @@ function FindingConfigModal({
           <button
             type="button"
             className="btn btn-primary"
-            disabled={mutation.isPending || selectedCveIds.size === 0}
+            disabled={mutation.isPending || !title.trim() || !preview.data?.findingCount || preview.isFetching}
             onClick={() => mutation.mutate()}
           >
-            {mutation.isPending ? 'Creating…' : `Create Findings (${selectedCveIds.size * (selectedApps && selectedApps.length > 0 ? selectedApps.length : 1)})`}
+            {mutation.isPending ? 'Saving…' : `Create / update findings (${preview.data?.findingCount ?? 0})`}
           </button>
         </div>
     </Dialog>
@@ -928,127 +530,86 @@ function FindingConfigModal({
 
 // ── Header summary stats ──────────────────────────────────────────────────────
 
-function HeaderStats({ d }: { d: BomComponentDetail }) {
-  return (
-    <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-      <StatCard label="Total CVEs"   value={d.totalCveCount}    color={d.totalCveCount > 0 ? 'var(--dp-text)' : undefined} />
-      <StatCard label="Critical"     value={d.criticalCveCount} color={d.criticalCveCount > 0 ? 'var(--dp-critical)' : undefined} />
-      <StatCard label="High"         value={d.highCveCount}     color={d.highCveCount > 0 ? 'var(--dp-high)' : undefined} />
-      <StatCard label="EOL Releases" value={d.eolReleases.length} />
-    </div>
-  );
-}
-
-// ── Main panel ────────────────────────────────────────────────────────────────
-
-export function BomComponentDetailPanel({
-  componentId,
-  seed,
-  relatedAssetIds = [],
-  assetIdToComponentId = {},
-  onClose,
-  backLabel = '← Back to BOM Components',
-  onSelectApp,
-}: {
+export function BomComponentDetailPanel({ componentId, seed, initialVersion, onClose, backLabel = '← Back to BOM Components', onSelectApp }: {
   componentId: string;
   seed: BomComponentSummaryItem;
-  relatedAssetIds?: string[];
-  assetIdToComponentId?: Record<string, string>;
+  initialVersion?: string;
   onClose: () => void;
   backLabel?: string;
   onSelectApp?: (app: ApplicationRiskSummary) => void;
 }) {
+  const filterId = React.useId();
+  const [versionFilter, setVersionFilter] = React.useState('');
   const [activeTab, setActiveTab] = React.useState<Tab>('overview');
-  const [liveFindingCount, setLiveFindingCount] = React.useState<number>(seed.findingCount);
-
-  const detailQuery = useQuery({
-    queryKey: ['bom-component-detail', componentId],
-    queryFn: () => api.getBomComponentDetail(componentId),
-  });
-
-  const { data, isPending, isError } = detailQuery;
-  const d = data;
-
+  const [dependency, setDependency] = React.useState<BomComponentSummaryItem | null>(null);
+  const [dependencyMessage, setDependencyMessage] = React.useState('');
+  const inventory = useQuery({ queryKey: ['bom-components'], queryFn: allBomComponents, staleTime: 60_000 });
+  const family = (inventory.data ?? []).filter(item => componentIdentity(item) === componentIdentity(seed));
+  const versions = [...new Set(family.map(item => item.version).filter((value): value is string => value !== null))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const scoped = family.filter(item => !versionFilter || item.version === versionFilter);
+  const detailQueries = useQueries({ queries: scoped.map(item => ({ queryKey: ['bom-component-detail', item.componentId], queryFn: () => api.getBomComponentDetail(item.componentId) })) });
+  const findingQueries = useQueries({ queries: scoped.map(item => ({ queryKey: ['findings', 'component', item.componentId], queryFn: () => api.getBomComponentFindings(item.componentId) })) });
+  const details = detailQueries.flatMap(query => query.data ? [query.data] : []);
+  const pending = inventory.isPending || detailQueries.some(query => query.isPending);
+  const error = inventory.isError || detailQueries.some(query => query.isError);
+  const findings = [...new Map(findingQueries.flatMap(query => query.data ?? []).map(finding => [finding.id, finding])).values()];
+  const findingCountReady = findingQueries.every(query => query.isSuccess);
+  const cves = [...new Map(details.flatMap(item => item.cves.filter(cve => cve.applicabilityState === 'APPLICABLE')).map(cve => [cve.externalId, cve])).values()];
+  const allAdvisoryCount = new Set(details.flatMap(item => item.cves.map(cve => cve.externalId))).size;
+  const riskOrder = ['NONE', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
+  const risk = scoped.reduce((level, item) => riskOrder.indexOf(item.riskLevel) > riskOrder.indexOf(level) ? item.riskLevel : level, 'NONE');
   const tabs: { key: Tab; label: string }[] = [
-    { key: 'overview',        label: 'Overview' },
-    { key: 'applications',    label: `Applications (${relatedAssetIds.length > 0 ? relatedAssetIds.length : 1})` },
-    { key: 'vulnerabilities', label: `Vulnerabilities (${d?.totalCveCount ?? seed.totalCveCount})` },
-    { key: 'lifecycle',       label: `EOL Lifecycle${d?.eolReleases.length ? ` (${d.eolReleases.length})` : ''}` },
-    { key: 'findings',        label: `Findings${liveFindingCount > 0 ? ` (${liveFindingCount})` : ''}` },
+    { key: 'overview', label: 'Overview' },
+    { key: 'applications', label: `Applications (${new Set(scoped.map(item => item.assetId)).size})` },
+    { key: 'vulnerabilities', label: `Vulnerabilities (${allAdvisoryCount})` },
+    { key: 'findings', label: `Findings${findingCountReady ? ` (${findings.length})` : ''}` },
   ];
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
-      {/* Back nav */}
-      <div style={{ marginBottom: 16 }}>
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={onClose}
-          style={{ fontSize: 12 }}
-        >
-          {backLabel}
-        </button>
+  const openDependency = (targetComponentId?: string) => {
+    setDependencyMessage('');
+    const match = targetComponentId ? inventory.data?.find(item => item.componentId === targetComponentId) : undefined;
+    if (match) setDependency(match);
+    else setDependencyMessage('This dependency has no component record in its source application.');
+  };
+  return <>
+  <div className="unified-component-page" style={{ display: dependency ? 'none' : 'flex', flexDirection: 'column', gap: 16 }}>
+    <div><button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>{backLabel}</button></div>
+    <section className="panel" aria-label="Package summary" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
+      <div><h2 style={{ margin: '0 0 8px' }}>{seed.packageName}</h2><p className="mono panel-caption">{componentIdentity(seed)}</p><RiskPill level={risk} />
+        <div style={{ display: 'flex', gap: 4, marginTop: 8 }}>{[...new Set(scoped.flatMap(item => item.bomTypes))].map(type => <BomTypeTag key={type} type={type} />)}</div>
       </div>
-
-      {/* Header card */}
-      <div className="panel" style={{ padding: '20px 24px', marginBottom: 20 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 4 }}>
-              <h2 style={{ margin: 0, fontSize: 22 }}>{seed.packageName}</h2>
-              {seed.version && (
-                <span style={{ fontSize: 16, color: 'var(--dp-text-2)', fontWeight: 400 }}>{seed.version}</span>
-              )}
-              <RiskPill level={seed.riskLevel} />
-            </div>
-            {seed.purl && (
-              <div className="mono panel-caption" style={{ fontSize: 11, marginBottom: 8 }}>{seed.purl}</div>
-            )}
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-              {seed.bomTypes.map(t => <BomTypeTag key={t} type={t} />)}
-              {seed.ecosystem && (
-                <span className="status-pill status-auto_closed">{seed.ecosystem}</span>
-              )}
-              {seed.isEol && <span className="status-pill status-failure">EOL</span>}
-            </div>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 10 }}>
-            {d && <HeaderStats d={d} />}
-          </div>
-        </div>
-      </div>
-
-      {/* Loading / error for detail fetch */}
-      {(isPending || (isError && !d)) && (
-        <AsyncSection
-          state={isPending ? 'pending' : 'error'}
-          loadingLabel="Loading details…"
-          errorMessage="Failed to load component details."
-          onRetry={() => void detailQuery.refetch()}
-          retryLabel="Retry component details"
-          retrying={detailQuery.isFetching}
-        />
-      )}
-
-      {/* Tabs */}
-      {d && (
-        <>
-          <TabBar active={activeTab} tabs={tabs} onSelect={setActiveTab} />
-          {activeTab === 'overview' && (
-            <>
-              <OverviewTab d={d} />
-              <PackageIntelligencePanel subjectId={d.componentId} />
-              <EvaluateComponent componentId={d.componentId} />
-              <CorrelationEvidence componentId={d.componentId} />
-            </>
-          )}
-          {activeTab === 'applications'    && <ApplicationsTab d={d} relatedAssetIds={relatedAssetIds} assetIdToComponentId={assetIdToComponentId} onSelectApp={onSelectApp} />}
-          {activeTab === 'vulnerabilities' && <VulnerabilitiesTab d={d} />}
-          {activeTab === 'lifecycle'       && <LifecycleTab d={d} />}
-          {activeTab === 'findings'        && <FindingsTab d={d} onCountLoaded={setLiveFindingCount} />}
-        </>
-      )}
+      {!pending && !error && <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+        <StatCard label="Total CVEs" value={cves.length} />
+        <StatCard label="Critical" value={cves.filter(cve => cve.severity === 'CRITICAL').length} />
+        <StatCard label="High" value={cves.filter(cve => cve.severity === 'HIGH').length} />
+        <StatCard label="EOL versions" value={new Set(details.filter(item => item.isEol).map(item => item.version)).size} />
+      </div>}
+    </section>
+    <div className="unified-component-toolbar"><label htmlFor={`${filterId}-version`}>Version filter</label>
+      <select id={`${filterId}-version`} className="filter-input" aria-label="Version filter" value={versionFilter} onChange={event => { setVersionFilter(event.target.value); setDependencyMessage(''); }}>
+        <option value="">All versions</option>{versions.map(version => <option key={version} value={version}>{version}</option>)}
+      </select>
     </div>
-  );
+    {(pending || error) && <AsyncSection state={pending ? 'pending' : 'error'} loadingLabel="Loading component versions…" errorMessage="Failed to load component details." onRetry={() => { if (inventory.isError) void inventory.refetch(); detailQueries.filter(query => query.isError).forEach(query => void query.refetch()); }} retryLabel="Retry component details" />}
+    {!pending && !error && !scoped.length && <p role="status">No active component records for this selection.</p>}
+    {!pending && !error && details.length > 0 && <>
+      <TabBar active={activeTab} tabs={tabs} onSelect={setActiveTab} />
+      {findingQueries.some(query => query.isError) && <p role="alert">Some findings could not be loaded. <button type="button" className="btn-link" onClick={() => findingQueries.filter(query => query.isError).forEach(query => void query.refetch())}>Retry findings</button></p>}
+      {activeTab === 'overview' && <>
+        <div className="bom-security-overview-grid">
+          <div className="bom-security-details"><OverviewTab details={details} versions={versions} />
+            <UnifiedComponentDependencies members={scoped} inventory={inventory.data ?? []} onSelectComponent={(_coordinate, targetId) => openDependency(targetId)} />
+            {dependencyMessage && <p role="status">{dependencyMessage}</p>}
+          </div>
+          <div className="bom-security-actions"><ComponentSecuritySummary details={details} findingsByComponent={new Map(scoped.map((item, index) => [item.componentId, findingQueries[index].data]))} onReview={section => { setActiveTab(section === 'lifecycle' ? 'overview' : section); if (section === 'lifecycle') document.getElementById('bom-component-details')?.scrollIntoView?.({ behavior: 'smooth' }); }} /></div>
+        </div>
+        <ComponentAdditionalDetails details={details} />
+        <ComponentEvaluation key={versionFilter} details={details} initialComponentId={componentId} initialVersion={initialVersion} />
+      </>}
+      {activeTab === 'applications' && <ApplicationsTab key={versionFilter} details={details} onSelectApp={onSelectApp} />}
+      {activeTab === 'vulnerabilities' && <VulnerabilitiesTab details={details} />}
+      {activeTab === 'findings' && <FindingsTab details={details} />}
+    </>}
+  </div>
+  {dependency && <BomComponentDetailPanel key={componentIdentity(dependency)} componentId={dependency.componentId} seed={dependency} initialVersion={dependency.version ?? undefined} onClose={() => setDependency(null)} backLabel="← Back to previous component" onSelectApp={onSelectApp} />}
+  </>;
 }

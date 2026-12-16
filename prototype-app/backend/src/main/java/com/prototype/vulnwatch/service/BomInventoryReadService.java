@@ -359,6 +359,43 @@ public class BomInventoryReadService {
         bomRecordRepository.save(record);
     }
 
+    private Map<UUID,String> completedSoftwareEvaluations(Tenant tenant) {
+        if(evaluationJdbc==null) return Map.of();
+        var results=new HashMap<UUID,String>();
+        evaluationJdbc.query("""
+            select distinct on (e.unit_id) e.unit_id,e.outcome
+            from bom_evaluation_items e
+            join bom_evaluation_jobs j on j.id=e.job_id and j.tenant_id=e.tenant_id and j.status='SUCCEEDED'
+            join bom_ingestion_records b on b.id=j.bom_id and b.tenant_id=j.tenant_id and b.status='ACTIVE'
+            join inventory_components c on c.id=e.unit_id and c.tenant_id=e.tenant_id and c.component_status='ACTIVE'
+            where e.tenant_id=? and e.unit_kind='SOFTWARE' and e.status='DONE'
+            and e.input_fingerprint=%s
+            order by e.unit_id,e.evaluated_at desc,j.completed_at desc
+            """.formatted(BomCorrelationStatus.fingerprintSql("c")),rs -> {results.put(rs.getObject("unit_id",UUID.class),rs.getString("outcome"));},tenant.getId());
+        return results;
+    }
+
+    /** Direct dependency identities from active tenant BOMs; no upstream inference. */
+    private Map<UUID, List<String>> directDependencyKeys(Tenant tenant) {
+        if (evaluationJdbc == null) return Map.of();
+        var result = new HashMap<UUID, List<String>>();
+        evaluationJdbc.query("""
+            select distinct coalesce(claim.inventory_component_id, source.id) as component_id,
+                   coalesce(target.purl, target.id::text, edge.bom_id::text || ':' || edge.target_ref) as dependency_key
+            from bom_component_relationships edge
+            join bom_ingestion_records b on b.id=edge.bom_id and b.tenant_id=edge.tenant_id and b.status='ACTIVE'
+            join bom_components source on source.id=edge.source_component_id and source.tenant_id=edge.tenant_id and source.is_active=true
+            left join bom_component_contributions claim on claim.bom_component_id=source.id
+              and claim.bom_id=edge.bom_id and claim.tenant_id=edge.tenant_id and claim.contribution_state<>'WITHDRAWN'
+            left join bom_components target on target.id=edge.target_component_id and target.tenant_id=edge.tenant_id
+            where edge.tenant_id=? and edge.relationship_type='DEPENDS_ON'
+            """, rs -> {
+                result.computeIfAbsent(rs.getObject("component_id", UUID.class), key -> new ArrayList<>())
+                        .add(rs.getString("dependency_key"));
+            }, tenant.getId());
+        return result;
+    }
+
     @Transactional(readOnly = true)
     public List<BomComponentSummaryResponse> getBomComponentSummaries(Tenant tenant, int page, int size) {
         List<BomIngestionRecord> activeBomRecords = bomRecordRepository
@@ -378,6 +415,7 @@ public class BomInventoryReadService {
         List<InventoryComponent> inventoryComponents = currentClaims(inventoryComponentRepository
                 .findActiveApplicationComponentsWithAsset(tenant.getId(),InventoryComponentStatus.ACTIVE));
         List<UUID> inventoryComponentIds = inventoryComponents.stream().map(InventoryComponent::getId).toList();
+        Map<UUID,String> completedEvaluations = completedSoftwareEvaluations(tenant);
         Map<UUID, List<ComponentVulnerabilityState>> statesByComponent = new HashMap<>();
         if (!inventoryComponentIds.isEmpty()) {
             componentVulnerabilityStateRepository
@@ -386,11 +424,20 @@ public class BomInventoryReadService {
                             .computeIfAbsent(s.getComponent().getId(), k -> new ArrayList<>())
                             .add(s));
         }
-        Map<UUID, List<com.prototype.vulnwatch.domain.Finding>> findingsByComponent = inventoryComponentIds.isEmpty()
-                ? Map.of()
-                : findingRepository.findOpenByTenantAndComponentIds(tenant.getId(), inventoryComponentIds).stream()
-                        .collect(Collectors.groupingBy(finding -> finding.getComponent().getId()));
+        Map<UUID, List<com.prototype.vulnwatch.domain.Finding>> findingsByComponent = new HashMap<>();
+        if (!inventoryComponentIds.isEmpty()) {
+            findingRepository.findOpenByTenantAndComponentIds(tenant.getId(), inventoryComponentIds).stream().filter(f -> f.getIntelligenceMergedIntoId()==null).forEach(f -> findingsByComponent.computeIfAbsent(f.getComponent().getId(),ignored -> new ArrayList<>()).add(f));
+            for (var parent : findingRepository.findGroupedByComponents(tenant.getId(),inventoryComponentIds)) {
+                try { for (var exposure : new com.fasterxml.jackson.databind.ObjectMapper().readTree(parent.getEvidence()).path("exposures")) {
+                    UUID id=UUID.fromString(exposure.path("componentId").asText());
+                    if (!inventoryComponentIds.contains(id)) continue;
+                    var values=findingsByComponent.computeIfAbsent(id,ignored -> new ArrayList<>());
+                    if(values.stream().noneMatch(f -> f.getId().equals(parent.getId()))) values.add(parent);
+                }} catch (java.io.IOException error) { throw new IllegalStateException("Invalid grouped finding evidence",error); }
+            }
+        }
 
+        Map<UUID, List<String>> dependencyKeys = directDependencyKeys(tenant);
         List<BomComponentSummaryResponse> summaries = new ArrayList<>();
         inventoryComponents.forEach(c -> {
             List<ComponentVulnerabilityState> states = statesByComponent.getOrDefault(c.getId(), List.of());
@@ -406,16 +453,7 @@ public class BomInventoryReadService {
             int low = (int) applicable.stream()
                     .filter(s -> "LOW".equals(s.getVulnerability().getSeverity())).count();
 
-            String correlationState;
-            if (!applicable.isEmpty()) {
-                correlationState = "APPLICABLE";
-            } else if (states.stream().anyMatch(s -> s.getApplicabilityState() == ApplicabilityState.NOT_APPLICABLE)) {
-                correlationState = "NOT_APPLICABLE";
-            } else if (!states.isEmpty()) {
-                correlationState = "UNKNOWN";
-            } else {
-                correlationState = "UNCHECKED";
-            }
+            String correlationState = BomCorrelationStatus.resolve(states.stream().map(ComponentVulnerabilityState::getApplicabilityState).toList(),completedEvaluations.get(c.getId()),c.getPurl());
 
             List<String> bomTypes = c.getSbomUpload() == null
                     ? List.of()
@@ -449,7 +487,8 @@ public class BomInventoryReadService {
                     findingCount,
                     criticalFindingCount,
                     highFindingCount,
-                    c.getBomEvidenceState() == null ? null : c.getBomEvidenceState().name()
+                    c.getBomEvidenceState() == null ? null : c.getBomEvidenceState().name(),
+                    dependencyKeys.getOrDefault(c.getId(), List.of())
             ));
         });
 
@@ -499,7 +538,7 @@ public class BomInventoryReadService {
                     false,
                     null,
                     0, 0, 0, 0, vulnerabilityCount,
-                    vulnerabilityCount > 0 ? "DOCUMENT_LINK" : "UNCHECKED",
+                    vulnerabilityCount > 0 ? "DOCUMENT_LINK" : "NOT_EVALUATED",
                     vulnerabilityCount > 0 ? "UNKNOWN" : "NONE",
                     linkedFindings.getOrDefault(component.getId(), List.of()).size(),
                     (int) linkedFindings.getOrDefault(component.getId(), List.of()).stream()
@@ -509,7 +548,8 @@ public class BomInventoryReadService {
                     // A BOM component that resolved to no inventory component has no evidence
                     // state: the state describes a component's presence, and this row is a
                     // document entry that was never mapped to one.
-                    null
+                    null,
+                    dependencyKeys.getOrDefault(component.getId(), List.of())
             ));
         });
 
@@ -568,12 +608,13 @@ public class BomInventoryReadService {
                     false,
                     null,
                     0, 0, 0, 0, 0,
-                    "UNCHECKED",
+                    "NOT_EVALUATED",
                     toApplicationRiskLevel(score),
                     findings.size(),
                     (int) findings.stream().filter(f -> f.getSeverity() == com.prototype.vulnwatch.domain.CbomRiskSeverity.CRITICAL).count(),
                     (int) findings.stream().filter(f -> f.getSeverity() == com.prototype.vulnwatch.domain.CbomRiskSeverity.HIGH).count(),
-                    null
+                    null,
+                    List.of()
             ));
         }
     }
@@ -808,16 +849,7 @@ public class BomInventoryReadService {
         int low     = (int) applicable.stream().filter(s -> "LOW".equals(s.getVulnerability().getSeverity())).count();
         double riskScore = computeApplicationRiskScore(critical, high, medium, low);
 
-        String correlationState;
-        if (!applicable.isEmpty()) {
-            correlationState = "APPLICABLE";
-        } else if (states.stream().anyMatch(s -> s.getApplicabilityState() == ApplicabilityState.NOT_APPLICABLE)) {
-            correlationState = "NOT_APPLICABLE";
-        } else if (!states.isEmpty()) {
-            correlationState = "UNKNOWN";
-        } else {
-            correlationState = "UNCHECKED";
-        }
+        String correlationState = BomCorrelationStatus.resolve(states.stream().map(ComponentVulnerabilityState::getApplicabilityState).toList(),completedSoftwareEvaluations(tenant).get(componentId),component.getPurl());
 
         List<BomComponentCveSummary> cves = applicable.stream()
                 .sorted(Comparator.comparing(s -> s.getVulnerability().getSeverity() != null ? s.getVulnerability().getSeverity() : ""))
@@ -961,7 +993,7 @@ public class BomInventoryReadService {
                 asset != null ? asset.getIdentifier() : null,
                 asset != null && asset.getType() != null ? asset.getType().name() : null,
                 List.of(bomType),
-                vulnerabilityCount > 0 ? "DOCUMENT_LINK" : "UNCHECKED",
+                vulnerabilityCount > 0 ? "DOCUMENT_LINK" : "NOT_EVALUATED",
                 vulnerabilityCount > 0 ? "UNKNOWN" : "NONE",
                 0,
                 0,
@@ -1003,7 +1035,10 @@ public class BomInventoryReadService {
         if (bomComponentRepository.findById(componentId).isPresent()) {
             return linkedOpenFindings(tenant, List.of(componentId)).getOrDefault(componentId, List.of());
         }
-        return findingRepository.findOpenByTenantAndComponentIds(tenant.getId(), List.of(componentId));
+        var result = new java.util.LinkedHashMap<UUID,com.prototype.vulnwatch.domain.Finding>();
+        findingRepository.findOpenByTenantAndComponentIds(tenant.getId(), List.of(componentId)).stream().filter(f -> f.getIntelligenceMergedIntoId()==null).forEach(f -> result.put(f.getId(),f));
+        findingRepository.findGroupedByComponents(tenant.getId(),List.of(componentId)).forEach(f -> result.put(f.getId(),f));
+        return List.copyOf(result.values());
     }
 
     public record CorrelationExplanation(String advisory,String state,String reason,String detail,

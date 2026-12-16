@@ -56,6 +56,45 @@ class NvdApiClientTest {
     }
 
     @Test
+    void declaredNpmRangesRetainPackageIdentityAndBoundaries() throws Exception {
+        var cve = objectMapper.readTree("""
+                {"id":"CVE-2026-41988","affected":[{"affectedData":[
+                  {"packageURL":"pkg:npm/uuid","versions":[
+                    {"version":"0","lessThan":"14.0.0","versionType":"semver","status":"affected"}]},
+                  {"packageURL":"pkg:npm/%40example/core","versions":[
+                    {"version":"2.0.0","lessThanOrEqual":"2.1.0","versionType":"semver","status":"affected"}]}
+                ]}]}
+                """);
+        var record = (NvdApiClient.NvdRecord) ReflectionTestUtils.invokeMethod(client, "parseRecord", cve);
+        assertEquals(2, record.rules().size());
+        var rule = record.rules().get(0);
+        assertEquals("npm", rule.ecosystem());
+        assertEquals("uuid", rule.packageName());
+        assertEquals("0", rule.versionStart());
+        assertEquals("14.0.0", rule.versionEnd());
+        assertEquals(false, rule.versionEndInclusive());
+        assertEquals("@example/core", record.rules().get(1).packageName());
+        assertEquals(true, record.rules().get(1).versionEndInclusive());
+    }
+
+    @Test
+    void declaredPackageRulesDoNotBroadenAmbiguousOrUnaffectedVersions() throws Exception {
+        var cve = objectMapper.readTree("""
+                {"affected":[{"affectedData":[{"packageURL":"pkg:npm/uuid","versions":[
+                  {"version":"7.0.3","status":"affected"},
+                  {"version":"0","lessThan":"14.0.0","versionType":"semver","status":"unaffected"},
+                  {"version":"0","lessThan":"*","versionType":"semver","status":"affected"},
+                  {"version":"0","lessThan":"14.0.0","versionType":"custom","status":"affected"},
+                  {"version":"0","lessThan":"14.0.0","versionType":"semver","status":"affected",
+                   "changes":[{"at":"7.0.0","status":"unaffected"}]}
+                ]}]}]}
+                """);
+        var record = (NvdApiClient.NvdRecord) ReflectionTestUtils.invokeMethod(client, "parseRecord", cve);
+        assertEquals(1, record.rules().size());
+        assertEquals("7.0.3", record.rules().get(0).versionExact());
+    }
+
+    @Test
     void fetchSingleCve_queriesNormalizedId() {
         server.expect(requestTo("https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=CVE-2024-12345"))
                 .andExpect(method(HttpMethod.GET))

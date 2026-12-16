@@ -68,7 +68,7 @@ public class FindingProjectionRefreshService {
     }
 
     long countSourceFindings() {
-        return findingRepository.count();
+        return jdbcTemplate.getJdbcTemplate().queryForObject("select count(*) from findings where intelligence_merged_into_id is null",Long.class);
     }
 
     private int refreshTenantInCurrentTenantSchema(Tenant tenant) {
@@ -165,6 +165,7 @@ public class FindingProjectionRefreshService {
                         WHERE upper(fix_record.fix_type) <> 'NO_FIX'
                     ) patchable_cves
                       ON patchable_cves.external_id_upper = upper(vulnerability.external_id)
+                    WHERE finding.intelligence_merged_into_id IS NULL
                     """.formatted(projectionTable),
                     new MapSqlParameterSource());
             long findingCount = countProjectedRows(tenant);

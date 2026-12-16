@@ -24,22 +24,29 @@ public class TenantPackageIntelligenceService {
         this.transactions=new org.springframework.transaction.support.TransactionTemplate(new org.springframework.jdbc.datasource.DataSourceTransactionManager(java.util.Objects.requireNonNull(jdbc.getDataSource())));
         this.transactions.setTimeout(10);
     }
-    public record Policy(boolean enabled,List<String> publicPurlPrefixes,long revision) { }
+    public record Policy(boolean enabled,List<String> publicPurlPrefixes,long revision,boolean automaticPublic,List<String> excludedPurlPrefixes) {
+        public Policy(boolean enabled,List<String> prefixes,long revision) { this(enabled,prefixes,revision,false,List.of()); }
+        public Policy { publicPurlPrefixes=publicPurlPrefixes==null?List.of():List.copyOf(publicPurlPrefixes); excludedPurlPrefixes=excludedPurlPrefixes==null?List.of():List.copyOf(excludedPurlPrefixes); }
+    }
     public record Evidence(UUID componentId,String purl,String state,String reason,UUID snapshotId,Instant checkedAt,JsonNode evidence,UUID assessedSnapshotId,Instant assessedAt) { }
     public record Subject(UUID id,String purl,String license) { }
     private boolean ready() {return Boolean.TRUE.equals(jdbc.queryForObject("select to_regclass('package_lookup_policies') is not null",Boolean.class));}
     public Policy policy(Tenant tenant) {return schemas.run(tenant,() -> {
         if(!ready()) return new Policy(false,List.of(),0);
-        var rows=jdbc.queryForList("select enabled,public_purl_prefixes::text,revision from package_lookup_policies where tenant_id=?",tenant.getId());
+        var rows=jdbc.queryForList("select enabled,public_purl_prefixes::text,revision,automatic_public,excluded_purl_prefixes::text from package_lookup_policies where tenant_id=?",tenant.getId());
         if(rows.isEmpty()) return new Policy(false,List.of(),0);
-        var row=rows.get(0);return new Policy(Boolean.TRUE.equals(row.get("enabled")),strings(parse((String)row.get("public_purl_prefixes"))),((Number)row.get("revision")).longValue());
+        var row=rows.get(0);return new Policy(Boolean.TRUE.equals(row.get("enabled")),strings(parse((String)row.get("public_purl_prefixes"))),((Number)row.get("revision")).longValue(),Boolean.TRUE.equals(row.get("automatic_public")),strings(parse((String)row.get("excluded_purl_prefixes"))));
     });}
     public Policy policy(Tenant tenant,Policy policy,String actor) {return schemas.run(tenant,() -> transactions.execute(status -> {
         if(!ready()) throw unavailable();
-        if(policy.publicPurlPrefixes()==null || policy.publicPurlPrefixes().size()>2000) throw bad("Choose at most 2000 exact public package prefixes");
+        if(policy.publicPurlPrefixes().size()>2000 || policy.excludedPurlPrefixes().size()>2000) throw bad("Choose at most 2000 public approvals and 2000 exclusions");
         for(String prefix:policy.publicPurlPrefixes()) {
             if(prefix==null || !prefix.endsWith("@")) throw bad("Each public package prefix must end with @");
             try {PackageCoordinate.fromPurl(prefix+"0");}catch(IllegalArgumentException e){throw bad(e.getMessage());}
+        }
+        for(String prefix:policy.excludedPurlPrefixes()) {
+            if(prefix==null || (!prefix.endsWith("@") && !prefix.endsWith("/"))) throw bad("Exclusions must end in @ for a package or / for a namespace");
+            try {PackageCoordinate.fromPurl(prefix+(prefix.endsWith("/")?"policy-check@0":"0"));}catch(IllegalArgumentException e){throw bad(e.getMessage());}
         }
         int changed=jdbc.update("""
             insert into package_lookup_policies(tenant_id,enabled,public_purl_prefixes,actor) select ?,?,?::jsonb,? where ?=0
@@ -49,8 +56,10 @@ public class TenantPackageIntelligenceService {
         // Existing policies need an UPDATE (the INSERT's initial-version guard intentionally produces no row).
         if(changed==0 && policy.revision()>0) changed=jdbc.update("update package_lookup_policies set enabled=?,public_purl_prefixes=?::jsonb,revision=revision+1,updated_at=now(),actor=? where tenant_id=? and revision=?",policy.enabled(),json(policy.publicPurlPrefixes()),actor,tenant.getId(),policy.revision());
         if(changed==0) throw new ResponseStatusException(HttpStatus.CONFLICT,"Package lookup policy changed; reload before saving");
+        jdbc.update("update package_lookup_policies set automatic_public=?,excluded_purl_prefixes=?::jsonb,scan_after=null,next_scan_at=now() where tenant_id=?",policy.automaticPublic(),json(policy.excludedPurlPrefixes()),tenant.getId());
         Policy saved=policy(tenant);
         jdbc.update("insert into package_lookup_policy_history(tenant_id,revision,enabled,public_purl_prefixes,actor) values(?,?,?,?::jsonb,?)",tenant.getId(),saved.revision(),saved.enabled(),json(saved.publicPurlPrefixes()),actor);
+        jdbc.update("update package_lookup_policy_history set automatic_public=?,excluded_purl_prefixes=?::jsonb where tenant_id=? and revision=?",saved.automaticPublic(),json(saved.excludedPurlPrefixes()),tenant.getId(),saved.revision());
         return saved;
     }));}
     private Subject subject(Tenant tenant,UUID component) {
@@ -64,7 +73,7 @@ public class TenantPackageIntelligenceService {
         Policy policy=policy(tenant);
         PackageCoordinate coordinate;
         try {coordinate=PackageCoordinate.fromPurl(subject.purl());}catch(IllegalArgumentException e){return empty(subject,"UNSUPPORTED",e.getMessage());}
-        if(!policy.enabled() || policy.publicPurlPrefixes().stream().noneMatch(prefix -> subject.purl().startsWith(prefix)))
+        if(!allowed(tenant,subject.id(),subject.purl(),policy))
             return empty(subject,"UNSUPPORTED","External lookup is not permitted for this package");
         var mappings=jdbc.queryForList("select package_id,original_purl,policy_revision from component_package_mappings where tenant_id=? and component_id=?",tenant.getId(),id);
         UUID packageId=null;
@@ -161,7 +170,7 @@ public class TenantPackageIntelligenceService {
                 String purl=rs.getString("purl"),state="PENDING";
                 JsonNode evidence=rs.getString("payload")==null?mapper.createObjectNode():parse(rs.getString("payload"));
                 Instant checked=rs.getTimestamp("checked_at")==null?null:rs.getTimestamp("checked_at").toInstant();
-                boolean allowed=lookupPolicy.enabled() && rs.getBoolean("enabled") && lookupPolicy.revision()==rs.getLong("revision") && purl!=null && lookupPolicy.publicPurlPrefixes().stream().anyMatch(purl::startsWith);
+                boolean allowed=lookupPolicy.enabled() && rs.getBoolean("enabled") && lookupPolicy.revision()==rs.getLong("revision") && allowed(tenant,rs.getObject("id",UUID.class),purl,lookupPolicy);
                 try {PackageCoordinate.fromPurl(purl);}catch(IllegalArgumentException e){allowed=false;}
                 boolean current=purl!=null && purl.equals(rs.getString("original_purl")) && rs.getLong("policy_revision")==rs.getLong("revision");
                 if(!allowed || rs.getBoolean("withdrawn")) {state="UNSUPPORTED";evidence=mapper.createObjectNode();checked=null;}
@@ -175,15 +184,32 @@ public class TenantPackageIntelligenceService {
     });}
     public boolean hasDemand(Tenant tenant,UUID packageId) {return schemas.run(tenant,() -> {
         if(!ready()) return false;
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-            select exists(select 1 from component_package_mappings m
-            join package_lookup_policies p on p.tenant_id=m.tenant_id and p.revision=m.policy_revision
+        Policy policy=policy(tenant);
+        if(!policy.enabled()) return false;
+        var rows=jdbc.queryForList("""
+            select ic.id,ic.purl from component_package_mappings m
             join inventory_components ic on ic.id=m.component_id and ic.tenant_id=m.tenant_id
-            where m.tenant_id=? and m.package_id=? and p.enabled and ic.component_status='ACTIVE'
-            and ic.purl=m.original_purl and exists(select 1 from jsonb_array_elements_text(p.public_purl_prefixes) prefix
-            where starts_with(m.original_purl,prefix)))
-            """,Boolean.class,tenant.getId(),packageId));
+            where m.tenant_id=? and m.package_id=? and m.policy_revision=? and ic.component_status='ACTIVE' and ic.purl=m.original_purl
+            """,tenant.getId(),packageId,policy.revision());
+        return rows.stream().anyMatch(row -> allowed(tenant,(UUID)row.get("id"),(String)row.get("purl"),policy));
     });}
+    private static boolean matchesPrefix(String purl,String prefix) {
+        try {return java.net.URLDecoder.decode(purl.replace("+","%2B"),java.nio.charset.StandardCharsets.UTF_8).startsWith(java.net.URLDecoder.decode(prefix.replace("+","%2B"),java.nio.charset.StandardCharsets.UTF_8));}
+        catch(IllegalArgumentException e) {return false;}
+    }
+    private boolean allowed(Tenant tenant,UUID component,String purl,Policy policy) {
+        if(!policy.enabled() || purl==null || policy.excludedPurlPrefixes().stream().anyMatch(prefix -> matchesPrefix(purl,prefix))) return false;
+        try {PackageCoordinate.fromPurl(purl);}catch(IllegalArgumentException e){return false;}
+        var evidence=jdbc.queryForList("""
+            select bc.properties::text,bc.external_references::text from bom_component_contributions claim
+            join bom_components bc on bc.id=claim.bom_component_id and bc.tenant_id=claim.tenant_id
+            join bom_ingestion_records doc on doc.id=claim.bom_id and doc.tenant_id=claim.tenant_id and doc.status='ACTIVE'
+            where claim.tenant_id=? and claim.inventory_component_id=? and claim.contribution_state<>'WITHDRAWN'
+            """,tenant.getId(),component);
+        if(evidence.stream().anyMatch(row -> PublicPackageEligibility.blocked(parse((String)row.get("properties")),parse((String)row.get("external_references"))))) return false;
+        if(policy.publicPurlPrefixes().stream().anyMatch(prefix -> matchesPrefix(purl,prefix))) return true;
+        return policy.automaticPublic() && !evidence.isEmpty() && evidence.stream().allMatch(row -> PublicPackageEligibility.eligible(purl,parse((String)row.get("properties")),parse((String)row.get("external_references"))));
+    }
     public void scan(Tenant tenant) {schemas.run(tenant,() -> {
         if(!ready() || !policy(tenant).enabled()) return;
         var batch=jdbc.queryForList("""
@@ -211,15 +237,7 @@ public class TenantPackageIntelligenceService {
     private void assess(Tenant tenant,UUID id) {
             Evidence evidence=component(tenant,id,true);
             if(evidence.snapshotId()==null) {
-                jdbc.update("""
-                    delete from package_assessments a where a.tenant_id=? and a.component_id=?
-                    and not exists(select 1 from component_package_mappings m
-                    join package_lookup_policies p on p.tenant_id=m.tenant_id and p.enabled and p.revision=a.policy_revision
-                    join inventory_components ic on ic.id=m.component_id and ic.tenant_id=m.tenant_id and ic.component_status='ACTIVE' and ic.purl=m.original_purl
-                    join platform.package_publications pub on pub.package_id=m.package_id and pub.snapshot_id=a.snapshot_id and not pub.withdrawn
-                    where m.tenant_id=a.tenant_id and m.component_id=a.component_id
-                    and exists(select 1 from jsonb_array_elements_text(p.public_purl_prefixes) prefix where starts_with(m.original_purl,prefix)))
-                    """,tenant.getId(),id);
+                jdbc.update("delete from package_assessments where tenant_id=? and component_id=?",tenant.getId(),id);
                 return;
             }
             Policy current=policy(tenant);Subject subject=subject(tenant,id);
@@ -250,7 +268,7 @@ public class TenantPackageIntelligenceService {
                 """,tenant.getId(),id,evidence.snapshotId(),current.revision(),assessment.toString(),tenant.getId(),current.revision(),tenant.getId(),id,subject.purl(),subject.license(),evidence.snapshotId(),generation);
     }
     private Evidence empty(Subject subject,String state,String reason) {return new Evidence(subject.id(),subject.purl(),state,reason,null,null,mapper.createObjectNode(),null,null);}
-    private JsonNode parse(String value) {try{return mapper.readTree(value);}catch(Exception e){throw new IllegalStateException(e);}}
+    private JsonNode parse(String value) {try{return value==null || value.isBlank()?mapper.createArrayNode():mapper.readTree(value);}catch(Exception e){throw new IllegalStateException(e);}}
     private String json(Object value) {try{return mapper.writeValueAsString(value);}catch(Exception e){throw new IllegalStateException(e);}}
     private List<String> strings(JsonNode value) {var result=new ArrayList<String>();value.forEach(v->result.add(v.asText()));return List.copyOf(result);}
     private static ResponseStatusException bad(String message){return new ResponseStatusException(HttpStatus.BAD_REQUEST,message);}

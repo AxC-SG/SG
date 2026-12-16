@@ -1,3 +1,4 @@
+import { PackageLookupPolicySettings } from '../features/package-intelligence/PackageLookupPolicySettings';
 import { PackageScopeRefreshPanel } from '../features/package-intelligence/PackageScopeRefreshPanel';
 import React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -194,7 +195,7 @@ type Props = {
   initialSection?: BomManagementSection;
 };
 
-type BomManagementSection = 'ingest' | 'pipelines' | 'cbom-governance';
+type BomManagementSection = 'ingest' | 'pipelines' | 'cbom-governance' | 'tenant-integrations';
 
 export function BomManagementPage({
   title = 'BOM Management',
@@ -622,9 +623,11 @@ export function BomManagementPage({
           { value: 'ingest', label: 'Ingest now' },
           { value: 'pipelines', label: 'CI/CD & pipelines' },
           { value: 'cbom-governance', label: 'CBOM governance' },
+          { value: 'tenant-integrations', label: 'Tenant integrations' },
         ]}
       />
 
+      {section === 'tenant-integrations' && <PackageLookupPolicySettings />}
       {section === 'ingest' && (
         <>
       {/* ── BOM Type Selector ── */}

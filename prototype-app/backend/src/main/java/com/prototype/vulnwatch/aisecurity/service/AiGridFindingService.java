@@ -1,5 +1,7 @@
 package com.prototype.vulnwatch.aisecurity.service;
 
+import com.prototype.vulnwatch.service.FindingIdentity;
+import com.prototype.vulnwatch.service.FindingCreationService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.Finding;
 import com.prototype.vulnwatch.domain.FindingCreationSource;
@@ -26,10 +28,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-/** Graduates governed AI assessments into the canonical host finding lifecycle. */
+/** Graduates governed AI assessments into the canonical finding lifecycle. */
 @Service
+@org.springframework.transaction.annotation.Transactional
 public class AiGridFindingService {
     private static final Logger LOG = LoggerFactory.getLogger(AiGridFindingService.class);
+    @org.springframework.beans.factory.annotation.Autowired
+    private FindingCreationService creation;
     private final NamedParameterJdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
     private final FindingRepository findings;
@@ -52,6 +57,7 @@ public class AiGridFindingService {
     }
 
 
+    @Transactional
     public boolean reconcile(Tenant tenant, AssessmentResult assessment) {
         if ("EXECUTION".equals(assessment.subjectType())
                 || AiRuntimeScope.runtimePolicy(assessment.policyId(), null)) return false;
@@ -66,7 +72,7 @@ public class AiGridFindingService {
 
     /** Withdraws a baseline-relative claim without asserting remediation or a passing control. */
     public boolean withdrawBaselineComparison(Tenant tenant, AssessmentResult assessment) {
-        Finding finding = findings.findByTenantAndFingerprint(tenant, assessment.fingerprint()).orElse(null);
+        Finding finding = creation.find(tenant,identity(tenant,assessment)).orElse(null);
         if (finding == null || finding.getStatus() == FindingStatus.AUTO_CLOSED) return false;
         Map<String, Object> evidence = new java.util.LinkedHashMap<>();
         evidence.put("policyId", assessment.policyId());
@@ -111,7 +117,7 @@ public class AiGridFindingService {
 
     /** Closes a finding that another rule now reports, without claiming that anything was fixed. */
     public boolean closeCovered(Tenant tenant, AssessmentResult assessment, String coveringPolicyId) {
-        Finding finding = findings.findByTenantAndFingerprint(tenant, assessment.fingerprint()).orElse(null);
+        Finding finding = creation.find(tenant,identity(tenant,assessment)).orElse(null);
         if (finding == null || (finding.getStatus() != FindingStatus.OPEN
                 && finding.getStatus() != FindingStatus.SUPPRESSED)) return false;
         workflow.autoCloseFinding(finding, FindingCloseReason.AUTO_DUPLICATE,
@@ -127,7 +133,7 @@ public class AiGridFindingService {
 
     /** Closes a finding whose resource the rule no longer covers, without claiming that anything was fixed. */
     public boolean closeOutsideScope(Tenant tenant, AssessmentResult assessment) {
-        Finding finding = findings.findByTenantAndFingerprint(tenant, assessment.fingerprint()).orElse(null);
+        Finding finding = creation.find(tenant,identity(tenant,assessment)).orElse(null);
         if (finding == null || (finding.getStatus() != FindingStatus.OPEN
                 && finding.getStatus() != FindingStatus.SUPPRESSED)) return false;
         workflow.autoCloseFinding(finding, FindingCloseReason.AUTO_NOT_OBSERVED,
@@ -180,17 +186,20 @@ public class AiGridFindingService {
         return closing.size();
     }
 
+    private FindingIdentity identity(Tenant tenant,AssessmentResult assessment) {
+        return FindingIdentity.posture(tenant.getId(),assessment.policyId(),assessment.subjectType(),assessment.subjectId());
+    }
+
     private boolean openOrUpdate(Tenant tenant, AssessmentResult assessment) {
         Instant observedAt = Instant.now();
         String evidence = json(Map.of("assessmentId", assessment.assessmentId(),
                 "runId", assessment.runId(), "policyId", assessment.policyId(),
                 "policyVersion", assessment.policyVersion(), "facts", assessment.inputFacts()));
-        Finding finding = findings.findByTenantAndFingerprint(tenant, assessment.fingerprint()).orElse(null);
-        if (finding == null) {
-            finding = new Finding();
+        var result=creation.upsert(tenant,identity(tenant,assessment),()->{
+            Finding finding = new Finding();
             finding.setTenant(tenant);
             finding.setFindingKind("AI_POSTURE");
-            finding.setFingerprint(assessment.fingerprint());
+            finding.setFingerprint(identity(tenant,assessment).fingerprint());
             finding.setWorkflowClass("POSTURE_FINDING");
             finding.setStatus(FindingStatus.OPEN);
             finding.setDecisionState(FindingDecisionState.AFFECTED);
@@ -201,11 +210,9 @@ public class AiGridFindingService {
             finding.setSeverityOverride(assessment.severity());
             applyAssessment(finding, assessment, evidence);
             workflow.markObserved(finding, observedAt, assessment.runId());
-            finding = findings.saveAndFlush(finding);
-            workflow.appendEvent(finding, "CREATED_BY_AI_ASSESSMENT", "ai-grid-policy",
-                    "AI posture finding created from a complete governed assessment",
-                    Map.of("assessmentId", assessment.assessmentId(), "runId", assessment.runId()));
-        } else {
+            return finding;
+        },finding -> {
+            FindingStatus previous=finding.getStatus();
             boolean suppressionActive = finding.getStatus() == FindingStatus.SUPPRESSED
                     && (finding.getSuppressedUntil() == null || finding.getSuppressedUntil().isAfter(observedAt));
             if (!suppressionActive && finding.getStatus() != FindingStatus.OPEN) {
@@ -218,7 +225,13 @@ public class AiGridFindingService {
             }
             applyAssessment(finding, assessment, evidence);
             finding.touch();
-            finding = findings.save(finding);
+            return previous!=finding.getStatus()?FindingCreationService.UpsertAction.REOPENED:FindingCreationService.UpsertAction.UPDATED;
+        });
+        Finding finding=result.finding();
+        if(result.action()==FindingCreationService.UpsertAction.CREATED) {
+            workflow.appendEvent(finding, "CREATED_BY_AI_ASSESSMENT", "ai-grid-policy",
+                    "AI posture finding created from a complete governed assessment",
+                    Map.of("assessmentId", assessment.assessmentId(), "runId", assessment.runId()));
         }
         linkSubject(tenant, finding.getId(), assessment.subjectType(), assessment.subjectId());
         // Scored after the subject link so the AI context of the subject counts.
@@ -227,7 +240,7 @@ public class AiGridFindingService {
     }
 
     private boolean closeVerified(Tenant tenant, AssessmentResult assessment) {
-        Finding finding = findings.findByTenantAndFingerprint(tenant, assessment.fingerprint()).orElse(null);
+        Finding finding = creation.find(tenant,identity(tenant,assessment)).orElse(null);
         if (finding == null || finding.getStatus() == FindingStatus.RESOLVED) return false;
         Instant observedAt = Instant.now();
         finding.setEvidence(json(Map.of("assessmentId", assessment.assessmentId(),
@@ -242,7 +255,7 @@ public class AiGridFindingService {
     }
 
     private boolean closeForPolicyDowngrade(Tenant tenant, AssessmentResult assessment) {
-        Finding finding = findings.findByTenantAndFingerprint(tenant, assessment.fingerprint()).orElse(null);
+        Finding finding = creation.find(tenant,identity(tenant,assessment)).orElse(null);
         if (finding == null || (finding.getStatus() == FindingStatus.AUTO_CLOSED
                 && finding.getClosedReason() == FindingCloseReason.AUTO_POLICY_NOT_OWNER_FACING)) {
             return false;

@@ -22,7 +22,7 @@ async function allBomComponents() {
 }
 
 type DependencyFilter = 'all' | 'vulnerable' | 'eol';
-function ColumnFilter({ label, options, selected, onChange }: {
+export function ColumnFilter({ label, options, selected, onChange }: {
   label: string; options: string[]; selected: string[]; onChange: (values: string[]) => void;
 }) {
   const details = React.useRef<HTMLDetailsElement>(null);
@@ -345,8 +345,7 @@ function DependsOnTab({ app, initialFilter, initialBomType, onSelectComponent }:
                   <th>Version</th>
                   <th><ColumnFilter label="License" options={options(license)} selected={licenses} onChange={setLicenses} /></th>
                   <th>PURL</th>
-                  <th>CVEs</th>
-                  <th><ColumnFilter label="Risk" options={['CRITICAL','HIGH','MEDIUM','LOW','NONE','UNKNOWN']} selected={risks} onChange={setRisks} /></th>
+                      <th><ColumnFilter label="Risk" options={['CRITICAL','HIGH','MEDIUM','LOW','NONE','UNKNOWN']} selected={risks} onChange={setRisks} /></th>
                   <th><ColumnFilter label="EOL" options={['EOL','Not EOL','Unknown']} selected={eolStates} onChange={setEolStates} /></th>
                 </tr>
               </thead>
@@ -520,26 +519,26 @@ function FindingsTab({ app }: { app: ApplicationRiskSummary }) {
             <tr>
               <th>ID</th>
               <th>Severity</th>
-              <th>CVE</th>
               <th>Component</th>
-              <th>Version</th>
+              <th>Affected versions</th>
               <th>Status</th>
               <th>EPSS</th>
               <th>First seen</th>
             </tr>
           </thead>
           <tbody>
-            {sorted.map(f => (
-              <tr key={f.id}>
+            {sorted.map(f => {
+              const exposures = f.exposures?.filter(e => e.state !== 'CLEARED');
+              const versions = [...new Set(exposures ? exposures.map(e => e.version).filter((v): v is string => !!v) : [f.packageVersion].filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+              return <tr key={f.id}>
                 <td className="mono" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}><Link to={pathForFindingDetail(f.displayId || f.id)}>{f.displayId}</Link></td>
                 <td>
                   <span className={`status-pill ${f.severity === 'CRITICAL' ? 'status-failure' : f.severity === 'HIGH' ? 'status-warning' : f.severity === 'MEDIUM' ? 'status-unknown' : 'status-open'}`}>
                     {f.severity}
                   </span>
                 </td>
-                <td className="mono" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>{f.source}</td>
                 <td style={{ fontWeight: 500 }}>{f.packageName}</td>
-                <td className="mono">{f.packageVersion}</td>
+                <td className="mono" style={{ overflowWrap: 'anywhere' }}>{versions.join(', ') || '—'}</td>
                 <td>
                   <span className={`status-pill ${f.status === 'OPEN' ? 'status-open' : f.status === 'RESOLVED' ? 'status-suppressed' : 'status-auto_closed'}`}>
                     {f.status.replace('_', ' ')}
@@ -547,8 +546,8 @@ function FindingsTab({ app }: { app: ApplicationRiskSummary }) {
                 </td>
                 <td>{f.epss != null ? `${(f.epss * 100).toFixed(2)}%` : '—'}</td>
                 <td className="panel-caption" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>{timeAgo(f.firstObservedAt)}</td>
-              </tr>
-            ))}
+              </tr>;
+            })}
           </tbody>
         </table>
       </div>
@@ -637,7 +636,7 @@ export function ApplicationDetailPanel({
     { key: 'overview',        label: 'Overview' },
     { key: 'depends-on',      label: `Depends on (${appComponents.length || app.totalComponents})` },
     { key: 'vulnerabilities', label: `Vulnerabilities (${app.totalCveCount})` },
-    { key: 'findings',        label: 'Software findings' },
+    { key: 'findings',        label: `Software findings (${app.findingCount})` },
   ];
 
   const componentDetail = selectedComponent ? (selectedComponent.ecosystem?.toLowerCase() === 'crypto'

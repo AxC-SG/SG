@@ -55,24 +55,24 @@ describe('SoftwareIdentitiesPage', () => {
     vi.spyOn(api, 'listSoftwareIdentities').mockReturnValue(new Promise(() => {}));
     vi.spyOn(api, 'getSoftwareIdentityFunnel').mockResolvedValue(EMPTY_FUNNEL);
     renderWithProviders(<SoftwareIdentitiesPage />);
-    expect(screen.getByText('Loading software identities…')).toBeInTheDocument();
+    expect(screen.getByText('Loading installed software…')).toBeInTheDocument();
   });
 
-  it('renders the Software Identities page title after data loads', async () => {
+  it('renders the Installed Software page title after data loads', async () => {
     vi.spyOn(api, 'listSoftwareIdentities').mockResolvedValue(EMPTY_PAGE);
     vi.spyOn(api, 'getSoftwareIdentityFunnel').mockResolvedValue(EMPTY_FUNNEL);
     renderWithProviders(<SoftwareIdentitiesPage />);
     await waitFor(() =>
-      expect(screen.getByText('Software Identities')).toBeInTheDocument()
+      expect(screen.getByText('Installed Software')).toBeInTheDocument()
     );
   });
 
-  it('shows the Deployed software identities section heading', async () => {
+  it('shows the Installed software section heading', async () => {
     vi.spyOn(api, 'listSoftwareIdentities').mockResolvedValue(EMPTY_PAGE);
     vi.spyOn(api, 'getSoftwareIdentityFunnel').mockResolvedValue(EMPTY_FUNNEL);
     renderWithProviders(<SoftwareIdentitiesPage />);
     await waitFor(() =>
-      expect(screen.getByText('Deployed software identities')).toBeInTheDocument()
+      expect(screen.getByText('Installed software')).toBeInTheDocument()
     );
   });
 
@@ -82,7 +82,7 @@ describe('SoftwareIdentitiesPage', () => {
     renderWithProviders(<SoftwareIdentitiesPage />);
     await waitFor(() =>
       expect(
-        screen.getByText('No deployed software identities matched the current search.')
+        screen.getByText('No installed software matched the current search.')
       ).toBeInTheDocument()
     );
   });
@@ -106,7 +106,7 @@ describe('SoftwareIdentitiesPage', () => {
     renderWithProviders(<SoftwareIdentitiesPage />);
     await waitFor(() =>
       expect(
-        screen.getByText(/Failed to load software identities: Network failure/i)
+        screen.getByText(/Failed to load installed software: Network failure/i)
       ).toBeInTheDocument()
     );
   });

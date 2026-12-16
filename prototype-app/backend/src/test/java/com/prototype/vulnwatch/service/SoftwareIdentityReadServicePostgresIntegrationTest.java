@@ -175,6 +175,42 @@ class SoftwareIdentityReadServicePostgresIntegrationTest {
         return tenantService.getDefaultTenant();
     }
 
+    @Test
+    void installedSoftwareExcludesBomRowsFromSharedIdentitiesCountsAndDetails() {
+        Tenant tenant = tenantService.getDefaultTenant();
+        SoftwareIdentity shared = createIdentity("installed-shared");
+        Asset host = createAsset(tenant, "installed-host");
+        createActiveComponent(tenant, host, createSbom(tenant, host, "host"), shared, "installed");
+        Asset application = createAsset(tenant, "bom-application");
+        application.setType(AssetType.APPLICATION);
+        assetRepository.save(application);
+        SbomUpload bom = createSbom(tenant, application, "bom");
+        bom.setFormat(SbomFormat.CYCLONEDX);
+        sbomUploadRepository.save(bom);
+        InventoryComponent dependency = createActiveComponent(tenant, application, bom, shared, "dependency");
+        dependency.setVersion("2.0.0");inventoryComponentRepository.save(dependency);
+        createOpenFinding(tenant, application, dependency, createVulnerability("CVE-2099-bom-only"));
+        SoftwareIdentity bomOnly = createIdentity("bom-only");
+        createActiveComponent(tenant, application, bom, bomOnly, "bom-only");
+        Asset bomHost = createAsset(tenant, "host-with-sbom");
+        SbomUpload hostBom = createSbom(tenant, bomHost, "host-bom");
+        hostBom.setFormat(SbomFormat.SPDX);sbomUploadRepository.save(hostBom);
+        createActiveComponent(tenant, bomHost, hostBom, bomOnly, "host-bom-only");
+
+        var page = softwareIdentityReadService.listPage(tenant,null,null,null,null,null,null,null,null,0,20);
+        assertEquals(1L,page.totalElements());
+        assertEquals(shared.getId(),page.content().get(0).id());
+        assertEquals(1L,page.content().get(0).componentCount());
+        assertEquals(0L,page.content().get(0).openFindingCount());
+        var funnel = softwareIdentityReadService.getFunnel(tenant);
+        assertEquals(1L,funnel.recordsFound());assertEquals(1L,funnel.uniqueSoftware());
+        assertEquals(0L,funnel.softwareWithFindings());
+        var detail = softwareIdentityReadService.getDetail(tenant,shared.getId());
+        assertEquals(1,detail.versions().size());assertEquals("1.0.0",detail.versions().get(0).version());
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> softwareIdentityReadService.getDetail(tenant,bomOnly.getId()));
+    }
+
     private SoftwareIdentity createIdentity(String suffix) {
         SoftwareIdentity identity = new SoftwareIdentity();
         identity.setCanonicalKey("vendor-" + suffix + "::product-" + suffix);
@@ -182,6 +218,16 @@ class SoftwareIdentityReadServicePostgresIntegrationTest {
         identity.setVendor("vendor-" + suffix);
         identity.setProduct("product-" + suffix);
         return softwareIdentityRepository.save(identity);
+    }
+
+    @Test
+    void nonBomInventoryObservationsAreRetainedForContainerAssets() {
+        Tenant tenant=tenantService.getDefaultTenant();
+        SoftwareIdentity identity=createIdentity("observed-container");
+        Asset asset=createAsset(tenant,"observed-container");
+        asset.setType(AssetType.CONTAINER_IMAGE);assetRepository.save(asset);
+        createActiveComponent(tenant,asset,createSbom(tenant,asset,"observed-container"),identity,"observed-container");
+        assertEquals(1L,softwareIdentityReadService.listPage(tenant,null,null,null,null,null,null,null,null,0,20).totalElements());
     }
 
     private Asset createAsset(Tenant tenant, String name) {
@@ -197,7 +243,7 @@ class SoftwareIdentityReadServicePostgresIntegrationTest {
         SbomUpload sbom = new SbomUpload();
         sbom.setTenant(tenant);
         sbom.setAsset(asset);
-        sbom.setFormat(SbomFormat.CYCLONEDX);
+        sbom.setFormat(SbomFormat.HOST_INVENTORY);
         sbom.setOriginalFilename("funnel-it-" + suffix + ".json");
         return sbomUploadRepository.save(sbom);
     }

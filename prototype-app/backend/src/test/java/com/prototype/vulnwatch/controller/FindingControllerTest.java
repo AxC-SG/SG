@@ -90,6 +90,17 @@ class FindingControllerTest {
     }
 
     @Test
+    void findingDetailAcceptsDisplayReferenceAndUsesResolvedUuid() throws Exception {
+        UUID id = UUID.randomUUID();
+        when(workspaceService.getWorkspace()).thenReturn(tenant);
+        when(findingQueryService.resolveReference(tenant, "F-6420090A6102"))
+                .thenReturn(java.util.Optional.of(id));
+        when(findingQueryService.listEntitiesByTenantAndIds(tenant, List.of(id))).thenReturn(List.of());
+        mockMvc.perform(get("/api/findings/F-6420090A6102")).andExpect(status().isNotFound());
+        verify(findingQueryService).listEntitiesByTenantAndIds(tenant, List.of(id));
+    }
+
+    @Test
     void listReturnsPagedFindings() throws Exception {
         when(workspaceService.getWorkspace()).thenReturn(tenant);
         when(findingQueryService.listByTenantPage(eq(tenant), eq(0), eq(25), any()))

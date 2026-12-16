@@ -988,12 +988,7 @@ public class AiGridAssessmentService {
      * than duplicated when its policy is evaluated again.
      */
     public static String postureFindingFingerprint(UUID tenantId, String policyId, UUID subjectId) {
-        try {
-            String value = tenantId + "|AI_POSTURE|" + policyId + "|ARTIFACT|" + subjectId;
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (Exception e) {
-            throw new IllegalStateException("Unable to fingerprint AI posture finding", e);
-        }
+        return com.prototype.vulnwatch.service.FindingIdentity.posture(tenantId,policyId,"ARTIFACT",subjectId).fingerprint();
     }
 
     private final class RunEvaluationCache {

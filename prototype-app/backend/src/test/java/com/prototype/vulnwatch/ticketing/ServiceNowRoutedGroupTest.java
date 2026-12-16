@@ -99,6 +99,29 @@ class ServiceNowRoutedGroupTest {
         assertThat(sent().path("assignment_group").asText()).isEqualTo("App-Sec Manager");
     }
 
+
+    private static final String CORRELATION="scout:00000000-0000-0000-0000-000000000001:00000000-0000-0000-0000-000000000002";
+    private void lookup(String result){server.expect(requestTo(org.hamcrest.Matchers.startsWith(INCIDENTS+"?sysparm_query="))).andExpect(method(HttpMethod.GET)).andRespond(withSuccess("{\"result\":"+result+"}",MediaType.APPLICATION_JSON));}
+    @Test void automationCreatesWithTenantRoutedGroupAndStableCorrelation() throws Exception {
+        lookup("[]");expectIncident();
+        provider.createOrRecoverForFinding(tenant,finding(),new TicketRequest(null,null,null,null,null,null,null,null,"Tenant Team"),CORRELATION,false);
+        assertThat(sent().path("assignment_group").asText()).isEqualTo("Tenant Team");
+        assertThat(sent().path("correlation_id").asText()).isEqualTo(CORRELATION);server.verify();
+    }
+    @Test void uncertainDeliveryOnlyRecoversAndNeverPostsAgain(){
+        lookup("[{\"number\":\"INC0001\",\"sys_id\":\"abc\",\"state\":\"1\"}]");
+        assertThat(provider.createOrRecoverForFinding(tenant,finding(),TicketRequest.empty(),CORRELATION,true).externalKey()).isEqualTo("INC0001");server.verify();
+    }
+    @Test void uncertainDeliveryWithoutCorrelationDoesNotPost(){
+        lookup("[]");assertThatThrownBy(()->provider.createOrRecoverForFinding(tenant,finding(),TicketRequest.empty(),CORRELATION,true)).isInstanceOf(ServiceNowIncidentService.IncidentOutcomeUncertain.class);server.verify();
+    }
+    @Test void malformedLookupCannotBeTreatedAsAbsence(){
+        lookup("{}");assertThatThrownBy(()->provider.createOrRecoverForFinding(tenant,finding(),TicketRequest.empty(),CORRELATION,false)).isInstanceOf(ServiceNowIncidentService.IncidentBeforeSendFailure.class);server.verify();
+    }
+    @Test void correlatedPostIsNotAutomaticallyRetried(){
+        lookup("[]");server.expect(requestTo(INCIDENTS)).andExpect(method(HttpMethod.POST)).andRespond(org.springframework.test.web.client.response.MockRestResponseCreators.withServerError());
+        assertThatThrownBy(()->provider.createOrRecoverForFinding(tenant,finding(),TicketRequest.empty(),CORRELATION,false)).isInstanceOf(RuntimeException.class);server.verify();
+    }
     private void expectIncident() {
         server.expect(requestTo(INCIDENTS)).andExpect(method(HttpMethod.POST)).andExpect(request -> {
             sentBodies.add(((org.springframework.mock.http.client.MockClientHttpRequest) request).getBodyAsString());

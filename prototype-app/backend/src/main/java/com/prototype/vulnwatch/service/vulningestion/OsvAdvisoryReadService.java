@@ -23,18 +23,16 @@ public class OsvAdvisoryReadService {
     @Transactional(readOnly = true)
     public Coverage coverage() {
         Map<String, Long> ecosystemCounts = new HashMap<>();
-        for (String ecosystem : List.of("npm", "Python", "Go", "Rust", "RubyGems")) {
-            long count = repository.countByEcosystem(ecosystem);
-            if (count > 0) {
-                ecosystemCounts.put(ecosystem, count);
-            }
+        long total=0;
+        Instant lastSyncTime=null;
+        for (var row : repository.aggregateCoverage()) {
+            String ecosystem=row.getEcosystem()==null ? "UNKNOWN" : row.getEcosystem();
+            ecosystemCounts.merge(ecosystem,row.getAdvisoryCount(),Long::sum);
+            total+=row.getAdvisoryCount();
+            Instant synced=row.getLastSyncedAt();
+            if(synced!=null && (lastSyncTime==null || synced.isAfter(lastSyncTime))) lastSyncTime=synced;
         }
-        Instant lastSyncTime = repository.findAll().stream()
-                .map(OsvAdvisoryEntity::getSyncedAt)
-                .filter(value -> value != null)
-                .max(Instant::compareTo)
-                .orElse(null);
-        return new Coverage(ecosystemCounts, repository.count(), lastSyncTime);
+        return new Coverage(ecosystemCounts, total, lastSyncTime);
     }
 
     public record Coverage(Map<String, Long> ecosystemCounts, long totalAdvisories, Instant lastSyncedAt) { }

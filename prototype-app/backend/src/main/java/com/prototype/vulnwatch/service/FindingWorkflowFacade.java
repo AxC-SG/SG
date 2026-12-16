@@ -52,7 +52,7 @@ public class FindingWorkflowFacade {
     private final OrgCveRecordService orgCveRecordService;
     private final ObjectMapper objectMapper;
     private final TenantSchemaExecutionService tenantSchemaExecutionService;
-    private final FindingUpsertService findingUpsertService;
+    private final SoftwareFindingCreationService softwareFindingCreation;
     private TransactionTemplate writeTransactionTemplate;
     private CanonicalSuppressionMutationService suppressionMutations;
     private FindingSubjectAdapterRegistry findingSubjects;
@@ -69,7 +69,7 @@ public class FindingWorkflowFacade {
             OrgCveRecordService orgCveRecordService,
             ObjectMapper objectMapper,
             TenantSchemaExecutionService tenantSchemaExecutionService,
-            FindingUpsertService findingUpsertService
+            SoftwareFindingCreationService softwareFindingCreation
     ) {
         this.findingRepository = findingRepository;
         this.componentVulnerabilityStateRepository = componentVulnerabilityStateRepository;
@@ -80,7 +80,7 @@ public class FindingWorkflowFacade {
         this.orgCveRecordService = orgCveRecordService;
         this.objectMapper = objectMapper;
         this.tenantSchemaExecutionService = tenantSchemaExecutionService;
-        this.findingUpsertService = findingUpsertService;
+        this.softwareFindingCreation = softwareFindingCreation;
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -270,10 +270,10 @@ public class FindingWorkflowFacade {
                     severityOverride,
                     dueDateOverride
             );
-            FindingUpsertService.UpsertResult upsertResult = findingUpsertService.upsert(created, existingFinding -> {
+            FindingCreationService.UpsertResult upsertResult = softwareFindingCreation.upsert(created, existingFinding -> {
                 if (existingFinding.getStatus() != FindingStatus.RESOLVED
                         && existingFinding.getStatus() != FindingStatus.AUTO_CLOSED) {
-                    return FindingUpsertService.UpsertAction.UNCHANGED;
+                    return FindingCreationService.UpsertAction.UNCHANGED;
                 }
                 existingFinding.setStatus(FindingStatus.OPEN);
                 existingFinding.setDecisionState(FindingDecisionState.AFFECTED);
@@ -289,13 +289,13 @@ public class FindingWorkflowFacade {
                 existingFinding.setLastObservedAt(now);
                 applyRisk(existingFinding, dueDateOverride, policy, now);
                 existingFinding.touch();
-                return FindingUpsertService.UpsertAction.REOPENED;
+                return FindingCreationService.UpsertAction.REOPENED;
             });
             findingsByComponentId.put(component.getId(), upsertResult.finding());
-            if (upsertResult.action() == FindingUpsertService.UpsertAction.CREATED) {
+            if (upsertResult.action() == FindingCreationService.UpsertAction.CREATED) {
                 createdFindings.add(upsertResult.finding());
                 createdCount++;
-            } else if (upsertResult.action() == FindingUpsertService.UpsertAction.REOPENED) {
+            } else if (upsertResult.action() == FindingCreationService.UpsertAction.REOPENED) {
                 reopenedFindings.add(upsertResult.finding());
                 reopenedCount++;
             } else {
@@ -352,10 +352,10 @@ public class FindingWorkflowFacade {
                     applyRisk(created, dueDateOverride, policy, now);
                     created.touch();
 
-                    FindingUpsertService.UpsertResult upsertResult = findingUpsertService.upsert(created, existingFinding -> {
+                    FindingCreationService.UpsertResult upsertResult = softwareFindingCreation.upsert(created, existingFinding -> {
                         if (existingFinding.getStatus() != FindingStatus.RESOLVED
                                 && existingFinding.getStatus() != FindingStatus.AUTO_CLOSED) {
-                            return FindingUpsertService.UpsertAction.UNCHANGED;
+                            return FindingCreationService.UpsertAction.UNCHANGED;
                         }
                         existingFinding.setStatus(FindingStatus.OPEN);
                         existingFinding.setDecisionState(FindingDecisionState.AFFECTED);
@@ -370,13 +370,13 @@ public class FindingWorkflowFacade {
                         existingFinding.setLastObservedAt(now);
                         applyRisk(existingFinding, dueDateOverride, policy, now);
                         existingFinding.touch();
-                        return FindingUpsertService.UpsertAction.REOPENED;
+                        return FindingCreationService.UpsertAction.REOPENED;
                     });
                     findingsByComponentId.put(component.getId(), upsertResult.finding());
-                    if (upsertResult.action() == FindingUpsertService.UpsertAction.CREATED) {
+                    if (upsertResult.action() == FindingCreationService.UpsertAction.CREATED) {
                         createdFindings.add(upsertResult.finding());
                         createdCount++;
-                    } else if (upsertResult.action() == FindingUpsertService.UpsertAction.REOPENED) {
+                    } else if (upsertResult.action() == FindingCreationService.UpsertAction.REOPENED) {
                         reopenedFindings.add(upsertResult.finding());
                         reopenedCount++;
                     } else {

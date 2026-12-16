@@ -415,22 +415,21 @@ describe('FindingsPage', () => {
     await waitFor(() => expect(listFindings).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 'cursor-page-2' })));
     let finish!: (value: FindingPage) => void;
     listFindings.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-    fireEvent.click(screen.getByTitle('Filter CVE ID'));
-    fireEvent.change(screen.getByPlaceholderText('Search CVE ID…'), { target: { value: 'CVE-2026' } });
-    await waitFor(() => expect(listFindings).toHaveBeenLastCalledWith(expect.objectContaining({ vulnerabilityId: 'CVE-2026', cursor: undefined })));
+    fireEvent.click(screen.getByTitle('Filter Package'));
+    fireEvent.change(screen.getByPlaceholderText('Search Package…'), { target: { value: 'openssl' } });
+    await waitFor(() => expect(listFindings).toHaveBeenLastCalledWith(expect.objectContaining({ packageName: 'openssl', cursor: undefined })));
     expect(screen.getByText('F-001')).toBeInTheDocument();
     finish(pageOf([buildFinding()]));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled());
   });
 
-  it('selects rows without navigating and leaves finding/CVE links outside selection', async () => {
+  it('selects rows without navigating and leaves finding links outside selection', async () => {
     mockFindingsWorkspace();
     renderWithProviders(<ActorContextState.Provider value={ACTOR}><FindingsPage /></ActorContextState.Provider>);
     const link = await screen.findByRole('link', { name: 'F-001' });
     fireEvent.click(link.closest('tr')!);
     expect(screen.getByRole('checkbox', { name: 'Select row' })).toBeChecked();
-    // The CVE is a real link, so it opens in a new tab and never toggles selection.
-    expect(screen.getByRole('link', { name: 'CVE-2026-1234' })).toHaveAttribute('href', '/vuln-repo/org-cves/CVE-2026-1234');
+    expect(screen.queryByRole('link', { name: 'CVE-2026-1234' })).not.toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Select row' })).toBeChecked();
     expect(link).toHaveAttribute('href', '/findings/F-001');
     expect(screen.getByRole('button', { name: 'Resolve' })).toBeEnabled();
@@ -445,7 +444,7 @@ describe('FindingsPage', () => {
 
     expect(await screen.findByRole('link', { name: 'F-CRYPTO-1' })).toBeInTheDocument();
     expect(screen.getByTitle('Cryptographic finding from a CBOM')).toHaveTextContent('Crypto');
-    expect(screen.getByText('CBOM-WEAK-HASH')).toBeInTheDocument();
+    expect(screen.queryByText('CBOM-WEAK-HASH')).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'CBOM-WEAK-HASH' })).not.toBeInTheDocument();
   });
 
@@ -484,14 +483,14 @@ describe('FindingsPage', () => {
     );
 
     await screen.findByText('F-001');
-    expect(screen.getByText('CVE-2026-1234')).toBeInTheDocument();
+    expect(screen.queryByText('CVE-2026-1234')).not.toBeInTheDocument();
     expect(await screen.findByText(/Last updated/i)).toBeInTheDocument();
     expect(screen.queryByText(/Projection healthy/i)).not.toBeInTheDocument();
     expect(api.getFindingProjectionStatus).not.toHaveBeenCalled();
     // Asset name appears in both the row and the "Top Assets at Risk" widget
     expect(screen.getAllByText('web-prod-01').length).toBeGreaterThan(0);
     expect(screen.getByRole('columnheader', { name: /Finding ID/ })).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: /CVE ID/ })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: /CVE ID/ })).not.toBeInTheDocument();
     expect(listFindingsSpy).toHaveBeenCalled();
   });
 

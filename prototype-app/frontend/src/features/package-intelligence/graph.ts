@@ -1,7 +1,7 @@
 import dagre from '@dagrejs/dagre';
 import { Position, type Edge, type Node } from '@xyflow/react';
 import type { VersionKey } from './api';
-export type SourceGraph = { nodes?: { versionKey?: VersionKey; label?: string }[]; edges?: { fromNode: number; toNode: number }[] };
+export type SourceGraph = { nodes?: { versionKey?: VersionKey; label?: string; coordinate?: string; componentId?: string; licenses?: string[] }[]; edges?: { fromNode: number; toNode: number }[] };
 export function layoutPackageGraph(source: SourceGraph): { nodes: Node[]; edges: Edge[]; truncated: boolean } {
   const selected = (source.nodes ?? []).slice(0, 100);
   const edges = (source.edges ?? []).filter(edge => Number.isInteger(edge.fromNode) && Number.isInteger(edge.toNode) && edge.fromNode >= 0 && edge.toNode >= 0 && edge.fromNode < selected.length && edge.toNode < selected.length).slice(0, 300);

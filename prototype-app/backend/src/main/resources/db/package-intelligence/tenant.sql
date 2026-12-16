@@ -72,3 +72,9 @@ alter table package_assessment_history enable row level security;
 alter table package_assessment_history force row level security;
 drop policy if exists package_assessment_history_tenant on package_assessment_history;
 create policy package_assessment_history_tenant on package_assessment_history using (tenant_id=nullif(current_setting('app.current_tenant_id',true),'')::uuid) with check (tenant_id=nullif(current_setting('app.current_tenant_id',true),'')::uuid);
+
+-- Local automatic eligibility is opt-in; policy revisions fence existing demand.
+alter table package_lookup_policies add column if not exists automatic_public boolean not null default false;
+alter table package_lookup_policies add column if not exists excluded_purl_prefixes jsonb not null default '[]';
+alter table package_lookup_policy_history add column if not exists automatic_public boolean not null default false;
+alter table package_lookup_policy_history add column if not exists excluded_purl_prefixes jsonb not null default '[]';

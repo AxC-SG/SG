@@ -152,6 +152,9 @@ const VulnRepoCveSoftwarePage = React.lazy(async () => ({
 const VulnRepoSoftwareAssetsPage = React.lazy(async () => ({
   default: (await import('./pages/VulnRepoSoftwareAssetsPage')).VulnRepoSoftwareAssetsPage
 }));
+const ApplicationAssetDetailPage = React.lazy(async () => ({
+  default: (await import('./pages/ApplicationAssetDetailPage')).ApplicationAssetDetailPage
+}));
 const HostAssetDetailPage = React.lazy(async () => ({
   default: (await import('./pages/HostAssetDetailPage')).HostAssetDetailPage
 }));
@@ -309,7 +312,7 @@ const INVENTORY_PILL_ORDER: Array<{ key: InventoryViewKey; label: string; countK
   { key: 'overview', label: 'Overview' },
   { key: 'hosts', label: 'Hosts', countKey: 'hosts' },
   { key: 'cloud-resources', label: 'Cloud Resources' },
-  { key: 'software-identities', label: 'Software Entities', countKey: 'software' },
+  { key: 'software-identities', label: 'Installed Software', countKey: 'software' },
   { key: 'container-images', label: 'Container Images', countKey: 'containerImages' },
   { key: 'sbom', label: 'Applications', countKey: 'applications' },
   { key: 'bom-components', label: 'BOM Components', countKey: 'bomInventory' },
@@ -345,7 +348,7 @@ const CONFIGURATIONS_PILL_ORDER: Array<{ key: ConfigurationsRouteView; label: st
   { key: 'ownership', label: 'Ownership' },
   { key: 'findings-score', label: 'Findings Score' },
   { key: 'suppress', label: 'Suppression Rules' },
-  { key: 'auto-findings', label: 'Auto Investigation & Findings' }
+  { key: 'auto-findings', label: 'Finding Automation' }
 ];
 
 function getInitialTheme(): Theme {
@@ -1349,6 +1352,7 @@ function AppShell() {
               <Route path="/vuln-repo/org-cves/:cveId/assets" element={<VulnRepoCveAssetsPage />} />
               <Route path="/vuln-repo/org-cves/:cveId/software" element={<VulnRepoCveSoftwarePage />} />
               <Route path="/vuln-repo/org-cves/:cveId?" element={<VulnRepoWorkbenchRoute />} />
+              <Route path="/inventory/applications/:assetId" element={<ApplicationAssetDetailPage />} />
               <Route path="/inventory/hosts/:assetId" element={<InventoryHostAssetRoute />} />
               <Route path="/inventory/ai/overview" element={<AiSecurityRoute><AiInventoryPage /></AiSecurityRoute>} />
               <Route path="/inventory/ai/agent-versions" element={<AiSecurityRoute><AiInventoryAssetsPage /></AiSecurityRoute>} />

@@ -140,7 +140,7 @@ for (const theme of themes) {
   await page.getByRole('tab', { name: /Installed Assets/ }).or(page.locator('.fd3-tab', { hasText: 'Installed Assets' })).first().click();
   await settle(page);
   check(tag('identity tabs switch'), await page.locator('.fd3-tab--active', { hasText: 'Installed Assets' }).count() === 1);
-  await page.getByRole('button', { name: '← Back to Software Entities' }).click();
+  await page.getByRole('button', { name: '← Back to Installed Software' }).click();
   await settle(page);
   check(tag('back returns to software identities'), new URL(page.url()).pathname === '/inventory/software-identities', here(page));
 

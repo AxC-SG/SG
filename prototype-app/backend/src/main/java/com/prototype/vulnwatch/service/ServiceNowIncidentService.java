@@ -144,6 +144,12 @@ public class ServiceNowIncidentService {
             CreateServiceNowIncidentRequest request,
             String routedAssignmentGroup
     ) {
+        return createFindingIncidentRemote(config,finding,request,routedAssignmentGroup,null);
+    }
+
+    /** Automation supplies a stable tenant/finding correlation; POST failures must be reconciled, never blindly replayed. */
+    public ServiceNowIncidentResponse createFindingIncidentRemote(ServiceNowCmdbConfigService.ServiceNowRuntimeConfig config,
+            Finding finding,CreateServiceNowIncidentRequest request,String routedAssignmentGroup,String correlationId) {
         String severity = text(request.severity(), finding.getSeverityOverride(), riskSeverity(finding.getRiskScore()));
         String priorityLabel = text(request.priority(), severity, "MEDIUM");
         int priority = PRIORITY_MAP.getOrDefault(priorityLabel.toUpperCase(Locale.ROOT), 3);
@@ -154,6 +160,7 @@ public class ServiceNowIncidentService {
         String title = text(request.findingTitle(), finding.getTitle(), finding.getDisplayId());
 
         Map<String, Object> payload = new LinkedHashMap<>();
+        if(correlationId!=null)payload.put("correlation_id",correlationId);
         payload.put("short_description", finding.getDisplayId() + ": " + title);
         payload.put("description", buildFindingDescription(finding, severity, request, dueDate));
         payload.put("work_notes", "Scout AI Security finding " + finding.getDisplayId()
@@ -183,7 +190,7 @@ public class ServiceNowIncidentService {
                 "ServiceNow finding incident creation",
                 outboundPolicyFactory.forProvider("servicenow", 0L, null, null),
                 context -> new OutboundFailureDecision<>(
-                        context.isRetryableByDefault(), context.retryAfterDelayMs(),
+                        correlationId==null && context.isRetryableByDefault(), context.retryAfterDelayMs(),
                         context.error() instanceof RuntimeException rte ? rte
                                 : new RuntimeException("ServiceNow incident creation failed: "
                                 + context.error().getMessage(), context.error())));
@@ -202,6 +209,30 @@ public class ServiceNowIncidentService {
         return new ServiceNowIncidentResponse(incidentNumber, sysId,
                 config.baseUrl() + "/incident.do?sys_id=" + sysId, "created",
                 "Incident " + incidentNumber + " created successfully in ServiceNow");
+    }
+
+    public static class IncidentBeforeSendFailure extends RuntimeException {
+        public IncidentBeforeSendFailure(String code,Throwable cause){super(code,cause);}
+    }
+    public static class IncidentOutcomeUncertain extends RuntimeException {
+        public IncidentOutcomeUncertain(String code){super(code);}
+    }
+    /** A failed lookup is not absence. Recovery callers can only link a correlated incident, never create another. */
+    public Optional<ServiceNowIncidentResponse> findByCorrelation(ServiceNowCmdbConfigService.ServiceNowRuntimeConfig config,String correlationId) {
+        if(correlationId==null || !correlationId.matches("scout:[0-9a-f-]{36}:[0-9a-f-]{36}"))throw new IllegalArgumentException("Invalid incident correlation");
+        try {
+            String query=java.net.URLEncoder.encode("correlation_id="+correlationId,java.nio.charset.StandardCharsets.UTF_8);
+            var response=outboundHttpClient.exchange(config.baseUrl()+"/api/now/table/incident?sysparm_query="+query+"&sysparm_fields=number%2Csys_id%2Cstate&sysparm_limit=2",HttpMethod.GET,
+                new HttpEntity<Void>(buildHeaders(config)),String.class,"ServiceNow automation incident recovery",outboundPolicyFactory.forProvider("servicenow",0L,null,null),
+                failure->new OutboundFailureDecision<>(failure.isRetryableByDefault(),failure.retryAfterDelayMs(),failure.error() instanceof RuntimeException error?error:new RuntimeException(failure.error())));
+            var result=ServiceNowApiResponseParser.parseJson(objectMapper,response,"ServiceNow incident recovery").path("result");
+            if(!result.isArray() || result.size()>1)throw new IllegalStateException("Unexpected correlated incident result");
+            if(result.isEmpty())return Optional.empty();
+            var incident=result.get(0);String number=incident.path("number").asText(null),sysId=incident.path("sys_id").asText(null);
+            if(number==null || number.isBlank())throw new IllegalStateException("Correlated incident has no number");
+            return Optional.of(new ServiceNowIncidentResponse(number,sysId,config.baseUrl()+"/incident.do?sys_id="+sysId,
+                SNOW_STATE_LABELS.getOrDefault(incident.path("state").asText(),"Unknown"),"Recovered existing ServiceNow incident"));
+        }catch(RuntimeException error){throw new IncidentBeforeSendFailure("SERVICENOW_LOOKUP_FAILED",error);}
     }
 
     /**

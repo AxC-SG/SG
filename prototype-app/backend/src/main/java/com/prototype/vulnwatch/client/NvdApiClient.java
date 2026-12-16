@@ -309,6 +309,7 @@ public class NvdApiClient {
         String referencesJson = extractReferencesJson(cve.path("references"));
 
         List<NvdRule> rules = new ArrayList<>();
+        collectDeclaredPackageRules(cve, rules);
         for (JsonNode config : cve.path("configurations")) {
             for (JsonNode node : config.path("nodes")) {
                 collectRules(node, rules);
@@ -371,6 +372,41 @@ public class NvdApiClient {
         }
         String fallbackSeverity = textOrNull(metric.path("baseSeverity"));
         return new CvssSelection(metric, cvssData, fallbackSeverity);
+    }
+
+    /** Use explicit CNA package identities; never infer a registry from a CPE product name. */
+    private void collectDeclaredPackageRules(JsonNode cve, List<NvdRule> rules) {
+        for (JsonNode source : cve.path("affected")) {
+            for (JsonNode affected : source.path("affectedData")) {
+                String purl = textOrNull(affected.path("packageURL"));
+                if (purl == null || !purl.startsWith("pkg:") || !purl.substring(4).contains("/")) continue;
+                var pkg = com.prototype.vulnwatch.util.PurlUtil.parse(purl);
+                if (!"npm".equals(pkg.ecosystem()) || "unknown".equals(pkg.packageName())
+                        || pkg.packageName().isBlank() || pkg.version() != null) continue;
+                String name = pkg.namespace().isBlank() ? pkg.packageName() : pkg.namespace() + "/" + pkg.packageName();
+                for (JsonNode version : affected.path("versions")) {
+                    if (!"affected".equals(version.path("status").asText())
+                            || (version.path("changes").isArray() && !version.path("changes").isEmpty())) continue;
+                    String start = textOrNull(version.path("version"));
+                    String end = textOrNull(version.path("lessThan"));
+                    String inclusiveEnd = textOrNull(version.path("lessThanOrEqual"));
+                    if (start == null || (end != null && inclusiveEnd != null)) continue;
+                    boolean range = end != null || inclusiveEnd != null;
+                    if (range && !"semver".equals(version.path("versionType").asText())) continue;
+                    String bound = end != null ? end : inclusiveEnd;
+                    String numericVersion = "[0-9]+(?:\\.[0-9]+){0,2}(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?";
+                    if (!start.matches(numericVersion) || (bound != null && !bound.matches(numericVersion))) continue;
+                    try {
+                        var scheme = com.prototype.vulnwatch.domain.VersionScheme.SEMVER;
+                        com.prototype.vulnwatch.util.VersionUtil.compare(start, start, scheme);
+                        if (range && com.prototype.vulnwatch.util.VersionUtil.compare(start, bound, scheme) > 0) continue;
+                    } catch (RuntimeException invalidVersion) { continue; }
+                    rules.add(new NvdRule("npm", name, range ? null : start,
+                            range ? start : null, range ? true : null, bound,
+                            range ? inclusiveEnd != null : null, null, null, null));
+                }
+            }
+        }
     }
 
     private void collectRules(JsonNode node, List<NvdRule> rules) {

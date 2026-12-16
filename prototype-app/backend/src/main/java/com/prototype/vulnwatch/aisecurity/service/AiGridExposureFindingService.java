@@ -1,5 +1,7 @@
 package com.prototype.vulnwatch.aisecurity.service;
 
+import com.prototype.vulnwatch.service.FindingIdentity;
+import com.prototype.vulnwatch.service.FindingCreationService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.Finding;
 import com.prototype.vulnwatch.domain.FindingCreationSource;
@@ -21,7 +23,10 @@ import org.springframework.stereotype.Service;
 
 /** Bridges only validated R2 exposures into the canonical SLA-bound finding workflow. */
 @Service
+@org.springframework.transaction.annotation.Transactional
 public class AiGridExposureFindingService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private FindingCreationService creation;
     private final NamedParameterJdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
     private final FindingRepository findings;
@@ -102,42 +107,61 @@ public class AiGridExposureFindingService {
     }
     private record SlaState(Instant deadline,boolean consumed) {}
 
+    @org.springframework.transaction.annotation.Transactional
+    public UUID findForRoot(Tenant tenant,String correlation,UUID root) {
+        return creation.find(tenant,FindingIdentity.exposure(tenant.getId(),correlation,root)).map(Finding::getId).orElse(null);
+    }
+
     public UUID reconcileValidated(Tenant tenant, ExposureFinding input) {
         Instant now = Instant.now();
-        Finding finding = findings.findByTenantAndFingerprint(tenant, input.fingerprint()).orElse(null);
-        Boolean recovered = null;
-        if (finding == null) {
-            List<UUID> sharedRootFinding = jdbc.query("""
-                    select f.id from findings f join finding_subjects fs on fs.finding_id=f.id
-                     where f.finding_kind='AI_EXPOSURE' and f.policy_id=:correlationId
-                       and fs.subject_type='ARTIFACT' and fs.subject_role='ROOT_CAUSE'
-                       and fs.subject_id=:rootCause order by f.created_at,f.id limit 1
-                    """, Map.of("correlationId", input.correlationId(), "rootCause", input.rootCauseArtifactId()),
-                    (rs, n) -> rs.getObject(1, UUID.class));
-            if (!sharedRootFinding.isEmpty()) finding = findings.findById(sharedRootFinding.get(0)).orElse(null);
-        }
+        Boolean[] recovered={null};
+        var identity=FindingIdentity.exposure(tenant.getId(),input.correlationId(),input.rootCauseArtifactId());
         String evidence = json(Map.of("exposurePathId", input.exposureId(), "runId", input.runId(),
                 "correlationId", input.correlationId(), "path", input.path(), "evidence", input.evidence()));
-        if (finding == null) {
-            finding = new Finding();
+        var result=creation.upsert(tenant,identity,()->{
+            Finding finding = new Finding();
             finding.setTenant(tenant);
             finding.setFindingKind("AI_EXPOSURE");
-            finding.setFingerprint(input.fingerprint());
+            finding.setFingerprint(identity.fingerprint());
+            finding.setPolicyId(input.correlationId());
             finding.setWorkflowClass("VALIDATED_EXPOSURE");
             finding.setStatus(FindingStatus.OPEN);
             finding.setDecisionState(FindingDecisionState.AFFECTED);
             finding.setCreationSource(FindingCreationSource.AI_SECURITY);
             finding.setMatchedBy("ai-grid-correlation");
             finding.setFirstObservedAt(now);
-        } else {
+            applyObservation(finding,input,evidence,now);
+            return finding;
+        },finding -> {
+            FindingStatus previous=finding.getStatus();
             boolean suppressionActive=finding.getStatus()==FindingStatus.SUPPRESSED
                     && (finding.getSuppressedUntil()==null || finding.getSuppressedUntil().isAfter(now));
             boolean verifiedRecurrence=finding.getStatus()==FindingStatus.RESOLVED
                     && finding.getClosedReason()==com.prototype.vulnwatch.domain.FindingCloseReason.VERIFIED_REMEDIATION;
             if (verifiedRecurrence) { finding.setSlaStartedAt(now); finding.setDueAt(null); }
-            else if ("NEEDS_EVIDENCE".equals(finding.getWorkflowClass())) recovered=recoverSla(finding,now);
+            else if ("NEEDS_EVIDENCE".equals(finding.getWorkflowClass())) recovered[0]=recoverSla(finding,now);
             if (!suppressionActive && finding.getStatus()!=FindingStatus.OPEN) workflow.reopenByObservation(finding,now,input.runId());
+            applyObservation(finding,input,evidence,now);
+            return previous!=finding.getStatus()?FindingCreationService.UpsertAction.REOPENED:FindingCreationService.UpsertAction.UPDATED;
+        });
+        Finding finding=result.finding();
+        link(tenant, finding.getId(), "EXPOSURE_PATH", input.exposureId(), "PRIMARY", null);
+        link(tenant, finding.getId(), "AI_SYSTEM", input.systemId(), "AFFECTED", input.systemRevision());
+        link(tenant, finding.getId(), "ARTIFACT", input.entryArtifactId(), "ENTRY_POINT", null);
+        link(tenant, finding.getId(), "ARTIFACT", input.rootCauseArtifactId(), "ROOT_CAUSE", null);
+        // Scored after the links so the path and its artifacts count.
+        if (risks.apply(finding, riskPolicies.getOrCreate(tenant), now)) findings.save(finding);
+        if(result.action()==FindingCreationService.UpsertAction.CREATED) workflow.appendEvent(finding,"CREATED_BY_AI_CORRELATION","ai-grid-correlation",
+                "AI exposure finding created from validated correlation evidence",Map.of("runId",input.runId(),"correlationId",input.correlationId(),"exposurePathId",input.exposureId()));
+        if (recovered[0] != null) {
+            workflow.appendEvent(finding,"EXPOSURE_SLA_RECOVERED","ai-grid-correlation","Validating evidence recovered",
+                    Map.of("savedDeadline",finding.getDueAt()==null ? "" : finding.getDueAt().toString(),
+                            "resetConsumed",true,"freshReset",recovered[0]));
         }
+        return finding.getId();
+    }
+
+    private void applyObservation(Finding finding,ExposureFinding input,String evidence,Instant now) {
         finding.setTitle(input.title());
         finding.setWorkflowClass("VALIDATED_EXPOSURE");
         finding.setPolicyId(input.correlationId());
@@ -148,19 +172,6 @@ public class AiGridExposureFindingService {
         finding.setEvidence(evidence);
         workflow.markObserved(finding, now, input.runId());
         finding.touch();
-        finding = findings.saveAndFlush(finding);
-        link(tenant, finding.getId(), "EXPOSURE_PATH", input.exposureId(), "PRIMARY", null);
-        link(tenant, finding.getId(), "AI_SYSTEM", input.systemId(), "AFFECTED", input.systemRevision());
-        link(tenant, finding.getId(), "ARTIFACT", input.entryArtifactId(), "ENTRY_POINT", null);
-        link(tenant, finding.getId(), "ARTIFACT", input.rootCauseArtifactId(), "ROOT_CAUSE", null);
-        // Scored after the links so the path and its artifacts count.
-        if (risks.apply(finding, riskPolicies.getOrCreate(tenant), now)) findings.save(finding);
-        if (recovered != null) {
-            workflow.appendEvent(finding,"EXPOSURE_SLA_RECOVERED","ai-grid-correlation","Validating evidence recovered",
-                    Map.of("savedDeadline",finding.getDueAt()==null ? "" : finding.getDueAt().toString(),
-                            "resetConsumed",true,"freshReset",recovered));
-        }
-        return finding.getId();
     }
 
     public void markNeedsEvidence(UUID exposureId, UUID runId) {

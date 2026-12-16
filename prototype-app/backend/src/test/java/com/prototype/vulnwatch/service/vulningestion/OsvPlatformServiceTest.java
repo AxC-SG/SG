@@ -67,4 +67,12 @@ class OsvPlatformServiceTest {
         when(client.streamDataset(any())).thenThrow(new IllegalStateException("interrupted archive"));
         assertThrows(IllegalStateException.class,service::syncDataset);
     }
+    @Test void absentOptionalAffectedAndSummaryFieldsRemainPublishableWithoutInventingRanges() {
+        var record=OsvApiClient.OsvVulnerability.builder().id("ALEA-2021:4152").build();
+        service.saveOsvAdvisory("UNKNOWN",record.getId(),record);
+        ArgumentCaptor<Object> payload=ArgumentCaptor.forClass(Object.class);
+        verify(staging).append(eq("OSV"),eq(record.getId()),isNull(),eq("osv"),payload.capture(),eq("VALID"));
+        Map<?,?> row=(Map<?,?>)payload.getValue();assertEquals(record.getId(),row.get("summary"));
+        var affected=(com.fasterxml.jackson.databind.JsonNode)row.get("affected_ranges");assertTrue(affected.isArray());assertTrue(affected.isEmpty());
+    }
 }

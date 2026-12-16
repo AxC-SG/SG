@@ -66,6 +66,15 @@ public class ServiceNowTicketingProvider implements TicketingProvider {
     }
 
     @Override
+    public TicketRef createOrRecoverForFinding(Tenant tenant,Finding finding,TicketRequest request,String correlationId,boolean recoveryOnly) {
+        var config=serviceNowIncidentService.resolveIncidentConfig(tenant);
+        var previous=serviceNowIncidentService.findByCorrelation(config,correlationId);
+        if(previous.isPresent())return toTicketRef(previous.get(),previous.get().status());
+        if(recoveryOnly)throw new ServiceNowIncidentService.IncidentOutcomeUncertain("SERVICENOW_OUTCOME_UNCONFIRMED");
+        return toTicketRef(serviceNowIncidentService.createFindingIncidentRemote(config,finding,toServiceNowRequest(request),request.routedAssignmentGroup(),correlationId),"New");
+    }
+
+    @Override
     public TicketRef createForCve(Tenant tenant, CveTicketRequest request) {
         ServiceNowCmdbConfigService.ServiceNowRuntimeConfig config =
                 serviceNowIncidentService.resolveIncidentConfig(tenant);

@@ -1,5 +1,6 @@
 package com.prototype.vulnwatch.aisecurity.service;
 
+import com.prototype.vulnwatch.service.FindingCreationService;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -20,6 +21,8 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
+import com.prototype.vulnwatch.service.FindingIdentity;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 class AiGridFindingServiceTest {
@@ -31,12 +34,15 @@ class AiGridFindingServiceTest {
             mock(RiskPolicyService.class), mock(FindingRiskService.class), workflow, projections);
     private final Tenant tenant = mock(Tenant.class);
 
+    private final FindingCreationService creation=mock(FindingCreationService.class);
+    @BeforeEach void configureCreation(){org.springframework.test.util.ReflectionTestUtils.setField(service,"creation",creation);when(tenant.getId()).thenReturn(UUID.randomUUID());}
+
     @Test
     void previewFailureDoesNotCreateAnOwnerFacingFinding() {
         service.reconcile(tenant, result("PREVIEW", "FAIL"));
 
         verifyNoInteractions(jdbc);
-        verify(findings).findByTenantAndFingerprint(tenant, "fingerprint");
+        verify(creation).find(org.mockito.ArgumentMatchers.eq(tenant),org.mockito.ArgumentMatchers.any(FindingIdentity.class));
         verifyNoInteractions(workflow);
     }
 
@@ -44,7 +50,7 @@ class AiGridFindingServiceTest {
     void disabledPolicyAutoClosesAnExistingOwnerFacingFindingWithGovernanceReason() {
         Finding finding = mock(Finding.class);
         when(finding.getStatus()).thenReturn(FindingStatus.OPEN);
-        when(findings.findByTenantAndFingerprint(tenant, "fingerprint")).thenReturn(Optional.of(finding));
+        when(creation.find(org.mockito.ArgumentMatchers.eq(tenant),org.mockito.ArgumentMatchers.any(FindingIdentity.class))).thenReturn(Optional.of(finding));
 
         service.reconcile(tenant, result("DISABLED", "PASS"));
 

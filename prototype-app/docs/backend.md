@@ -181,6 +181,8 @@ For saved-source and standalone repository runs, `assetsIngested` counts reposit
 
 **InventoryController — `/api/inventory`**
 
+The existing `/software-identities` routes serve the **Installed Software** view. Its projection, list, funnel, versions, assets and exposure counts exclude CycloneDX/SPDX uploads, BOM ingestion sources and BOM component contributions. Shared identities remain visible through their non-BOM inventory rows. The first request per tenant/node rebuilds the derived projection after this scope change; underlying BOM components and canonical identities remain available to BOM workflows.
+
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/components` | Paginated components (filters: assetType, status, sourceSystem, ecosystem, …) |
@@ -897,6 +899,8 @@ Backed by `platform.tenant_schema_versions` via `TenantSchemaStatusService`. Sho
 
 Fetches CVE data from NIST National Vulnerability Database. Used in daily incremental sync (`01:00` UTC) and on-demand CVE lookups. API key via `NVD_API_KEY` (or `NVD_API_KEY_FILE`).
 
+Explicit CNA `affected[].affectedData[].packageURL` entries for npm also produce package-coordinate rules. Only explicitly affected numeric versions and semver ranges with supported boundaries are used; unaffected entries, wildcard bounds, unsupported range types and status-change sequences are not broadened into affected ranges. CPE-derived rules remain available independently. This enables registry correlation without guessing a package ecosystem from a CPE product name.
+
 ### EUVD API (`EuvdApiClient`)
 
 European Union Vulnerability Database — alternative CVE source.
@@ -974,6 +978,12 @@ ServiceNow CMDB sync: pulls CI records, resolves identity via `CiResolutionServi
 ### Vulnerability Ingestion (`service/vulningestion/`)
 
 Processes NVD CVE JSON, GHSA advisories, CISA KEV list, and Microsoft/Red Hat CSAF/VEX documents. Writes `vulnerabilities`, `vulnerability_targets`, and `vex_assertions`. `ApplicabilityDecisionService` re-evaluates component states after new intel arrives.
+
+Publication digest validation reads bounded candidate pages before joining referenced staged payloads. It preserves the reviewed record order and length-prefixed byte encoding while preventing a whole-catalog payload sort. Publication remains atomic: pause or failure rolls back the current application attempt and leaves the active release unchanged.
+
+OSV coverage uses a database aggregate over ecosystem counts and sync timestamps; it never loads advisory bodies to compute coverage. Ecosystem names come from the published source records, including `PyPI` and `crates.io`.
+
+OSV records can omit `affected` and `summary`. Storage uses an empty affected list and the advisory ID as a display fallback while retaining the original raw record. Publication also adapts these fields in legacy frozen snapshots without rewriting their reviewed evidence. Platform V47 widens observation/read-model titles, OSV ecosystem names and target package names to preserve valid source values. The existing canonical display-title cap remains unchanged; full titles remain in the source observation and raw evidence.
 
 ### Finding Service
 
@@ -1193,3 +1203,49 @@ All cron times below are UTC. Deployed settings and replicas remain unverified.
 Evidence contains ordered component and relationship IDs, source revision, match method, lifecycle history, uncertainty qualification, and gap remediation. Gaps can exist without a finding/link. The production sweep establishes tenant context before invoking the transaction-owning reconciler through a Spring proxy; locks source then resource, validates captured revision, and holds the source lock until commit. Replacement uploads and document soft deletion acquire the same source lock. A failed unit rolls back and does not prevent other resources or tenants from progressing.
 
 `AI_BOM_CORRELATION_WRITES_ENABLED=true` and `AI_BOM_CORRELATION_RETIREMENT_ENABLED=false` are the defaults. Observe desired versus active associations and backfill/repair subjects before enabling retirement. Set both flags false for rollback without undoing the forward migration or interrupting canonical software correlation. Traversal limits use `AI_BOM_CORRELATION_MAX_DEPTH/NODES/EDGES/PATHS`; see the archived release evidence (`Other Docs/Archive/ai-bom-correlation-release-evidence.md`) for validation and rollout accounting. Scheduling-state updates cannot overwrite the source's current document/revision.
+
+
+### Automatic tenant package lookup eligibility
+
+BOM Management → Tenant integrations owns the deps.dev policy. `automaticPublic` is a tenant opt-in, separate from `enabled`. Existing exact-package approvals are retained as advanced exceptions. Excluded package (`@`) and namespace (`/`) prefixes override both automatic eligibility and manual approvals; percent-encoded prefixes are normalized before matching.
+
+Automatic admission uses local active-BOM distribution provenance, not a provider query using unknown tenant package names. Exact HTTPS npm registry tarballs, Maven Central coordinates and crates.io artifacts are supported. All active contributing BOM records must qualify. Missing provenance, unsupported automatic ecosystems, private/fork indicators, private distributions, ambiguous qualifiers and conflicting sources remain excluded. No registry URL supplied in a BOM is fetched by this classifier. These are declaration-based provenance checks, not cryptographic proof of artifact integrity; unmarked forks cannot be identified from a copied PURL alone.
+
+API reads, batch statuses, worker demand checks and assessments use the same eligibility gate. Policy revisions revoke previous subscriptions; the scan rebuilds eligible mappings. The optional package-intelligence tenant schema installer adds the two policy/history fields without altering inventory rows. Existing installations need the corresponding module schema upgrade before starting this code.
+
+
+### BOM software correlation checkpoint fingerprints
+
+Software checkpoints use `software-correlation-v2:` followed by a digest of explicit correlation inputs: tenant/asset and activity state, package/PURL/version coordinates and their normalized identity fields, resolved/manual identity IDs, and sorted CPE bindings with observed versions. Observation/ingestion timestamps, license fields, EOL/support metadata and display-only fields are excluded. Enqueue, incremental reuse, final checkpoint persistence and BOM-grid reads share the same SQL projection.
+
+Legacy whole-row MD5 hashes cannot prove which inputs changed. Recovery uses fresh software-only evaluations, retaining prior history rather than stamping a new digest onto old outcomes. `enqueueSoftwareReassessment` keeps source membership, tenant fences, intelligence/policy context and normal software correlation, while excluding AI and crypto work units. Changed identities still require evaluation; metadata-only changes retain completed results.
+
+Application component findings use one workflow record per tenant, application and versionless package identity. `finding_exposures` retains each exact component/version/advisory assessment; only eligible applicable assessments enter creation. Group risk uses the strongest affected exposure. Clearing one exposure does not resolve other affected exposures; missing assessment evidence stays unknown. V104 installs the exposure table and tenant isolation.
+
+`POST /api/bom/component-findings/preview` resolves only the checked active application/version records; `POST /api/bom/component-findings` creates or updates the same groups idempotently. Both take a seed component ID, application IDs, and the exact checked component IDs; invalid or out-of-scope component IDs are rejected. Applications with no applicable CVEs are returned as skipped. Unchecked versions are not added by manual creation. Later selections update the same application/package finding and retain its prior exposures.
+
+All canonical finding creation goes through FindingCreationService. FindingIdentity selects a tenant-scoped policy: exact host/component/advisory for software, application/versionless package with version/CVE exposure rows for application components, policy/artifact for AI posture, correlation/root cause for AI exposure, and the CBOM assessment identity (cryptographic subject, rule and evidence scope) for crypto. Subject ownership is validated against the tenant before lookup or insertion. A transaction advisory lock serializes the complete identity, with the tenant/fingerprint database constraint providing a second invariant. Domain adapters retain their suppression, recurrence, evidence-expiry and verification rules. Existing finding IDs and subject/exposure relationships remain stable; factories run only for missing identities.
+
+SoftwareFindingCreationService is the software policy adapter; the superseded FindingUpsertService and its unscoped component/CVE and fingerprint lookups have been removed. Source CBOM assessments and AI exposure paths remain authoritative evidence records and keep their canonical finding mappings.
+
+Demo dataset seeding also uses the shared creation layer inside the tenant transaction. Application demo findings retain exact version/advisory exposure rows; no direct SQL finding inserts bypass identity validation.
+
+
+### Tenant finding automation
+
+`/api/finding-automation` owns tenant policies, previews, queued execution and run history. V105 adds tenant-RLS-protected policy, run, group-result and idempotency-request tables. Rules are not imported from browser storage. Tenant administrators (or approved platform owners acting inside a tenant) can create, edit, disable, delete and execute policies; authorized tenant readers can view results. Application IDs are validated against active applications in the same tenant. Policies cannot select a tenant in their payload.
+
+Enabled policies select exact component names, application IDs, severities, minimum confidence, execution mode and triggers. Empty scope lists mean all eligible SBOM application components within the current tenant. Direct mode uses evaluated applicable/impacted evidence; investigation mode runs the existing backend investigation agent and requires a non-false-positive result for each exact version before creation. Intelligence updates and completed BOM evaluations enqueue jobs; schedules reconcile even when the UI is closed. SBOM correlation continues to write assessments and reconcile existing exposures, while new normal SBOM application findings are created by the policy worker. Malicious-package finding rules retain their own behavior. Software asset policies retain their existing exact finding identities.
+
+Jobs capture a policy revision/snapshot, coalesce queued events, retain events arriving during active work, and persist manual request keys. Workers claim work with a lease/token and process one application/package group per committed boundary. An expired or superseded token cannot create findings. Retryable failures retain completed groups and retry up to three times; failed runs can be retried explicitly if their policy revision remains enabled. Policy edits/deletion cancel obsolete pending work. Finding creation uses the shared tenant/application/package identity and retains exact version/CVE exposures. Analyst suppressions, accepted risk, manually resolved findings and actively suppressed CVEs are preserved. Audit history records policy revision, trigger, outcome counts, skipped reasons and investigation results.
+
+
+Tenant automation now supports `SOFTWARE_ASSETS` and `SBOM_APPLICATIONS` in the same policy. V106 names durable task targets `asset_id` and records `inventory_scope`. Software-bearing HOST, CONTAINER_IMAGE and CLOUD_RESOURCE inventory uses the existing exact asset/component/CVE identity; SBOM application tasks retain application/package grouping and exact exposure rows. Scope IDs (assets, applications, observed platform software identities and active SBOM sources) are validated against the current tenant. Selected lists intersect within a scope; selected software/name criteria apply across both scopes. Scope options contain only the current tenant's inventory. Typed CVE criteria support CVE ID, severity, CVSS, EPSS, KEV and source; conditions are ANDed and never become SQL fragments. Missing scores do not satisfy numeric comparisons.
+
+The `INVESTIGATE_ONLY` mode persists investigation results without creating findings, including false-positive results. `INVENTORY_EVALUATED` queues software asset evaluation runs, while `SBOM_EVALUATED` applies to SBOM scope. Policy-controlled correlation preserves active exposure/lifecycle evidence while delegating creation to jobs. Existing finding exceptions and decisions remain protected. Browser rule execution and storage remain removed.
+
+
+Automation previews filter applicability, confidence, CVE conditions, suppression and tenant inventory scope in parameterized SQL, then keyset-page small projections. They do not hydrate the tenant's full inventory/assessment graph. Execution reselects current eligible state IDs for one group before hydrating its records. PURL version removal retains qualifiers and fragments so projected group keys match canonical finding creation identities.
+
+
+Automation CVE conditions also support Description, Exploit Available, Patch Available, Attack Vector and Attack Complexity. Description uses canonical stored text with snippet fallback. Exploit availability uses KEV membership or an exploit-tagged reference (EPSS remains a separate probability score). Patch availability means at least one advisory target records a nonblank fixed version; it does not assert that a particular replacement version resolves every finding. Attack metrics normalize CVSS letter aliases and use equals/not-equals; absent metrics do not satisfy either comparison. The parameterized SQL preview filters and per-group hydrated rechecks use the same definitions, including malformed-reference handling.

@@ -543,7 +543,7 @@ public class IntelligencePublicationService {
                 if(!payload.isObject()) throw new IllegalStateException("Invalid metadata row");
                 List<String> assignments = new ArrayList<>();
                 payload.fieldNames().forEachRemaining(column -> {
-                    if(!column.matches("[a-z_]+")) throw new IllegalStateException("Invalid prepared column");
+                    if(!column.matches("[a-z_][a-z_0-9]*")) throw new IllegalStateException("Invalid prepared column");
                     assignments.add(column + "=prepared." + column);
                 });
                 if (!assignments.isEmpty()) {
@@ -669,13 +669,20 @@ public class IntelligencePublicationService {
         if(!RESTORABLE.contains(table)) throw new IllegalStateException("Unrecognized intelligence artefact");
         String key="platform.intelligence_identifiers".equals(table) ? "identifier" : "id";
         var fields=new ArrayList<String>();row.fieldNames().forEachRemaining(column -> {
-            if(!column.matches("[a-z_]+")) throw new IllegalStateException("Invalid prepared column");
+            if(!column.matches("[a-z_][a-z_0-9]*")) throw new IllegalStateException("Invalid prepared column");
             if(!key.equals(column)) fields.add("\""+column+"\"=excluded.\""+column+"\"");
         });
         jdbc.update("insert into "+table+" select (jsonb_populate_record(null::"+table+",?::jsonb)).* on conflict("+key+") do update set "+String.join(",",fields),row.toString());
     }
     private JsonNode preparedPayload(Map<String,Object> row,UUID canonical) {
         JsonNode payload=parse(row.get("payload"));
+        // Legacy reviewed OSV snapshots may encode optional source fields as JSON
+        // null. Adapt only the storage row; keep the frozen evidence/digest intact.
+        if("OSV".equals(row.get("kind")) && payload.isObject()) {
+            var object=(com.fasterxml.jackson.databind.node.ObjectNode)payload;
+            if(payload.path("affected_ranges").isNull() || payload.path("affected_ranges").isMissingNode()) object.putArray("affected_ranges");
+            if(payload.path("summary").isNull() || payload.path("summary").isMissingNode()) object.put("summary",payload.path("osv_id").asText());
+        }
         if(canonical!=null && payload.isObject() && payload.has("vulnerability_id"))
             ((com.fasterxml.jackson.databind.node.ObjectNode)payload).put("vulnerability_id",canonical.toString());
         return payload;
@@ -683,7 +690,7 @@ public class IntelligencePublicationService {
     private void upsertTargets(List<JsonNode> payloads,Set<String> columns) {
         var assignments=new ArrayList<String>();
         for(String column:columns) {
-            if(!column.matches("[a-z_]+"))throw new IllegalStateException("Invalid prepared column");
+            if(!column.matches("[a-z_][a-z_0-9]*"))throw new IllegalStateException("Invalid prepared column");
             if(!"id".equals(column))assignments.add("\""+column+"\"=excluded.\""+column+"\"");
         }
         var values=mapper.createArrayNode();payloads.forEach(values::add);
@@ -703,12 +710,32 @@ public class IntelligencePublicationService {
         var header=jdbc.queryForMap("select base_release_id,expanded_run_ids from platform.intelligence_candidates where id=?",candidate);
         hash.update(String.valueOf(header.get("base_release_id")).getBytes(StandardCharsets.UTF_8));
         for(UUID run:uuidArray(header.get("expanded_run_ids"))) hash.update(run.toString().getBytes(StandardCharsets.UTF_8));
-        jdbc.query(connection -> {
-            var statement=connection.prepareStatement("select sync_run_id,kind,external_id,canonical_id,source_system,payload::text,validation from platform.intelligence_candidate_evidence where candidate_id=? order by id");
-            statement.setObject(1,candidate);statement.setFetchSize(100);return statement;
-        },(org.springframework.jdbc.core.RowCallbackHandler) row -> {
-            for(int i=1;i<=7;i++) { byte[] value=String.valueOf(row.getObject(i)).getBytes(StandardCharsets.UTF_8);hash.update(java.nio.ByteBuffer.allocate(4).putInt(value.length).array());hash.update(value); }
-        });
+        // Bound the planner's join/sort input as well as the JDBC fetch buffer.
+        // A streaming cursor alone still permits a whole-catalog hash join and
+        // external sort of payloads. Hash the identical id-ordered byte stream.
+        long[] cursor={0};
+        while(true) {
+            long previous=cursor[0];
+            jdbc.query(connection -> {
+                var statement=connection.prepareStatement("""
+                        with page as materialized (
+                            select * from platform.intelligence_candidate_records
+                            where candidate_id=? and id>? order by id limit 1000
+                        )
+                        select c.sync_run_id,c.kind,c.external_id,c.canonical_id,c.source_system,
+                            (case when c.payload_is_reference then s.payload else c.payload end)::text,
+                            c.validation,c.id
+                        from page c left join platform.intelligence_staged_records s
+                            on c.payload_is_reference and s.id=c.staged_record_id order by c.id
+                        """);
+                statement.setObject(1,candidate);statement.setLong(2,previous);statement.setFetchSize(1000);return statement;
+            },(org.springframework.jdbc.core.RowCallbackHandler) row -> {
+                for(int i=1;i<=7;i++) { byte[] value=String.valueOf(row.getObject(i)).getBytes(StandardCharsets.UTF_8);hash.update(java.nio.ByteBuffer.allocate(4).putInt(value.length).array());hash.update(value); }
+                cursor[0]=row.getLong(8);
+            });
+            if(cursor[0]==previous)break;
+            if(progress!=null) progress.update(candidate,"VALIDATING_DIGEST",0,0,cursor[0]);
+        }
         return HexFormat.of().formatHex(hash.digest());
     }
     private UUID activeRelease() { return jdbc.queryForObject("select release_id from platform.intelligence_active_state where singleton=true",UUID.class); }

@@ -688,14 +688,14 @@ export function SoftwareIdentitiesPage() {
   return (
     <InventoryShell
       eyebrow="Inventory"
-      title="Software Identities"
-      description="Distinct software products derived from inventory components, with deployment, coverage, and lifecycle posture."
+      title="Installed Software"
+      description="Installed software from inventory observations, with deployment, coverage, and lifecycle posture."
       legacyClassName="inventory-page-shell"
     >
       <PageFreshnessStatus
         updatedAt={latestDataUpdate}
         isRefreshing={refreshing}
-        refreshLabel="Refreshing software identities while keeping current results visible…"
+        refreshLabel="Refreshing installed software while keeping current results visible…"
       />
 
       <div className="inventory-fpl-toolbar">
@@ -867,7 +867,7 @@ export function SoftwareIdentitiesPage() {
 
       {errorMessage && (
         <div className="inventory-error-banner">
-          Failed to load software identities: {errorMessage}
+          Failed to load installed software: {errorMessage}
         </div>
       )}
 
@@ -904,7 +904,7 @@ export function SoftwareIdentitiesPage() {
       <div className="inventory-section-card">
         <div className="inventory-section-header">
           <div>
-            <h2>Deployed software identities</h2>
+            <h2>Installed software</h2>
             <p className="panel-caption">
               Click a row to expand version-level breakdown with EOL and CVE exposure.
             </p>
@@ -913,7 +913,7 @@ export function SoftwareIdentitiesPage() {
         </div>
 
         {loading ? (
-          <div className="empty-state"><p>Loading software identities…</p></div>
+          <div className="empty-state"><p>Loading installed software…</p></div>
         ) : (
           <div className="inventory-table-shell">
             <table className="inventory-table si-identities-table">
@@ -933,7 +933,7 @@ export function SoftwareIdentitiesPage() {
                   <tr>
                     <td colSpan={COL_SPAN}>
                       <div className="empty-state">
-                        <p>No deployed software identities matched the current search.</p>
+                        <p>No installed software matched the current search.</p>
                       </div>
                     </td>
                   </tr>

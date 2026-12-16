@@ -12,7 +12,10 @@ export type AiSoftwareClass = 'AI_GATEWAY' | 'MODEL_SERVING' | 'AI_FRAMEWORK' | 
 /** Workflow sub-state of an open malicious finding whose package is gone but whose credentials are not yet confirmed rotated. */
 export const REMOVED_PENDING_ROTATION = 'REMOVED_PENDING_ROTATION';
 
+export type FindingExposure = { componentId: string; version: string | null; purl: string | null; vulnerabilityId: string; externalId: string; severity: string; state: 'AFFECTED' | 'CLEARED' | 'UNKNOWN'; lastEvaluatedAt: string | null };
 export type Finding = {
+  scope?: 'APPLICATION_COMPONENT' | 'EXPOSURE';
+  exposures?: FindingExposure[];
   id: string;
   displayId: string;
   componentId: string;

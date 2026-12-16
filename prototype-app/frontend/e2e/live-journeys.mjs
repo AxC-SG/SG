@@ -526,7 +526,7 @@ async function inventoryJourney(theme) {
   await page.getByRole('tablist', { name: 'Software identity sections' }).waitFor({ timeout: 15000 }).catch(() => null);
   check(tag('identity detail shows sections'), await visible(page.getByRole('tablist', { name: 'Software identity sections' })), here(page));
   await shot(page, `software-identity_${theme}`);
-  await page.getByRole('button', { name: '← Back to Software Entities' }).click();
+  await page.getByRole('button', { name: '← Back to Installed Software' }).click();
   check(tag('back returns to identities'), new URL(page.url()).pathname === '/inventory/software-identities', here(page));
 
   await page.goto(`${base}/inventory/ai`, { waitUntil: 'networkidle' });

@@ -1,3 +1,4 @@
+import type { AutomationPolicy, AutomationPolicyRecord, AutomationRun, AutomationItem, AutomationPreview, AutomationScopeOptions } from '../features/configurations/automation/types';
 import * as Sentry from '@sentry/react';
 import { telemetryPath } from '../lib/telemetryPrivacy';
 import type {
@@ -402,6 +403,7 @@ export type IngestionJobPage = {
 };
 
 export type BomComponentSummaryItem = {
+  directDependencyKeys?: string[];
   vulnerable?: boolean;
   componentId: string;
   packageName: string;
@@ -419,7 +421,7 @@ export type BomComponentSummaryItem = {
   mediumCveCount: number;
   lowCveCount: number;
   totalCveCount: number;
-  correlationState: 'APPLICABLE' | 'NOT_APPLICABLE' | 'UNKNOWN' | 'UNCHECKED' | 'DOCUMENT_LINK';
+  correlationState: 'APPLICABLE' | 'NOT_APPLICABLE' | 'UNKNOWN' | 'UNCHECKED' | 'NO_MATCH' | 'NOT_EVALUATED' | 'DOCUMENT_LINK';
   riskLevel: string;
   findingCount: number;
   criticalFindingCount: number;
@@ -1308,7 +1310,15 @@ function buildFindingsSearchParams(params?: FindingsFilterModel): URLSearchParam
   return searchParams;
 }
 
+export interface ComponentFindingApplicationScope {
+  applicationId: string; applicationName: string; observedVersions: string[]; affectedVersions: string[];
+  cves: string[]; exposureCount: number; existingFindingId: string | null; skippedReason: string | null;
+}
+export interface ComponentFindingRequest { componentId: string; applicationIds: string[]; componentIds: string[]; title?: string; priority?: string; dueAt?: string; tags?: string[]; notes?: string }
+export interface ComponentFindingPreview { packageName: string; applications: ComponentFindingApplicationScope[]; findingCount: number; exposureCount: number }
 export const api = {
+  previewComponentFindings: (payload: ComponentFindingRequest) => request<ComponentFindingPreview>('/bom/component-findings/preview', { method: 'POST', body: JSON.stringify(payload) }),
+  createComponentFindings: (payload: ComponentFindingRequest) => request<{ createdCount: number; updatedCount: number; reopenedCount: number; findingIds: string[]; skippedApplications: ComponentFindingApplicationScope[] }>('/bom/component-findings', { method: 'POST', body: JSON.stringify(payload) }),
   createDemoRequest: (payload: DemoRequestCreateRequest) => publicRequest<DemoRequest>('/demo-requests', {
     method: 'POST',
     body: JSON.stringify(payload)
@@ -2797,6 +2807,16 @@ export const api = {
     if (!response.ok) throw await parseApiError(response);
     return response.json() as Promise<BomIngestionResult>;
   },
+  getFindingAutomationScopeOptions: () => request<AutomationScopeOptions>('/finding-automation/scope-options'),
+  listFindingAutomationPolicies: () => request<AutomationPolicyRecord[]>('/finding-automation/policies'),
+  saveFindingAutomationPolicy: (id: string | null, policy: AutomationPolicy) => request<{id: string}>(`/finding-automation/policies${id ? `/${encodeURIComponent(id)}` : ''}`, { method: id ? 'PUT' : 'POST', body: JSON.stringify(policy) }),
+  deleteFindingAutomationPolicy: (id: string) => request<void>(`/finding-automation/policies/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  previewFindingAutomation: (policy: AutomationPolicy) => request<AutomationPreview[]>('/finding-automation/preview', { method: 'POST', body: JSON.stringify(policy) }),
+  executeFindingAutomation: (id: string, requestKey: string) => request<{id: string}>(`/finding-automation/policies/${encodeURIComponent(id)}/execute`, { method: 'POST', body: JSON.stringify({ requestKey }) }),
+  listFindingAutomationRuns: () => request<AutomationRun[]>('/finding-automation/runs'),
+  retryFindingAutomationRun: (id: string) => request<void>(`/finding-automation/runs/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
+  retryFindingAutomationIncident: (id: string) => request<void>(`/finding-automation/incidents/${encodeURIComponent(id)}/retry`, {method: 'POST'}),
+  getFindingAutomationItems: (id: string) => request<AutomationItem[]>(`/finding-automation/runs/${encodeURIComponent(id)}/items`),
   getApplicationFindings: (id: string, page = 0, size = 50) => request<FindingPage>(`/bom/applications/${encodeURIComponent(id)}/findings?page=${page}&size=${size}`),
   listBomApplications: () => request<Array<{id: string; name: string; identifier: string}>>('/bom/applications'),
   bindBomApplication: (payload: { applicationId?: string; creationKey?: string; name?: string; bomType: BomType; scope: string; source: string }) =>
