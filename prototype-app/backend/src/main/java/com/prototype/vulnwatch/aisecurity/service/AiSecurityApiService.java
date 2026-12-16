@@ -1425,10 +1425,10 @@ public class AiSecurityApiService {
     private List<PolicyDefinition> catalogPolicies(Tenant tenant) {
         return jdbc.query("""
                 select distinct on (p.policy_id) p.policy_id,p.version,p.name,p.severity,p.artifact_types_json::text,
-                       p.required_resource_families_json::text,p.description,p.remediation,platform.ai_grid_registered_framework_mappings(p.framework_mappings_json)::text framework_mappings_json
+                       p.required_resource_families_json::text,p.description,p.remediation
                   from %s p
                   join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id
-                 where coalesce(p.evaluation_mode, '') not like 'RUNTIME_%%' and p.policy_id not like 'AGCF-RT-%%'
+                 where p.evaluation_mode not like 'RUNTIME_%%' and p.policy_id not like 'AGCF-RT-%%'
                    and p.lifecycle in ('VALIDATED','APPROVED','PUBLISHED','CANARY','DEPRECATED')
                    and platform.ai_grid_policy_visible_to_tenant(
                            d.available or p.lifecycle='DEPRECATED', d.rollout_stage,
@@ -1440,10 +1440,10 @@ public class AiSecurityApiService {
     private java.util.Optional<PolicyDefinition> catalogDefinition(Tenant tenant, String policyId) {
         List<PolicyDefinition> definitions = jdbc.query("""
                 select p.policy_id,p.version,p.name,p.severity,p.artifact_types_json::text,
-                       p.required_resource_families_json::text,p.description,p.remediation,platform.ai_grid_registered_framework_mappings(p.framework_mappings_json)::text framework_mappings_json
+                       p.required_resource_families_json::text,p.description,p.remediation
                   from %s p
                   join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id
-                 where p.policy_id=:id and coalesce(p.evaluation_mode, '') not like 'RUNTIME_%%' and p.policy_id not like 'AGCF-RT-%%'
+                 where p.policy_id=:id and p.evaluation_mode not like 'RUNTIME_%%' and p.policy_id not like 'AGCF-RT-%%'
                    and p.lifecycle in ('VALIDATED','APPROVED','PUBLISHED','CANARY','DEPRECATED')
                    and platform.ai_grid_policy_visible_to_tenant(
                            d.available or p.lifecycle='DEPRECATED', d.rollout_stage,
@@ -1483,7 +1483,7 @@ public class AiSecurityApiService {
         return new PolicyDefinition(rs.getString("policy_id"), rs.getString("version"), rs.getString("name"),
                 rs.getString("severity"), readStringList(rs.getString("artifact_types_json")),
                 readStringList(rs.getString("required_resource_families_json")), rs.getString("description"),
-                rs.getString("remediation"), readStringMap(rs.getString("framework_mappings_json")));
+                rs.getString("remediation"));
     }
 
     private PolicyConfigurationResponse buildConfiguration(PolicyDefinition definition) {
@@ -1723,7 +1723,7 @@ public class AiSecurityApiService {
         return new PolicyResponse(
                 definition.id(), definition.version(), definition.name(), definition.severity(),
                 definition.artifactTypes(), definition.requiredResourceFamilies(), definition.description(),
-                definition.remediation(), definition.controlMappings(), available, enabled,
+                definition.remediation(), available, enabled,
                 number(row.get("open_count")), number(row.get("lifetime_count")),
                 row.get("last_evaluated_at") instanceof java.sql.Timestamp timestamp ? timestamp.toInstant() : null,
                 coverageGate.coverage(), coverageGate.threshold(), coverageGate.status(),
@@ -1911,14 +1911,6 @@ public class AiSecurityApiService {
         try { return objectMapper.readValue(json, new TypeReference<>() {}); } catch (Exception ex) { return List.of(); }
     }
 
-    private Map<String, String> readStringMap(String json) {
-        Map<String, Object> raw = readMap(json);
-        Map<String, String> result = new LinkedHashMap<>();
-        raw.forEach((key, value) -> result.put(key, value instanceof List<?> values
-                ? values.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", ")) : String.valueOf(value)));
-        return result;
-    }
-
     private String json(Object value) {
         try {
             return objectMapper.writeValueAsString(value);
@@ -2062,7 +2054,7 @@ public class AiSecurityApiService {
     public record PolicyResponse(
             String id, String version, String name, String severity, List<String> artifactTypes,
             List<String> requiredResourceFamilies, String description, String remediation,
-            Map<String, String> controlMappings, boolean available, boolean enabled,
+            boolean available, boolean enabled,
             long openFindings, long lifetimeFindings, Instant lastEvaluatedAt, double decisionCoverage,
             double decisionCoverageThreshold, String decisionCoverageStatus,
             long evaluatedArtifacts, long noDecisionCount, String lifecycle, String inactiveReason

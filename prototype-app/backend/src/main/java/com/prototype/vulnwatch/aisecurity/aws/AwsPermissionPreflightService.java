@@ -151,6 +151,8 @@ public class AwsPermissionPreflightService {
                 case "IAM" -> probeIam(credentials);
                 case "LAMBDA" -> probeLambda(credentials, region);
                 case "S3" -> probeS3(credentials, region);
+                case "S3_ENCRYPTION" -> probeS3Encryption(credentials, region);
+                case "VECTOR_STORE_ACCESS" -> probeVectorStoreAccess(credentials, region);
                 case "MACIE" -> probeMacie(credentials, region);
                 case "VECTOR_STORES" -> probeVectorStores(credentials, region);
                 case "SAGEMAKER_MODELS" -> probeSageMakerModels(credentials, region);
@@ -222,6 +224,31 @@ public class AwsPermissionPreflightService {
         try (S3Client client = S3Client.builder().region(region).credentialsProvider(credentials.provider())
                 .overrideConfiguration(c -> c.addExecutionInterceptor(counter)).build()) {
             return client.listBuckets().buckets().isEmpty();
+        }
+    }
+    /** Reads one bucket's default encryption. No bucket, or a bucket without a rule, proves nothing was denied. */
+    private boolean probeS3Encryption(CredentialsHandle credentials, Region region) {
+        try (S3Client client = S3Client.builder().region(region).credentialsProvider(credentials.provider())
+                .crossRegionAccessEnabled(true)
+                .overrideConfiguration(c -> c.addExecutionInterceptor(counter)).build()) {
+            var buckets = client.listBuckets(request -> request.maxBuckets(1)).buckets();
+            if (buckets.isEmpty()) return true;
+            try {
+                client.getBucketEncryption(request -> request.bucket(buckets.get(0).name()));
+            } catch (AwsServiceException exception) {
+                String code = exception.awsErrorDetails() == null ? "" : exception.awsErrorDetails().errorCode();
+                if (!"ServerSideEncryptionConfigurationNotFoundError".equals(code)) throw exception;
+            }
+            return false;
+        }
+    }
+    private boolean probeVectorStoreAccess(CredentialsHandle credentials, Region region) {
+        try (OpenSearchServerlessClient client = OpenSearchServerlessClient.builder().region(region)
+                .credentialsProvider(credentials.provider())
+                .overrideConfiguration(c -> c.addExecutionInterceptor(counter)).build()) {
+            return client.listAccessPolicies(request -> request.type(
+                    software.amazon.awssdk.services.opensearchserverless.model.AccessPolicyType.DATA).maxResults(1))
+                    .accessPolicySummaries().isEmpty();
         }
     }
     private boolean probeMacie(CredentialsHandle credentials, Region region) {

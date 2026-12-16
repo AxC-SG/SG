@@ -13,9 +13,8 @@ import org.springframework.stereotype.Service;
 /** Rules that say a resource is not working. They are shown as health and never open a security finding. */
 @Service
 public class AiGridHealthCheckService {
-    /** AGCF-AWS-010 and 027 stay findings: an inactive guardrail or an unsupported model can be a real risk. */
-    static final Set<String> RULES = Set.of("AGCF-AWS-003", "AGCF-AWS-018", "AGCF-AWS-019", "AGCF-AWS-029",
-            "AGCF-AWS-030", "AGCF-AWS-033", "AGCF-AWS-036", "AGCF-AWS-038", "AGCF-AZR-007", "AGCF-AZR-023", "AGCF-AZR-025");
+    /** AGCF-GRD-001 and AGCF-MDL-002 stay findings: a failed guardrail or an unsupported model can be a real risk. */
+    static final Set<String> RULES = Set.of("AGCF-SVC-001", "AGCF-SVC-012");
     private final NamedParameterJdbcTemplate jdbc;
     private final TenantSchemaExecutionService tenantExecution;
 

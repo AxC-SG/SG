@@ -1,0 +1,129 @@
+{
+  "policyId": "AGCF-DAT-006",
+  "version": "1.0.0",
+  "name": "AI data store does not block public access",
+  "description": "The store's settings do not stop it from being made public: one of the four S3 public-access blocks is off for both the bucket and the account, or the Azure Storage account allows public blob access. When the store is already public, AGCF-DAT-002 or AGCF-DAT-004 reports it instead. Covers S3 buckets and Azure Storage accounts that AI resources use.",
+  "securityIntent": "Make sure one setting change cannot make an AI data store public, so training and retrieval data stay private.",
+  "remediationIntent": "Turn on all four S3 public-access blocks, or turn off public blob access on the Storage account. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-DAT-006",
+  "provider": "MULTI_CLOUD",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "data.public_access_allowed_configured",
+        "eq": true
+      },
+      "coveredBy": [
+        {
+          "policyId": "AGCF-DAT-004",
+          "when": {
+            "all": [
+              {
+                "fact": "data.s3_effective_public_access",
+                "eq": true
+              },
+              {
+                "fact": "data.source_sensitivity",
+                "eq": "SENSITIVE_CONFIRMED"
+              }
+            ]
+          },
+          "requiredFacts": [
+            {
+              "factKey": "data.s3_effective_public_access",
+              "valueType": "BOOLEAN",
+              "evidenceClasses": [
+                "CONFIGURATION"
+              ],
+              "maxAgeSeconds": 86400
+            },
+            {
+              "factKey": "data.source_sensitivity",
+              "valueType": "STRING",
+              "evidenceClasses": [
+                "CONFIGURATION"
+              ],
+              "maxAgeSeconds": 86400
+            }
+          ]
+        },
+        {
+          "policyId": "AGCF-DAT-002",
+          "when": {
+            "fact": "data.s3_effective_public_access",
+            "eq": true
+          },
+          "requiredFacts": [
+            {
+              "factKey": "data.s3_effective_public_access",
+              "valueType": "BOOLEAN",
+              "evidenceClasses": [
+                "CONFIGURATION"
+              ],
+              "maxAgeSeconds": 86400
+            }
+          ]
+        }
+      ],
+      "listAgents": true,
+      "capabilitiesByNativeKind": {
+        "AWS_S3_BUCKET": [
+          "AWS_LINKED_DATA_STORES"
+        ],
+        "AZURE_STORAGE_ACCOUNTS": [
+          "AZURE_LINKED_DATA_STORES"
+        ]
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "DISABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "DATA_STORE"
+  ],
+  "nativeKinds": [
+    "AWS_S3_BUCKET",
+    "AZURE_STORAGE_ACCOUNTS"
+  ],
+  "requiredCapabilities": [
+    "AWS_LINKED_DATA_STORES",
+    "AZURE_LINKED_DATA_STORES"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "data.public_access_allowed_configured",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM02",
+      "mappingType": "PARTIAL",
+      "rationale": "AWS STORE evidence contributes directly to this risk but is not a certification claim."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-DAT-006/1.0.0.json",
+  "trueMeans": "Public access is not blocked.",
+  "falseMeans": "Public access is blocked."
+}

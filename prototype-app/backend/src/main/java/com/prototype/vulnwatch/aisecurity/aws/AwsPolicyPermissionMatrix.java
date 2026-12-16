@@ -17,22 +17,24 @@ public class AwsPolicyPermissionMatrix {
             "iam:CreateAccessKey", "iam:UpdateAccessKey", "iam:DeleteAccessKey",
             "iam:PassRole", "cloudformation:*", "cloudtrail:PutEventSelectors",
             "logs:Put*", "s3:Put*", "s3:Delete*", "xray:Put*");
+    /** The catalog rules each capability feeds: the AWS resource kinds of every catalog (1.0.0) rule and their capabilities. */
     private static final Map<String, List<String>> POLICIES_BY_CAPABILITY = Map.ofEntries(
-            Map.entry("BEDROCK_GUARDRAILS", List.of("AGCF-AWS-002", "AGCF-AWS-010",
-                    "AGCF-AWS-011", "AGCF-AWS-012", "AGCF-AWS-013", "AGCF-AWS-014", "AGCF-AWS-015", "AGCF-AWS-016")),
-            Map.entry("BEDROCK_AGENTS", List.of("AGCF-AWS-001", "AGCF-AWS-003", "AGCF-AWS-004", "AGCF-AWS-005",
-                    "AGCF-AWS-021", "AGCF-AWS-022")),
-            Map.entry("BEDROCK_PROMPTS_TOOLS", List.of("AGCF-AWS-038")),
-            Map.entry("IAM_ROLE_POLICIES", List.of("AGCF-AWS-004", "AGCF-AWS-005")),
-            Map.entry("LAMBDA_URLS", List.of("AGCF-AWS-006", "AGCF-AWS-008")),
-            Map.entry("BEDROCK_MODELS_JOBS", List.of("AGCF-AWS-007", "AGCF-AWS-009", "AGCF-AWS-025",
-                    "AGCF-AWS-026", "AGCF-AWS-027", "AGCF-AWS-028", "AGCF-AWS-029", "AGCF-AWS-030")),
-            Map.entry("BEDROCK_KNOWLEDGE_BASES", List.of("AGCF-AWS-017", "AGCF-AWS-018", "AGCF-AWS-019",
-                    "AGCF-AWS-020", "AGCF-AWS-023", "AGCF-AWS-024")),
-            Map.entry("AGENTCORE_GATEWAYS_TARGETS", List.of("AGCF-AWS-031", "AGCF-AWS-032", "AGCF-AWS-033",
-                    "AGCF-AWS-034")),
-            Map.entry("SAGEMAKER_DOMAINS_MODELS_ENDPOINTS", List.of("AGCF-AWS-035", "AGCF-AWS-036",
-                    "AGCF-AWS-037")));
+            Map.entry("AGENTCORE_GATEWAYS_TARGETS", List.of("AGCF-AGT-001", "AGCF-MCP-001", "AGCF-SVC-001")),
+            Map.entry("AWS_LINKED_DATA_STORES", List.of("AGCF-DAT-002", "AGCF-DAT-004", "AGCF-DAT-005", "AGCF-DAT-006", "AGCF-DAT-009", "AGCF-DAT-013")),
+            Map.entry("AWS_MODEL_DATA_PROVENANCE", List.of("AGCF-MDL-004")),
+            Map.entry("AWS_S3_ENCRYPTION", List.of("AGCF-DAT-014")),
+            Map.entry("AWS_VECTOR_STORES", List.of("AGCF-DAT-010", "AGCF-DAT-014")),
+            Map.entry("AWS_VECTOR_STORE_ACCESS", List.of("AGCF-DAT-015")),
+            Map.entry("BEDROCK_AGENTS", List.of("AGCF-AGT-003", "AGCF-AGT-008", "AGCF-AGT-009", "AGCF-SVC-001")),
+            Map.entry("BEDROCK_GUARDRAILS", List.of("AGCF-DAT-001", "AGCF-GRD-001", "AGCF-GRD-002", "AGCF-GRD-003", "AGCF-GRD-005", "AGCF-GRD-006", "AGCF-GRD-007", "AGCF-GRD-010")),
+            Map.entry("BEDROCK_INVOCATION_LOGGING", List.of("AGCF-SVC-003")),
+            Map.entry("BEDROCK_KNOWLEDGE_BASES", List.of("AGCF-DAT-003", "AGCF-DAT-007", "AGCF-DAT-008", "AGCF-SVC-001")),
+            Map.entry("BEDROCK_MODELS_JOBS", List.of("AGCF-AGT-004", "AGCF-DAT-001", "AGCF-MDL-001", "AGCF-MDL-002", "AGCF-SVC-001")),
+            Map.entry("BEDROCK_PROMPTS_TOOLS", List.of("AGCF-SVC-001")),
+            Map.entry("IAM_ROLE_POLICIES", List.of("AGCF-AGT-005", "AGCF-AGT-012", "AGCF-AGT-013")),
+            Map.entry("LAMBDA_URLS", List.of("AGCF-AGT-002", "AGCF-AGT-011")),
+            Map.entry("MACIE_CLASSIFICATION", List.of("AGCF-DAT-005")),
+            Map.entry("SAGEMAKER_DOMAINS_MODELS_ENDPOINTS", List.of("AGCF-MDL-005", "AGCF-SVC-001", "AGCF-SVC-008", "AGCF-SVC-009", "AGCF-SVC-010")));
 
     private final Map<String, FamilyPermission> families = build();
 
@@ -110,9 +112,14 @@ public class AwsPolicyPermissionMatrix {
         add(result, "S3_EXPOSURE", "REGIONAL", "S3", List.of("s3:ListAllMyBuckets", "s3:GetBucketPolicyStatus"),
                 List.of("s3:GetBucketPublicAccessBlock", "s3:GetAccountPublicAccessBlock", "s3:GetBucketPolicy",
                         "s3:GetBucketAcl"), List.of("AWS_LINKED_DATA_STORES"));
+        // Default encryption is a separate permission: without it the encryption rule says "permission needed".
+        add(result, "S3_ENCRYPTION", "REGIONAL", "S3_ENCRYPTION", List.of("s3:ListAllMyBuckets",
+                "s3:GetEncryptionConfiguration"), List.of(), List.of("AWS_S3_ENCRYPTION"));
         add(result, "AWS_VECTOR_STORES", "REGIONAL", "VECTOR_STORES", List.of("bedrock:ListKnowledgeBases",
                 "bedrock:GetKnowledgeBase", "aoss:ListCollections", "aoss:ListSecurityPolicies",
                 "aoss:GetSecurityPolicy"), List.of(), List.of("AWS_VECTOR_STORES"));
+        add(result, "AWS_VECTOR_STORE_ACCESS", "REGIONAL", "VECTOR_STORE_ACCESS", List.of("aoss:ListAccessPolicies",
+                "aoss:GetAccessPolicy"), List.of(), List.of("AWS_VECTOR_STORE_ACCESS"));
         add(result, "AWS_MACIE_PII", "REGIONAL", "MACIE", List.of(
                 "macie2:GetMacieSession", "macie2:ListFindings", "macie2:GetFindings"), List.of(), List.of("MACIE_CLASSIFICATION"));
 

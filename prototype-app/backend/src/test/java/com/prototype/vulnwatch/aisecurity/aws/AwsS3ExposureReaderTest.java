@@ -21,6 +21,9 @@ import software.amazon.awssdk.awscore.exception.AwsErrorDetails;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.GetBucketAclRequest;
 import software.amazon.awssdk.services.s3.model.GetBucketAclResponse;
+import software.amazon.awssdk.services.s3.model.GetBucketEncryptionRequest;
+import software.amazon.awssdk.services.s3.model.GetBucketEncryptionResponse;
+import com.prototype.vulnwatch.aisecurity.model.AiSecurityContracts.ScopeStatus;
 import software.amazon.awssdk.services.s3.model.GetBucketPolicyRequest;
 import software.amazon.awssdk.services.s3.model.GetBucketPolicyResponse;
 import software.amazon.awssdk.services.s3.model.GetBucketPolicyStatusRequest;
@@ -45,7 +48,67 @@ class AwsS3ExposureReaderTest {
         when(s3.getPublicAccessBlock(any(GetPublicAccessBlockRequest.class)))
                 .thenThrow(s3Error(404, "NoSuchPublicAccessBlockConfiguration"));
         when(s3.getBucketAcl(any(GetBucketAclRequest.class))).thenReturn(GetBucketAclResponse.builder().build());
+        when(s3.getBucketEncryption(any(GetBucketEncryptionRequest.class)))
+                .thenThrow(s3Error(404, "ServerSideEncryptionConfigurationNotFoundError"));
         accountBlock(false);
+    }
+
+    @Test
+    void onlyADenyOfUnencryptedConnectionsForEveryoneOnTheObjectsEnforcesTls() {
+        assertEquals(false, read().get("s3TlsEnforced"), "No bucket policy refuses nothing");
+        statement("\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\","
+                + "\"Resource\":[\"arn:aws:s3:::bucket\",\"arn:aws:s3:::bucket/*\"],"
+                + "\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"false\"}}");
+        assertEquals(true, read().get("s3TlsEnforced"));
+        statement("\"Effect\":\"Deny\",\"Principal\":{\"AWS\":\"*\"},\"Action\":[\"s3:*\"],"
+                + "\"Resource\":\"arn:aws:s3:::bucket/*\",\"Condition\":{\"BoolIfExists\":{\"aws:SecureTransport\":false}}");
+        assertEquals(true, read().get("s3TlsEnforced"));
+        // Narrower statements do not refuse every unencrypted request.
+        statement("\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:GetObject\","
+                + "\"Resource\":\"arn:aws:s3:::bucket/*\",\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"false\"}}");
+        assertEquals(false, read().get("s3TlsEnforced"));
+        statement("\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\","
+                + "\"Resource\":\"arn:aws:s3:::bucket\",\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"false\"}}");
+        assertEquals(false, read().get("s3TlsEnforced"), "The bucket alone is not its objects");
+        statement("\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"s3:*\","
+                + "\"Resource\":\"arn:aws:s3:::bucket/*\",\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"true\"}}");
+        assertEquals(false, read().get("s3TlsEnforced"));
+        when(s3.getBucketPolicy(any(GetBucketPolicyRequest.class))).thenThrow(s3Error(403, "AccessDenied"));
+        assertFalse(read().containsKey("s3TlsEnforced"), "An unread policy is unknown");
+    }
+
+    @Test
+    void onlyAKmsKeyOfYourOwnIsACustomerManagedKey() {
+        Map<String, Object> none = read();
+        assertEquals(false, none.get("s3DefaultEncryptionConfigured"));
+        assertEquals(false, none.get("s3CustomerManagedKeyConfigured"));
+        encryption("AES256", null);
+        assertEquals(true, read().get("s3DefaultEncryptionConfigured"));
+        assertEquals(false, read().get("s3CustomerManagedKeyConfigured"));
+        encryption("aws:kms", null);
+        assertEquals(false, read().get("s3CustomerManagedKeyConfigured"), "No key named is the AWS managed key");
+        encryption("aws:kms", "arn:aws:kms:us-east-1:111122223333:alias/aws/s3");
+        assertEquals(false, read().get("s3CustomerManagedKeyConfigured"));
+        encryption("aws:kms", "arn:aws:kms:us-east-1:111122223333:key/abc");
+        assertEquals(true, read().get("s3CustomerManagedKeyConfigured"));
+        encryption("aws:kms:dsse", "arn:aws:kms:us-east-1:111122223333:key/abc");
+        assertEquals(true, read().get("s3CustomerManagedKeyConfigured"));
+        assertEquals(ScopeStatus.COMPLETE, reader.encryptionStatus());
+    }
+
+    @Test
+    void aDeniedEncryptionReadIsPermissionNeededNotUnencrypted() {
+        when(s3.getBucketEncryption(any(GetBucketEncryptionRequest.class))).thenThrow(s3Error(403, "AccessDenied"));
+        var result = reader.read("bucket", null);
+        assertFalse(result.attributes().containsKey("s3CustomerManagedKeyConfigured"));
+        assertFalse(result.attributes().containsKey("s3DefaultEncryptionConfigured"));
+        assertTrue(result.unreadPermissions().contains(AwsS3ExposureReader.ENCRYPTION));
+        assertEquals(ScopeStatus.UNAUTHORIZED, reader.encryptionStatus());
+
+        AwsS3ExposureReader failing = new AwsS3ExposureReader(s3, control, ACCOUNT, new ObjectMapper());
+        when(s3.getBucketEncryption(any(GetBucketEncryptionRequest.class))).thenThrow(s3Error(500, "InternalError"));
+        failing.read("bucket", null);
+        assertEquals(ScopeStatus.ERROR, failing.encryptionStatus());
     }
 
     @Test
@@ -90,6 +153,7 @@ class AwsS3ExposureReaderTest {
         when(s3.getBucketPolicy(any(GetBucketPolicyRequest.class))).thenThrow(denied);
         when(s3.getPublicAccessBlock(any(GetPublicAccessBlockRequest.class))).thenThrow(denied);
         when(s3.getBucketAcl(any(GetBucketAclRequest.class))).thenThrow(denied);
+        when(s3.getBucketEncryption(any(GetBucketEncryptionRequest.class))).thenThrow(denied);
         when(control.getPublicAccessBlock(anyRequest())).thenThrow(S3ControlException.builder().statusCode(403).build());
 
         var result = reader.read("bucket", null);
@@ -97,7 +161,8 @@ class AwsS3ExposureReaderTest {
         assertNull(result.policyPublic());
         assertTrue(result.attributes().isEmpty(), () -> result.attributes().toString());
         assertEquals(List.of(AwsS3ExposureReader.ACCOUNT_BLOCK, AwsS3ExposureReader.ACL, AwsS3ExposureReader.POLICY,
-                AwsS3ExposureReader.POLICY_STATUS, AwsS3ExposureReader.BUCKET_BLOCK).stream().sorted().toList(),
+                AwsS3ExposureReader.POLICY_STATUS, AwsS3ExposureReader.BUCKET_BLOCK, AwsS3ExposureReader.ENCRYPTION)
+                .stream().sorted().toList(),
                 result.unreadPermissions());
     }
 
@@ -187,6 +252,17 @@ class AwsS3ExposureReaderTest {
         org.mockito.Mockito.doReturn(GetBucketPolicyResponse.builder().policy("{\"Statement\":[{\"Effect\":\"Allow\","
                         + "\"Principal\":" + principal + ",\"Action\":\"s3:GetObject\",\"Resource\":\"*\"}]}").build())
                 .when(s3).getBucketPolicy(any(GetBucketPolicyRequest.class));
+    }
+
+    private void statement(String statement) {
+        org.mockito.Mockito.doReturn(GetBucketPolicyResponse.builder().policy("{\"Statement\":[{" + statement + "}]}").build())
+                .when(s3).getBucketPolicy(any(GetBucketPolicyRequest.class));
+    }
+
+    private void encryption(String algorithm, String key) {
+        org.mockito.Mockito.doReturn(GetBucketEncryptionResponse.builder().serverSideEncryptionConfiguration(c -> c.rules(
+                        rule -> rule.applyServerSideEncryptionByDefault(d -> d.sseAlgorithm(algorithm).kmsMasterKeyID(key)))).build())
+                .when(s3).getBucketEncryption(any(GetBucketEncryptionRequest.class));
     }
 
     private void bucketBlock(boolean blockAcls, boolean ignoreAcls, boolean blockPolicy, boolean restrict) {

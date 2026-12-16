@@ -19,9 +19,9 @@ public final class AiGridPolicyResolution {
                        coalesce(d.default_selection,v.default_selection) resolved_default_selection
                   from platform.ai_grid_policy_versions v
                   join platform.ai_grid_policy_distribution d on d.policy_id=v.policy_id
-                 where (v.evaluation_mode is null or v.evaluation_mode not like 'RUNTIME_%%')
+                 where v.evaluation_mode not like 'RUNTIME_%%'
                    and v.policy_id not like 'AGCF-RT-%%'
-                   and (v.release_family is null or v.release_family in ('AGCF_PHASE_1','AGCF_PHASE_2'))
+                   and v.release_family in ('AGCF_PHASE_1','AGCF_PHASE_2')
                    and ((d.pinned_version is not null and v.version=d.pinned_version
                          and v.lifecycle in ('VALIDATED','APPROVED','PUBLISHED','CANARY'))
                         or (d.pinned_version is null and v.lifecycle in ('PUBLISHED','CANARY')))

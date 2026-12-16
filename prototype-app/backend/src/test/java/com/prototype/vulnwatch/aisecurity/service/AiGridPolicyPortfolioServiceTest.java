@@ -43,8 +43,6 @@ class AiGridPolicyPortfolioServiceTest {
         when(jdbc.query(contains("from ai_grid_policy_readiness"), any(Map.class), any(ResultSetExtractor.class))).thenReturn(run);
         when(jdbc.query(contains("tenant_schema_versions"), any(Map.class), any(ResultSetExtractor.class))).thenReturn(false);
         when(jdbc.query(contains("with latest as"), any(SqlParameterSource.class), any(RowMapper.class))).thenReturn(List.of());
-        when(jdbc.queryForObject(contains("where p.release_family is null"), any(Map.class), any(RowMapper.class)))
-                .thenReturn(new AiGridPolicyPortfolioService.LegacyCompatibility(21, 21, 13, 0, 8));
 
         var coverage = service.frameworkCoverage(tenant, "OWASP_AGENTIC_TOP_10", "2026", epoch);
 
@@ -67,8 +65,6 @@ class AiGridPolicyPortfolioServiceTest {
         when(jdbc.query(contains("select epoch_id"), any(Map.class), any(ResultSetExtractor.class))).thenReturn(null);
         when(jdbc.query(contains("tenant_schema_versions"), any(Map.class), any(ResultSetExtractor.class))).thenReturn(true);
         when(jdbc.query(contains("with latest as"), any(SqlParameterSource.class), any(RowMapper.class))).thenReturn(List.of());
-        when(jdbc.queryForObject(contains("where p.release_family is null"), any(Map.class), any(RowMapper.class)))
-                .thenReturn(new AiGridPolicyPortfolioService.LegacyCompatibility(21, 21, 13, 0, 8));
 
         var coverage = service.frameworkCoverage(tenant, "OWASP_AGENTIC_TOP_10", "2026", null);
 

@@ -265,7 +265,6 @@ export function AiPolicyDetailPage({ policyId }: { policyId: string }) {
     requiredResourceFamilies: [],
     description: `${policyMetadata.provider} governed AI security policy evaluated with ${policyMetadata.evaluationMode}.`,
     remediation: 'Review the policy evidence and remediate any failing control objective.',
-    controlMappings: {},
     available: true,
     enabled: policyMetadata.selection !== 'DISABLED',
     openFindings: 0,
@@ -563,19 +562,6 @@ export function AiPolicyDetailPage({ policyId }: { policyId: string }) {
                 <PolicyEvidenceMetadata policy={policyMetadata} />
               )}
 
-              {Object.keys(policy.controlMappings).length > 0 && (
-                <div className="cvd2-panel">
-                  <div className="cvd2-panel-hdr">Control Mappings · {Object.keys(policy.controlMappings).length}</div>
-                  <div className="cvd-refs-list">
-                    {Object.entries(policy.controlMappings).map(([framework, control]) => (
-                      <div key={framework} className="cvd-ref-row">
-                        <span style={{ color: 'var(--dp-text)', fontSize: 13, fontWeight: 500 }}>{framework}</span>
-                        <span className="cvd-src-tag">{control}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
 
             <div className="cvd2-overview-sidebar">

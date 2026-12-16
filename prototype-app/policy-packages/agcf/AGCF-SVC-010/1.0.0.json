@@ -1,0 +1,64 @@
+{
+  "policyId": "AGCF-SVC-010",
+  "version": "1.0.0",
+  "name": "AI notebook gives users root access",
+  "description": "Root access is on for the notebook. Covers SageMaker notebook instances.",
+  "trueMeans": "Root access is on for the notebook.",
+  "falseMeans": "Root access is off for the notebook.",
+  "securityIntent": "Stop notebook users from having root, which lets them change the instance, install software and read its credentials.",
+  "remediationIntent": "Stop the notebook, turn root access off and start it again. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-SVC-010",
+  "provider": "AWS",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "model.sagemaker_root_access_enabled",
+        "eq": true
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "DISABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [],
+  "nativeKinds": [
+    "AWS_SAGEMAKER_NOTEBOOK_INSTANCE"
+  ],
+  "requiredCapabilities": [
+    "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "model.sagemaker_root_access_enabled",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM04",
+      "mappingType": "PARTIAL",
+      "rationale": "AWS MODEL evidence contributes directly to this risk but is not a certification claim."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-SVC-010/1.0.0.json"
+}

@@ -2,6 +2,7 @@ package com.prototype.vulnwatch.aisecurity.aws;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -74,6 +75,33 @@ class AwsSageMakerCollectionTest {
         Map<String, ScopePayload> risky = collect();
         assertEquals(false, artifact(risky, "SAGEMAKER_MODELS", MODEL).attributes().get("sagemakerNetworkIsolationEnabled"));
         assertEquals(true, artifact(risky, "SAGEMAKER_COMPUTE", NOTEBOOK).attributes().get("sagemakerRootAccessEnabled"));
+    }
+
+    @Test
+    void storageKeysAreRecordedForNotebooksDomainsAndEndpointConfigurations() {
+        assertEquals(false, artifact(collect(), "SAGEMAKER_COMPUTE", NOTEBOOK).attributes().get("sagemakerStorageCustomerManagedKey"));
+        when(client.describeNotebookInstance(any(DescribeNotebookInstanceRequest.class))).thenReturn(
+                DescribeNotebookInstanceResponse.builder().notebookInstanceArn(NOTEBOOK).notebookInstanceName("n")
+                        .roleArn(ROLE).instanceType("ml.t3.medium").kmsKeyId("arn:aws:kms:us-east-1:111122223333:key/k").build());
+        String domain = "arn:aws:sagemaker:us-east-1:111122223333:domain/d-1";
+        when(client.listDomains(any(ListDomainsRequest.class))).thenReturn(ListDomainsResponse.builder()
+                .domains(software.amazon.awssdk.services.sagemaker.model.DomainDetails.builder().domainId("d-1").build()).build());
+        when(client.describeDomain(any(software.amazon.awssdk.services.sagemaker.model.DescribeDomainRequest.class))).thenReturn(
+                software.amazon.awssdk.services.sagemaker.model.DescribeDomainResponse.builder().domainId("d-1")
+                        .domainArn(domain).domainName("d").authMode("IAM").build());
+        Map<String, ScopePayload> scopes = collect();
+        assertEquals(true, artifact(scopes, "SAGEMAKER_COMPUTE", NOTEBOOK).attributes().get("sagemakerStorageCustomerManagedKey"));
+        assertEquals(false, artifact(scopes, "SAGEMAKER_DOMAINS", domain).attributes().get("sagemakerStorageCustomerManagedKey"));
+
+        // Endpoint configurations: serverless variants and instance types with local NVMe storage cannot take a key.
+        assertEquals(true, AwsBedrockDiscoveryService.endpointStorageCustomerManagedKey("arn:aws:kms:k", List.of("ml.m5.large")));
+        assertEquals(false, AwsBedrockDiscoveryService.endpointStorageCustomerManagedKey(null, List.of("ml.m5.large", "ml.c5.xlarge")));
+        for (String local : List.of("ml.m5d.large", "ml.g4dn.xlarge", "ml.g5.2xlarge", "ml.p4d.24xlarge", "ml.inf2.xlarge")) {
+            assertNull(AwsBedrockDiscoveryService.endpointStorageCustomerManagedKey(null, List.of("ml.m5.large", local)), local);
+        }
+        assertNull(AwsBedrockDiscoveryService.endpointStorageCustomerManagedKey(null, java.util.Arrays.asList((String) null)),
+                "A serverless variant has no volume");
+        assertNull(AwsBedrockDiscoveryService.endpointStorageCustomerManagedKey(null, List.of()));
     }
 
     @Test

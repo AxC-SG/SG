@@ -12,16 +12,32 @@ public class AzureAiGridFactProducer implements AiGridFactProducer {
         if (!"AZURE".equalsIgnoreCase(input.provider())) return List.of();
         List<ProducedFact> facts = AiGridFactProducerSupport.facts();
         AiGridFactProducerSupport.copyStatus(input, "provisioningState", "resource.provisioning_state_observed", facts);
+        // The provider-neutral state that AGCF-SVC-001 reads; AWS reports the resource status.
+        AiGridFactProducerSupport.copyStatus(input, "provisioningState", "resource.state_observed", facts);
+        // Whether an ML online endpoint routes traffic (AGCF-SVC-012). Not a state: an endpoint can be healthy and idle.
+        AiGridFactProducerSupport.copy(input, "routesTraffic", "endpoint.routes_traffic_observed", facts);
         AiGridFactProducerSupport.copyStatus(input, "status", "resource.status_observed", facts);
         copyPublicAccess(input, facts);
         AiGridFactProducerSupport.copy(input, "localAuthEnabled", "identity.local_auth_enabled_configured", facts);
         AiGridFactProducerSupport.copy(input, "diagnosticLoggingEnabled", "logging.diagnostic_enabled_configured", facts);
+        // Provider-neutral model activity logging (AGCF-SVC-003); AWS reports Bedrock invocation logging.
+        AiGridFactProducerSupport.copy(input, "diagnosticLoggingEnabled", "logging.model_activity_enabled_configured", facts);
         AiGridFactProducerSupport.copy(input, "hasDestination", "logging.diagnostic_destination_configured", facts);
         AiGridFactProducerSupport.copy(input, "codeInterpreterEnabled", "agent.code_interpreter_enabled_configured", facts);
         AiGridFactProducerSupport.copy(input, "modelDeployment", "agent.model_deployment_configured", facts);
+        // Provider-neutral agent model (AGCF-AGT-004); AWS reports the Bedrock foundation model ID.
+        AiGridFactProducerSupport.copy(input, "modelDeployment", "agent.model_configured", facts);
         AiGridFactProducerSupport.copy(input, "managedIdentityAssigned", "identity.managed_identity_assigned_configured", facts);
         AiGridFactProducerSupport.copy(input, "mlLocalAuthEnabled", "identity.ml_endpoint_local_auth_enabled_configured", facts);
         AiGridFactProducerSupport.copy(input, "searchLocalAuthEnabled", "identity.search_local_admin_auth_enabled_configured", facts);
+        // Provider-neutral key login (AGCF-SVC-002): each Azure kind reports it under its own attribute.
+        for (String attribute : List.of("searchLocalAuthEnabled", "mlLocalAuthEnabled", "localAuthEnabled",
+                "storageSharedKeyAccess")) {
+            if (input.attributes().has(attribute)) {
+                AiGridFactProducerSupport.copy(input, attribute, "identity.key_auth_enabled_configured", facts);
+                break;
+            }
+        }
         AiGridFactProducerSupport.copy(input, "authoritativeNonIdentityAuthentication", "identity.search_data_source_non_identity_auth_observed", facts);
         AiGridFactProducerSupport.copy(input, "botPasswordAuthWithoutManagedIdentity", "identity.bot_password_without_managed_identity_observed", facts);
         AiGridFactProducerSupport.copy(input, "customerManagedKey", "data.customer_managed_key_configured", facts);
@@ -34,14 +50,24 @@ public class AzureAiGridFactProducer implements AiGridFactProducer {
             AiGridFactProducerSupport.copy(input, "raiNonBlockingFilterObserved", "guardrail.rai_non_blocking_filter_observed", facts);
         }
         AiGridFactProducerSupport.copy(input, "raiFilterCount", "guardrail.rai_filter_count_configured", facts);
+        // Provider-neutral filter count (AGCF-GRD-002); AWS reports its guardrail content filters.
+        AiGridFactProducerSupport.copy(input, "raiFilterCount", "guardrail.content_filter_count_configured", facts);
         AiGridFactProducerSupport.copy(input, "raiCustomBlocklistCount", "guardrail.rai_custom_blocklist_count_configured", facts);
         AiGridFactProducerSupport.copy(input, "raiPolicyMode", "guardrail.rai_mode_configured", facts);
         AiGridFactProducerSupport.copy(input, "raiBasePolicyName", "guardrail.rai_base_policy_configured", facts);
         AiGridFactProducerSupport.copy(input, "modelName", "model.name_configured", facts);
         AiGridFactProducerSupport.copy(input, "modelPublisher", "model.publisher_configured", facts);
+        // Provider-neutral model identity (AGCF-MDL-001); AWS reports the Bedrock provider and model ID.
+        AiGridFactProducerSupport.copyWord(input, "modelPublisher", "model.provider_name_observed", facts);
+        AiGridFactProducerSupport.copyWord(input, "modelName", "model.identifier_observed", facts);
         AiGridFactProducerSupport.copy(input, "modelVersion", "model.version_configured", facts);
         AiGridFactProducerSupport.copy(input, "versionUpgradeOption", "model.version_upgrade_option_configured", facts);
         AiGridFactProducerSupport.copy(input, "endpointHost", "mcp.server_hostname_configured", facts);
+        // AGCF-MCP-002 also checks an AgentCore target's kind of tool; a Foundry MCP server has none.
+        if ("AZURE_FOUNDRY_MCP_SERVER".equals(input.nativeKind())) {
+            facts.add(AiGridFactProducerSupport.known("mcp.target_subtype_configured",
+                    com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.textNode("NOT_APPLICABLE"), "nativeKind"));
+        }
         AiGridFactProducerSupport.copyWord(input, "configuredAuthType", "mcp.configured_auth_type", facts);
 
         AiGridFactProducerSupport.copy(input, "toolType", "agent.tool_type_configured", facts);
@@ -52,10 +78,8 @@ public class AzureAiGridFactProducer implements AiGridFactProducer {
         AiGridFactProducerSupport.copy(input, "principalType", "identity.principal_type_configured", facts);
         AiGridFactProducerSupport.copy(input, "conditionVersion", "identity.assignment_condition_version_configured", facts);
         if ("AZURE_BOT_CHANNELS".equals(input.resourceFamily())) {
-            AiGridFactProducerSupport.copy(input, "channelName", "bot.channel_type_configured", facts);
-            if (!input.attributes().hasNonNull("channelName")) {
-                AiGridFactProducerSupport.copy(input, "kind", "bot.channel_type_configured", facts);
-            }
+            // Only the channel's own name says its type; a blank name is no answer.
+            AiGridFactProducerSupport.copyWord(input, "channelName", "bot.channel_type_configured", facts);
         }
         if (input.attributes().path("tags").isObject()) {
             boolean hasOwner = false;
@@ -80,6 +104,12 @@ public class AzureAiGridFactProducer implements AiGridFactProducer {
                     "tags.environment+tags.criticality"));
         }
         AiGridFactProducerSupport.copy(input, "raiPolicyName", "guardrail.rai_policy_reference_configured", facts);
+        // Provider-neutral guardrail (AGCF-AGT-003): a deployment names a content filter policy. Null means not read.
+        if ("AZURE_FOUNDRY_DEPLOYMENTS".equals(input.nativeKind()) && input.attributes().hasNonNull("raiPolicyName")) {
+            facts.add(AiGridFactProducerSupport.known("guardrail.attached_configured",
+                    com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.booleanNode(
+                            !input.attributes().path("raiPolicyName").asText("").isBlank()), "raiPolicyName"));
+        }
         String[][] phase2Attributes = {
                 {"effectiveAccessExceedsApprovedMatrix", "identity.effective_access_exceeds_approved_matrix"},
                 {"sensitiveAccessOutsideApprovedScope", "identity.sensitive_access_outside_approved_scope"},
@@ -132,8 +162,19 @@ public class AzureAiGridFactProducer implements AiGridFactProducer {
                 {"authoritativeSensitivityState", "data.authoritative_sensitivity_state"},
         };
         for (String[] mapping : phase2Attributes) AiGridFactProducerSupport.copy(input, mapping[0], mapping[1], facts);
+        // Provider-neutral tool login (AGCF-AGT-001): false when Foundry reports no authentication for the MCP server.
+        AiGridFactProducerSupport.copy(input, "foundryAuthAuthoritative", "mcp.outbound_auth_configured", facts);
+        // Provider-neutral wildcard permissions (AGCF-AGT-005); AWS reports wildcard IAM actions.
+        AiGridFactProducerSupport.copy(input, "highImpactWildcardPermission", "identity.wildcard_permission_observed", facts);
+        // Provider-neutral store settings (AGCF-DAT-013, AGCF-DAT-014); AWS reports them for S3 and vector stores.
+        AiGridFactProducerSupport.copy(input, "storageSecureTransferTlsBaseline", "data.store_encrypted_transport_enforced", facts);
+        AiGridFactProducerSupport.copy(input, "storageCustomerManagedKey", "data.store_customer_managed_key_configured", facts);
+        AiGridFactProducerSupport.copy(input, "encryptionCustomerManagedKey", "data.store_customer_managed_key_configured", facts);
+        // Provider-neutral store setting (AGCF-DAT-006); AWS reports an incomplete S3 public-access block.
+        AiGridFactProducerSupport.copy(input, "storagePublicBlobAccess", "data.public_access_allowed_configured", facts);
         return List.copyOf(facts);
     }
+
 
     private void copyPublicAccess(FactInput input, List<ProducedFact> facts) {
         String attribute = input.attributes().hasNonNull("publicNetworkUnrestricted") ? "publicNetworkUnrestricted"

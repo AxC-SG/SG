@@ -1,0 +1,95 @@
+{
+  "policyId": "AGCF-DAT-005",
+  "version": "1.0.0",
+  "name": "AI data store has not been checked for sensitive data",
+  "description": "The classification service (Macie for S3, Purview for Azure Storage) has not scanned the store, so nobody knows whether it holds sensitive data. Covers S3 buckets and Azure Storage accounts that AI resources use; the finding lists the agents that use the store.",
+  "securityIntent": "Know whether a store holds sensitive data before agents read from it; until it has been scanned, nobody can judge what an agent could expose.",
+  "remediationIntent": "Turn on classification for the store (Macie or Purview) and let it scan. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-DAT-005",
+  "provider": "MULTI_CLOUD",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "data.source_sensitivity",
+        "eq": "NOT_SCANNED"
+      },
+      "passRequires": {
+        "fact": "data.source_sensitivity",
+        "in": [
+          "SENSITIVE_CONFIRMED",
+          "NO_SENSITIVE_SIGNAL"
+        ]
+      },
+      "listAgents": true,
+      "capabilitiesByNativeKind": {
+        "AWS_S3_BUCKET": [
+          "AWS_LINKED_DATA_STORES",
+          "MACIE_CLASSIFICATION"
+        ],
+        "AZURE_STORAGE_ACCOUNTS": [
+          "AZURE_LINKED_DATA_STORES",
+          "PURVIEW_CLASSIFICATION"
+        ]
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "ENABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "DATA_STORE"
+  ],
+  "nativeKinds": [
+    "AWS_S3_BUCKET",
+    "AZURE_STORAGE_ACCOUNTS"
+  ],
+  "requiredCapabilities": [
+    "AWS_LINKED_DATA_STORES",
+    "AZURE_LINKED_DATA_STORES",
+    "MACIE_CLASSIFICATION",
+    "PURVIEW_CLASSIFICATION"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "data.source_sensitivity",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM02",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM09",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-DAT-005/1.0.0.json",
+  "trueMeans": "The store has not been scanned.",
+  "falseMeans": "The store has been scanned."
+}

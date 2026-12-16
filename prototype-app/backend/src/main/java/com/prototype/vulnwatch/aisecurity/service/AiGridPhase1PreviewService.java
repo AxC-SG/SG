@@ -27,7 +27,7 @@ public class AiGridPhase1PreviewService {
     private static final String FAMILY = "AGCF_PHASE_1";
     private static final String VERSION = "1.0.0";
     private static final List<String> GATES = List.of(
-            "CATALOG_BROWSER_E2E", "CERTIFICATION_246", "SECURITY_SMOKE",
+            "CATALOG_BROWSER_E2E", "CERTIFICATION_CORPUS", "SECURITY_SMOKE",
             "PERFORMANCE_SMOKE", "ROLLBACK_SMOKE", "INTERNAL_CANARY");
     private final NamedParameterJdbcTemplate jdbc;
     private final TransactionTemplate transactions;
@@ -48,7 +48,7 @@ public class AiGridPhase1PreviewService {
         return TenantContext.runAsPlatform(this::readStatus);
     }
 
-    /** The 246-case private-preview projection of the shipped six-scenario corpus. */
+    /** The private-preview projection of the shipped six-scenario corpus: three cases per posture rule, six per attack path. */
     public PreviewCertificationProfile certificationProfile() {
         return TenantContext.runAsPlatform(() -> {
             try (InputStream in = getClass().getClassLoader().getResourceAsStream(
@@ -95,14 +95,15 @@ public class AiGridPhase1PreviewService {
         if (!GATES.contains(gateKey)) throw badRequest("Unknown preview gate: " + gateKey);
         if (command == null || blank(command.evidenceReference()) == null) throw badRequest("evidenceReference is required");
         if (!List.of("PASSED", "FAILED").contains(command.status())) throw badRequest("status must be PASSED or FAILED");
-        if ("CERTIFICATION_246".equals(gateKey) && "PASSED".equals(command.status())) {
+        if ("CERTIFICATION_CORPUS".equals(gateKey) && "PASSED".equals(command.status())) {
             Map<String, Object> results = command.results() == null ? Map.of() : command.results();
-            if (number(results, "caseCount", -1) != 246
-                    || number(results, "matchedCases", -1) != 246
+            int expectedCases = certificationProfile().totalCases();
+            if (number(results, "caseCount", -1) != expectedCases
+                    || number(results, "matchedCases", -1) != expectedCases
                     || number(results, "falsePasses", -1) != 0
                     || !Boolean.TRUE.equals(results.get("engineProvenance"))
                     || !Boolean.TRUE.equals(results.get("digestMatches"))) {
-                throw badRequest("CERTIFICATION_246 requires 246 matched engine-backed cases, zero false PASS results, provenance, and digest binding");
+                throw badRequest("CERTIFICATION_CORPUS requires every corpus case matched by the engine, zero false PASS results, provenance, and digest binding");
             }
         }
         return TenantContext.runAsPlatform(() -> transactions.execute(status -> {
@@ -136,9 +137,9 @@ public class AiGridPhase1PreviewService {
                     + "group by d.default_selection", Map.of("family", FAMILY, "version", VERSION),
                     (rs, n) -> Map.entry(rs.getString(1), rs.getInt(2))).stream()
                     .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
-            boolean passed = total != null && total == 76
-                    && Map.of("AWS", 38, "AZURE", 32, "MULTI_CLOUD", 6).equals(providers)
-                    && Map.of("REQUIRED", 26, "ENABLED", 24, "DISABLED", 26).equals(selections);
+            boolean passed = total != null && total == 69
+                    && Map.of("AWS", 29, "AZURE", 23, "MULTI_CLOUD", 17).equals(providers)
+                    && Map.of("REQUIRED", 19, "ENABLED", 17, "DISABLED", 30, "PREVIEW", 3).equals(selections);
             results.put("totalPolicies", total);
             results.put("providerCounts", providers);
             results.put("defaultSelections", selections);
@@ -184,7 +185,7 @@ public class AiGridPhase1PreviewService {
         return TenantContext.runAsPlatform(() -> transactions.execute(status -> {
             validateCatalog();
             validateTenant(tenantId);
-            requireGates(List.of("CATALOG_BROWSER_E2E", "CERTIFICATION_246", "SECURITY_SMOKE"));
+            requireGates(List.of("CATALOG_BROWSER_E2E", "CERTIFICATION_CORPUS", "SECURITY_SMOKE"));
             updateDistribution(List.of(tenantId), actor);
             jdbc.update("""
                     update platform.ai_grid_phase_1_preview_release
@@ -254,11 +255,11 @@ public class AiGridPhase1PreviewService {
 
     private void validateCatalog() {
         Integer total = jdbc.queryForObject("select count(*) from platform.ai_grid_policy_versions where release_family=:family and version=:version", Map.of("family", FAMILY, "version", VERSION), Integer.class);
-        if (total == null || total != 76) throw conflict("Phase 1 catalog must contain exactly 76 current packages");
+        if (total == null || total != 69) throw conflict("Phase 1 catalog must contain exactly 69 current packages");
         Map<String, Integer> providers = jdbc.query("select provider,count(*) from platform.ai_grid_policy_versions where release_family=:family and version=:version group by provider", Map.of("family", FAMILY, "version", VERSION), (rs, n) -> Map.entry(rs.getString(1), rs.getInt(2))).stream().collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
-        if (!Map.of("AWS", 38, "AZURE", 32, "MULTI_CLOUD", 6).equals(providers)) throw conflict("Phase 1 provider counts do not match 38/32/6");
+        if (!Map.of("AWS", 29, "AZURE", 23, "MULTI_CLOUD", 17).equals(providers)) throw conflict("Phase 1 provider counts do not match 29/23/17");
         Map<String, Integer> selections = jdbc.query("select default_selection,count(*) from platform.ai_grid_policy_distribution d join platform.ai_grid_policy_versions p using(policy_id) where p.release_family=:family and p.version=:version group by default_selection", Map.of("family", FAMILY, "version", VERSION), (rs, n) -> Map.entry(rs.getString(1), rs.getInt(2))).stream().collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
-        if (!Map.of("REQUIRED", 26, "ENABLED", 24, "DISABLED", 26).equals(selections)) throw conflict("Phase 1 default-selection counts do not match 26/24/26");
+        if (!Map.of("REQUIRED", 19, "ENABLED", 17, "DISABLED", 30, "PREVIEW", 3).equals(selections)) throw conflict("Phase 1 default-selection counts do not match 19/17/30/3 (required/enabled/disabled/preview)");
     }
 
     private void validateTenant(UUID tenantId) {
@@ -296,7 +297,7 @@ public class AiGridPhase1PreviewService {
         Map<String, Integer> providers = jdbc.query("select provider,count(*) from platform.ai_grid_policy_versions where release_family=:family and version=:version group by provider", Map.of("family", FAMILY, "version", VERSION), (rs, n) -> Map.entry(rs.getString(1), rs.getInt(2))).stream().collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
         List<PreviewGate> gates = GATES.stream().map(this::gate).toList();
         List<String> blockers = new ArrayList<>();
-        if (release.totalPolicies() != 76) blockers.add("CATALOG_COUNT");
+        if (release.totalPolicies() != 69) blockers.add("CATALOG_COUNT");
         if (!currentManifest().equals(release.manifestDigest())) blockers.add("MANIFEST_DIGEST");
         gates.stream().filter(g -> !"PASSED".equals(g.status())).forEach(g -> blockers.add(g.gateKey()));
         return new PreviewStatus(release.manifestDigest(), release.totalPolicies(), providers, gates,

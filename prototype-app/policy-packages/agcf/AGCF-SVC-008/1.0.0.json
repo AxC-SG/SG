@@ -1,0 +1,117 @@
+{
+  "policyId": "AGCF-SVC-008",
+  "version": "1.0.0",
+  "name": "AI compute uses a machine type you did not approve",
+  "description": "The machine type is not on your approved list. Nothing is decided until the list is set. Covers SageMaker notebook instances and Azure ML online deployments.",
+  "securityIntent": "Keep AI compute on machine types you approved for cost, capacity and isolation.",
+  "remediationIntent": "Change the machine type to an approved one, or add it to your list after review. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-SVC-008",
+  "provider": "MULTI_CLOUD",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "all": [
+          {
+            "fact": "compute.instance_type_configured",
+            "neq": "UNKNOWN"
+          },
+          {
+            "fact": "compute.instance_type_configured",
+            "neq": ""
+          },
+          {
+            "fact": "compute.instance_type_configured",
+            "not_in_list": {
+              "parameter": "approvedComputeTypes"
+            }
+          }
+        ]
+      },
+      "requiredParameters": [
+        "approvedComputeTypes"
+      ],
+      "passRequires": {
+        "not": {
+          "fact": "compute.instance_type_configured",
+          "in": [
+            "UNKNOWN",
+            ""
+          ]
+        }
+      },
+      "capabilitiesByNativeKind": {
+        "AWS_SAGEMAKER_NOTEBOOK_INSTANCE": [
+          "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS"
+        ],
+        "AZURE_ML_DEPLOYMENTS": [
+          "ML_WORKSPACES_ENDPOINTS"
+        ]
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "DISABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "OTHER_AI_ARTIFACT"
+  ],
+  "nativeKinds": [
+    "AWS_SAGEMAKER_NOTEBOOK_INSTANCE",
+    "AZURE_ML_DEPLOYMENTS"
+  ],
+  "requiredCapabilities": [
+    "ML_WORKSPACES_ENDPOINTS",
+    "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "compute.instance_type_configured",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM04",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM06",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [
+    {
+      "key": "approvedComputeTypes",
+      "label": "Approved machine types",
+      "type": "STRING_LIST",
+      "defaultValue": [],
+      "helpText": "For example ml.t3.medium, separated by commas."
+    }
+  ],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-SVC-008/1.0.0.json",
+  "trueMeans": "The machine type is not approved.",
+  "falseMeans": "The machine type is approved."
+}

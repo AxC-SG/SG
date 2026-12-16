@@ -1,0 +1,68 @@
+{
+  "policyId": "AGCF-DAT-015",
+  "version": "1.0.0",
+  "name": "AI vector store grants access outside your account",
+  "description": "An OpenSearch Serverless data access policy that covers the collection, or one of its indexes, grants a principal in another AWS account, a wildcard, or a principal whose account cannot be read. Covers OpenSearch Serverless collections that Bedrock knowledge bases use. Needs aoss:ListAccessPolicies and aoss:GetAccessPolicy; without them the rule says the permission is needed.",
+  "trueMeans": "A data access policy for the collection grants someone outside its AWS account.",
+  "falseMeans": "Every principal granted access is in the collection's own account, or no data access policy names it.",
+  "securityIntent": "Keep the vector index behind an agent's retrieval inside your own account. A principal in another account can query the index directly and read private passages without going through the agent, or write to it and change what the agent retrieves.",
+  "remediationIntent": "Remove principals in other accounts, and wildcards, from the data access policies that cover the collection and its indexes, and grant access to roles in the collection's own account. Scan again.",
+  "owner": "AI Grid Security Research",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-DAT-015",
+  "provider": "AWS",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "data.vector_store_principal_boundary_configured",
+        "eq": false
+      },
+      "listAgents": true
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "ENABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "DATA_STORE"
+  ],
+  "nativeKinds": [
+    "AWS_OPENSEARCH_SERVERLESS_COLLECTION"
+  ],
+  "requiredCapabilities": [
+    "AWS_VECTOR_STORES",
+    "AWS_VECTOR_STORE_ACCESS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "data.vector_store_principal_boundary_configured",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM08",
+      "mappingType": "PARTIAL",
+      "rationale": "Access to a vector index from another account is an access-control weakness in the embedding store; the rule does not judge permissions inside the account."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-DAT-015/1.0.0.json"
+}

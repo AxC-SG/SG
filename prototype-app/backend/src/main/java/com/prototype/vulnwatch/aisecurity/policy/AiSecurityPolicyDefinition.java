@@ -15,8 +15,7 @@ public final class AiSecurityPolicyDefinition {
             List<String> artifactTypes,
             List<String> requiredResourceFamilies,
             String description,
-            String remediation,
-            Map<String, String> controlMappings
+            String remediation
     ) {}
 
     public record PolicyParameterSpec(

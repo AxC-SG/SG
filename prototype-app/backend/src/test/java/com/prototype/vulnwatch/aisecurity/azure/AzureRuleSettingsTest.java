@@ -45,8 +45,11 @@ class AzureRuleSettingsTest {
             assertNull(unreadStore.get(key));
         }
         // The shape Azure returned for a new account: an empty shared-key setting means keys are allowed.
-        assertEquals(Map.of("storeType", "AZURE_STORAGE", "storagePublicBlobAccess", false, "storageSharedKeyAccess", true,
-                "storagePrivateNetworkBoundary", false), AzureAiDiscoveryService.storageSettings(resource("s",
+        Map<String, Object> expected = new java.util.HashMap<>(Map.of("storeType", "AZURE_STORAGE", "storagePublicBlobAccess", false,
+                "storageSharedKeyAccess", true, "storagePrivateNetworkBoundary", false));
+        expected.put("storageSecureTransferTlsBaseline", null);
+        expected.put("storageCustomerManagedKey", null);
+        assertEquals(expected, AzureAiDiscoveryService.storageSettings(resource("s",
                 "{\"allowBlobPublicAccess\":false,\"networkAcls\":{\"defaultAction\":\"Allow\"},\"privateEndpointConnections\":[]}", "{}")));
         Map<String, Object> closed = AzureAiDiscoveryService.storageSettings(resource("s",
                 "{\"allowSharedKeyAccess\":false,\"publicNetworkAccess\":\"Disabled\",\"networkAcls\":{\"defaultAction\":\"Allow\"}}", "{}"));
@@ -54,6 +57,60 @@ class AzureRuleSettingsTest {
         assertEquals(true, closed.get("storagePrivateNetworkBoundary"));
         assertNull(closed.get("storagePublicBlobAccess"));
         assertNull(AzureAiDiscoveryService.storageSettings(resource("s", "{\"x\":1}", "{}")).get("storagePrivateNetworkBoundary"));
+    }
+
+    @Test
+    void storageTransportAndKeyAreJudgedOnlyFromWhatWasReturned() throws Exception {
+        Map<String, Object> unread = AzureAiDiscoveryService.storageSettings(resource("s", "{}", "{}"));
+        assertTrue(unread.containsKey("storageSecureTransferTlsBaseline"));
+        assertNull(unread.get("storageSecureTransferTlsBaseline"));
+        assertNull(unread.get("storageCustomerManagedKey"));
+        Map<String, Object> strict = AzureAiDiscoveryService.storageSettings(resource("s",
+                "{\"supportsHttpsTrafficOnly\":true,\"minimumTlsVersion\":\"TLS1_2\",\"encryption\":{\"keySource\":\"Microsoft.Keyvault\"}}", "{}"));
+        assertEquals(true, strict.get("storageSecureTransferTlsBaseline"));
+        assertEquals(true, strict.get("storageCustomerManagedKey"));
+        Map<String, Object> weak = AzureAiDiscoveryService.storageSettings(resource("s",
+                "{\"supportsHttpsTrafficOnly\":true,\"minimumTlsVersion\":\"TLS1_0\",\"encryption\":{\"keySource\":\"Microsoft.Storage\"}}", "{}"));
+        assertEquals(false, weak.get("storageSecureTransferTlsBaseline"));
+        assertEquals(false, weak.get("storageCustomerManagedKey"));
+        assertEquals(false, AzureAiDiscoveryService.secureTransport(mapper.readTree("{\"supportsHttpsTrafficOnly\":false}")),
+                "Plain HTTP fails whatever the TLS setting");
+        assertNull(AzureAiDiscoveryService.secureTransport(mapper.readTree("{\"supportsHttpsTrafficOnly\":true}")),
+                "No minimum TLS version returned is unknown");
+    }
+
+    @Test
+    void searchKeysAndSharedPrivateLinks() throws Exception {
+        assertNull(AzureAiDiscoveryService.searchCustomerManagedKey(mapper.readTree("{}")));
+        assertEquals(false, AzureAiDiscoveryService.searchCustomerManagedKey(mapper.readTree(
+                "{\"encryptionWithCmk\":{\"enforcement\":\"Unspecified\",\"encryptionComplianceStatus\":\"Compliant\"}}")));
+        assertEquals(false, AzureAiDiscoveryService.searchCustomerManagedKey(mapper.readTree(
+                "{\"encryptionWithCmk\":{\"enforcement\":\"Enabled\",\"encryptionComplianceStatus\":\"NonCompliant\"}}")));
+        assertEquals(true, AzureAiDiscoveryService.searchCustomerManagedKey(mapper.readTree(
+                "{\"encryptionWithCmk\":{\"enforcement\":\"Enabled\",\"encryptionComplianceStatus\":\"Compliant\"}}")));
+        assertNull(AzureAiDiscoveryService.sharedPrivateLink(mapper.readTree("{}")));
+        assertEquals(false, AzureAiDiscoveryService.sharedPrivateLink(mapper.readTree("{\"sharedPrivateLinkResources\":[]}")));
+        assertEquals(false, AzureAiDiscoveryService.sharedPrivateLink(mapper.readTree(
+                "{\"sharedPrivateLinkResources\":[{\"properties\":{\"status\":\"Pending\"}}]}")));
+        assertEquals(true, AzureAiDiscoveryService.sharedPrivateLink(mapper.readTree(
+                "{\"sharedPrivateLinkResources\":[{\"properties\":{\"status\":\"Approved\"}}]}")));
+    }
+
+    @Test
+    void mlEgressFollowsTheWorkspaceManagedNetworkFirst() throws Exception {
+        JsonNode open = mapper.readTree("{\"egressPublicNetworkAccess\":\"Enabled\"}");
+        JsonNode closed = mapper.readTree("{\"egressPublicNetworkAccess\":\"Disabled\"}");
+        JsonNode none = mapper.readTree("{\"endpointComputeType\":\"Kubernetes\"}");
+        assertEquals(true, AzureAiDiscoveryService.egressRestricted(open, "AllowOnlyApprovedOutbound"));
+        assertEquals(false, AzureAiDiscoveryService.egressRestricted(closed, "AllowInternetOutbound"));
+        assertEquals(false, AzureAiDiscoveryService.egressRestricted(open, "Disabled"));
+        assertEquals(true, AzureAiDiscoveryService.egressRestricted(closed, "Disabled"));
+        assertEquals(true, AzureAiDiscoveryService.egressRestricted(closed, null));
+        assertNull(AzureAiDiscoveryService.egressRestricted(open, null), "An unknown workspace may override the flag");
+        assertNull(AzureAiDiscoveryService.egressRestricted(none, "Disabled"));
+        assertEquals("AllowOnlyApprovedOutbound", AzureAiDiscoveryService.isolationMode(mapper.readTree(
+                "{\"managedNetwork\":{\"isolationMode\":\"AllowOnlyApprovedOutbound\"}}")));
+        assertNull(AzureAiDiscoveryService.isolationMode(mapper.readTree("{}")));
     }
 
     @Test
@@ -80,6 +137,14 @@ class AzureRuleSettingsTest {
         assertEquals(false, login("{\"identity\":{\"@odata.type\":\"#Microsoft.Azure.Search.DataUserAssignedIdentity\"}}",
                 "{\"hostingMode\":\"default\"}", "{\"type\":\"UserAssigned\"}"));
         assertNull(login("{\"identity\":{\"@odata.type\":\"#Microsoft.Azure.Search.DataNoneIdentity\"}}", "{\"x\":1}", "{}"));
+    }
+
+    @Test
+    void botChannelTypeComesOnlyFromTheChannelName() throws Exception {
+        assertEquals("SlackChannel", attributes("AZURE_BOT_CHANNELS",
+                resource("bot/channels/SlackChannel", "{\"channelName\":\"SlackChannel\"}", "{}"), RoleEvidence.NONE).get("channelName"));
+        // The bot's kind is not a channel type, so a channel whose name was not returned has none.
+        assertNull(attributes("AZURE_BOT_CHANNELS", resource("bot/channels/x", "{}", "{}"), RoleEvidence.NONE).get("channelName"));
     }
 
     @Test
@@ -232,6 +297,43 @@ class AzureRuleSettingsTest {
         Map<String, Object> values = ReflectionTestUtils.invokeMethod(this.service, "attributes", data, "AZURE_SEARCH_DATA_SOURCES",
                 new DiscoverySnapshot(Map.of("AZURE_SEARCH_SERVICES", List.of(search)), Map.of()));
         return values.get("dataSourceKeyLogin");
+    }
+
+    @Test
+    void anMlEndpointRoutesTrafficOnlyWhenADeploymentHasWeight() throws Exception {
+        RoleEvidence none = new RoleEvidence(Map.of(), Map.of());
+        assertEquals(true, attributes("AZURE_ML_ENDPOINTS", resource("e", "{\"traffic\":{\"blue\":90,\"green\":10}}", "{}"), none)
+                .get("routesTraffic"));
+        assertEquals(false, attributes("AZURE_ML_ENDPOINTS", resource("e", "{\"traffic\":{\"blue\":0}}", "{}"), none)
+                .get("routesTraffic"));
+        assertEquals(false, attributes("AZURE_ML_ENDPOINTS", resource("e", "{\"authMode\":\"aadToken\",\"traffic\":{}}", "{}"), none)
+                .get("routesTraffic"));
+        // A denied read returns no settings, so nothing is known about traffic.
+        assertNull(attributes("AZURE_ML_ENDPOINTS", resource("e", "{}", "{}"), none).get("routesTraffic"));
+    }
+
+    @Test
+    void workspaceSearchAndDeploymentSettingsReachTheirResources() throws Exception {
+        RoleEvidence none = new RoleEvidence(Map.of(), Map.of());
+        assertEquals(false, attributes("AZURE_ML_WORKSPACES", resource("w",
+                "{\"managedNetwork\":{\"isolationMode\":\"Disabled\"}}", "{}"), none).get("azureMlManagedNetworkEnabled"));
+        assertEquals(true, attributes("AZURE_ML_WORKSPACES", resource("w",
+                "{\"managedNetwork\":{\"isolationMode\":\"AllowInternetOutbound\"}}", "{}"), none).get("azureMlManagedNetworkEnabled"));
+        assertNull(attributes("AZURE_ML_WORKSPACES", resource("w", "{}", "{}"), none).get("azureMlManagedNetworkEnabled"));
+        Map<String, Object> search = attributes("AZURE_SEARCH_SERVICES", resource("s",
+                "{\"encryptionWithCmk\":{\"enforcement\":\"Disabled\"},\"sharedPrivateLinkResources\":[]}", "{}"), none);
+        assertEquals(false, search.get("encryptionCustomerManagedKey"));
+        assertEquals(false, search.get("outboundSharedPrivateLinkConfigured"));
+
+        AzureResource workspace = resource("w", "{\"managedNetwork\":{\"isolationMode\":\"AllowOnlyApprovedOutbound\"}}", "{}");
+        AzureResource endpoint = resource("e", "{\"authMode\":\"aadToken\"}", "{}").withParentId("w");
+        AzureResource deployment = resource("d", "{\"egressPublicNetworkAccess\":\"Enabled\"}", "{}").withParentId("e");
+        Map<String, Object> restricted = ReflectionTestUtils.invokeMethod(service, "attributes", deployment, "AZURE_ML_DEPLOYMENTS",
+                new DiscoverySnapshot(Map.of("AZURE_ML_WORKSPACES", List.of(workspace), "AZURE_ML_ENDPOINTS", List.of(endpoint)),
+                        Map.of(), none));
+        assertEquals(true, restricted.get("azureMlOutboundEgressRestricted"), "The workspace's approved-outbound network decides");
+        assertNull(attributes("AZURE_ML_DEPLOYMENTS", deployment, none).get("azureMlOutboundEgressRestricted"),
+                "Without its workspace an enabled flag proves nothing");
     }
 
     private static Object tool(String type, AzureResource connection) {

@@ -1,6 +1,7 @@
 package com.prototype.vulnwatch.aisecurity.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -81,7 +82,22 @@ class AiGridPolicyPortfolioPostgresIntegrationTest {
                             or not platform.ai_grid_approved_decision_matches(d.policy_id, d.pinned_version,
                                 d.approved_package_digest, d.release_decision_id))
                     """, Map.of(), Integer.class));
-            assertEquals(159, new AiGridPolicyShippingStatusService(jdbc, new ObjectMapper()).status().digestMatchedPolicies());
+            var shippingService = new AiGridPolicyShippingStatusService(jdbc, new ObjectMapper());
+            var shipping = shippingService.status();
+            assertEquals(69, shipping.digestMatchedPolicies());
+            // Every live approval so far came from a migration or the package compiler, and 26 live rules still carry
+            // the generated placeholder text, so release stays blocked.
+            java.util.List<String> placeholder = shippingService.placeholderTextPolicies();
+            assertEquals(java.util.List.of("41 available rules have no reviewed approval (answer-key run and precision review)",
+                    placeholder.size() + " available rules have placeholder control text or no owner"), shipping.blockers());
+            assertEquals(26, placeholder.size(), () -> "Live rules with placeholder text: " + placeholder);
+            assertTrue(placeholder.containsAll(java.util.List.of("AGCF-XSP-004", "AGCF-AGT-004", "AGCF-MDL-003")));
+            assertFalse(placeholder.contains("AGCF-AGT-001"), "A live rule with real text and an owner does not block");
+            // A live rule with real text but no owner blocks release too.
+            jdbc.update("update platform.ai_grid_policy_versions set governance_owner=null where policy_id='AGCF-AGT-001' and lifecycle='PUBLISHED'", Map.of());
+            assertTrue(shippingService.placeholderTextPolicies().contains("AGCF-AGT-001"));
+            jdbc.update("update platform.ai_grid_policy_versions set governance_owner='AI Grid Security' where policy_id='AGCF-AGT-001' and lifecycle='PUBLISHED'", Map.of());
+            assertFalse(shippingService.placeholderTextPolicies().contains("AGCF-AGT-001"));
             var withoutEpoch = service.frameworkCoverage(tenant, "OWASP_GENAI_LLM_TOP_10", "2026", null);
             assertEquals(java.util.List.of("NO_COVERAGE_EPOCH"), withoutEpoch.blockers());
             assertTrue(withoutEpoch.controls().stream().filter(control -> control.mappedPolicies() > 0)

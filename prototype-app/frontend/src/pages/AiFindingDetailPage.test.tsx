@@ -65,7 +65,6 @@ function buildPolicy(overrides: Partial<AiSecurityPolicy> = {}): AiSecurityPolic
     requiredResourceFamilies: ['AZURE_RAI_POLICIES'],
     description: 'A guardrail RAI policy filter is configured to annotate rather than block.',
     remediation: 'Set the filter mode to Block for the affected content categories.',
-    controlMappings: {},
     available: true,
     enabled: true,
     openFindings: 1,

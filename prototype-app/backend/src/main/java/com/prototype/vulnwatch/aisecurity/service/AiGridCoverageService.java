@@ -38,7 +38,7 @@ public class AiGridCoverageService {
                   cross join policies p
                   left join ai_grid_policy_selections s on s.policy_id = p.policy_id
                  where (jsonb_array_length(p.artifact_types_json)=0 or jsonb_exists(p.artifact_types_json,a.artifact_type))
-                   and (p.provider is null or p.provider in ('','MULTI_CLOUD') or p.provider=a.provider)
+                   and (p.provider='MULTI_CLOUD' or p.provider=a.provider)
                    and (jsonb_array_length(p.native_kinds_json) = 0
                         or jsonb_exists(p.native_kinds_json, a.native_kind))
             )
@@ -153,7 +153,7 @@ public class AiGridCoverageService {
                   left join ai_grid_coverage_gaps failure on failure.policy_id=p.policy_id
                    and failure.artifact_id is null and failure.state='POLICY_EVALUATION_ERROR' and failure.status='OPEN'
                  where (jsonb_array_length(p.artifact_types_json)=0 or jsonb_exists(p.artifact_types_json,a.artifact_type))
-                   and (p.provider is null or p.provider in ('','MULTI_CLOUD') or p.provider=a.provider)
+                   and (p.provider='MULTI_CLOUD' or p.provider=a.provider)
                    and (jsonb_array_length(p.native_kinds_json) = 0
                         or jsonb_exists(p.native_kinds_json, a.native_kind))
                 """.formatted(AiGridPolicyResolution.versions(":tenantId")), parameters);
@@ -228,10 +228,13 @@ public class AiGridCoverageService {
                         union all
                         select c.*, 'FRAMEWORK', framework.key
                           from ai_grid_current_expected_candidates c
-                          cross join lateral jsonb_each(
-                              case when jsonb_typeof(c.framework_mappings_json) = 'object'
-                                   then c.framework_mappings_json else '{}'::jsonb end
-                          ) framework
+                          -- Mappings are an array of {framework, controlId, ...}.
+                          cross join lateral (
+                              select distinct mapping->>'framework' from jsonb_array_elements(
+                                  case when jsonb_typeof(c.framework_mappings_json) = 'array'
+                                       then c.framework_mappings_json else '[]'::jsonb end) mapping
+                               where mapping->>'framework' is not null
+                          ) framework(key)
                          where c.epoch_id = :epochId
                     )
                     select dimension, value, count(*) expected,

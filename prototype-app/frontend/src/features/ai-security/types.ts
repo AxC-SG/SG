@@ -114,13 +114,6 @@ export type AiFrameworkCoverage = {
   tenantSchemaReady: boolean;
   blockers: string[];
   controls: AiFrameworkControlCoverage[];
-  legacyCompatibility: {
-    policies: number;
-    distributed: number;
-    required: number;
-    enabled: number;
-    preview: number;
-  };
 };
 
 export type AiFrameworkDefinition = {
@@ -244,6 +237,8 @@ export type AiGridPolicyDistribution = {
   releaseWave?: string | null;
   approvedPackageDigest?: string | null;
   releaseDecisionId?: string | null;
+  /** True when the shown version has an approval made through the release gates (answer-key run recorded). */
+  reviewedApproval?: boolean;
   inactiveReason?: 'PLATFORM_DEPRECATED' | 'TENANT_DISABLED' | null;
 };
 
@@ -413,27 +408,6 @@ export type AiGridPhase1PreviewCertificationProfile = {
   caseCount: number;
   scenarioCounts: Record<string, number>;
 };
-
-export type AiGridPolicyTenantReconciliation = {
-  tenantId: string;
-  tenantName: string;
-  legacySelections: number;
-  governedSelections: number;
-  unmappedLegacySelections: number;
-  unmappedScopes: number;
-  unmappedExceptions: number;
-  unmappedParameters: number;
-  unmappedFindings: number;
-  generatedAt: string;
-};
-
-export type AiGridPolicyRetirementStatus = {
-  legacyFallbackEnabled: boolean;
-  eligibleForRetirement: boolean;
-  activeTenantCount: number;
-  unmappedRecordCount: number;
-};
-
 
 export type AiGridRunMetrics = {
   runId: string;
@@ -667,7 +641,6 @@ export type AiSecurityPolicy = {
   requiredResourceFamilies: string[];
   description: string;
   remediation: string;
-  controlMappings: Record<string, string>;
   available: boolean;
   enabled: boolean;
   openFindings: number;

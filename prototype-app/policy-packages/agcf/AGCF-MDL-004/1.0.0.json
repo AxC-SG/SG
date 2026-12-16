@@ -1,0 +1,64 @@
+{
+  "policyId": "AGCF-MDL-004",
+  "version": "1.0.0",
+  "name": "AI model can make network calls",
+  "description": "Network isolation is off for the model. Covers SageMaker models.",
+  "trueMeans": "Network isolation is off for the model.",
+  "falseMeans": "Network isolation is on for the model.",
+  "securityIntent": "Stop a model container from sending data out or fetching code while it runs.",
+  "remediationIntent": "Create the model again with network isolation on, and update its endpoints. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-MDL-004",
+  "provider": "AWS",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "model.sagemaker_network_isolation_enabled",
+        "eq": false
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "DISABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [],
+  "nativeKinds": [
+    "AWS_SAGEMAKER_MODEL"
+  ],
+  "requiredCapabilities": [
+    "AWS_MODEL_DATA_PROVENANCE"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "model.sagemaker_network_isolation_enabled",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM04",
+      "mappingType": "PARTIAL",
+      "rationale": "AWS MODEL evidence contributes directly to this risk but is not a certification claim."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-MDL-004/1.0.0.json"
+}

@@ -1,0 +1,64 @@
+{
+  "policyId": "AGCF-SVC-013",
+  "version": "1.0.0",
+  "name": "Azure ML workspace has no managed network",
+  "description": "The workspace's managed network isolation mode is Disabled, so its compute and online endpoints run without the outbound controls of a managed virtual network. Covers Azure Machine Learning workspaces.",
+  "trueMeans": "Managed network isolation is off.",
+  "falseMeans": "The workspace uses a managed network (internet outbound or approved outbound only). A workspace that did not report the setting is unknown.",
+  "securityIntent": "Limit where training jobs, notebooks and model deployments can send data. Without a managed network, code running in the workspace can reach any address, so a compromised job or package can send models and data out.",
+  "remediationIntent": "Set the workspace's managed network isolation mode to Allow only approved outbound (or at least Allow internet outbound) and provision the managed network. Scan again.",
+  "owner": "AI Grid Security Research",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-SVC-013",
+  "provider": "AZURE",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "model.azure_ml_managed_network_enabled",
+        "eq": false
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "ENABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [],
+  "nativeKinds": [
+    "AZURE_ML_WORKSPACES"
+  ],
+  "requiredCapabilities": [
+    "ML_WORKSPACES_ENDPOINTS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "model.azure_ml_managed_network_enabled",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM02",
+      "mappingType": "SUPPORTING",
+      "rationale": "Open egress lets a compromised workload send models or data out; restricting it supports, but does not by itself prevent, disclosure."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-SVC-013/1.0.0.json"
+}

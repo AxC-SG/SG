@@ -1,0 +1,64 @@
+{
+  "policyId": "AGCF-SVC-014",
+  "version": "1.0.0",
+  "name": "Azure ML deployment can send traffic to any internet address",
+  "description": "The online deployment can reach the public internet: its workspace's managed network allows internet outbound, or, in a workspace without a managed network, the deployment's egressPublicNetworkAccess is Enabled. A deployment in a workspace that allows only approved outbound passes. Covers Azure Machine Learning online deployments.",
+  "trueMeans": "The deployment's outbound traffic is not restricted.",
+  "falseMeans": "Outbound traffic is limited to approved destinations. A deployment that reports neither setting (for example on Kubernetes) is unknown.",
+  "securityIntent": "Stop a model in production from sending prompts, responses or its own weights to an outside server. A deployment with open outbound access can be used for that through a compromised scoring script or dependency.",
+  "remediationIntent": "Put the workspace in a managed network that allows only approved outbound and add rules for the destinations the deployment needs, or, with legacy network isolation, re-create the deployment with egressPublicNetworkAccess set to Disabled. Scan again.",
+  "owner": "AI Grid Security Research",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-SVC-014",
+  "provider": "AZURE",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "model.azure_ml_outbound_egress_restricted",
+        "eq": false
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "ENABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [],
+  "nativeKinds": [
+    "AZURE_ML_DEPLOYMENTS"
+  ],
+  "requiredCapabilities": [
+    "ML_WORKSPACES_ENDPOINTS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "model.azure_ml_outbound_egress_restricted",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM02",
+      "mappingType": "SUPPORTING",
+      "rationale": "Open egress from a model deployment is a path for prompts, responses or weights to leave; restricting it supports, but does not by itself prevent, disclosure."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-SVC-014/1.0.0.json"
+}
