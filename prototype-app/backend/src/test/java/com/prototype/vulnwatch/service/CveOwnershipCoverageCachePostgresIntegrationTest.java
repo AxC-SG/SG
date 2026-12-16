@@ -125,6 +125,33 @@ class CveOwnershipCoverageCachePostgresIntegrationTest {
         assertThat(refreshed.buckets()).singleElement().extracting(b -> b.teamId()).isEqualTo(payments);
     }
 
+    @Test
+    void multipleFreshClaimsDoNotMultiplyCoverageAndExpiryIsReadWithoutCacheRefresh() {
+        UUID team = teams.createTeam("Payments", null, null, "admin").id();
+        UUID subject = host();
+        for (String source : List.of("cmdb:one", "cmdb:two")) {
+            claims.recordClaim(new ClaimRequest(subject, team, null, "SERVICENOW", "SERVICENOW", null, source, "v1", "sn",
+                    Instant.now().minusSeconds(7200), null, null, null, "sn"));
+        }
+        finding(subject);
+        cache.expandBatch(100);
+        cache.refreshBatch(100);
+        CveOwnershipCoverage fresh = coverage.coverage(tenant, vulnerability.getExternalId());
+        assertThat(fresh.staleCount()).isZero();
+        assertThat(fresh.buckets()).singleElement().satisfies(bucket -> {
+            assertThat(bucket.teamId()).isEqualTo(team);
+            assertThat(bucket.assets()).isEqualTo(1);
+            assertThat(bucket.openFindings()).isEqualTo(1);
+        });
+        jdbc.update("UPDATE ownership_claim SET stale_after = now() - interval '1 second' WHERE subject_id = ?", subject);
+        CveOwnershipCoverage expired = coverage.coverage(tenant, vulnerability.getExternalId());
+        assertThat(expired.staleCount()).isEqualTo(1);
+        assertThat(expired.buckets()).singleElement().satisfies(bucket -> {
+            assertThat(bucket.teamId()).isEqualTo(team);
+            assertThat(bucket.openFindings()).isEqualTo(1);
+        });
+    }
+
     private UUID host() {
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO assets (id, business_criticality, created_at, identifier, name, state, type) VALUES (?, 'HIGH', now(), ?, ?, 'ACTIVE', 'HOST')",
@@ -149,7 +176,7 @@ class CveOwnershipCoverageCachePostgresIntegrationTest {
 
     @Test
     void coverageWithOneSubjectPerOccurrenceWithEffectiveCacheUnderOneSecond() {
-        assertThat(measure(CveCoverageSeed.FLAT, false)).as("cache on, 100,000 hosts x 1").isLessThan(CveCoverageSeed.budgetMs());
+        assertThat(measure(CveCoverageSeed.FLAT, true)).as("cache on, 100,000 hosts x 1").isLessThan(CveCoverageSeed.budgetMs());
     }
 
     private long measure(CveCoverageSeed.Shape shape, boolean explain) {
