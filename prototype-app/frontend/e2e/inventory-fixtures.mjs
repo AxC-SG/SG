@@ -957,6 +957,13 @@ export function inventoryFixtureFor(rawUrl, method = 'GET') {
     return ok({ recordsFound: components.length, uniqueSoftware: identities.length, softwareWithVulnerabilities: identities.filter((identity) => identity.openVulnerabilityCount).length,
       softwareWithFindings: identities.filter((identity) => identity.openFindingCount).length, sourceCount: new Set(components.map((component) => component.sourceSystem)).size, updatedAt: iso(-0.2) });
   }
+  const identityFindings = path.match(/^\/inventory\/software-identities\/([^/]+)\/findings$/);
+  if (identityFindings) {
+    const identity = identityById.get(decodeURIComponent(identityFindings[1]));
+    if (!identity) return notFound;
+    const packages = new Set(components.filter((component) => component.identityId === identity.id).map((component) => component.packageName));
+    return ok(itemPage(findingRecords.filter((finding) => packages.has(finding.packageName)), params, 50));
+  }
   const identityMatch = path.match(/^\/inventory\/software-identities\/([^/]+)(\/metadata)?$/);
   if (identityMatch) {
     const identity = identityById.get(decodeURIComponent(identityMatch[1]));
