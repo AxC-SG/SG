@@ -51,3 +51,16 @@ coverage/
 
 # Python bytecode from running CI scripts locally
 __pycache__/
+
+# Tenant/runtime records and generated exports stay local.
+/prototype-app/generated-boms/
+/tmp/
+/exports/
+/backups/
+/prototype-app/backend/exports/
+/prototype-app/backend/backups/
+/prototype-app/frontend/exports/
+*.dump
+*.sqlite
+*.sqlite3
+*.db
