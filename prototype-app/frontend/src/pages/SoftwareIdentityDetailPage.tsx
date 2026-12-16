@@ -474,14 +474,19 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
     ...ASSET_COLUMNS_BASE.slice(1),
   ], [allAssetsSelected, someAssetsSelected, toggleAllAssets]);
 
+  const showAssetsForVersion = React.useCallback((version: string) => {
+    setAssetFilter({ identity: softwareIdentityId, version: version || 'unknown-version', search: '' });
+  }, [softwareIdentityId]);
+
+  React.useEffect(() => {
+    if (assetVersion) assetListRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }, [assetVersion]);
+
   const versionRows = React.useMemo<DataTableRow[]>(() => (detail?.versions ?? []).map((version) => ({
     id: version.version || 'unknown-version',
     cells: {
       version: { content: version.version || '-' },
-      assets: { content: <button type="button" className="btn-link" aria-label={`Show assets for version ${version.version || 'unknown'}`} onClick={() => {
-        setAssetFilter({ identity: softwareIdentityId, version: version.version || 'unknown-version', search: '' });
-        assetListRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-      }}>{version.assetCount.toLocaleString()}</button> },
+      assets: { content: <button type="button" className="btn-link" aria-label={`Show assets for version ${version.version || 'unknown'}`} onClick={() => showAssetsForVersion(version.version)}>{version.assetCount.toLocaleString()}</button> },
       eolDate: { content: version.eolDate || '—' },
       cves: { content: version.openVulnerabilityCount.toLocaleString() },
       findings: { content: version.openFindingCount.toLocaleString() },
@@ -496,7 +501,7 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
       },
       lastObserved: { content: formatDateTime(version.lastObservedAt) }
     }
-  })), [detail?.versions, softwareIdentityId]);
+  })), [detail?.versions, showAssetsForVersion]);
 
   const assetRows = React.useMemo<DataTableRow[]>(() => visibleAssets.map((asset) => ({
     id: asset.componentId,

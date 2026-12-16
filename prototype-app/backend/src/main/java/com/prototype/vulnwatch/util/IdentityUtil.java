@@ -104,6 +104,12 @@ public final class IdentityUtil {
                 keys.add(coordKey(normalizedEcosystem, normalizedPackage));
             if (usablePurl) keys.add(coordKey(purlEcosystem, purlPackage));
         }
+        if (usablePurl) {
+            String fullName = purlFullName(purl);
+            addAdvisoryKeys(keys, purlEcosystem, fullName == null ? purlPackage : fullName);
+        } else if (!normalizedEcosystem.isBlank() && !normalizedPackage.isBlank()) {
+            addAdvisoryKeys(keys, normalizedEcosystem, normalizedPackage);
+        }
         return keys;
     }
 

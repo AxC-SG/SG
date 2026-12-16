@@ -18,4 +18,11 @@ class SoftwareFindingCreationServiceTest {
   assertSame(expected,adapter.upsert(candidate,f->FindingCreationService.UpsertAction.UNCHANGED));
   verify(core).upsert(eq(tenant),eq(FindingIdentity.software(tenant.getId(),asset.getId(),component.getId(),vulnerability.getId())),any(),any());
  }
+ @Test void rejectsHostCandidateWithoutAssetBeforeWriting(){
+  var core=mock(FindingCreationService.class);var adapter=new SoftwareFindingCreationService(core);
+  Finding candidate=new Finding();Tenant tenant=new Tenant();tenant.setId(UUID.randomUUID());candidate.setTenant(tenant);
+  candidate.setComponent(new InventoryComponent());candidate.setVulnerability(new Vulnerability());
+  assertThrows(NullPointerException.class,()->adapter.upsert(candidate,f->FindingCreationService.UpsertAction.UNCHANGED));
+  verifyNoInteractions(core);
+ }
 }

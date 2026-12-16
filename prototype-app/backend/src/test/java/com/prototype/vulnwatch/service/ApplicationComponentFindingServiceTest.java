@@ -26,6 +26,7 @@ class ApplicationComponentFindingServiceTest {
         when(creationJdbc.queryForObject(anyString(),eq(Boolean.class),any(),any())).thenReturn(true);
         service=new ApplicationComponentFindingService(findings,exposures,states,new ObjectMapper(),mock(EntityManager.class),mock(FindingWorkflowService.class));
         ReflectionTestUtils.setField(service,"creation",new FindingCreationService(findings,creationJdbc));
+        ReflectionTestUtils.setField(service,"suppressionMutations",mock(CanonicalSuppressionMutationService.class));
         ReflectionTestUtils.setField(service,"risk",mock(FindingRiskService.class));ReflectionTestUtils.setField(service,"policies",mock(RiskPolicyService.class));
         when(findings.saveAndFlush(any())).thenAnswer(call -> {Finding f=call.getArgument(0);if(f.getId()==null)ReflectionTestUtils.setField(f,"id",UUID.randomUUID());if(!parents.contains(f))parents.add(f);return f;});
         when(findings.findByTenant_IdAndAsset_IdAndPackageIdentityKey(any(),any(),any())).thenAnswer(call -> parents.stream().filter(f -> f.getTenant().getId().equals(call.getArgument(0)) && f.getAsset().getId().equals(call.getArgument(1)) && f.getPackageIdentityKey().equals(call.getArgument(2))).findFirst());

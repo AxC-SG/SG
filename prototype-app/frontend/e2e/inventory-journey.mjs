@@ -135,11 +135,11 @@ for (const theme of themes) {
   await page.waitForURL(new RegExp(`/inventory/software-identities/${PRIMARY_SOFTWARE_IDENTITY_ID}`));
   check(tag('identity link opens detail'), new URL(page.url()).pathname === `/inventory/software-identities/${PRIMARY_SOFTWARE_IDENTITY_ID}`, here(page));
   await settle(page);
-  check(tag('identity detail shows versions'), await page.getByRole('tablist', { name: 'Software identity sections' }).isVisible());
+  check(tag('identity detail shows versions'), await page.getByRole('group', { name: 'Software identity sections' }).isVisible());
   await shot(page, tag('software-identity-detail'));
-  await page.getByRole('tab', { name: /Installed Assets/ }).or(page.locator('.fd3-tab', { hasText: 'Installed Assets' })).first().click();
+  await page.getByRole('group', { name: 'Software identity sections' }).getByRole('button', { name: /Installed Assets/ }).click();
   await settle(page);
-  check(tag('identity tabs switch'), await page.locator('.fd3-tab--active', { hasText: 'Installed Assets' }).count() === 1);
+  check(tag('identity tabs switch'), await page.getByRole('group', { name: 'Software identity sections' }).getByRole('button', { name: /Installed Assets/ }).getAttribute('aria-pressed') === 'true');
   await page.getByRole('button', { name: '← Back to Installed Software' }).click();
   await settle(page);
   check(tag('back returns to software identities'), new URL(page.url()).pathname === '/inventory/software-identities', here(page));

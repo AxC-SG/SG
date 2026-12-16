@@ -16,6 +16,8 @@ public class ApplicationComponentFindingService {
     private FindingRiskService risk;
     @org.springframework.beans.factory.annotation.Autowired
     private RiskPolicyService policies;
+    @org.springframework.beans.factory.annotation.Autowired
+    private CanonicalSuppressionMutationService suppressionMutations;
     private final FindingRepository findings;
     private final FindingExposureRepository exposures;
     private final ComponentVulnerabilityStateRepository states;
@@ -61,7 +63,7 @@ public class ApplicationComponentFindingService {
         if(before==FindingStatus.RESOLVED || before==FindingStatus.AUTO_CLOSED || (before==FindingStatus.SUPPRESSED && newExposure)) {
             parent.setStatus(FindingStatus.OPEN); parent.setDecisionState(FindingDecisionState.AFFECTED);
             parent.setClosedAt(null);parent.setClosedBy(null);parent.setClosedReason(null);parent.setClosedRuleId(null);
-            parent.setSuppressionReason(null);parent.setSuppressedUntil(null);parent.setSuppressedByRuleId(null);parent.setSuppressedByRuleName(null);parent.setExceptionType(null);
+            suppressionMutations.clearMetadata(parent,"system","SUPPRESSION_CLEARED_COMPONENT_EXPOSURE","Suppression cleared for a newly affected component exposure");
             workflow.appendEvent(parent,"REOPENED_BY_COMPONENT_EXPOSURE","system","An affected application/version advisory exposure was observed",Map.of("previousStatus",before.name()));
         }
         // Fold prior application/CVE records into the canonical work item, retaining their history.

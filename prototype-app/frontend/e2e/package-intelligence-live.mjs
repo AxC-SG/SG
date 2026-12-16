@@ -1,6 +1,6 @@
 // Live disposable-fixture journey. Never point this at production/customer data.
-const { chromium, expect } = require('@playwright/test');
-const fs = require('node:fs');
+import { chromium, expect } from '@playwright/test';
+import fs from 'node:fs';
 const out=process.env.PACKAGE_E2E_OUTPUT || '/tmp/package-intelligence-e2e';
 if(!process.env.PACKAGE_E2E_FIXTURE) throw Error('PACKAGE_E2E_FIXTURE must point to an isolated fixture JSON file');
 fs.mkdirSync(out,{recursive:true});

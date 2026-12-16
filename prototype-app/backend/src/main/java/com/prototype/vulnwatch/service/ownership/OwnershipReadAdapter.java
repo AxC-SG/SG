@@ -229,25 +229,24 @@ public class OwnershipReadAdapter {
      */
     private static final String COVERAGE_EFFECTIVE = """
             , eff AS (
-                SELECT s.sid, c.ownership_status, c.owner_team_id,
+                SELECT c.subject_id AS sid, c.ownership_status, c.owner_team_id,
                        (c.assignment_id IS NOT NULL AND NOT EXISTS (
                             SELECT 1 FROM ownership_assignment a
                               JOIN ownership_claim k ON k.subject_id = a.subject_id AND k.role = 'TECHNICAL_OWNER' AND k.status = 'ACTIVE'
                                    AND k.priority = a.winning_priority AND (k.stale_after IS NULL OR k.stale_after > now())
                              WHERE a.id = c.assignment_id)) AS stale,
                        (c.subject_id IS NULL OR c.invalidated_at IS NOT NULL) AS refreshing
-                  FROM (SELECT DISTINCT sid FROM fx WHERE sid IS NOT NULL) s
-                  LEFT JOIN ownership_effective_cache c ON c.subject_id = s.sid AND c.role = 'TECHNICAL_OWNER'
+                  FROM ownership_effective_cache c WHERE c.role = 'TECHNICAL_OWNER'
             )""";
 
     private static final String COVERAGE_CANONICAL_TAIL = """
             , classified AS (
-                SELECT CASE WHEN eff.refreshing THEN 'REFRESHING'
+                SELECT CASE WHEN fx.sid IS NOT NULL AND (eff.sid IS NULL OR eff.refreshing) THEN 'REFRESHING'
                             WHEN eff.ownership_status = 'OWNED' AND eff.owner_team_id IS NOT NULL THEN 'TEAM'
                             WHEN eff.ownership_status = 'CONFLICT' THEN 'CONFLICT'
                             ELSE 'UNOWNED' END AS bucket,
                        CASE WHEN NOT COALESCE(eff.refreshing, false) AND eff.ownership_status = 'OWNED' THEN eff.owner_team_id END AS team_id,
-                       NULL::text AS label, COALESCE(eff.stale, false) OR COALESCE(eff.refreshing, false) AS stale,
+                       NULL::text AS label, COALESCE(eff.stale, false) OR (fx.sid IS NOT NULL AND (eff.sid IS NULL OR eff.refreshing)) AS stale,
                        fx.status, fx.asset_id, fx.component_id, %s AS outcome
                   FROM fx LEFT JOIN eff ON eff.sid = fx.sid
             )""".formatted(COVERAGE_OUTCOME);
@@ -268,7 +267,7 @@ public class OwnershipReadAdapter {
 
     /**
      * Affected-owner coverage rows for a CVE's VULNERABILITY findings, in one statement. It reads the effective owner
-     * once per distinct subject from {@code ownership_effective_cache}. A linked subject with no cache row or an
+     * from the unique subject/role rows in {@code ownership_effective_cache} without materializing the CVE occurrence set twice. A linked subject with no cache row or an
      * invalidated one is returned as bucket REFRESHING (all its rows have {@code stale} set) so the caller keeps it out
      * of the owner buckets and counts it as stale; otherwise {@code stale} is the owner claim's staleness. Read-only; a
      * finding with no subject is UNOWNED and is never linked.

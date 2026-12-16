@@ -202,7 +202,7 @@ describe('ConnectPage', () => {
     expect(intelligence).toHaveAttribute('aria-expanded', 'true');
     // The source list renders only after its query resolves; wait so the test never ends mid-load.
     expect(await screen.findByRole('switch', { name: 'NVD source' })).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getAllByRole('switch', { name: / source$/ })).toHaveLength(10);
+    expect(screen.getAllByRole('switch', { name: / source$/ })).toHaveLength(11);
     // OSV (package advisories and malicious packages) is a tenant-controllable source like GHSA.
     expect(screen.getByRole('switch', { name: 'OSV source' })).toBeInTheDocument();
     // The processing status comes from a second query that can resolve after the list.
@@ -286,7 +286,7 @@ describe('ConnectPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'URL Fetch' }));
     fireEvent.change(screen.getByPlaceholderText('https://example.com/bom.json'), { target: { value: 'https://fixture.example/bom.json' } });
     fireEvent.click(screen.getByRole('button', { name: 'Ingest SBOM' }));
-    expect(await screen.findByText('Asset Name is required')).toBeInTheDocument();
+    expect(await screen.findByText('Choose an existing application or enter a new application name.')).toBeInTheDocument();
     expect(submit).not.toHaveBeenCalled();
   });
 

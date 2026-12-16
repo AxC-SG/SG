@@ -20,7 +20,7 @@ class FindingCreationServiceTest {
  Finding candidate(){Finding f=new Finding();f.setTenant(tenant);f.setFindingKind("AI_POSTURE");f.setPolicyId("RULE");f.setStatus(FindingStatus.OPEN);return f;}
  @Test void createsOnceAndDoesNotApplyFactoryDefaultsToAnExistingWorkflow(){
   Finding f=candidate();f.setFingerprint(identity.fingerprint());f.setDueAt(Instant.parse("2027-01-01T00:00:00Z"));f.setDueAtManual(true);f.setSuppressionReason("approved exception");
-  when(findings.findByTenantAndFingerprint(tenant,identity.fingerprint())).thenReturn(Optional.empty(),Optional.of(f));
+  when(findings.findByTenant_IdAndFingerprint(tenant.getId(),identity.fingerprint())).thenReturn(Optional.empty(),Optional.of(f));
   var factories=new AtomicInteger();
   var first=service.upsert(tenant,identity,()->{factories.incrementAndGet();return f;},x->FindingCreationService.UpsertAction.UPDATED);
   var second=service.upsert(tenant,identity,()->{factories.incrementAndGet();return candidate();},x->FindingCreationService.UpsertAction.UNCHANGED);
@@ -28,7 +28,7 @@ class FindingCreationServiceTest {
   assertEquals(Instant.parse("2027-01-01T00:00:00Z"),f.getDueAt());assertTrue(f.isDueAtManual());assertEquals("approved exception",f.getSuppressionReason());verify(findings,times(1)).saveAndFlush(any());
  }
  @Test void reportsReopeningFromTheExistingWorkflowTransition(){
-  Finding f=candidate();f.setStatus(FindingStatus.RESOLVED);when(findings.findByTenantAndFingerprint(tenant,identity.fingerprint())).thenReturn(Optional.of(f));
+  Finding f=candidate();f.setStatus(FindingStatus.RESOLVED);when(findings.findByTenant_IdAndFingerprint(tenant.getId(),identity.fingerprint())).thenReturn(Optional.of(f));
   var result=service.upsert(tenant,identity,this::candidate,x->{x.setStatus(FindingStatus.OPEN);return FindingCreationService.UpsertAction.UPDATED;});
   assertEquals(FindingCreationService.UpsertAction.REOPENED,result.action());
  }
@@ -44,7 +44,7 @@ class FindingCreationServiceTest {
   assertThrows(IllegalArgumentException.class,()->service.upsert(tenant,identity,this::candidate,x->FindingCreationService.UpsertAction.UPDATED));verifyNoInteractions(findings);
  }
  @Test void rejectsForeignTenantOrDifferentKindRecordsReturnedFromStorage(){
-  Finding f=candidate();f.setTenant(new Tenant());when(findings.findByTenantAndFingerprint(tenant,identity.fingerprint())).thenReturn(Optional.of(f));
+  Finding f=candidate();f.setTenant(new Tenant());when(findings.findByTenant_IdAndFingerprint(tenant.getId(),identity.fingerprint())).thenReturn(Optional.of(f));
   assertThrows(IllegalArgumentException.class,()->service.find(tenant,identity));f.setTenant(tenant);f.setFindingKind("CRYPTO");assertThrows(IllegalArgumentException.class,()->service.find(tenant,identity));
  }
  @Test void identityRulesKeepTenantsKindsSubjectsAndPoliciesSeparate(){

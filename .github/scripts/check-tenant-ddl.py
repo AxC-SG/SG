@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from pathlib import Path
 import re
 import sys
@@ -13,6 +14,17 @@ PLATFORM_MIGRATIONS = ROOT / "prototype-app/backend/src/main/resources/db/migrat
 FIXTURES = ROOT / ".github/scripts/fixtures/tenant-migration-guard-cases.json"
 VERSION = re.compile(r"^V(\d+)__.+\.sql$")
 HEADER = "-- migration-guard: platform-only"
+# This already-applied migration predates the header contract. Keep its Flyway checksum
+# intact; only its exact historical bytes may omit the header. All SQL boundary checks apply.
+LEGACY_HEADER_SHA256 = {
+    "V36__feed_candidate_lookup_indexes.sql": "737cf829e0bedcb99a12f527deed6669cdbb30f56433f0a7a72aa398b6d17524",
+}
+
+
+def migration_violations(name: str, raw: bytes) -> list[str]:
+    historical = LEGACY_HEADER_SHA256.get(name) == hashlib.sha256(raw).hexdigest()
+    return violations(raw.decode(), require_header=not historical)
+
 
 
 def sql_without_comments(sql: str) -> str:
@@ -86,7 +98,7 @@ def main() -> int:
             if not sql.startswith(HEADER) or "${tenantId}" in sql or "${tenantSchema}" in sql:
                 failures.append(f"{migration.name}: reset baseline contains tenant placeholders or missing header")
             continue
-        for violation in violations(migration.read_text()):
+        for violation in migration_violations(migration.name, migration.read_bytes()):
             failures.append(f"{migration.name}: {violation}")
 
     if failures:

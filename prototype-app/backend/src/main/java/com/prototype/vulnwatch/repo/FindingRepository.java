@@ -51,7 +51,7 @@ public interface FindingRepository extends JpaRepository<Finding, UUID>, JpaSpec
     List<Finding> findAllByOrderByUpdatedAtDesc();
     Optional<Finding> findByTenant_IdAndDisplayId(UUID tenantId, String displayId);
 
-    Optional<Finding> findByTenantAndFingerprint(Tenant tenant, String fingerprint);
+    Optional<Finding> findByTenant_IdAndFingerprint(UUID tenantId, String fingerprint);
     @Query("""
             select f
             from Finding f

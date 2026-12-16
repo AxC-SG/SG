@@ -1,6 +1,6 @@
 // Read-only verification against the running local Kanra instance. Does not request enrichment.
-const { chromium, expect } = require('@playwright/test');
-const fs = require('node:fs');
+import { chromium, expect } from '@playwright/test';
+import fs from 'node:fs';
 const output = process.env.KANRA_PACKAGE_OUTPUT || '/tmp/kanra-package-intelligence';
 fs.mkdirSync(output, { recursive: true });
 (async () => {

@@ -57,7 +57,7 @@ public class FindingCreationService {
             case APPLICATION_COMPONENT -> findings.findByTenant_IdAndAsset_IdAndPackageIdentityKey(tenant.getId(),identity.assetId(),identity.packageIdentity());
             case SOFTWARE_VULNERABILITY -> findings.findSoftwareIdentity(tenant.getId(),identity.componentId(),identity.vulnerabilityId());
             case AI_POSTURE,AI_EXPOSURE -> {
-                var exact=findings.findByTenantAndFingerprint(tenant,identity.fingerprint());
+                var exact=findings.findByTenant_IdAndFingerprint(tenant.getId(),identity.fingerprint());
                 if(exact.isPresent())yield exact;
                 // Subject links are authoritative for existing assessments, including AI exposure paths.
                 List<UUID> ids=jdbc.queryForList("""
@@ -69,7 +69,7 @@ public class FindingCreationService {
                 if(ids.size()>1)throw new IllegalStateException("Multiple canonical findings for one subject/rule identity");
                 yield ids.isEmpty()?Optional.empty():findings.findById(ids.get(0));
             }
-            case CRYPTO -> findings.findByTenantAndFingerprint(tenant,identity.fingerprint());
+            case CRYPTO -> findings.findByTenant_IdAndFingerprint(tenant.getId(),identity.fingerprint());
         };
     }
     private void validateSubject(FindingIdentity identity) {

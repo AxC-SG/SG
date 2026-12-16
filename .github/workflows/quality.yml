@@ -67,6 +67,8 @@ jobs:
         env:
           MIGRATION_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python3 .github/scripts/check-migrations.py
+      - name: Keep runtime records out of source control
+        run: python3 .github/scripts/check-runtime-data.py
       - name: Enforce tenant migration ownership
         run: python3 .github/scripts/check-tenant-ddl.py
       - name: Validate schema migrator environment boundary
@@ -326,6 +328,7 @@ jobs:
   security:
     uses: ./.github/workflows/trivy.yml
     permissions:
+      actions: read
       contents: read
       security-events: write
 

@@ -28,6 +28,24 @@ def dependencies(value):
 
 
 class ContractsTest(unittest.TestCase):
+
+    def test_runtime_records_are_excluded_without_removing_source_rule_definitions(self):
+        guard = module("check-runtime-data")
+        for path in ["prototype-app/backend/data/findings.json", "prototype-app/backend/data/vuln-repo.json", "prototype-app/backend/data/rules.json", "prototype-app/generated-boms/audit.json", "tmp/findings.json", "exports/rules.json", "backups/tenant.dump"]:
+            self.assertTrue(guard.is_runtime_data(path), path)
+        for path in ["prototype-app/backend/src/main/resources/ai-grid/rules.json", "prototype-app/backend/src/main/resources/db/migration/tenant/V1__tenant_schema.sql", "prototype-app/frontend/e2e/fixtures/findings.json"]:
+            self.assertFalse(guard.is_runtime_data(path), path)
+
+
+    def test_historical_migration_header_exception_is_exact_and_keeps_sql_checks(self):
+        guard = module("check-tenant-ddl")
+        name = "V36__feed_candidate_lookup_indexes.sql"
+        raw = (ROOT / "prototype-app/backend/src/main/resources/db/migration/postgres_reset" / name).read_bytes()
+        self.assertEqual(guard.migration_violations(name, raw), [])
+        self.assertIn("missing exact first-line platform-only header", guard.migration_violations(name, raw + b"\n-- changed"))
+        self.assertIn("missing exact first-line platform-only header", guard.migration_violations("V999__new.sql", raw))
+        self.assertIn("references tenant_default", guard.migration_violations(name, raw + b"\nALTER TABLE tenant_default.findings ADD COLUMN unsafe text;"))
+
     def test_signed_in_smoke_never_leaves_auth_state_in_public_artifacts(self):
         # The repository is public: the lab smoke signs in with real lab accounts, so it must not
         # record traces, screenshots, videos, HARs or storage state, and no workflow may run it.

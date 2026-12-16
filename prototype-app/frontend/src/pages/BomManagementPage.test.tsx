@@ -7,7 +7,7 @@ import { renderWithProviders } from '../test/test-utils';
 import { BomManagementPage } from './BomManagementPage';
 
 vi.mock('../features/connect/manualBomUpload', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../features/connect/manualBomUpload')>(),
+  ...(await importOriginal()) as typeof import('../features/connect/manualBomUpload'),
   durableBomUploadsEnabled: true,
   submitBomFile: vi.fn()
 }));
