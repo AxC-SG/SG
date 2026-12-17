@@ -16,8 +16,6 @@ public class ApplicationComponentFindingService {
     private FindingRiskService risk;
     @org.springframework.beans.factory.annotation.Autowired
     private RiskPolicyService policies;
-    @org.springframework.beans.factory.annotation.Autowired
-    private CanonicalSuppressionMutationService suppressionMutations;
     private final FindingRepository findings;
     private final FindingExposureRepository exposures;
     private final ComponentVulnerabilityStateRepository states;
@@ -48,42 +46,79 @@ public class ApplicationComponentFindingService {
         if(component.getSoftwareIdentity()!=null) return "identity:"+component.getSoftwareIdentity().getId();
         return "component:"+component.getId();
     }
+    /**
+     * Upserts with the default lifecycle for callers that have none of their own: an analyst decision stands, a finding
+     * the system closed reopens on observation, and any other finding is marked observed.
+     */
     @Transactional
     public FindingCreationService.UpsertResult upsert(Finding candidate) {
+        return upsert(candidate, existing -> {
+            if (analystDecision(existing)) return FindingCreationService.UpsertAction.UNCHANGED;
+            if (existing.getStatus() == FindingStatus.AUTO_CLOSED || existing.getStatus() == FindingStatus.RESOLVED) {
+                workflow.reopenByObservation(existing, Instant.now(), null);
+                return FindingCreationService.UpsertAction.REOPENED;
+            }
+            workflow.markObserved(existing, Instant.now(), null);
+            return FindingCreationService.UpsertAction.UPDATED;
+        });
+    }
+
+    /**
+     * The caller's lifecycle runs on the existing application/package finding, as it would on a per-version finding:
+     * reopening, observation and analyst overrides are the caller's, and a suppression stays until it expires.
+     */
+    @Transactional
+    public FindingCreationService.UpsertResult upsert(Finding candidate, FindingCreationService.ExistingFindingMutator mutator) {
         UUID tenant=candidate.getTenant().getId(), application=candidate.getComponent().getAsset().getId();
         String key=identity(candidate.getComponent());
         var identity=FindingIdentity.application(tenant,application,key);
         var resolved=creation.upsert(candidate.getTenant(),identity,()->{
             candidate.setAsset(candidate.getComponent().getAsset());candidate.setPackageIdentityKey(key);return candidate;
-        },existing -> FindingCreationService.UpsertAction.UNCHANGED);
+        },mutator);
         Finding parent=resolved.finding();
-        boolean created=resolved.action()==FindingCreationService.UpsertAction.CREATED;
-        boolean newExposure=attach(parent,candidate);
-        FindingStatus before=parent.getStatus();
-        if(before==FindingStatus.RESOLVED || before==FindingStatus.AUTO_CLOSED || (before==FindingStatus.SUPPRESSED && newExposure)) {
-            parent.setStatus(FindingStatus.OPEN); parent.setDecisionState(FindingDecisionState.AFFECTED);
-            parent.setClosedAt(null);parent.setClosedBy(null);parent.setClosedReason(null);parent.setClosedRuleId(null);
-            suppressionMutations.clearMetadata(parent,"system","SUPPRESSION_CLEARED_COMPONENT_EXPOSURE","Suppression cleared for a newly affected component exposure");
-            workflow.appendEvent(parent,"REOPENED_BY_COMPONENT_EXPOSURE","system","An affected application/version advisory exposure was observed",Map.of("previousStatus",before.name()));
-        }
-        // Fold prior application/CVE records into the canonical work item, retaining their history.
+        attach(parent,candidate);
+        // Fold prior application/CVE records into the canonical work item, retaining their history. A record that
+        // carries an analyst decision or belongs to a campaign that is still running keeps its own lifecycle.
         for(Finding previous:findings.findByAsset(candidate.getComponent().getAsset())) {
             if(previous.getId().equals(parent.getId()) || grouped(previous) || previous.getIntelligenceMergedIntoId()!=null || !eligibleKind(previous)) continue;
             if(!key.equals(identity(previous.getComponent())))continue;
+            if(analystDecision(previous) || inRunningCampaign(previous)) continue;
             attach(parent,previous);
             var priorExposure=exposures.findByTenantIdAndFinding_Id(tenant,parent.getId()).stream().filter(e -> e.getComponent().getId().equals(previous.getComponent().getId()) && e.getVulnerability().getId().equals(previous.getVulnerability().getId())).findFirst().orElseThrow();
             var assessment=states.findByTenant_IdAndComponent_Id(tenant,previous.getComponent().getId()).stream().filter(e -> e.getVulnerability().getId().equals(previous.getVulnerability().getId())).findFirst().orElse(null);
             priorExposure.setState(assessment==null ? "UNKNOWN" : assessment.getApplicabilityState()==ApplicabilityState.APPLICABLE && assessment.isEligibleForFinding() ? "AFFECTED" : assessment.getApplicabilityState()==ApplicabilityState.NOT_APPLICABLE || assessment.getAnalystDisposition()==AnalystDisposition.NOT_IMPACTED ? "CLEARED" : "UNKNOWN");
             exposures.saveAndFlush(priorExposure);
+            Map<String,Object> details=new LinkedHashMap<>();details.put("findingId",parent.getId().toString());
+            // The ticket follows the work: a ticket left on the closed record would be closed by the next sync.
+            if(previous.getIncidentId()!=null && parent.getIncidentId()==null) {
+                parent.setIncidentId(previous.getIncidentId());parent.setIncidentStatus(previous.getIncidentStatus());parent.setIncidentProvider(previous.getIncidentProvider());
+                parent.setIncidentPushedStatus(previous.getIncidentPushedStatus());parent.setIncidentPushedAt(previous.getIncidentPushedAt());
+                details.put("incidentId",previous.getIncidentId());
+                previous.setIncidentId(null);previous.setIncidentStatus(null);previous.setIncidentProvider(null);previous.setIncidentPushedStatus(null);previous.setIncidentPushedAt(null);
+            }
             previous.setIntelligenceMergedIntoId(parent.getId());previous.setIntelligenceEligibility("INTELLIGENCE_WITHDRAWN");
             previous.setStatus(FindingStatus.AUTO_CLOSED);previous.setClosedAt(Instant.now());previous.setClosedBy("system");previous.setClosedReason(FindingCloseReason.AUTO_DUPLICATE);
             findings.save(previous);
-            workflow.appendEvent(previous,"MERGED_INTO_APPLICATION_COMPONENT","system","Consolidated into the application/package finding",Map.of("findingId",parent.getId().toString()));
+            workflow.appendEvent(previous,"MERGED_INTO_APPLICATION_COMPONENT","system","Consolidated into the application/package finding",details);
         }
         refresh(parent);
-        return new FindingCreationService.UpsertResult(parent,created?FindingCreationService.UpsertAction.CREATED:
-            before!=parent.getStatus()?FindingCreationService.UpsertAction.REOPENED:FindingCreationService.UpsertAction.UPDATED);
+        return new FindingCreationService.UpsertResult(parent,resolved.action());
     }
+
+    /** Suppressed, excepted or closed by a person: the decision belongs to the record and is never overwritten here. */
+    static boolean analystDecision(Finding finding) {
+        if(finding.getStatus()==FindingStatus.SUPPRESSED || finding.getExceptionType()!=null)return true;
+        boolean closed=finding.getStatus()==FindingStatus.RESOLVED || finding.getStatus()==FindingStatus.AUTO_CLOSED;
+        return closed && (finding.getClosedBy()!=null && !"system".equals(finding.getClosedBy())
+            || finding.getClosedReason()==FindingCloseReason.MANUAL_FIXED || finding.getClosedReason()==FindingCloseReason.MANUAL_FALSE_POSITIVE
+            || finding.getClosedReason()==FindingCloseReason.MANUAL_ACCEPTED_RISK);
+    }
+
+    private boolean inRunningCampaign(Finding finding) {
+        return ((Number)em.createNativeQuery("select count(*) from campaign_findings m join campaigns c on c.id=m.campaign_id"
+            + " where m.finding_id=?1 and c.status not in ('CLOSED','CANCELLED')").setParameter(1,finding.getId()).getSingleResult()).longValue()>0;
+    }
+
     private boolean attach(Finding parent,Finding candidate) {
         List<FindingExposure> rows=exposures.findByTenantIdAndFinding_Id(parent.getTenant().getId(),parent.getId());
         FindingExposure row=rows.stream().filter(item -> item.getComponent().getId().equals(candidate.getComponent().getId()) && item.getVulnerability().getId().equals(candidate.getVulnerability().getId())).findFirst().orElse(null);
@@ -119,6 +154,7 @@ public class ApplicationComponentFindingService {
         boolean unknown=rows.isEmpty() || rows.stream().anyMatch(row -> "UNKNOWN".equals(row.getState()));
         if(active.isEmpty() && !unknown && parent.getStatus()!=FindingStatus.RESOLVED && parent.getStatus()!=FindingStatus.AUTO_CLOSED) {
             parent.setStatus(FindingStatus.RESOLVED);parent.setDecisionState(FindingDecisionState.FIXED);parent.setClosedAt(Instant.now());parent.setClosedBy("system");
+            parent.setClosedReason(FindingCloseReason.AUTO_NOT_OBSERVED);
             workflow.appendEvent(parent,"RESOLVED_COMPONENT_EXPOSURES","system","All application/package exposures were conclusively cleared",Map.of());
         } else if(active.isEmpty() && unknown && parent.getStatus()==FindingStatus.OPEN) parent.setDecisionState(FindingDecisionState.UNDER_INVESTIGATION);
         if(!active.isEmpty()) {

@@ -117,7 +117,7 @@ public class FindingAutomationExecutor {
                     candidate.setTitle(state.getComponent().getPackageName()+" remediation");candidate.setMatchedBy(state.getMatchedBy());candidate.setConfidenceScore(state.getConfidenceScore());
                     candidate.setFirstObservedAt(Instant.now());candidate.setLastObservedAt(Instant.now());candidate.setEvidence(store.encode(Map.of("automationPolicyId",run.get("policy_id"),"automationRunId",runId,"applicability",state.getApplicabilityState().name())));
                     risk.write(candidate,risk.evaluate(candidate,state.getVulnerability(),riskPolicy,Instant.now()),Instant.now());
-                    var result=sbom?groups.upsert(candidate):creation.upsert(tenant,identity,()->candidate,current->{
+                    FindingCreationService.ExistingFindingMutator mutator=current->{
                         if(protectedDecision(current))return FindingCreationService.UpsertAction.UNCHANGED;
                         boolean reopened=current.getStatus()==FindingStatus.AUTO_CLOSED;
                         if(reopened){current.setStatus(FindingStatus.OPEN);current.setDecisionState(FindingDecisionState.AFFECTED);current.setClosedAt(null);current.setClosedBy(null);current.setClosedReason(null);current.setClosedRuleId(null);}
@@ -129,7 +129,8 @@ public class FindingAutomationExecutor {
                         }catch(Exception error){throw new IllegalStateException("Cannot update finding evidence",error);}
                         risk.write(current,risk.evaluate(current,state.getVulnerability(),riskPolicy,Instant.now()),Instant.now());current.touch();
                         return reopened?FindingCreationService.UpsertAction.REOPENED:FindingCreationService.UpsertAction.UPDATED;
-                    });parent=result.finding();
+                    };
+                    var result=sbom?groups.upsert(candidate,mutator):creation.upsert(tenant,identity,()->candidate,mutator);parent=result.finding();
                     if(result.action()==FindingCreationService.UpsertAction.CREATED || (action!=FindingCreationService.UpsertAction.CREATED && result.action()==FindingCreationService.UpsertAction.REOPENED))action=result.action();
                     else if(action==FindingCreationService.UpsertAction.UNCHANGED)action=result.action();
                 }

@@ -105,6 +105,35 @@ class CampaignLedgerPostgresIntegrationTest {
     }
 
     @Test
+    void aGroupedFindingJoinsTheCampaignOfEveryCveItIsAffectedBy() {
+        UUID host = ownedHost(payments);
+        UUID strongest = UUID.randomUUID();
+        TenantContext.runAsPlatform(() -> jdbc.update("""
+                INSERT INTO platform.vulnerabilities (id, external_id, source, title, severity, in_kev, created_at, updated_at)
+                VALUES (?, ?, 'NVD', 'Stronger CVE', 'CRITICAL', false, now(), now())""", strongest, cve + "-X"));
+        enter();
+        UUID grouped = finding(host, "OPEN", null);
+        jdbc.update("UPDATE findings SET vulnerability_id = ? WHERE id = ?", strongest, grouped);
+        UUID upload = UUID.randomUUID();
+        jdbc.update("INSERT INTO sbom_uploads (id, asset_id, format, status, original_filename, uploaded_at) VALUES (?, ?, 'CYCLONEDX', 'SUCCESS', 'b.json', now())",
+                upload, host);
+        UUID component = UUID.randomUUID();
+        jdbc.update("INSERT INTO inventory_components (id, tenant_id, asset_id, sbom_upload_id, package_name, purl, ecosystem, version, component_status,"
+                + " ingested_at, last_observed_at) VALUES (?, ?, ?, ?, 'acorn', 'pkg:npm/acorn@1', 'npm', '1', 'ACTIVE', now(), now())",
+                component, tenant.getId(), host, upload);
+        String exposure = "INSERT INTO finding_exposures (id, tenant_id, finding_id, component_id, vulnerability_id, state, first_observed_at, last_observed_at)"
+                + " VALUES (?, ?, ?, ?, ?, ?, now(), now())";
+        jdbc.update(exposure, UUID.randomUUID(), tenant.getId(), grouped, component, strongest, "AFFECTED");
+        jdbc.update(exposure, UUID.randomUUID(), tenant.getId(), grouped, component, vulnerability, "AFFECTED");
+
+        assertThat(campaigns.preview(tenant, cveRequest("Preview", false, List.of())).memberCount()).isEqualTo(1);
+        assertThat(memberIds(create(cveRequest("Grouped", false, List.of())))).containsExactly(grouped);
+
+        jdbc.update("UPDATE finding_exposures SET state = 'CLEARED' WHERE finding_id = ? AND vulnerability_id = ?", grouped, vulnerability);
+        assertThat(memberIds(create(cveRequest("Cleared", false, List.of())))).as("a cleared exposure is not in scope").isEmpty();
+    }
+
+    @Test
     void createMaterializesOpenMembersWithALiveSnapshotThatNeverChanges() {
         UUID host = ownedHost(payments);
         UUID open = finding(host, "OPEN", null);
