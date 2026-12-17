@@ -30,6 +30,7 @@ public final class OutboundHostPolicy {
             "jvn=jvndb.jvn.jp",
             "euvd=euvdservices.enisa.europa.eu",
             "osv=api.osv.dev,osv-vulnerabilities.storage.googleapis.com",
+            "deps-dev=api.deps.dev",
             "msrc=api.msrc.microsoft.com",
             "azure-management=management.azure.com",
             "gcp=cloudasset.googleapis.com,compute.googleapis.com,osconfig.googleapis.com,cloudresourcemanager.googleapis.com",

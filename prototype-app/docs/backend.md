@@ -1207,7 +1207,7 @@ Evidence contains ordered component and relationship IDs, source revision, match
 
 ### Automatic tenant package lookup eligibility
 
-BOM Management → Tenant integrations owns the deps.dev policy. `automaticPublic` is a tenant opt-in, separate from `enabled`. Existing exact-package approvals are retained as advanced exceptions. Excluded package (`@`) and namespace (`/`) prefixes override both automatic eligibility and manual approvals; percent-encoded prefixes are normalized before matching.
+BOM Management → Tenant integrations owns the deps.dev policy. Requests go through `OutboundHttpClient` under the `deps-dev` allowlist entry (`api.deps.dev`, in the default catalogue; add it when `HTTP_OUTBOUND_ALLOWED_HOSTS` replaces the catalogue), one attempt each, with no redirects and a 2 MB response limit. `automaticPublic` is a tenant opt-in, separate from `enabled`. Existing exact-package approvals are retained as advanced exceptions. Excluded package (`@`) and namespace (`/`) prefixes override both automatic eligibility and manual approvals; percent-encoded prefixes are normalized before matching.
 
 Automatic admission uses local active-BOM distribution provenance, not a provider query using unknown tenant package names. Exact HTTPS npm registry tarballs, Maven Central coordinates and crates.io artifacts are supported. All active contributing BOM records must qualify. Missing provenance, unsupported automatic ecosystems, private/fork indicators, private distributions, ambiguous qualifiers and conflicting sources remain excluded. No registry URL supplied in a BOM is fetched by this classifier. These are declaration-based provenance checks, not cryptographic proof of artifact integrity; unmarked forks cannot be identified from a copied PURL alone.
 
