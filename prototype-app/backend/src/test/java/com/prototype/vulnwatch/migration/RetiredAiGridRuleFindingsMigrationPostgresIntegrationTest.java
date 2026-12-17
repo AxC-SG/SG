@@ -42,7 +42,7 @@ class RetiredAiGridRuleFindingsMigrationPostgresIntegrationTest {
         Tenant tenant = tenants.createTenant("Retired Rules Co", "retired-rules-co", "pilot", null);
         DriverManagerDataSource source = new DriverManagerDataSource(DATABASE.url(), DATABASE.username(), DATABASE.password());
         JdbcTemplate jdbc = new JdbcTemplate(source);
-        migrate(tenant, source, "107");
+        migrate(tenant, source, "101");
         String schema = '"' + tenant.getSchemaName() + '"';
 
         UUID deletedByV42 = finding(jdbc, schema, tenant, "AI_POSTURE", "AGCF-AWS-005", "OPEN");
@@ -60,7 +60,7 @@ class RetiredAiGridRuleFindingsMigrationPostgresIntegrationTest {
                 + " reason, proposed_suppressed_until) values (?, ?, 'AI_POSTURE', 'analyst', now() + interval '1 day',"
                 + " 'Vendor fix pending', now() + interval '30 days')", request, deletedByV41);
 
-        migrate(tenant, source, "108");
+        migrate(tenant, source, "102");
 
         for (UUID closed : new UUID[] {deletedByV42, deletedByV41}) {
             assertEquals("AUTO_CLOSED|NOT_AFFECTED|AUTO_POLICY_PLATFORM_DEPRECATED|system", jdbc.queryForObject(

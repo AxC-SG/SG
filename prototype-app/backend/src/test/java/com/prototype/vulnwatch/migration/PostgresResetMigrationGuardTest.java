@@ -75,10 +75,7 @@ class PostgresResetMigrationGuardTest {
                     }
                     continue;
                 }
-                boolean historicalHeader = migration.getFileName().toString().equals("V36__feed_candidate_lookup_indexes.sql")
-                        && sha256(migration).equals("737cf829e0bedcb99a12f527deed6669cdbb30f56433f0a7a72aa398b6d17524");
-                // Preserve this already-applied file's checksum. Its SQL still passes every boundary check.
-                for (String violation : violations(historicalHeader ? HEADER + "\n" + sql : sql)) {
+                for (String violation : violations(sql)) {
                     failures.add(migration.getFileName() + ": " + violation);
                 }
             }
