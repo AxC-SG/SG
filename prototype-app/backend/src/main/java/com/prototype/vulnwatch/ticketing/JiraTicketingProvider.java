@@ -124,7 +124,7 @@ public class JiraTicketingProvider implements TicketingProvider {
         JsonNode result;
         try {
             result = search(config, config.baseUrl() + "/rest/api/3/search/jql" + query);
-        } catch (org.springframework.web.client.HttpClientErrorException.NotFound cloudOnly) {
+        } catch (SearchPathNotFound cloudOnly) {
             result = search(config, config.baseUrl() + "/rest/api/2/search" + query);
         }
         JsonNode issues = result.path("issues");
@@ -148,11 +148,20 @@ public class JiraTicketingProvider implements TicketingProvider {
                 String.class,
                 "Jira issue search",
                 outboundPolicyFactory.forProvider(JiraTicketingConfigService.PROVIDER_KEY, 0L, null, null),
-                context -> new OutboundFailureDecision<RuntimeException>(
+                context -> Integer.valueOf(404).equals(context.statusCodeValue())
+                        ? OutboundFailureDecision.<RuntimeException>fail(new SearchPathNotFound())
+                        : new OutboundFailureDecision<RuntimeException>(
                         context.isRetryableByDefault(), context.retryAfterDelayMs(),
                         context.error() instanceof RuntimeException rte ? rte
                                 : new RuntimeException("Jira issue search failed: " + context.error().getMessage(), context.error())));
         return parse(response, "Jira issue search");
+    }
+
+    /** The instance does not serve this search path (Data Center has no {@code /search/jql}). */
+    private static final class SearchPathNotFound extends RuntimeException {
+        SearchPathNotFound() {
+            super("Jira search path not found");
+        }
     }
 
     private TicketRef create(JiraRuntimeConfig config, Finding finding, TicketRequest request, String correlationLabel) {
