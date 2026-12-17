@@ -28,7 +28,10 @@ final class OsvAffectedRanges {
         if (affected.getRanges() == null) return result;
         for (var range : affected.getRanges()) {
             boolean semver = "SEMVER".equals(range.getType());
-            if (!semver && !("ECOSYSTEM".equals(range.getType()) && scheme != VersionScheme.UNKNOWN)) continue;
+            // Package ecosystems without a dedicated comparator (GitHub Actions, RubyGems, Packagist, Pub, Hex) keep their
+            // ECOSYSTEM ranges, compared generically; other ecosystems with no comparator are skipped.
+            boolean packageEcosystem = com.prototype.vulnwatch.util.IdentityUtil.purlTypeForOsvEcosystem(ecosystem) != null;
+            if (!semver && !("ECOSYSTEM".equals(range.getType()) && (scheme != VersionScheme.UNKNOWN || packageEcosystem))) continue;
             VersionScheme comparator = semver ? VersionScheme.SEMVER : scheme;
             if (range.getEvents() == null) continue;
             String start = null;

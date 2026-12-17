@@ -25,7 +25,7 @@ import com.prototype.vulnwatch.repo.FindingRepository;
 import com.prototype.vulnwatch.repo.InventoryComponentRepository;
 import com.prototype.vulnwatch.repo.RiskPolicyRepository;
 import com.prototype.vulnwatch.repo.SbomUploadRepository;
-import com.prototype.vulnwatch.service.vulningestion.OsvCorrelationProjector;
+import com.prototype.vulnwatch.service.vulningestion.OsvObservationNormalizer;
 import com.prototype.vulnwatch.service.vulningestion.VulnerabilitySyncRunService;
 import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
 import com.prototype.vulnwatch.support.ReviewedIntelligenceTestSupport;
@@ -66,7 +66,7 @@ class AiSoftwareFindingCreationPostgresIntegrationTest {
         registry.add("DB_PASSWORD", DATABASE::password);
     }
 
-    @Autowired private OsvCorrelationProjector projector;
+    @Autowired private OsvObservationNormalizer normalizer;
     @Autowired private FindingService findingService;
     @Autowired private TenantService tenantService;
     @Autowired private AssetRepository assetRepository;
@@ -86,7 +86,7 @@ class AiSoftwareFindingCreationPostgresIntegrationTest {
     private String nonAiCve;
 
     @BeforeEach
-    void reset() {
+    void reset() throws Exception {
         jdbcTemplate.execute("TRUNCATE TABLE tenant_default.assets CASCADE");
         Tenant tenant = tenantService.getDefaultTenant();
         RiskPolicy policy = riskPolicyRepository.findByTenant(tenant).orElseGet(() -> {
@@ -104,10 +104,10 @@ class AiSoftwareFindingCreationPostgresIntegrationTest {
         openEndedCve = "CVE-2099-3" + suffix;
         nonAiCve = "CVE-2099-4" + suffix;
         var run = runs.createRunningRun("OSV");
-        projector.project(record("PYSEC-H-" + suffix, highCve, "langflow", "1.3.0"), "{}", "HIGH", 8.8, null);
-        projector.project(record("PYSEC-M-" + suffix, mediumCve, "mlflow", "2.20.0"), "{}", "MEDIUM", 5.3, null);
-        projector.project(record("PYSEC-O-" + suffix, openEndedCve, "vllm", null), "{}", "CRITICAL", 9.8, null);
-        projector.project(record("PYSEC-N-" + suffix, nonAiCve, "requests", "2.32.0"), "{}", "HIGH", 7.5, null);
+        normalizer.stage(withSeverity(record("PYSEC-H-" + suffix, highCve, "langflow", "1.3.0"), "HIGH"));
+        normalizer.stage(withSeverity(record("PYSEC-M-" + suffix, mediumCve, "mlflow", "2.20.0"), "MEDIUM"));
+        normalizer.stage(withSeverity(record("PYSEC-O-" + suffix, openEndedCve, "vllm", null), "CRITICAL"));
+        normalizer.stage(withSeverity(record("PYSEC-N-" + suffix, nonAiCve, "requests", "2.32.0"), "HIGH"));
         runs.completeRun(run, "completed", 4, 4, 0, 0, null);
         ReviewedIntelligenceTestSupport.publishAll(context);
     }
@@ -188,5 +188,13 @@ class AiSoftwareFindingCreationPostgresIntegrationTest {
         cpeMappings.syncActiveComponentMappings(component, List.of());
         softwareInventorySyncService.syncFromInventoryDelta(tenant, List.of(component), Instant.now());
         return component;
+    }
+
+    /** The advisory's declared severity, as OSV carries it in database_specific. */
+    private static OsvVulnerability withSeverity(OsvVulnerability record, String severity) {
+        var declared = new com.prototype.vulnwatch.client.http.OsvApiClient.OsvDatabaseSpecific();
+        declared.setSeverity(severity);
+        record.setDatabase_specific(declared);
+        return record;
     }
 }
