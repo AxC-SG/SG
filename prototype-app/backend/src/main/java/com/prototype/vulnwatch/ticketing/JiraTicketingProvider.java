@@ -23,6 +23,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpEntity;
@@ -90,10 +91,74 @@ public class JiraTicketingProvider implements TicketingProvider {
 
     @Override
     public TicketRef createForFinding(Tenant tenant, Finding finding, TicketRequest request) {
+        return create(requireConfig(tenant), finding, request, null);
+    }
+
+    /**
+     * Automation delivery: the issue carries a label derived from the correlation ID, so a send whose answer was lost
+     * is found again instead of raised twice. Jira's search index can lag a just-created issue by a few seconds; the
+     * automation worker waits a minute between attempts.
+     */
+    @Override
+    public TicketRef createOrRecoverForFinding(Tenant tenant, Finding finding, TicketRequest request, String correlationId, boolean recoveryOnly) {
         JiraRuntimeConfig config = requireConfig(tenant);
+        String label = correlationLabel(correlationId);
+        Optional<TicketRef> previous = findByLabel(config, label);
+        if (previous.isPresent()) {
+            return previous.get();
+        }
+        if (recoveryOnly) {
+            throw new IllegalStateException("JIRA_OUTCOME_UNCONFIRMED");
+        }
+        return create(config, finding, request, label);
+    }
+
+    static String correlationLabel(String correlationId) {
+        return "scout-corr-" + UUID.nameUUIDFromBytes(correlationId.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Jira Cloud serves {@code /rest/api/3/search/jql}; Data Center only {@code /rest/api/2/search}. */
+    private Optional<TicketRef> findByLabel(JiraRuntimeConfig config, String label) {
+        String jql = URLEncoder.encode("labels = \"" + label + "\"", StandardCharsets.UTF_8).replace("+", "%20");
+        String query = "?jql=" + jql + "&fields=status&maxResults=1";
+        JsonNode result;
+        try {
+            result = search(config, config.baseUrl() + "/rest/api/3/search/jql" + query);
+        } catch (org.springframework.web.client.HttpClientErrorException.NotFound cloudOnly) {
+            result = search(config, config.baseUrl() + "/rest/api/2/search" + query);
+        }
+        JsonNode issues = result.path("issues");
+        if (!issues.isArray() || issues.isEmpty()) {
+            return Optional.empty();
+        }
+        JsonNode issue = issues.get(0);
+        String key = text(issue.path("key"));
+        if (key == null) {
+            return Optional.empty();
+        }
+        return Optional.of(new TicketRef(TicketingSystem.JIRA, key, text(issue.path("id")), config.baseUrl() + "/browse/" + key,
+                firstNonBlank(text(issue.path("fields").path("status").path("name")), "Open"), "Existing Jira issue " + key));
+    }
+
+    private JsonNode search(JiraRuntimeConfig config, String endpoint) {
+        ResponseEntity<String> response = outboundHttpClient.exchange(
+                endpoint,
+                HttpMethod.GET,
+                new HttpEntity<Void>(JiraTicketingConfigService.authHeaders(config)),
+                String.class,
+                "Jira issue search",
+                outboundPolicyFactory.forProvider(JiraTicketingConfigService.PROVIDER_KEY, 0L, null, null),
+                context -> new OutboundFailureDecision<RuntimeException>(
+                        context.isRetryableByDefault(), context.retryAfterDelayMs(),
+                        context.error() instanceof RuntimeException rte ? rte
+                                : new RuntimeException("Jira issue search failed: " + context.error().getMessage(), context.error())));
+        return parse(response, "Jira issue search");
+    }
+
+    private TicketRef create(JiraRuntimeConfig config, Finding finding, TicketRequest request, String correlationLabel) {
         TicketRequest safe = request == null ? TicketRequest.empty() : request;
 
-        String body = serialize(buildCreatePayload(config, finding, safe));
+        String body = serialize(buildCreatePayload(config, finding, safe, correlationLabel));
         HttpHeaders headers = JiraTicketingConfigService.authHeaders(config);
         headers.setContentType(MediaType.APPLICATION_JSON);
 
@@ -416,7 +481,7 @@ public class JiraTicketingProvider implements TicketingProvider {
         return config;
     }
 
-    private Map<String, Object> buildCreatePayload(JiraRuntimeConfig config, Finding finding, TicketRequest request) {
+    private Map<String, Object> buildCreatePayload(JiraRuntimeConfig config, Finding finding, TicketRequest request, String correlationLabel) {
         String severity = firstNonBlank(request.severity(), finding.getSeverityOverride(), "MEDIUM");
         String title = firstNonBlank(request.title(), finding.getTitle(), finding.getDisplayId());
         String dueDate = firstNonBlank(request.dueDate(), isoDate(finding.getDueAt()));
@@ -452,6 +517,9 @@ public class JiraTicketingProvider implements TicketingProvider {
             fields.put("assignee", Map.of("id", request.assignee().trim()));
         }
         List<String> labels = labels(config, finding);
+        if (correlationLabel != null) {
+            labels.add(correlationLabel);
+        }
         if (!labels.isEmpty()) {
             fields.put("labels", labels);
         }

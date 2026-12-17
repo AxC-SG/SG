@@ -238,16 +238,20 @@ class FindingAutomationPostgresIntegrationTest {
 
     @Test void incidentDeliveryFailureDoesNotRollbackFindingAndRetryIsTenantBound(){
         var p=policy(FindingAutomationPolicy.Mode.CREATE_FINDINGS);
-        var enabled=new FindingAutomationPolicy(p.name(),p.enabled(),p.mode(),p.applicationIds(),p.packageNames(),p.severities(),p.minimumConfidence(),p.triggers(),p.scheduleHours(),p.scopes(),p.assetIds(),p.softwareIdentityIds(),p.bomSourceIds(),p.conditions(),true);
-        UUID run=queue(enabled);drain();
+        var enabled=new FindingAutomationPolicy(p.name(),p.enabled(),p.mode(),p.applicationIds(),p.packageNames(),p.severities(),p.minimumConfidence(),p.triggers(),p.scheduleHours(),p.scopes(),p.assetIds(),p.softwareIdentityIds(),p.bomSourceIds(),p.conditions(),com.prototype.vulnwatch.ticketing.TicketingSystem.SERVICENOW);
+        // A target the tenant has not configured is refused at save; a connector removed after saving fails delivery.
+        assertEquals("Configure ServiceNow before choosing it for automation tickets",assertThrows(IllegalArgumentException.class,()->store.save(tenant,null,enabled)).getMessage());
+        UUID saved=store.save(tenant,null,p);
+        store.inTenant(tenant,()->store.jdbc.update("update finding_automation_policies set config=?::jsonb where tenant_id=? and id=?",store.encode(enabled),tenant.getId(),saved));
+        UUID run=store.enqueue(tenant,saved,FindingAutomationPolicy.Trigger.MANUAL,UUID.randomUUID());drain();
         var items=store.items(tenant,run);assertEquals(1,items.size());
         UUID delivery=(UUID)items.get(0).get("incident_delivery_id");assertNotNull(delivery);
         assertTrue(incidentWorker.processOne(tenant));
-        var after=store.items(tenant,run).get(0);assertEquals("FAILED",after.get("incident_status"));assertNotNull(after.get("finding_id"));
+        var after=store.items(tenant,run).get(0);assertEquals("FAILED",after.get("incident_status"));assertEquals("SERVICENOW_NOT_CONFIGURED",after.get("incident_error"));assertNotNull(after.get("finding_id"));
         store.retryIncident(tenant,delivery);
         assertEquals("QUEUED",store.items(tenant,run).get(0).get("incident_status"));
         assertThrows(org.springframework.web.server.ResponseStatusException.class,()->store.retryIncident(tenant,UUID.randomUUID()));
-        UUID again=queue(enabled);drain();assertNull(store.items(tenant,again).get(0).get("incident_delivery_id"));
+        UUID again=store.enqueue(tenant,saved,FindingAutomationPolicy.Trigger.MANUAL,UUID.randomUUID());drain();assertNull(store.items(tenant,again).get(0).get("incident_delivery_id"));
     }
 
 }

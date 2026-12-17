@@ -6,10 +6,13 @@ import { useActor } from '../../auth/context';
 import { AsyncSection } from '../../../components/AsyncSection';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { pathForFindingDetail } from '../../../app/routes';
-import type { AutomationPolicy, AutomationPolicyRecord, AutomationTrigger, AutomationScope, AutomationCondition } from './types';
+import { useTicketingProviderStatusQuery } from '../../connect/queries';
+import type { AutomationPolicy, AutomationPolicyRecord, AutomationTrigger, AutomationScope, AutomationCondition, AutomationTicketTarget } from './types';
 
-const blank = (): AutomationPolicy => ({ name: '', enabled: true, createServiceNowIncident: false, mode: 'INVESTIGATE_THEN_CREATE', applicationIds: [], assetIds: [], softwareIdentityIds: [], bomSourceIds: [], packageNames: [], scopes: ['SOFTWARE_ASSETS', 'SBOM_APPLICATIONS'], conditions: [], severities: ['CRITICAL', 'HIGH'], minimumConfidence: 0.9, triggers: ['MANUAL', 'INVENTORY_EVALUATED', 'SBOM_EVALUATED', 'INTELLIGENCE_UPDATED'], scheduleHours: null });
+const blank = (): AutomationPolicy => ({ name: '', enabled: true, ticketTarget: null, mode: 'INVESTIGATE_THEN_CREATE', applicationIds: [], assetIds: [], softwareIdentityIds: [], bomSourceIds: [], packageNames: [], scopes: ['SOFTWARE_ASSETS', 'SBOM_APPLICATIONS'], conditions: [], severities: ['CRITICAL', 'HIGH'], minimumConfidence: 0.9, triggers: ['MANUAL', 'INVENTORY_EVALUATED', 'SBOM_EVALUATED', 'INTELLIGENCE_UPDATED'], scheduleHours: null });
 const triggerLabels: Record<AutomationTrigger, string> = { MANUAL: 'Execute Now', SBOM_EVALUATED: 'After SBOM evaluation', INVENTORY_EVALUATED: 'After software inventory evaluation', INTELLIGENCE_UPDATED: 'After intelligence updates', SCHEDULE: 'Scheduled reconciliation' };
+const ticketLabels: Record<AutomationTicketTarget, string> = { SERVICENOW: 'ServiceNow', JIRA: 'Jira' };
+const ticketTargetOf = (key: string): AutomationTicketTarget | null => key === 'servicenow' ? 'SERVICENOW' : key === 'jira' ? 'JIRA' : null;
 const scopeLabels: Record<AutomationScope, string> = { SOFTWARE_ASSETS: 'Software assets', SBOM_APPLICATIONS: 'SBOM applications' };
 const conditionLabels: Record<AutomationCondition['field'], string> = { DESCRIPTION: 'Description', SEVERITY: 'Severity', CVSS: 'CVSS Score', EPSS: 'EPSS Score', EXPLOIT_AVAILABLE: 'Exploit Available', KEV: 'In CISA KEV', PATCH_AVAILABLE: 'Patch Available', ATTACK_VECTOR: 'Attack Vector', ATTACK_COMPLEXITY: 'Attack Complexity', CVE_ID: 'CVE ID', SOURCE: 'Source' };
 const booleanCondition = (field: AutomationCondition['field']) => ['KEV','EXPLOIT_AVAILABLE','PATCH_AVAILABLE'].includes(field);
@@ -39,6 +42,8 @@ function TenantAutomation({ tenantId, canEdit }: { tenantId: string | null; canE
   const policies = useQuery({ queryKey: [...key, 'policies'], queryFn: api.listFindingAutomationPolicies, enabled: !!tenantId });
   const runs = useQuery({ queryKey: [...key, 'runs'], queryFn: api.listFindingAutomationRuns, enabled: !!tenantId, refetchInterval: 5000 });
   const options = useQuery({ queryKey: [...key, 'scope-options'], queryFn: api.getFindingAutomationScopeOptions, enabled: !!tenantId });
+  const ticketing = useTicketingProviderStatusQuery();
+  const configuredTargets = (ticketing.data?.configuredProviders ?? []).map(ticketTargetOf).filter((t): t is AutomationTicketTarget => t !== null);
   const [form, setForm] = useState<AutomationPolicy | null>(null);
   const [selection, setSelection] = useState<Record<SelectionKey, boolean>>({softwareIdentityIds: false, assetIds: false, applicationIds: false, bomSourceIds: false});
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -125,10 +130,14 @@ function TenantAutomation({ tenantId, canEdit }: { tenantId: string | null; canE
         <div className="page-grid">
           <fieldset><legend>Investigation &amp; findings</legend>
             <label className="automation-choice"><input type="checkbox" checked={form.mode !== 'CREATE_FINDINGS'} onChange={e => update({mode: e.target.checked ? 'INVESTIGATE_THEN_CREATE' : 'CREATE_FINDINGS'})} /> Run investigation</label>
-            <label className="automation-choice"><input type="checkbox" checked={form.mode !== 'INVESTIGATE_ONLY'} onChange={e => update({mode: e.target.checked ? 'INVESTIGATE_THEN_CREATE' : 'INVESTIGATE_ONLY', createServiceNowIncident: e.target.checked ? form.createServiceNowIncident : false})} /> Create findings</label>
+            <label className="automation-choice"><input type="checkbox" checked={form.mode !== 'INVESTIGATE_ONLY'} onChange={e => update({mode: e.target.checked ? 'INVESTIGATE_THEN_CREATE' : 'INVESTIGATE_ONLY', ticketTarget: e.target.checked ? form.ticketTarget : null})} /> Create findings</label>
             <p className="panel-caption">{form.mode === 'INVESTIGATE_ONLY' ? 'Investigate and save results without creating findings.' : form.mode === 'CREATE_FINDINGS' ? 'Create findings from confirmed applicable exposures.' : 'Create findings only after successful investigation and confirmed applicability.'}</p>
-            <label className="automation-choice"><input type="checkbox" checked={!!form.createServiceNowIncident} disabled={form.mode === 'INVESTIGATE_ONLY'} onChange={e => update({createServiceNowIncident: e.target.checked})} /> Create ServiceNow incident</label>
-            <p className="panel-caption">Create incidents after findings are created or reopened, using this tenant’s ServiceNow connector and routing. Delivery failures can be retried separately.</p>
+            <label className="form-field">Create tickets in<select aria-label="Ticket system" value={form.ticketTarget ?? ''} disabled={form.mode === 'INVESTIGATE_ONLY' || (!configuredTargets.length && !form.ticketTarget)} onChange={e => update({ticketTarget: (e.target.value || null) as AutomationTicketTarget | null})}>
+              <option value="">{configuredTargets.length ? 'No tickets' : ''}</option>
+              {configuredTargets.map(target => <option key={target} value={target}>{ticketLabels[target]}</option>)}
+              {form.ticketTarget && !configuredTargets.includes(form.ticketTarget) && <option value={form.ticketTarget}>{ticketLabels[form.ticketTarget]} (not configured)</option>}
+            </select></label>
+            <p className="panel-caption">{configuredTargets.length ? 'Create a ticket when a finding is created or reopened, using the chosen system’s connector and routing. Delivery failures can be retried separately.' : 'No ticketing integration is configured. Configure ServiceNow or Jira on the Connect page to create tickets.'}</p>
           </fieldset>
           <fieldset><legend>Inventory scope</legend>{(['SOFTWARE_ASSETS','SBOM_APPLICATIONS'] as AutomationScope[]).map(scope => <label className="automation-choice" key={scope}><input type="checkbox" checked={scopesOf(form).includes(scope)} onChange={() => toggleScope(scope)} /> {scopeLabels[scope]}</label>)}</fieldset>
           {options.isError && <p className="notice error" role="alert">Scope options could not be loaded. <button className="btn-link" type="button" onClick={() => void options.refetch()}>Retry scope options</button></p>}

@@ -1,6 +1,9 @@
 package com.prototype.vulnwatch.automation;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -96,5 +99,30 @@ class FindingAutomationStoreTest {
                 new FindingAutomationPolicy("policy", true, Mode.CREATE_FINDINGS, List.of(), List.of(), List.of("HIGH"), 0.5,
                         List.of(Trigger.MANUAL), null, List.of(Scope.SBOM_APPLICATIONS), List.of(), List.of(), List.of(source), List.of()))));
         assertTrue(store.controlled(tenant, component(AssetType.APPLICATION)));
+    }
+
+    @Test
+    void aPolicySavedWithTheServiceNowFlagReadsAsAServiceNowTarget() throws Exception {
+        var node = (com.fasterxml.jackson.databind.node.ObjectNode) json.valueToTree(policy(Mode.CREATE_FINDINGS, Scope.SOFTWARE_ASSETS));
+        node.remove("ticketTarget");
+        node.put("createServiceNowIncident", true);
+        assertEquals(com.prototype.vulnwatch.ticketing.TicketingSystem.SERVICENOW, store.decode(node.toString()).ticketTarget());
+        node.put("createServiceNowIncident", false);
+        assertNull(store.decode(node.toString()).ticketTarget());
+    }
+
+    @Test
+    void aTicketTargetMustBeConfiguredForTheTenant() {
+        var registry = mock(com.prototype.vulnwatch.ticketing.TicketingProviderRegistry.class);
+        when(registry.configuredSystems(tenant)).thenReturn(List.of(com.prototype.vulnwatch.ticketing.TicketingSystem.SERVICENOW));
+        store.setTicketing(registry);
+        var base = policy(Mode.CREATE_FINDINGS, Scope.SOFTWARE_ASSETS);
+        java.util.function.Function<com.prototype.vulnwatch.ticketing.TicketingSystem, FindingAutomationPolicy> target = system -> new FindingAutomationPolicy(
+                base.name(), true, base.mode(), base.applicationIds(), base.packageNames(), base.severities(), base.minimumConfidence(), base.triggers(),
+                base.scheduleHours(), base.scopes(), base.assetIds(), base.softwareIdentityIds(), base.bomSourceIds(), base.conditions(), system);
+        store.validateTicketTarget(tenant, target.apply(com.prototype.vulnwatch.ticketing.TicketingSystem.SERVICENOW));
+        store.validateTicketTarget(tenant, target.apply(null));
+        assertEquals("Configure Jira before choosing it for automation tickets", assertThrows(IllegalArgumentException.class,
+                () -> store.validateTicketTarget(tenant, target.apply(com.prototype.vulnwatch.ticketing.TicketingSystem.JIRA))).getMessage());
     }
 }

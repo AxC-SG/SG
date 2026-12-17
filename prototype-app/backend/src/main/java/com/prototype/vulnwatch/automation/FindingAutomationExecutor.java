@@ -137,7 +137,7 @@ public class FindingAutomationExecutor {
                 workflow.appendEvent(parent,"FINDING_AUTOMATION_APPLIED","system","Tenant finding automation policy applied",Map.of("runId",runId.toString(),"policyId",run.get("policy_id").toString(),"revision",run.get("policy_revision"),"mode",policy.mode().name()));
                 subjects.linkFindings(List.of(parent.getId()));projections.refreshTenantWithSource(tenant);
             }
-            if(reason==null && parent!=null && policy.createServiceNowIncident()
+            if(reason==null && parent!=null && policy.createsTickets()
                     && (action==FindingCreationService.UpsertAction.CREATED || action==FindingCreationService.UpsertAction.REOPENED)) {
                 store.jdbc.update("insert into finding_automation_incidents(id,tenant_id,item_id,run_id,finding_id,action) values(?,?,?,?,?,?) on conflict(tenant_id,item_id) do nothing",
                     UUID.randomUUID(),tenant.getId(),item.get("id"),runId,parent.getId(),action.name());

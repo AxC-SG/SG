@@ -1,5 +1,8 @@
 package com.prototype.vulnwatch.automation;
 
+import com.prototype.vulnwatch.ticketing.TicketingProviderRegistry;
+import com.prototype.vulnwatch.ticketing.TicketingSystem;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.service.*;
@@ -40,12 +43,30 @@ public class FindingAutomationStore {
     }
     public List<Map<String,Object>> response(List<Map<String,Object>> rows) {
         for(var row:rows)for(String key:List.of("config","snapshot","investigation"))if(row.get(key)!=null) {
-            try{row.put(key,json.readTree(row.get(key).toString()));}catch(Exception error){throw new IllegalStateException("Invalid stored automation data",error);}
+            // Policies are returned as read, so one saved under the ServiceNow flag shows its ServiceNow target.
+            try{row.put(key,"investigation".equals(key)?json.readTree(row.get(key).toString()):json.valueToTree(decode(row.get(key))));}catch(Exception error){throw new IllegalStateException("Invalid stored automation data",error);}
         }
         return rows;
     }
     public String encode(Object value) {try{return json.writeValueAsString(value);}catch(Exception e){throw new IllegalArgumentException("Invalid automation policy",e);}}
-    public FindingAutomationPolicy decode(Object value) {try{return json.readValue(value.toString(),FindingAutomationPolicy.class);}catch(Exception e){throw new IllegalArgumentException("Invalid automation policy",e);}}
+    public FindingAutomationPolicy decode(Object value) {
+        try{
+            var node=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(value.toString());
+            // Policies saved before the ticket target choice stored a ServiceNow flag; it meant ServiceNow.
+            var legacy=node.remove("createServiceNowIncident");
+            if(legacy!=null && legacy.asBoolean() && !node.hasNonNull("ticketTarget"))node.put("ticketTarget",TicketingSystem.SERVICENOW.name());
+            return json.treeToValue(node,FindingAutomationPolicy.class);
+        }catch(Exception e){throw new IllegalArgumentException("Invalid automation policy",e);}
+    }
+    private TicketingProviderRegistry ticketing;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    void setTicketing(TicketingProviderRegistry ticketing){this.ticketing=ticketing;}
+    /** A ticket target must be a system this tenant has configured. */
+    void validateTicketTarget(Tenant tenant,FindingAutomationPolicy policy) {
+        if(!policy.createsTickets())return;
+        if(ticketing==null || !ticketing.configuredSystems(tenant).contains(policy.ticketTarget()))
+            throw new IllegalArgumentException("Configure "+policy.ticketTarget().displayName()+" before choosing it for automation tickets");
+    }
     public List<Map<String,Object>> list(Tenant tenant) {return inTenant(tenant,()->jdbc.queryForList("select id,name,enabled,revision,config,next_run_at,updated_at from finding_automation_policies where tenant_id=? and deleted_at is null order by created_at,id",tenant.getId()));}
     public Map<String,Object> policy(Tenant tenant,UUID id) {
         var rows=jdbc.queryForList("select * from finding_automation_policies where tenant_id=? and id=? and deleted_at is null",tenant.getId(),id);
@@ -92,7 +113,7 @@ public class FindingAutomationStore {
         });
     }
     public UUID save(Tenant tenant,UUID id,FindingAutomationPolicy config) {return inTenant(tenant,()->{
-        validateScope(tenant,config);UUID key=id==null?UUID.randomUUID():id;
+        validateScope(tenant,config);validateTicketTarget(tenant,config);UUID key=id==null?UUID.randomUUID():id;
         if(id==null)jdbc.update("insert into finding_automation_policies(id,tenant_id,name,enabled,config,next_run_at) values(?,?,?,?,?::jsonb,case when ?::integer is null then null else now()+(? * interval '1 hour') end)",key,tenant.getId(),config.name(),config.enabled(),encode(config),config.scheduleHours(),config.scheduleHours());
         else {
             policy(tenant,id);
