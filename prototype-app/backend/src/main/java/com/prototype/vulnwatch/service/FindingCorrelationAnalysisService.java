@@ -258,7 +258,7 @@ public class FindingCorrelationAnalysisService {
      * exact version, is a more precise match than a CPE. Only HIGH/CRITICAL or KEV advisories qualify; host
      * applications matched by name, unknown versions and open-ended ranges stay applicable CVEs without a finding.
      */
-    private boolean isEligibleAiSoftwareAdvisory(
+    public boolean isEligibleAiSoftwareAdvisory(
             InventoryComponent component,
             PrecedenceResolverService.CandidateDecision decision
     ) {

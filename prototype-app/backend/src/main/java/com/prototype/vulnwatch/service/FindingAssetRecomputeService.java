@@ -263,7 +263,11 @@ public class FindingAssetRecomputeService {
                 if (finding == null && !isAutomaticFindingGenerationEnabled(policy)) {
                     continue;
                 }
-                if(findingAutomation!=null && !MaliciousAdvisories.isMalicious(vulnerability) && findingAutomation.controlled(tenant,component)) { activeKeys.add(key); continue; }
+                // An enabled policy creates new findings for its scope; existing findings keep their lifecycle, and malicious
+                // and AI-software advisories are always created here.
+                if(finding==null && findingAutomation!=null && !MaliciousAdvisories.isMalicious(vulnerability)
+                        && !findingCorrelationAnalysisService.isEligibleAiSoftwareAdvisory(component,findingSelected)
+                        && findingAutomation.controlled(tenant,component)) { activeKeys.add(key); continue; }
                 Finding candidate = findingCorrelationMutationService.createFinding(
                         tenant,
                         asset,
