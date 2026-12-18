@@ -225,18 +225,23 @@ public class OwnershipReadAdapter {
      * yet (the convention of {@link #filter}, {@link #forAllAssets} and {@link #coverage}), so it is reported as
      * REFRESHING and counted as stale. Claim staleness is not cached because it changes with time alone, so it is read
      * from the winning assignment's claims, as the live view computes it: stale when no active claim at the winning
-     * priority is still fresh.
+     * priority is still fresh. Materialize freshness and the cache projection once: inherited assignments must not
+     * trigger a correlated claim lookup for every finding subject.
      */
     private static final String COVERAGE_EFFECTIVE = """
-            , eff AS (
+            , fresh_assignments AS MATERIALIZED (
+                SELECT DISTINCT a.id
+                  FROM ownership_assignment a
+                  JOIN ownership_claim k ON k.subject_id = a.subject_id AND k.role = 'TECHNICAL_OWNER'
+                       AND k.status = 'ACTIVE' AND k.priority = a.winning_priority
+                       AND (k.stale_after IS NULL OR k.stale_after > now())
+            ), eff AS MATERIALIZED (
                 SELECT c.subject_id AS sid, c.ownership_status, c.owner_team_id,
-                       (c.assignment_id IS NOT NULL AND NOT EXISTS (
-                            SELECT 1 FROM ownership_assignment a
-                              JOIN ownership_claim k ON k.subject_id = a.subject_id AND k.role = 'TECHNICAL_OWNER' AND k.status = 'ACTIVE'
-                                   AND k.priority = a.winning_priority AND (k.stale_after IS NULL OR k.stale_after > now())
-                             WHERE a.id = c.assignment_id)) AS stale,
-                       (c.subject_id IS NULL OR c.invalidated_at IS NOT NULL) AS refreshing
-                  FROM ownership_effective_cache c WHERE c.role = 'TECHNICAL_OWNER'
+                       (c.assignment_id IS NOT NULL AND fresh.id IS NULL) AS stale,
+                       (c.invalidated_at IS NOT NULL) AS refreshing
+                  FROM ownership_effective_cache c
+                  LEFT JOIN fresh_assignments fresh ON fresh.id = c.assignment_id
+                 WHERE c.role = 'TECHNICAL_OWNER'
             )""";
 
     private static final String COVERAGE_CANONICAL_TAIL = """
