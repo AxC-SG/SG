@@ -484,6 +484,8 @@ export function connectFixtureFor(rawUrl, method = 'GET', body = null) {
   if (path === '/connectors/gcp-discovery') return ok(isGet ? gcpConfig : { ...gcpConfig, ...json, configured: true });
   if (path === '/connectors/gcp-discovery/targets') return ok(isGet ? [] : { id: 'gcp-target-new', enabled: true, ...json });
   if (path === '/connectors/jira-ticketing') return ok(isGet ? jiraConfig : { ...jiraConfig, ...json, configured: true });
+  // Ticket systems the tenant can raise tickets in: ServiceNow is configured in these fixtures, Jira is not.
+  if (path === '/ticketing/status') return ok({ activeProvider: 'servicenow', activeProviderName: 'ServiceNow', configuredProviders: ['servicenow'], overridden: [] });
   const patchConnector = path.match(/^\/connectors\/patch\/(sccm|intune|bigfix|tanium)$/);
   if (patchConnector) return ok(isGet ? patchConfig(patchConnector[1]) : { ...patchConfig(patchConnector[1]), ...json, configured: true });
 
