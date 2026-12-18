@@ -117,7 +117,7 @@ public class FindingAutomationExecutor {
                     candidate.setTitle(state.getComponent().getPackageName()+" remediation");candidate.setMatchedBy(state.getMatchedBy());candidate.setConfidenceScore(state.getConfidenceScore());
                     candidate.setFirstObservedAt(Instant.now());candidate.setLastObservedAt(Instant.now());candidate.setEvidence(store.encode(Map.of("automationPolicyId",run.get("policy_id"),"automationRunId",runId,"applicability",state.getApplicabilityState().name())));
                     risk.write(candidate,risk.evaluate(candidate,state.getVulnerability(),riskPolicy,Instant.now()),Instant.now());
-                    var result=sbom?groups.upsert(candidate):creation.upsert(tenant,identity,()->candidate,current->{
+                    FindingCreationService.ExistingFindingMutator mutator=current->{
                         if(protectedDecision(current))return FindingCreationService.UpsertAction.UNCHANGED;
                         boolean reopened=current.getStatus()==FindingStatus.AUTO_CLOSED;
                         if(reopened){current.setStatus(FindingStatus.OPEN);current.setDecisionState(FindingDecisionState.AFFECTED);current.setClosedAt(null);current.setClosedBy(null);current.setClosedReason(null);current.setClosedRuleId(null);}
@@ -129,14 +129,15 @@ public class FindingAutomationExecutor {
                         }catch(Exception error){throw new IllegalStateException("Cannot update finding evidence",error);}
                         risk.write(current,risk.evaluate(current,state.getVulnerability(),riskPolicy,Instant.now()),Instant.now());current.touch();
                         return reopened?FindingCreationService.UpsertAction.REOPENED:FindingCreationService.UpsertAction.UPDATED;
-                    });parent=result.finding();
+                    };
+                    var result=sbom?groups.upsert(candidate,mutator):creation.upsert(tenant,identity,()->candidate,mutator);parent=result.finding();
                     if(result.action()==FindingCreationService.UpsertAction.CREATED || (action!=FindingCreationService.UpsertAction.CREATED && result.action()==FindingCreationService.UpsertAction.REOPENED))action=result.action();
                     else if(action==FindingCreationService.UpsertAction.UNCHANGED)action=result.action();
                 }
                 workflow.appendEvent(parent,"FINDING_AUTOMATION_APPLIED","system","Tenant finding automation policy applied",Map.of("runId",runId.toString(),"policyId",run.get("policy_id").toString(),"revision",run.get("policy_revision"),"mode",policy.mode().name()));
                 subjects.linkFindings(List.of(parent.getId()));projections.refreshTenantWithSource(tenant);
             }
-            if(reason==null && parent!=null && policy.createServiceNowIncident()
+            if(reason==null && parent!=null && policy.createsTickets()
                     && (action==FindingCreationService.UpsertAction.CREATED || action==FindingCreationService.UpsertAction.REOPENED)) {
                 store.jdbc.update("insert into finding_automation_incidents(id,tenant_id,item_id,run_id,finding_id,action) values(?,?,?,?,?,?) on conflict(tenant_id,item_id) do nothing",
                     UUID.randomUUID(),tenant.getId(),item.get("id"),runId,parent.getId(),action.name());

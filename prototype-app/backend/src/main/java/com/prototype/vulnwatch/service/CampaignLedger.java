@@ -377,9 +377,9 @@ public class CampaignLedger {
         Snapshot s = snapshot();
         boolean cve = findingIds == null;
         // The create bound caps what create would link, so it caps the preview too.
-        linkFirst(s, "SELECT f.id FROM findings f WHERE " + (cve ? "f.vulnerability_id = ANY (?::uuid[]) AND " + eligible("f", includeExcepted)
+        linkFirst(s, "SELECT f.id FROM findings f WHERE " + (cve ? findingsOfAny("f") + " AND " + eligible("f", includeExcepted)
                 : "f.id = ANY (?::uuid[])") + " ORDER BY f.updated_at, f.id LIMIT " + CREATE_BOUND, array(cve ? vulnerabilityIds : findingIds));
-        String scope = cve ? "f.vulnerability_id = ANY (?::uuid[])" : "f.id = ANY (?::uuid[])";
+        String scope = cve ? findingsOfAny("f") : "f.id = ANY (?::uuid[])";
         String outcome = CampaignOutcomeClassifier.sql("f.status", "f.closed_reason", "f.exception_type", "false", "false");
         String eligible = cve ? "(x.outcome = 'OPEN'" + (includeExcepted ? " OR x.outcome IN (" + EXCEPTED_ELIGIBLE + ")" : "") + ")" : "true";
         Map<String, Long> excluded = new LinkedHashMap<>();
@@ -452,9 +452,24 @@ public class CampaignLedger {
 
     /** The scope of a CVE campaign: findings of its CVEs, or on components of the software added to it. Binds the campaign twice. */
     private static String scope(String f) {
-        return "(" + f + ".vulnerability_id IN (SELECT cv.vulnerability_id FROM campaign_vulnerabilities cv WHERE cv.campaign_id = ?)"
+        return "(" + f + ".id IN (SELECT x.id FROM campaign_vulnerabilities cv CROSS JOIN LATERAL (" + findingsOf("cv.vulnerability_id")
+                + ") x WHERE cv.campaign_id = ?)"
                 + " OR " + f + ".component_id IN (SELECT ic.id FROM inventory_components ic"
                 + " JOIN campaign_software cs ON cs.software_identity_id = ic.software_identity_id WHERE cs.campaign_id = ?))";
+    }
+
+    /**
+     * The findings of one vulnerability: those recorded against it, and application/package findings with an affected
+     * exposure to it (a grouped finding records only its strongest vulnerability).
+     */
+    private static String findingsOf(String vulnerability) {
+        return "SELECT fv.id FROM findings fv WHERE fv.vulnerability_id = " + vulnerability
+                + " UNION ALL SELECT e.finding_id FROM finding_exposures e WHERE e.vulnerability_id = " + vulnerability + " AND e.state = 'AFFECTED'";
+    }
+
+    /** Findings of any vulnerability in a bound uuid array. */
+    private static String findingsOfAny(String f) {
+        return f + ".id IN (SELECT x.id FROM unnest(?::uuid[]) v(id) CROSS JOIN LATERAL (" + findingsOf("v.id") + ") x)";
     }
 
     /** OPEN, plus suppressed, false-positive and accepted-risk findings when {@code includeExcepted} (§4.2). */

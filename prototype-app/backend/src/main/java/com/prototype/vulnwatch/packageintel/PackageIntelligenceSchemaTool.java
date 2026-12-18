@@ -7,6 +7,7 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 
 /** One-shot owner bootstrap; does not start an API, run feeds, or delete inventory. */
 public final class PackageIntelligenceSchemaTool {
+    private static final org.slf4j.Logger LOG=org.slf4j.LoggerFactory.getLogger(PackageIntelligenceSchemaTool.class);
     private PackageIntelligenceSchemaTool() { }
     public static void main(String[] args) throws Exception {
         if(args.length!=1 || !args[0].equals("install")) throw new IllegalArgumentException("Usage: PackageIntelligenceSchemaTool install");
@@ -21,7 +22,7 @@ public final class PackageIntelligenceSchemaTool {
                     while(rows.next()) schemas.add(rows.getString(1));
                 }
                 for(String schema:schemas) PackageIntelligenceSchema.installTenant(connection,schema);
-                connection.commit();System.out.println("PACKAGE_INTELLIGENCE_SCHEMA_READY tenants="+schemas.size()+" provider_default=disabled");
+                connection.commit();LOG.info("PACKAGE_INTELLIGENCE_SCHEMA_READY tenants={} provider_default=disabled",schemas.size());
             } catch(Exception e) {connection.rollback();throw e;}
         }
     }

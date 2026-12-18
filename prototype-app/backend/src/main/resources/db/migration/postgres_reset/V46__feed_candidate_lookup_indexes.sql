@@ -1,3 +1,4 @@
+-- migration-guard: platform-only
 -- Canonical-key pagination and eligibility checks must not scan the complete archive per EPSS page.
 CREATE INDEX IF NOT EXISTS intelligence_staged_observation_canonical_idx
     ON platform.intelligence_staged_records(canonical_id,sync_run_id)

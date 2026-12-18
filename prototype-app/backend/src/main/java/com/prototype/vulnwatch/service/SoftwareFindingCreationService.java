@@ -15,7 +15,7 @@ public class SoftwareFindingCreationService {
     @Transactional
     public FindingCreationService.UpsertResult upsert(Finding candidate,FindingCreationService.ExistingFindingMutator mutator) {
         Objects.requireNonNull(candidate);Objects.requireNonNull(mutator);
-        if(ApplicationComponentFindingService.eligibleKind(candidate))return applicationComponents.upsert(candidate);
+        if(ApplicationComponentFindingService.eligibleKind(candidate))return applicationComponents.upsert(candidate,mutator);
         var identity=FindingIdentity.software(candidate.getTenant().getId(),Objects.requireNonNull(candidate.getAsset(), "Software finding asset is required").getId(),
                 candidate.getComponent().getId(),candidate.getVulnerability().getId());
         return creation.upsert(candidate.getTenant(),identity,()->candidate,mutator);

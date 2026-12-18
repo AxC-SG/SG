@@ -50,7 +50,7 @@ class DeletedAiGridRuleRowsMigrationPostgresIntegrationTest {
         Tenant tenant = tenants.createTenant("Deleted Rule Rows Co", "deleted-rule-rows-co", "pilot", null);
         DriverManagerDataSource source = new DriverManagerDataSource(DATABASE.url(), DATABASE.username(), DATABASE.password());
         JdbcTemplate jdbc = new JdbcTemplate(source);
-        migrate(tenant, source, "108");
+        migrate(tenant, source, "102");
         String schema = '"' + tenant.getSchemaName() + '"';
         UUID artifact = UUID.randomUUID();
         jdbc.update("insert into " + schema + ".ai_security_artifacts (id, tenant_id, provider, provider_resource_id, artifact_type,"
@@ -78,7 +78,7 @@ class DeletedAiGridRuleRowsMigrationPostgresIntegrationTest {
                 + " 'POSTURE_FINDING', ?, '1.0.0', 'AUTO_CLOSED', 'NOT_AFFECTED', 'AI_SECURITY', 'ai-grid-policy', 1, 7, ?,"
                 + " now(), now(), now(), now())", finding, tenant.getId(), DELETED.get(0), evidence);
 
-        migrate(tenant, source, "109");
+        migrate(tenant, source, "103");
 
         for (String table : TABLES) {
             int expectedDeleted = "ai_grid_assessments".equals(table) ? 1 : 0;

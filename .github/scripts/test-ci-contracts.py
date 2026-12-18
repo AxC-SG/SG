@@ -37,13 +37,13 @@ class ContractsTest(unittest.TestCase):
             self.assertFalse(guard.is_runtime_data(path), path)
 
 
-    def test_historical_migration_header_exception_is_exact_and_keeps_sql_checks(self):
+    def test_every_platform_migration_needs_the_header_and_keeps_sql_checks(self):
         guard = module("check-tenant-ddl")
-        name = "V36__feed_candidate_lookup_indexes.sql"
+        name = "V46__feed_candidate_lookup_indexes.sql"
         raw = (ROOT / "prototype-app/backend/src/main/resources/db/migration/postgres_reset" / name).read_bytes()
         self.assertEqual(guard.migration_violations(name, raw), [])
-        self.assertIn("missing exact first-line platform-only header", guard.migration_violations(name, raw + b"\n-- changed"))
-        self.assertIn("missing exact first-line platform-only header", guard.migration_violations("V999__new.sql", raw))
+        headerless = raw.split(b"\n", 1)[1]
+        self.assertIn("missing exact first-line platform-only header", guard.migration_violations(name, headerless))
         self.assertIn("references tenant_default", guard.migration_violations(name, raw + b"\nALTER TABLE tenant_default.findings ADD COLUMN unsafe text;"))
 
     def test_signed_in_smoke_never_leaves_auth_state_in_public_artifacts(self):

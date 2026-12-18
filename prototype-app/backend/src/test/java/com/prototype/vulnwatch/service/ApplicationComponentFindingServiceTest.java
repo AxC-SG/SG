@@ -20,13 +20,20 @@ class ApplicationComponentFindingServiceTest {
     List<Finding> parents=new ArrayList<>(); List<FindingExposure> children=new ArrayList<>();
     Tenant tenant=new Tenant();
     ApplicationComponentFindingService service;
+    FindingWorkflowService workflow=mock(FindingWorkflowService.class);
+    EntityManager em=mock(EntityManager.class);
+    Set<UUID> campaignMembers=new HashSet<>();
     @BeforeEach void setup() {
         tenant.setId(UUID.randomUUID());
         JdbcTemplate creationJdbc=mock(JdbcTemplate.class);
         when(creationJdbc.queryForObject(anyString(),eq(Boolean.class),any(),any())).thenReturn(true);
-        service=new ApplicationComponentFindingService(findings,exposures,states,new ObjectMapper(),mock(EntityManager.class),mock(FindingWorkflowService.class));
+        doAnswer(call -> {Finding f=call.getArgument(0);f.setStatus(FindingStatus.OPEN);f.setClosedAt(null);f.setClosedReason(null);return null;}).when(workflow).reopenByObservation(any(),any(),any());
+        when(em.createNativeQuery(anyString())).thenAnswer(sql -> {
+            jakarta.persistence.Query query=mock(jakarta.persistence.Query.class);UUID[] bound=new UUID[1];
+            when(query.setParameter(eq(1),any())).thenAnswer(p -> {bound[0]=p.getArgument(1);return query;});
+            when(query.getSingleResult()).thenAnswer(r -> campaignMembers.contains(bound[0])?1L:0L);return query;});
+        service=new ApplicationComponentFindingService(findings,exposures,states,new ObjectMapper(),em,workflow);
         ReflectionTestUtils.setField(service,"creation",new FindingCreationService(findings,creationJdbc));
-        ReflectionTestUtils.setField(service,"suppressionMutations",mock(CanonicalSuppressionMutationService.class));
         ReflectionTestUtils.setField(service,"risk",mock(FindingRiskService.class));ReflectionTestUtils.setField(service,"policies",mock(RiskPolicyService.class));
         when(findings.saveAndFlush(any())).thenAnswer(call -> {Finding f=call.getArgument(0);if(f.getId()==null)ReflectionTestUtils.setField(f,"id",UUID.randomUUID());if(!parents.contains(f))parents.add(f);return f;});
         when(findings.findByTenant_IdAndAsset_IdAndPackageIdentityKey(any(),any(),any())).thenAnswer(call -> parents.stream().filter(f -> f.getTenant().getId().equals(call.getArgument(0)) && f.getAsset().getId().equals(call.getArgument(1)) && f.getPackageIdentityKey().equals(call.getArgument(2))).findFirst());
@@ -56,6 +63,37 @@ class ApplicationComponentFindingServiceTest {
         when(findings.findByAsset(c.getAsset())).thenReturn(List.of(legacy));when(states.findByTenant_IdAndComponent_Id(tenant.getId(),c.getId())).thenReturn(List.of(state));
         var parent=service.upsert(candidate(c,v)).finding();
         assertEquals(parent.getId(),legacy.getIntelligenceMergedIntoId());assertEquals(FindingStatus.AUTO_CLOSED,legacy.getStatus());assertEquals(FindingCloseReason.AUTO_DUPLICATE,legacy.getClosedReason());assertEquals(1,children.size());
+    }
+    Finding legacy(InventoryComponent c,Vulnerability v){var legacy=candidate(c,v);ReflectionTestUtils.setField(legacy,"id",UUID.randomUUID());when(findings.findByAsset(c.getAsset())).thenReturn(List.of(legacy));return legacy;}
+    @Test void foldLeavesAnAnalystDecisionOnItsOwnRecord() {
+        var c=component(app("kanra"),"1");var v=cve("CVE-1");var legacy=legacy(c,v);legacy.setStatus(FindingStatus.SUPPRESSED);
+        service.upsert(candidate(c,v));
+        assertNull(legacy.getIntelligenceMergedIntoId());assertEquals(FindingStatus.SUPPRESSED,legacy.getStatus());
+    }
+    @Test void foldLeavesAMemberOfARunningCampaignOnItsOwnRecord() {
+        var c=component(app("kanra"),"1");var v=cve("CVE-1");var legacy=legacy(c,v);campaignMembers.add(legacy.getId());
+        service.upsert(candidate(c,v));
+        assertNull(legacy.getIntelligenceMergedIntoId());assertEquals(FindingStatus.OPEN,legacy.getStatus());
+    }
+    @Test void foldMovesTheTicketToTheGroupedFinding() {
+        var c=component(app("kanra"),"1");var v=cve("CVE-1");var legacy=legacy(c,v);legacy.setIncidentId("INC0012");legacy.setIncidentProvider("SERVICENOW");
+        var parent=service.upsert(candidate(c,v)).finding();
+        assertEquals("INC0012",parent.getIncidentId());assertEquals("SERVICENOW",parent.getIncidentProvider());assertNull(legacy.getIncidentId());
+    }
+    @Test void clearedFindingIsClosedAsNotObserved() {
+        var c=component(app("kanra"),"1");Finding parent=service.upsert(candidate(c,cve("CVE-1"))).finding();
+        children.get(0).setState("CLEARED");service.refresh(parent);
+        assertEquals(FindingCloseReason.AUTO_NOT_OBSERVED,parent.getClosedReason());
+    }
+    @Test void suppressionStaysWhenANewExposureArrives() {
+        var c=component(app("kanra"),"1");Finding parent=service.upsert(candidate(c,cve("CVE-1"))).finding();parent.setStatus(FindingStatus.SUPPRESSED);
+        var result=service.upsert(candidate(c,cve("CVE-2")));
+        assertEquals(FindingStatus.SUPPRESSED,parent.getStatus());assertEquals(FindingCreationService.UpsertAction.UNCHANGED,result.action());assertEquals(2,children.size());
+    }
+    @Test void callerLifecycleRunsOnTheGroupedFinding() {
+        var c=component(app("kanra"),"1");service.upsert(candidate(c,cve("CVE-1")));
+        var result=service.upsert(candidate(c,cve("CVE-2")),existing -> FindingCreationService.UpsertAction.UNCHANGED);
+        assertEquals(FindingCreationService.UpsertAction.UNCHANGED,result.action());verify(workflow,never()).reopenByObservation(any(),any(),any());
     }
     @Test void identityKeepsNamespaceAndQualifiersWithoutVersion(){var c=component(app("app"),"1");c.setPurl("pkg:maven/org.example/acorn@1?type=jar");assertEquals("pkg:maven/org.example/acorn?type=jar",ApplicationComponentFindingService.identity(c));}
 }

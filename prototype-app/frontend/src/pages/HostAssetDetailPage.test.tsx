@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
+import { canonicalAssetsApi } from '../features/inventory/linking/api';
 import { renderWithProviders } from '../test/test-utils';
 import { HostAssetDetailPage } from './HostAssetDetailPage';
 
@@ -97,6 +98,16 @@ describe('HostAssetDetailPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('web-prod-01')).toBeInTheDocument();
     expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the Linked sources panel for the host', async () => {
+    vi.spyOn(api, 'getHostAssetDetail').mockResolvedValue(buildHostDetail());
+    const byAsset = vi.spyOn(canonicalAssetsApi, 'byAsset').mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<HostAssetDetailPage assetId="asset-1" />);
+
+    const panel = await screen.findByRole('region', { name: 'Linked sources' });
+    expect(within(panel).getByRole('heading', { name: 'Linked sources' })).toBeInTheDocument();
+    expect(byAsset).toHaveBeenCalledWith('asset-1');
   });
 
   it('renders the Ownership section label after data loads', async () => {
