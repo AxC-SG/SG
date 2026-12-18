@@ -2,31 +2,40 @@ package com.prototype.vulnwatch.packageintel;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.nio.ByteBuffer;
-import java.util.List;
-import java.util.concurrent.*;
-import java.util.concurrent.Flow;
-import java.net.URI;
+import com.prototype.vulnwatch.client.http.OutboundFailureContext;
+import com.prototype.vulnwatch.client.http.OutboundFailureDecision;
+import com.prototype.vulnwatch.client.http.OutboundHttpClient;
+import com.prototype.vulnwatch.client.http.OutboundPolicy;
+import com.prototype.vulnwatch.client.http.OutboundPolicyFactory;
+import java.io.IOException;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
+import java.util.List;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.stereotype.Component;
 
-/** Fixed-origin transport. Never follows provider-supplied links or redirects. */
+/**
+ * Fixed-origin deps.dev transport over the shared outbound client: the {@code deps-dev} allowlist entry, the
+ * private-address guard and no redirects. A provider-supplied link or redirect is never followed. One attempt per call;
+ * the package intelligence worker owns backoff, using the provider's Retry-After.
+ */
 @Component
 public class DepsDevClient {
+    static final String ORIGIN="https://api.deps.dev/v3/";
+    static final String PROVIDER="deps-dev";
     static final int MAX_BYTES=2_000_000;
-    private final HttpClient client;
+    private final OutboundHttpClient http;
+    private final OutboundPolicy policy;
     private final ObjectMapper mapper;
-    @org.springframework.beans.factory.annotation.Autowired
-    public DepsDevClient(ObjectMapper mapper) {
-        this(mapper,HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
-                .followRedirects(HttpClient.Redirect.NEVER).build());
+
+    public DepsDevClient(OutboundHttpClient http,OutboundPolicyFactory policies,ObjectMapper mapper) {
+        this.http=http;this.mapper=mapper;this.policy=policies.forProvider(PROVIDER,0L,1,0L);
     }
-    DepsDevClient(ObjectMapper mapper,HttpClient client) { this.mapper=mapper; this.client=client; }
     public JsonNode version(PackageCoordinate c) { return get(versionPath(c)); }
     public JsonNode advisory(String id) {
         if(id==null || !id.matches("[A-Za-z0-9._:-]{1,200}")) throw new IllegalArgumentException("Invalid advisory identifier");
@@ -48,33 +57,36 @@ public class DepsDevClient {
         return "systems/"+c.system()+"/packages/"+encode(c.name())+"/versions/"+encode(c.version());
     }
     private static String encode(String s) { return URLEncoder.encode(s,StandardCharsets.UTF_8).replace("+","%20"); }
+
     private JsonNode get(String path) {
-        try {
-            var response=client.send(HttpRequest.newBuilder(URI.create("https://api.deps.dev/v3/"+path))
-                    .timeout(Duration.ofSeconds(15)).header("Accept","application/json").GET().build(),ignored -> new BoundedBody());
-            if(response.statusCode()!=200) throw new ProviderFailure(response.statusCode(),retryAfter(response.headers().firstValue("Retry-After").orElse(""),java.time.Instant.now()));
-            JsonNode value=mapper.readTree(response.body());
-            if(value==null || !value.isObject()) throw new ProviderFailure(422);
-            return value;
-        } catch(ProviderFailure e) { throw e; }
-        catch(InterruptedException e) { Thread.currentThread().interrupt(); throw new ProviderFailure(503); }
-        catch(Exception e) { for(Throwable cause=e;cause!=null;cause=cause.getCause()) if(cause instanceof ProviderFailure failure) throw failure; throw new ProviderFailure(502); }
+        HttpHeaders headers=new HttpHeaders();headers.setAccept(List.of(MediaType.APPLICATION_JSON));
+        ResponseEntity<JsonNode> response=http.exchangeExtracted(ORIGIN+path,HttpMethod.GET,new HttpEntity<>(headers),this::read,MAX_BYTES,
+                "deps.dev request",policy,DepsDevClient::classify);
+        return response.getBody();
     }
-    static final class BoundedBody implements HttpResponse.BodySubscriber<byte[]> {
-        private final HttpResponse.BodySubscriber<byte[]> delegate=HttpResponse.BodySubscribers.ofByteArray();
-        private Flow.Subscription subscription;
-        private long bytes;
-        public CompletionStage<byte[]> getBody(){return delegate.getBody();}
-        public void onSubscribe(Flow.Subscription value){subscription=value;delegate.onSubscribe(value);}
-        public void onNext(List<ByteBuffer> buffers){
-            for(ByteBuffer buffer:buffers) bytes+=buffer.remaining();
-            if(bytes>MAX_BYTES){subscription.cancel();delegate.onError(new ProviderFailure(413));}
-            else delegate.onNext(buffers);
-        }
-        public void onError(Throwable error){delegate.onError(error);}
-        public void onComplete(){delegate.onComplete();}
+
+    private ResponseEntity<JsonNode> read(ClientHttpResponse response) throws IOException {
+        int status=response.getStatusCode().value();
+        if(status!=200) throw new ProviderFailure(status,retryAfter(response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER),java.time.Instant.now()));
+        if(response.getHeaders().getContentLength()>MAX_BYTES) throw new ProviderFailure(413);
+        byte[] body=response.getBody().readNBytes(MAX_BYTES+1);
+        if(body.length>MAX_BYTES) throw new ProviderFailure(413);
+        JsonNode value;
+        try { value=mapper.readTree(body); } catch(IOException e) { throw new ProviderFailure(422); }
+        if(value==null || !value.isObject()) throw new ProviderFailure(422);
+        return ResponseEntity.ok(value);
     }
+
+    static OutboundFailureDecision<ProviderFailure> classify(OutboundFailureContext context) {
+        for(Throwable cause=context.error();cause!=null;cause=cause.getCause())
+            if(cause instanceof ProviderFailure failure) return OutboundFailureDecision.fail(failure);
+        Integer status=context.statusCodeValue();
+        if(status!=null) return OutboundFailureDecision.fail(new ProviderFailure(status,retryAfter(context.retryAfterHeader(),java.time.Instant.now())));
+        return OutboundFailureDecision.fail(new ProviderFailure(context.isNetworkAccessError()?503:502));
+    }
+
     static long retryAfter(String value,java.time.Instant now) {
+        if(value==null) return 0;
         try {return Math.max(0,Long.parseLong(value.trim()));}
         catch(NumberFormatException e) {
             try {return Math.max(0,java.time.Duration.between(now,java.time.ZonedDateTime.parse(value,java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant()).getSeconds());}

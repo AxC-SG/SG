@@ -1,0 +1,19 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:6f1d5a52-7f0c-4b8e-9a51-2c4d1e0b7a10",
+  "version": 1,
+  "metadata": { "component": { "type": "application", "name": "nested-fixture-app", "version": "1.0.0" } },
+  "components": [
+    { "type": "library", "bom-ref": "lib-a-top", "name": "lib-a", "version": "1.0.0", "purl": "pkg:npm/lib-a@1.0.0" },
+    { "type": "library", "bom-ref": "lib-b", "name": "lib-b", "version": "2.0.0", "purl": "pkg:npm/lib-b@2.0.0",
+      "components": [
+        { "type": "library", "bom-ref": "minimatch-under-b", "name": "minimatch", "version": "10.2.4", "purl": "pkg:npm/minimatch@10.2.4" },
+        { "type": "library", "bom-ref": "lib-a-under-b", "name": "lib-a", "version": "1.0.0", "purl": "pkg:npm/lib-a@1.0.0" }
+      ] },
+    { "type": "library", "bom-ref": "lib-c", "name": "lib-c", "version": "3.0.0", "purl": "pkg:npm/lib-c@3.0.0",
+      "components": [
+        { "type": "library", "bom-ref": "minimatch-under-c", "name": "minimatch", "version": "10.2.4", "purl": "pkg:npm/minimatch@10.2.4" }
+      ] }
+  ]
+}

@@ -33,4 +33,8 @@ class FindingAutomationPolicyTest {
         assertThrows(IllegalArgumentException.class,()->new FindingAutomationCondition(FindingAutomationCondition.Field.ATTACK_VECTOR,FindingAutomationCondition.Operator.EQ,"INVALID"));
     }
 
+    @Test void ticketsNeedFindingCreation(){
+        assertThrows(IllegalArgumentException.class,()->new FindingAutomationPolicy("p",true,FindingAutomationPolicy.Mode.INVESTIGATE_ONLY,List.of(),List.of(),List.of("HIGH"),.9,
+            List.of(FindingAutomationPolicy.Trigger.MANUAL),null,List.of(FindingAutomationPolicy.Scope.SBOM_APPLICATIONS),List.of(),List.of(),List.of(),List.of(),com.prototype.vulnwatch.ticketing.TicketingSystem.JIRA));
+    }
 }

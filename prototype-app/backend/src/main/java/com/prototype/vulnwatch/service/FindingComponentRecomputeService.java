@@ -328,8 +328,11 @@ public class FindingComponentRecomputeService {
             final PrecedenceResolverService.CandidateDecision selectedForUpsert = findingSelected;
             final String evidenceForUpsert = evidence;
 
-            // Policy-controlled findings are created by durable jobs; retain observed exposure and lifecycle evidence.
-            if(findingAutomation!=null && !MaliciousAdvisories.isMalicious(vulnerability) && findingAutomation.controlled(tenant,component)) { activeVulnerabilityIds.add(vulnerability.getId()); continue; }
+            // An enabled policy creates new findings for its scope; existing findings keep their lifecycle, and malicious
+            // and AI-software advisories are always created here.
+            if(finding==null && findingAutomation!=null && !MaliciousAdvisories.isMalicious(vulnerability)
+                    && !findingCorrelationAnalysisService.isEligibleAiSoftwareAdvisory(component,selectedForUpsert)
+                    && findingAutomation.controlled(tenant,component)) { activeVulnerabilityIds.add(vulnerability.getId()); continue; }
             Finding candidate = findingCorrelationMutationService.createFinding(
                     tenant,
                     component.getAsset(),

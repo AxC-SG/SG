@@ -128,8 +128,12 @@ class FindingAssetRecomputeServiceTest {
         );
         verify(findingRepository).saveAll(existingFindings);
     }
-    @Test
-    void policyControlledObservedFindingIsNotClosedWhileCreationIsDeferred() {
+    private record Controlled(Tenant tenant, Asset asset, com.prototype.vulnwatch.domain.InventoryComponent component,
+            Finding finding, PrecedenceResolverService.CandidateDecision decision,
+            com.prototype.vulnwatch.automation.FindingAutomationStore automation) { }
+
+    /** One HOST component with one applicable CVE whose creation an enabled automation policy controls. */
+    private Controlled policyControlled(boolean existingFinding) {
         var tenant=new Tenant();tenant.setId(UUID.randomUUID());tenant.setName("tenant");
         var asset=new Asset();asset.setTenant(tenant);asset.setType(com.prototype.vulnwatch.domain.AssetType.HOST);asset.setState(AssetState.ACTIVE);asset.setIdentifier("host");
         var component=new com.prototype.vulnwatch.domain.InventoryComponent();component.setTenant(tenant);component.setAsset(asset);component.setPackageName("library");
@@ -144,15 +148,43 @@ class FindingAssetRecomputeServiceTest {
         var assessment=new ImpactEvaluationService.ImpactAssessment(com.prototype.vulnwatch.domain.ApplicabilityState.APPLICABLE,"confirmed","confirmed",com.prototype.vulnwatch.domain.ImpactState.IMPACTED,"confirmed","confirmed",true,FindingDecisionState.AFFECTED);
         var automation=org.mockito.Mockito.mock(com.prototype.vulnwatch.automation.FindingAutomationStore.class);
         org.springframework.test.util.ReflectionTestUtils.setField(findingAssetRecomputeService,"findingAutomation",automation);
-        when(automation.controlled(tenant,component)).thenReturn(true);
+        org.mockito.Mockito.lenient().when(automation.controlled(tenant,component)).thenReturn(true);
         when(inventoryComponentRepository.findByAssetAndComponentStatus(asset,InventoryComponentStatus.ACTIVE)).thenReturn(List.of(component));
-        when(findingRepository.findByAsset(asset)).thenReturn(List.of(finding));when(riskPolicyService.getOrCreate(tenant)).thenReturn(policy);
+        when(findingRepository.findByAsset(asset)).thenReturn(existingFinding ? List.of(finding) : List.of());when(riskPolicyService.getOrCreate(tenant)).thenReturn(policy);
         when(findingCorrelationAnalysisService.buildCandidateDecisionsByVulnerability(org.mockito.ArgumentMatchers.eq(component),org.mockito.ArgumentMatchers.anyList(),org.mockito.ArgumentMatchers.eq(policy))).thenReturn(java.util.Map.of(vulnerability.getId(),List.of(decision)));
+        if(!existingFinding) when(findingCorrelationAnalysisService.selectAutomaticFindingCandidate(org.mockito.ArgumentMatchers.eq(component),org.mockito.ArgumentMatchers.eq(resolution),org.mockito.ArgumentMatchers.anyList())).thenReturn(decision);
         when(precedenceResolverService.resolve(List.of(decision))).thenReturn(resolution);
         when(impactEvaluationService.evaluate(org.mockito.ArgumentMatchers.eq(resolution),org.mockito.ArgumentMatchers.eq(decision),org.mockito.ArgumentMatchers.any())).thenReturn(assessment);
-        assertEquals(1,findingAssetRecomputeService.recomputeForAsset(tenant,asset));assertEquals(FindingStatus.OPEN,finding.getStatus());
+        return new Controlled(tenant,asset,component,finding,decision,automation);
+    }
+
+    @Test
+    void policyControlledNewFindingIsLeftToThePolicyWorker() {
+        var fixture=policyControlled(false);
+        findingAssetRecomputeService.recomputeForAsset(fixture.tenant(),fixture.asset());
         org.mockito.Mockito.verifyNoInteractions(softwareFindingCreation);
-        verify(automation).triggered(tenant,com.prototype.vulnwatch.automation.FindingAutomationPolicy.Trigger.INVENTORY_EVALUATED);
+        verify(fixture.automation()).triggered(fixture.tenant(),com.prototype.vulnwatch.automation.FindingAutomationPolicy.Trigger.INVENTORY_EVALUATED);
+    }
+
+    @Test
+    void policyControlledExistingFindingKeepsItsLifecycle() {
+        var fixture=policyControlled(true);
+        when(softwareFindingCreation.upsert(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new FindingCreationService.UpsertResult(fixture.finding(),FindingCreationService.UpsertAction.UPDATED));
+        assertEquals(1,findingAssetRecomputeService.recomputeForAsset(fixture.tenant(),fixture.asset()));
+        assertEquals(FindingStatus.OPEN,fixture.finding().getStatus());
+        verify(softwareFindingCreation).upsert(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void aiSoftwareAdvisoryIsCreatedEvenWhenAPolicyControlsTheComponent() {
+        var fixture=policyControlled(false);
+        when(findingCorrelationAnalysisService.isEligibleAiSoftwareAdvisory(fixture.component(),fixture.decision())).thenReturn(true);
+        fixture.finding().setMatchedBy("PURL");fixture.finding().setRiskScore(8.8);fixture.finding().setConfidenceScore(.99);
+        when(softwareFindingCreation.upsert(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new FindingCreationService.UpsertResult(fixture.finding(),FindingCreationService.UpsertAction.CREATED));
+        findingAssetRecomputeService.recomputeForAsset(fixture.tenant(),fixture.asset());
+        verify(softwareFindingCreation).upsert(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.any());
     }
 
 }

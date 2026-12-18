@@ -51,21 +51,30 @@ public class OsvPlatformService {
 
   private com.prototype.vulnwatch.service.IntelligenceStagingService staging;
   private OsvObservationNormalizer normalizer;
-  @Autowired void configureNormalizer(OsvObservationNormalizer normalizer) { this.normalizer = normalizer; }
+  private FeedWatermarkService watermarks;
+  static final String CORRELATION_WATERMARK = "osv:correlation";
+  @Autowired void configureNormalizer(OsvObservationNormalizer normalizer, FeedWatermarkService watermarks) {
+    this.normalizer = normalizer; this.watermarks = watermarks;
+  }
   public record SyncResult(int fetched, int staged) {}
   public SyncResult syncDataset() {
     int[] count={0};
-    syncOsvAdvisories(value -> count[0]++);
+    Instant started = Instant.now();
+    // Records modified since the last completed run (one day of overlap) are normalized; the first run normalizes all.
+    Instant normalizeSince = watermarks == null ? null
+        : watermarks.completedUntil(CORRELATION_WATERMARK).map(until -> until.minus(java.time.Duration.ofDays(1))).orElse(null);
+    syncOsvAdvisories(value -> count[0]++, normalizeSince);
+    if (watermarks != null) watermarks.complete(CORRELATION_WATERMARK, started);
     return new SyncResult(count[0], count[0]);
   }
   @Autowired void configureStaging(com.prototype.vulnwatch.service.IntelligenceStagingService staging) { this.staging=staging; }
 
   @Transactional
   public void syncOsvAdvisories() {
-    syncOsvAdvisories(value -> {});
+    syncOsvAdvisories(value -> {}, null);
   }
 
-  private void syncOsvAdvisories(java.util.function.Consumer<OsvVulnerability> progress) {
+  private void syncOsvAdvisories(java.util.function.Consumer<OsvVulnerability> progress, Instant normalizeSince) {
     log.info("Starting OSV advisory sync");
 
     try {
@@ -80,7 +89,7 @@ public class OsvPlatformService {
           }
         }
         // Keep every affected package and range in affectedRanges and osvData.
-        saveOsvAdvisory(ecosystem, packageName, vuln);
+        saveOsvAdvisory(ecosystem, packageName, vuln, normalizeSince);
         progress.accept(vuln);
       });
 
@@ -94,6 +103,10 @@ public class OsvPlatformService {
   }
 
   public void saveOsvAdvisory(String ecosystem, String packageName, OsvVulnerability vuln) {
+    saveOsvAdvisory(ecosystem, packageName, vuln, null);
+  }
+
+  private void saveOsvAdvisory(String ecosystem, String packageName, OsvVulnerability vuln, Instant normalizeSince) {
     try {
       String severity = vuln.getDatabase_specific() == null ? "UNKNOWN" : vuln.getDatabase_specific().getSeverity();
       if ("MODERATE".equalsIgnoreCase(severity)) severity = "MEDIUM";
@@ -134,7 +147,9 @@ public class OsvPlatformService {
           else for(String ghsa:ghsas) createEquivalence(cve,ghsa,vuln.getId(),"structured_alias");
         }
       }
-      if (normalizer != null) normalizer.stage(vuln);
+      if (normalizer != null && (normalizeSince == null || vuln.getModified() == null || !vuln.getModified().isBefore(normalizeSince))) {
+        normalizer.stage(vuln);
+      }
       log.debug("Saved OSV advisory: {}", vuln.getId());
 
     } catch (Exception e) {

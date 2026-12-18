@@ -104,7 +104,8 @@ class BomApplicationPostgresIntegrationTest {
             // Finish work explicitly so qualification covers the persisted result, not just enqueue.
             for(int i=0;i<10;i++) evaluations.batch(tenant);
             assertEquals(4,jdbc.queryForObject("select count(distinct j.bom_id) from bom_evaluation_jobs j join bom_ingestion_records b on b.id=j.bom_id where b.asset_id=? and b.status='ACTIVE' and j.status='SUCCEEDED'",Integer.class,frontend.applicationId()));
-            assertEquals("EVALUATED_WITH_GAPS",inventory.getApplicationRisk(tenant).stream().filter(a -> a.assetId().equals(frontend.applicationId().toString())).findFirst().orElseThrow().evaluationStatus());
+            // Exact packages with no candidate advisory are NO_MATCH, not a gap (BomEvaluationService), so this fixture evaluates clean.
+            assertEquals("EVALUATED",inventory.getApplicationRisk(tenant).stream().filter(a -> a.assetId().equals(frontend.applicationId().toString())).findFirst().orElseThrow().evaluationStatus());
         });
         assertEquals(1,applications.list(tenant).stream().filter(a -> a.id().equals(frontend.applicationId())).count());
     }

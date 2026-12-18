@@ -18,6 +18,7 @@ describe('Tenant finding automation', () => {
   vi.spyOn(api, 'saveFindingAutomationPolicy').mockResolvedValue({id:'policy-two'});
   vi.spyOn(api, 'executeFindingAutomation').mockResolvedValue({id:'run-one'});
   vi.spyOn(api, 'previewFindingAutomation').mockResolvedValue([]);
+  vi.spyOn(api, 'getTicketingProviderStatus').mockResolvedValue({activeProvider:null,activeProviderName:null,configuredProviders:[],overridden:[]});
  });
  afterEach(() => vi.restoreAllMocks());
  it('loads policies from the server and queues execution without a browser investigation', async () => {
@@ -72,17 +73,28 @@ describe('Tenant finding automation', () => {
   await waitFor(()=>expect(api.saveFindingAutomationPolicy).toHaveBeenCalledWith(null,expect.objectContaining({conditions:[{field:'DESCRIPTION',operator:'CONTAINS',value:'remote execution'},{field:'EXPLOIT_AVAILABLE',operator:'EQ',value:'true'},{field:'PATCH_AVAILABLE',operator:'EQ',value:'true'},{field:'ATTACK_VECTOR',operator:'EQ',value:'NETWORK'},{field:'ATTACK_COMPLEXITY',operator:'EQ',value:'LOW'}]})));
  });
 
- it('saves ServiceNow delivery and clears it for investigation-only rules',async()=>{
+ it('offers only configured ticket systems and saves the chosen one',async()=>{
+  vi.mocked(api.getTicketingProviderStatus).mockResolvedValue({activeProvider:'jira',activeProviderName:'Jira',configuredProviders:['jira','servicenow'],overridden:['servicenow']});
   renderWithProviders(ui());fireEvent.click(await screen.findByRole('button',{name:'+ New Auto Investigation Rule'}));
-  fireEvent.change(screen.getByLabelText('Rule name'),{target:{value:'ServiceNow rule'}});
-  const incident=screen.getByLabelText('Create ServiceNow incident');expect(incident).not.toBeChecked();fireEvent.click(incident);
+  fireEvent.change(screen.getByLabelText('Rule name'),{target:{value:'Ticket rule'}});
+  const target=screen.getByLabelText('Ticket system');await waitFor(()=>expect(target).not.toBeDisabled());
+  expect(Array.from((target as HTMLSelectElement).options).map(o=>o.textContent)).toEqual(['No tickets','Jira','ServiceNow']);
+  fireEvent.change(target,{target:{value:'JIRA'}});
   fireEvent.click(screen.getByRole('button',{name:'Create Rule'}));
-  await waitFor(()=>expect(api.saveFindingAutomationPolicy).toHaveBeenCalledWith(null,expect.objectContaining({createServiceNowIncident:true})));
+  await waitFor(()=>expect(api.saveFindingAutomationPolicy).toHaveBeenCalledWith(null,expect.objectContaining({ticketTarget:'JIRA'})));
  });
- it('does not offer incidents without finding creation',async()=>{
+ it('shows a blank, disabled ticket choice when no ticketing integration is configured',async()=>{
   renderWithProviders(ui());fireEvent.click(await screen.findByRole('button',{name:'+ New Auto Investigation Rule'}));
-  fireEvent.click(screen.getByLabelText('Create ServiceNow incident'));fireEvent.click(screen.getByLabelText('Create findings'));
-  expect(screen.getByLabelText('Create ServiceNow incident')).toBeDisabled();expect(screen.getByLabelText('Create ServiceNow incident')).not.toBeChecked();
+  const target=screen.getByLabelText('Ticket system') as HTMLSelectElement;
+  expect(await screen.findByText(/No ticketing integration is configured/)).toBeInTheDocument();
+  expect(target).toBeDisabled();expect(Array.from(target.options).map(o=>o.textContent)).toEqual(['']);
+ });
+ it('does not offer tickets without finding creation',async()=>{
+  vi.mocked(api.getTicketingProviderStatus).mockResolvedValue({activeProvider:'servicenow',activeProviderName:'ServiceNow',configuredProviders:['servicenow'],overridden:[]});
+  renderWithProviders(ui());fireEvent.click(await screen.findByRole('button',{name:'+ New Auto Investigation Rule'}));
+  const target=screen.getByLabelText('Ticket system') as HTMLSelectElement;await waitFor(()=>expect(target).not.toBeDisabled());
+  fireEvent.change(target,{target:{value:'SERVICENOW'}});fireEvent.click(screen.getByLabelText('Create findings'));
+  expect(target).toBeDisabled();expect(target.value).toBe('');
  });
 
 });

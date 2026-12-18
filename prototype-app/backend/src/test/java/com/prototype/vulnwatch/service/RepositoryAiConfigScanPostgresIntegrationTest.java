@@ -27,7 +27,7 @@ import com.prototype.vulnwatch.repo.InventoryComponentRepository;
 import com.prototype.vulnwatch.repo.RiskPolicyRepository;
 import com.prototype.vulnwatch.domain.SyncRun;
 import com.prototype.vulnwatch.repo.SyncRunRepository;
-import com.prototype.vulnwatch.service.vulningestion.OsvCorrelationProjector;
+import com.prototype.vulnwatch.service.vulningestion.OsvObservationNormalizer;
 import com.prototype.vulnwatch.service.vulningestion.VulnerabilitySyncRunService;
 import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
 import com.prototype.vulnwatch.support.ReviewedIntelligenceTestSupport;
@@ -74,7 +74,7 @@ class RepositoryAiConfigScanPostgresIntegrationTest {
 
     @MockitoBean private GithubApiClient github;
     @Autowired private SbomIngestionService ingestion;
-    @Autowired private OsvCorrelationProjector projector;
+    @Autowired private OsvObservationNormalizer normalizer;
     @Autowired private FindingService findingService;
     @Autowired private TenantService tenantService;
     @Autowired private AssetRepository assetRepository;
@@ -91,7 +91,7 @@ class RepositoryAiConfigScanPostgresIntegrationTest {
     private String cve;
 
     @BeforeEach
-    void reset() {
+    void reset() throws Exception {
         jdbcTemplate.execute("TRUNCATE TABLE tenant_default.assets CASCADE");
         Tenant tenant = tenantService.getDefaultTenant();
         RiskPolicy policy = riskPolicyRepository.findByTenant(tenant).orElseGet(() -> {
@@ -112,7 +112,7 @@ class RepositoryAiConfigScanPostgresIntegrationTest {
                 .summary("Prompt injection runs tools").modified(Instant.parse("2026-12-01T00:00:00Z"))
                 .affected(List.of(affected)).build();
         var run = runs.createRunningRun("OSV");
-        projector.project(record, "{}", "HIGH", 8.1, null);
+        normalizer.stage(withSeverity(record, "HIGH"));
         runs.completeRun(run, "completed", 1, 1, 0, 0, null);
         ReviewedIntelligenceTestSupport.publishAll(context);
     }
@@ -238,5 +238,13 @@ class RepositoryAiConfigScanPostgresIntegrationTest {
         return inventoryComponentRepository.findByAsset(asset).stream()
                 .filter(component -> component.getComponentStatus() == InventoryComponentStatus.ACTIVE)
                 .collect(Collectors.toMap(InventoryComponent::getPurl, component -> component, (a, b) -> a));
+    }
+
+    /** The advisory's declared severity, as OSV carries it in database_specific. */
+    private static OsvVulnerability withSeverity(OsvVulnerability record, String severity) {
+        var declared = new com.prototype.vulnwatch.client.http.OsvApiClient.OsvDatabaseSpecific();
+        declared.setSeverity(severity);
+        record.setDatabase_specific(declared);
+        return record;
     }
 }

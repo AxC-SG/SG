@@ -1,7 +1,9 @@
 export type AutomationTrigger = 'MANUAL' | 'SBOM_EVALUATED' | 'INVENTORY_EVALUATED' | 'INTELLIGENCE_UPDATED' | 'SCHEDULE';
 export type AutomationScope = 'SOFTWARE_ASSETS' | 'SBOM_APPLICATIONS';
 export type AutomationCondition = { field: 'DESCRIPTION' | 'SEVERITY' | 'CVSS' | 'EPSS' | 'EXPLOIT_AVAILABLE' | 'KEV' | 'PATCH_AVAILABLE' | 'ATTACK_VECTOR' | 'ATTACK_COMPLEXITY' | 'CVE_ID' | 'SOURCE'; operator: 'EQ' | 'NE' | 'GTE' | 'LTE' | 'CONTAINS'; value: string };
-export type AutomationPolicy = { createServiceNowIncident?: boolean;
+export type AutomationTicketTarget = 'SERVICENOW' | 'JIRA';
+/** ticketTarget: the ticket system for findings the policy creates or reopens; null raises no tickets. */
+export type AutomationPolicy = { ticketTarget?: AutomationTicketTarget | null;
   name: string; enabled: boolean; mode: 'CREATE_FINDINGS' | 'INVESTIGATE_THEN_CREATE' | 'INVESTIGATE_ONLY';
   applicationIds: string[]; packageNames: string[]; severities: string[];
   minimumConfidence: number; triggers: AutomationTrigger[]; scheduleHours: number | null;

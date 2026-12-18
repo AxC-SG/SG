@@ -26,9 +26,9 @@ class IntelligenceSourceCapabilitiesTest {
     }
 
     @Test
-    void publicDatasetOsvCanBeSelectedByTenantPolicy() {
+    void fullDatasetOsvCanBeSelectedByTenantPolicy() {
         var osv = IntelligenceSourceCapabilities.require("OSV");
-        assertEquals("PUBLIC_DATASET", osv.acquisitionScope());
+        assertEquals("FULL_DATASET", osv.acquisitionScope());
         assertTrue(osv.tenantPolicySelectable());
         assertEquals("CURRENT_DAILY_CSV", IntelligenceSourceCapabilities.require("EPSS").acquisitionScope());
         assertTrue(IntelligenceSourceCapabilities.require("NVD").tenantPolicySelectable());

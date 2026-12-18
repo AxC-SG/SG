@@ -164,16 +164,18 @@ class BomIngestControllerPostgresIntegrationTest {
     }
 
     @Test
-    void sameSerialWithDifferentContentIsRejectedRatherThanSilentlyDropped() throws Exception {
+    void sameSerialWithDifferentContentIsANewVersionNotSilentlyDropped() throws Exception {
         String app = "serial-" + UUID.randomUUID().toString().substring(0, 8);
         String serial = UUID.randomUUID().toString();
         mockMvc.perform(push("SBOM", "application/json", cycloneDx(app, serial, "left-pad"), "?bomType=SBOM"))
                 .andExpect(status().isCreated());
 
-        JsonNode error = json(mockMvc.perform(push("SBOM", "application/json",
+        // Only identical content is UNCHANGED; a changed document under the same serial is ingested as the new version.
+        JsonNode next = json(mockMvc.perform(push("SBOM", "application/json",
                         cycloneDx(app, serial, "left-pad", "right-pad"), "?bomType=SBOM"))
-                .andExpect(status().isConflict()).andReturn());
-        assertEquals("DUPLICATE_SERIAL_NUMBER", error.path("code").asText());
+                .andExpect(status().is2xxSuccessful()).andReturn());
+        assertEquals(2, next.path("componentCount").asInt());
+        org.junit.jupiter.api.Assertions.assertNotEquals("UNCHANGED", next.path("action").asText());
     }
 
     @Test

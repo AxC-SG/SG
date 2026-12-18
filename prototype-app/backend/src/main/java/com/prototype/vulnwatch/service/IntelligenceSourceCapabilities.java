@@ -14,7 +14,7 @@ public final class IntelligenceSourceCapabilities {
             new Capability("GHSA", "ADVISORY", "FILTERED_PAGINATED_API", true),
             new Capability("KEV", "EXPLOITATION_SIGNAL", "CURRENT_FEED", true),
             new Capability("DEPS_DEV", "PACKAGE_ADVISORY_EVIDENCE", "PUBLIC_PACKAGE_DEMAND", true),
-            new Capability("OSV", "ADVISORY", "PUBLIC_DATASET", true),
+            new Capability("OSV", "ADVISORY", "FULL_DATASET", true),
             new Capability("EPSS", "PROBABILITY_SIGNAL", "CURRENT_DAILY_CSV", true),
             new Capability("CSAF_MICROSOFT", "VENDOR_ADVISORY", "DOCUMENT_DISCOVERY", true),
             new Capability("CSAF_REDHAT", "VENDOR_ADVISORY", "DOCUMENT_DISCOVERY", true),

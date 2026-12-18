@@ -29,7 +29,7 @@ import com.prototype.vulnwatch.repo.FindingRepository;
 import com.prototype.vulnwatch.repo.InventoryComponentRepository;
 import com.prototype.vulnwatch.repo.RiskPolicyRepository;
 import com.prototype.vulnwatch.repo.SbomUploadRepository;
-import com.prototype.vulnwatch.service.vulningestion.OsvCorrelationProjector;
+import com.prototype.vulnwatch.service.vulningestion.OsvObservationNormalizer;
 import com.prototype.vulnwatch.service.vulningestion.VulnerabilitySyncRunService;
 import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
 import com.prototype.vulnwatch.support.ReviewedIntelligenceTestSupport;
@@ -73,7 +73,7 @@ class MaliciousPackageCorrelationPostgresIntegrationTest {
         registry.add("DB_PASSWORD", DATABASE::password);
     }
 
-    @Autowired private OsvCorrelationProjector projector;
+    @Autowired private OsvObservationNormalizer normalizer;
     @Autowired private FindingService findingService;
     @Autowired private FindingQueryService findingQueryService;
     @Autowired private FindingWorkflowService findingWorkflowService;
@@ -94,7 +94,7 @@ class MaliciousPackageCorrelationPostgresIntegrationTest {
     private String maliciousId;
 
     @BeforeEach
-    void reset() {
+    void reset() throws Exception {
         jdbcTemplate.execute("TRUNCATE TABLE tenant_default.assets CASCADE");
         Tenant tenant = tenantService.getDefaultTenant();
         RiskPolicy policy = riskPolicyRepository.findByTenant(tenant).orElseGet(() -> {
@@ -113,7 +113,7 @@ class MaliciousPackageCorrelationPostgresIntegrationTest {
                 .modified(Instant.parse("2026-12-01T00:00:00Z")).affected(List.of(affected)).build();
         // Staged by a real OSV run and published through the reviewed pipeline, as in production.
         var run = runs.createRunningRun("OSV");
-        projector.project(record, "{}", null, null, null);
+        normalizer.stage(record);
         runs.completeRun(run, "completed", 1, 1, 0, 0, null);
         ReviewedIntelligenceTestSupport.publishAll(context);
     }

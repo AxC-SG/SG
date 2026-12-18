@@ -46,7 +46,7 @@ class OsvCorrelationPostgresIntegrationTest {
             try {
                 context.getBean(IntelligenceStagingService.class).append("OSV","OSV-no-affected-fixture",null,"osv",payload,"VALID");
                 var pkg=com.prototype.vulnwatch.client.http.OsvApiClient.OsvPackage.builder()
-                        .ecosystem("Registry"+"x".repeat(73)).name("p".repeat(281)).build();
+                        .ecosystem("npm").name("p".repeat(281)).build();
                 var affected=new com.prototype.vulnwatch.client.http.OsvApiClient.OsvAffected();affected.setPackage_info(pkg);
                 var range=new com.prototype.vulnwatch.client.http.OsvApiClient.OsvRange();range.setType("SEMVER");
                 range.setEvents(List.of(new com.prototype.vulnwatch.client.http.OsvApiClient.OsvEvent("0",null,null),
@@ -113,11 +113,12 @@ class OsvCorrelationPostgresIntegrationTest {
     private void verifySource(String source) throws Exception {
         var datasetRest = new RestTemplate();
         var server=MockRestServiceServer.bindTo(datasetRest).build();
+        // OSV republishes GitHub advisories, which the GHSA feed owns, so the OSV archive fixture has its own ID.
         String fixture = """
-            {"id":"GHSA-test-abcd-1234","aliases":["CVE-2026-999991"],"summary":"Range regression",
+            {"id":"%s","aliases":["CVE-2026-999991"],"summary":"Range regression",
              "modified":"2026-12-01T00:00:00Z","affected":[{"package":{"ecosystem":"npm","name":"cross-spawn"},
              "ranges":[{"type":"SEMVER","events":[{"introduced":"7.0.0"},{"fixed":"7.1.0"}]}]}]}
-            """;
+            """.formatted("GHSA".equals(source) ? "GHSA-test-abcd-1234" : "OSV-test-abcd-1234");
         var bytes=new java.io.ByteArrayOutputStream();
         try(var zip=new java.util.zip.ZipOutputStream(bytes)) {
             zip.putNextEntry(new java.util.zip.ZipEntry("record.json"));

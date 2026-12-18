@@ -1,5 +1,8 @@
 package com.prototype.vulnwatch.automation;
 
+import com.prototype.vulnwatch.ticketing.TicketingProviderRegistry;
+import com.prototype.vulnwatch.ticketing.TicketingSystem;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.service.*;
@@ -28,23 +31,42 @@ public class FindingAutomationStore {
         if(current!=null && !current.equals(tenant.getId()))throw new IllegalStateException("Automation cannot switch tenants");
         return schemas.run(tenant,()->new TransactionTemplate(transactions).execute(status->work.get()));
     }
-    public boolean managed(Tenant tenant,UUID component) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-            select exists(select 1 from bom_component_contributions c join bom_sources s on s.id=c.source_id and s.tenant_id=c.tenant_id
-            where c.tenant_id=? and c.inventory_component_id=? and c.contribution_state='SUPPORTED' and s.bom_type='SBOM' and s.state='ACTIVE')
-            """,Boolean.class,tenant.getId(),component));
+    /** The active SBOM sources whose current document supports this component; empty when none does. */
+    Set<UUID> sbomSources(Tenant tenant,UUID component) {
+        return new HashSet<>(jdbc.queryForList("""
+            select distinct s.id from bom_component_contributions c join bom_sources s on s.id=c.source_id and s.tenant_id=c.tenant_id
+            where c.tenant_id=? and c.inventory_component_id=? and c.contribution_state='SUPPORTED' and s.bom_type='SBOM' and s.state='ACTIVE'
+            """,UUID.class,tenant.getId(),component));
     }
     public void triggered(UUID tenantId,Trigger trigger) {
         Tenant tenant=new Tenant();tenant.setId(tenantId);triggered(tenant,trigger);
     }
     public List<Map<String,Object>> response(List<Map<String,Object>> rows) {
         for(var row:rows)for(String key:List.of("config","snapshot","investigation"))if(row.get(key)!=null) {
-            try{row.put(key,json.readTree(row.get(key).toString()));}catch(Exception error){throw new IllegalStateException("Invalid stored automation data",error);}
+            // Policies are returned as read, so one saved under the ServiceNow flag shows its ServiceNow target.
+            try{row.put(key,"investigation".equals(key)?json.readTree(row.get(key).toString()):json.valueToTree(decode(row.get(key))));}catch(Exception error){throw new IllegalStateException("Invalid stored automation data",error);}
         }
         return rows;
     }
     public String encode(Object value) {try{return json.writeValueAsString(value);}catch(Exception e){throw new IllegalArgumentException("Invalid automation policy",e);}}
-    public FindingAutomationPolicy decode(Object value) {try{return json.readValue(value.toString(),FindingAutomationPolicy.class);}catch(Exception e){throw new IllegalArgumentException("Invalid automation policy",e);}}
+    public FindingAutomationPolicy decode(Object value) {
+        try{
+            var node=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(value.toString());
+            // Policies saved before the ticket target choice stored a ServiceNow flag; it meant ServiceNow.
+            var legacy=node.remove("createServiceNowIncident");
+            if(legacy!=null && legacy.asBoolean() && !node.hasNonNull("ticketTarget"))node.put("ticketTarget",TicketingSystem.SERVICENOW.name());
+            return json.treeToValue(node,FindingAutomationPolicy.class);
+        }catch(Exception e){throw new IllegalArgumentException("Invalid automation policy",e);}
+    }
+    private TicketingProviderRegistry ticketing;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    void setTicketing(TicketingProviderRegistry ticketing){this.ticketing=ticketing;}
+    /** A ticket target must be a system this tenant has configured. */
+    void validateTicketTarget(Tenant tenant,FindingAutomationPolicy policy) {
+        if(!policy.createsTickets())return;
+        if(ticketing==null || !ticketing.configuredSystems(tenant).contains(policy.ticketTarget()))
+            throw new IllegalArgumentException("Configure "+policy.ticketTarget().displayName()+" before choosing it for automation tickets");
+    }
     public List<Map<String,Object>> list(Tenant tenant) {return inTenant(tenant,()->jdbc.queryForList("select id,name,enabled,revision,config,next_run_at,updated_at from finding_automation_policies where tenant_id=? and deleted_at is null order by created_at,id",tenant.getId()));}
     public Map<String,Object> policy(Tenant tenant,UUID id) {
         var rows=jdbc.queryForList("select * from finding_automation_policies where tenant_id=? and id=? and deleted_at is null",tenant.getId(),id);
@@ -65,17 +87,33 @@ public class FindingAutomationStore {
         "software",jdbc.queryForList("select distinct s.id,s.display_name as name,s.vendor from platform.software_identities s join inventory_components c on c.software_identity_id=s.id where c.tenant_id=? and c.component_status='ACTIVE' order by name,s.id",tenant.getId()),
         "bomSources",jdbc.queryForList("select s.id,s.asset_id,a.name as asset_name,s.source_reference,s.supplier from bom_sources s join assets a on a.id=s.asset_id and a.tenant_id=s.tenant_id where s.tenant_id=? and s.bom_type='SBOM' and s.state='ACTIVE' and a.state='ACTIVE' and a.type='APPLICATION' order by a.name,s.id",tenant.getId())
     ));}
+    /**
+     * Whether an enabled finding-creating policy owns creation for this component, so correlation leaves new findings
+     * to the policy worker. A tenant with no such policy keeps automatic creation. The scope test is the one
+     * {@link FindingAutomationCandidates} applies.
+     */
     public boolean controlled(com.prototype.vulnwatch.domain.Tenant tenant,com.prototype.vulnwatch.domain.InventoryComponent component) {
-        if(managed(tenant,component.getId()))return true;
-        if(component.getAsset()==null || component.getAsset().getType()==com.prototype.vulnwatch.domain.AssetType.APPLICATION)return false;
-        return jdbc.queryForList("select config from finding_automation_policies where tenant_id=? and enabled and deleted_at is null",String.class,tenant.getId()).stream().map(this::decode)
-            .anyMatch(p->p.scopes().contains(FindingAutomationPolicy.Scope.SOFTWARE_ASSETS)
-                && (p.assetIds().isEmpty() || p.assetIds().contains(component.getAsset().getId()))
-                && (p.packageNames().isEmpty() || p.packageNames().contains(component.getPackageName()))
-                && (p.softwareIdentityIds().isEmpty() || (component.getSoftwareIdentity()!=null && p.softwareIdentityIds().contains(component.getSoftwareIdentity().getId()))));
+        var asset=component.getAsset();
+        if(asset==null)return false;
+        var policies=jdbc.queryForList("select config from finding_automation_policies where tenant_id=? and enabled and deleted_at is null",String.class,tenant.getId())
+            .stream().map(this::decode).filter(FindingAutomationPolicy::createsFindings).toList();
+        if(policies.isEmpty())return false;
+        boolean application=asset.getType()==com.prototype.vulnwatch.domain.AssetType.APPLICATION;
+        Set<UUID> sources=application?sbomSources(tenant,component.getId()):Set.of();
+        UUID identity=component.getSoftwareIdentity()==null?null:component.getSoftwareIdentity().getId();
+        return policies.stream().anyMatch(p->{
+            boolean inScope=application
+                ? p.scopes().contains(FindingAutomationPolicy.Scope.SBOM_APPLICATIONS) && !sources.isEmpty()
+                    && (p.applicationIds().isEmpty() || p.applicationIds().contains(asset.getId()))
+                    && (p.bomSourceIds().isEmpty() || p.bomSourceIds().stream().anyMatch(sources::contains))
+                : p.scopes().contains(FindingAutomationPolicy.Scope.SOFTWARE_ASSETS)
+                    && (p.assetIds().isEmpty() || p.assetIds().contains(asset.getId()));
+            return inScope && (p.packageNames().isEmpty() || p.packageNames().contains(component.getPackageName()))
+                && (p.softwareIdentityIds().isEmpty() || (identity!=null && p.softwareIdentityIds().contains(identity)));
+        });
     }
     public UUID save(Tenant tenant,UUID id,FindingAutomationPolicy config) {return inTenant(tenant,()->{
-        validateScope(tenant,config);UUID key=id==null?UUID.randomUUID():id;
+        validateScope(tenant,config);validateTicketTarget(tenant,config);UUID key=id==null?UUID.randomUUID():id;
         if(id==null)jdbc.update("insert into finding_automation_policies(id,tenant_id,name,enabled,config,next_run_at) values(?,?,?,?,?::jsonb,case when ?::integer is null then null else now()+(? * interval '1 hour') end)",key,tenant.getId(),config.name(),config.enabled(),encode(config),config.scheduleHours(),config.scheduleHours());
         else {
             policy(tenant,id);
