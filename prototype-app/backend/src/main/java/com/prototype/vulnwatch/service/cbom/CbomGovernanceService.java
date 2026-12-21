@@ -37,10 +37,6 @@ public class CbomGovernanceService {
     }
 
     private CbomRiskEngine riskEngine = new CbomRiskEngine(new ObjectMapper());
-    private CbomRelationshipRepository relationships;
-
-    @org.springframework.beans.factory.annotation.Autowired(required=false)
-    public void setRelationships(CbomRelationshipRepository value){this.relationships=value;}
     private CbomIngestionService ingestion;
     private com.prototype.vulnwatch.repo.BomIngestionRecordRepository boms;
 
@@ -67,7 +63,9 @@ public class CbomGovernanceService {
         try{current=packages.resolve(config,Instant.now());}catch(RuntimeException unsupported){current=null;}
         Map<String,Integer> currentParameters=read(config);
         List<CbomComponent> active=components.findByTenant_IdAndActiveTrueOrderByNameAsc(tenant.getId());
-        int[] projected=counts(active,p),now=counts(active,currentParameters);
+        int[] projected=counts(active,new CbomRiskEngine.RuleContext(CbomRiskEngine.RuleParameters.from(p),target,disabled(target,request)));
+        int[] now=current==null?new int[]{0,0}:counts(active,new CbomRiskEngine.RuleContext(
+                CbomRiskEngine.RuleParameters.from(currentParameters),current,disabled(current,config)));
         Map<String,String> before=new LinkedHashMap<>(),after=new LinkedHashMap<>();
         if(current!=null)current.rules().forEach(r->before.put(r.id(),r.mode()));
         target.rules().forEach(r->after.put(r.id(),r.mode()));
@@ -95,13 +93,32 @@ public class CbomGovernanceService {
         return count;
     }
 
-    private int[] counts(List<CbomComponent> active,Map<String,Integer> p){
-        CbomRiskEngine.RuleParameters parameters=CbomRiskEngine.RuleParameters.from(p);
-        int rsa=0,expiring=0;
-        for(CbomComponent c:active)for(var finding:riskEngine.evaluate(c,parameters)){
-            if("CBOM-RSA-SMALL-KEY".equals(finding.getRuleId()))rsa++;
+    /** Weak-key and expiring-certificate counts; both rules read only the component's own fields. */
+    private int[] counts(List<CbomComponent> active,CbomRiskEngine.RuleContext context){
+        int weakKey=0,expiring=0;
+        for(CbomComponent c:active)for(var finding:riskEngine.evaluate(c,context).findings()){
+            if("CBOM-WEAK-KEY".equals(finding.getRuleId()))weakKey++;
             if("CBOM-CERT-EXPIRING".equals(finding.getRuleId()))expiring++;}
-        return new int[]{rsa,expiring};
+        return new int[]{weakKey,expiring};
+    }
+
+    /** Disabled rules a request asks for; only optional rules of the package can be disabled. */
+    private static Set<String> disabled(CbomRulePackageRegistry.RulePackage pkg,RuleConfigurationRequest request){
+        Set<String> result=new java.util.LinkedHashSet<>();
+        if(request==null||request.disabledRuleIds()==null)return result;
+        for(String id:request.disabledRuleIds()){
+            var rule=pkg.rule(id).orElseThrow(()->new IllegalArgumentException("Unknown rule: "+id));
+            if(!rule.optional())throw new IllegalArgumentException("Mandatory rule "+id+" cannot be disabled");
+            result.add(id);
+        }
+        return result;
+    }
+
+    private static Set<String> disabled(CbomRulePackageRegistry.RulePackage pkg,CbomRuleConfiguration config){
+        Set<String> result=new java.util.LinkedHashSet<>();
+        if(config.getDisabledRuleIds()!=null)for(String id:config.getDisabledRuleIds())
+            if(pkg.rule(id).filter(CbomRulePackageRegistry.Rule::optional).isPresent())result.add(id);
+        return result;
     }
 
     @Transactional
@@ -120,6 +137,8 @@ public class CbomGovernanceService {
         }
         CbomRulePackageRegistry.RulePackage target=target(tenant,request);
         Map<String,Integer> parameters=validate(target,request);
+        Set<String> disabledRules=disabled(target,request);
+        config.setDisabledRuleIds(disabledRules.toArray(new String[0]));
         config.setVersionPolicy(policy);config.setPinnedVersion("PINNED".equals(policy)?request.pinnedVersion():null);
         config.setPinState("CURRENT");config.setDeprecationNoticeAt(null);config.setUpgradeRequiredAt(null);
         config.setParametersJson(write(parameters));config.setUpdatedBy(actor.userId());config.touch();configs.save(config);
@@ -128,38 +147,6 @@ public class CbomGovernanceService {
                 "{\"reevaluatedCboms\":"+reevaluated+"}");
         audit.record("cbom.rules.updated","tenant",tenant.getId().toString(),"{\"reason\":"+quote(reason)+",\"versionPolicy\":\""+policy+"\",\"version\":"+quote(target.version())+"}");
         return response(tenant,config);
-    }
-
-    /**
-     * Post-quantum readiness of active cryptographic assets, using the shared classifier and the
-     * declared relationships so keys and protocols take the outcome of the algorithms they use.
-     */
-    @Transactional(readOnly=true)
-    public PqcReadiness pqc(Tenant tenant){
-        List<CbomComponent> values=components.findByTenant_IdAndActiveTrueOrderByNameAsc(tenant.getId());
-        Map<UUID,CbomComponent> byId=new HashMap<>();values.forEach(c->byId.put(c.getId(),c));
-        Map<UUID,List<UUID>> uses=new HashMap<>();
-        if(relationships!=null&&!values.isEmpty())for(CbomRelationship edge:relationships.findAdjacent(tenant.getId(),byId.keySet(),null)){
-            if("COMPONENT".equals(edge.getSourceType())&&"COMPONENT".equals(edge.getTargetType())&&!"APPLICATION_USES".equals(edge.getRelationshipType()))
-                uses.computeIfAbsent(edge.getSourceId(),k->new ArrayList<>()).add(edge.getTargetId());
-        }
-        Map<CbomQuantumClassifier.Readiness,Integer> counts=new EnumMap<>(CbomQuantumClassifier.Readiness.class);
-        List<ComponentReadiness> rows=new ArrayList<>();
-        for(CbomComponent c:values){
-            CbomQuantumClassifier.Result result=CbomQuantumClassifier.classify(c,uses,byId);
-            counts.merge(result.readiness(),1,Integer::sum);
-            String priority=switch(result.readiness()){
-                case QUANTUM_VULNERABLE -> (c.getSensitivity()!=null&&!c.getSensitivity().isBlank())?"HIGH":"MEDIUM";
-                case CLASSICALLY_WEAK -> "HIGH";
-                default -> "LOW";
-            };
-            rows.add(new ComponentReadiness(c.getId(),c.getName(),c.getPrimitive(),result.readiness().name(),priority,result.reason()));
-        }
-        rows.sort(Comparator.comparing((ComponentReadiness v)->"HIGH".equals(v.migrationPriority())?0:"MEDIUM".equals(v.migrationPriority())?1:2).thenComparing(ComponentReadiness::name));
-        return new PqcReadiness(values.size(),counts.getOrDefault(CbomQuantumClassifier.Readiness.QUANTUM_VULNERABLE,0),
-                counts.getOrDefault(CbomQuantumClassifier.Readiness.PQC_READY,0),counts.getOrDefault(CbomQuantumClassifier.Readiness.UNKNOWN,0),
-                rows.stream().limit(100).toList(),counts.getOrDefault(CbomQuantumClassifier.Readiness.QUANTUM_SAFE,0),
-                counts.getOrDefault(CbomQuantumClassifier.Readiness.CLASSICALLY_WEAK,0));
     }
 
     @Transactional(readOnly=true)
@@ -215,7 +202,8 @@ public class CbomGovernanceService {
         List<SelectionHistory> history=lifecycle.history(tenant.getId(),20).stream()
                 .map(h->new SelectionHistory(h.id(),h.action(),h.fromVersion(),h.toVersion(),h.versionPolicy(),h.actor(),h.reason(),h.impactJson(),h.createdAt())).toList();
         return new RuleConfiguration(c.getPackageId(),c.getVersionPolicy(),c.getPinnedVersion(),read(c),c.getVersion(),c.getUpdatedBy(),
-                effective,c.getPinState(),remediation(c),versions,history,rules(tenant,c,now));
+                effective,c.getPinState(),remediation(c),versions,history,rules(tenant,c,now),
+                c.getDisabledRuleIds()==null?List.of():List.of(c.getDisabledRuleIds()));
     }
     /** Rules of the package that evaluates this workspace, with its thresholds filled in and its open findings counted. */
     private List<PackageRule> rules(Tenant tenant,CbomRuleConfiguration c,Instant now){
@@ -230,8 +218,9 @@ public class CbomGovernanceService {
                 "certificateExpiryWarningDays",String.valueOf(parameters.certificateExpiryWarningDays()));
         Map<String,Long> open=new HashMap<>();
         for(Object[] row:findings.countOpenByRule(tenant.getId()))open.put((String)row[0],((Number)row[1]).longValue());
+        Set<String> off=disabled(pkg,c);
         return pkg.rules().stream().map(r->new PackageRule(r.id(),r.version(),r.mode(),r.title(),r.severity(),r.category(),
-                fill(r.condition(),values),fill(r.recommendation(),values),open.getOrDefault(r.id(),0L))).toList();
+                fill(r.condition(),values),fill(r.recommendation(),values),open.getOrDefault(r.id(),0L),!off.contains(r.id()))).toList();
     }
 
     private static String fill(String template,Map<String,String> values){

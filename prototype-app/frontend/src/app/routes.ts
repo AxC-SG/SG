@@ -8,6 +8,7 @@ export type AppTab =
   | 'findings'
   | 'fix-intelligence'
   | 'policies'
+  | 'cbom-policies'
   | 'platform-policies'
   | 'operations'
   | 'vuln-repo'
@@ -213,6 +214,8 @@ export function pathForTab(tab: AppTab): string {
       return '/fix-intelligence';
     case 'policies':
       return '/policies';
+    case 'cbom-policies':
+      return '/cbom-policies';
     case 'platform-policies':
       return pathForPlatformView('ai-policies');
     case 'operations':
@@ -467,6 +470,7 @@ export function activeTabForPath(pathname: string): AppTab {
   if (pathname.startsWith('/findings')) return 'findings';
   if (pathname.startsWith('/fix-intelligence')) return 'fix-intelligence';
   if (pathname.startsWith('/policies')) return 'policies';
+  if (pathname.startsWith('/cbom-policies')) return 'cbom-policies';
   if (pathname.startsWith('/operations')) return 'operations';
   if (pathname.startsWith('/vulnerability-intelligence')) return 'vuln-repo';
   if (pathname.startsWith('/vuln-repo/campaigns')) return 'campaigns';
@@ -495,6 +499,7 @@ export type NavDestination =
   | 'inventory'
   | 'ai-inventory'
   | 'policies'
+  | 'cbom-policies'
   | 'operations'
   | 'connect'
   | 'configurations'
@@ -514,6 +519,7 @@ export function navDestinationForPath(pathname: string): NavDestination | null {
   if (under(pathname, '/inventory/ai')) return 'ai-inventory';
   if (under(pathname, '/inventory')) return 'inventory';
   if (under(pathname, '/policies')) return 'policies';
+  if (under(pathname, '/cbom-policies')) return 'cbom-policies';
   if (under(pathname, '/operations')) return 'operations';
   if (under(pathname, '/connect')) return 'connect';
   if (under(pathname, '/configurations')) return 'configurations';
@@ -542,6 +548,8 @@ export function routeTitleForPath(pathname: string): string {
       return 'AI Findings';
     case 'policies':
       return 'Policies';
+    case 'cbom-policies':
+      return 'CBOM and PQC Policies';
     case 'admin':
       return 'Tenant Administration';
     case 'platform':
@@ -571,6 +579,8 @@ export function titleForTab(tab: AppTab): string {
       return 'Fix Intelligence';
     case 'policies':
       return 'AI Policies';
+    case 'cbom-policies':
+      return 'CBOM and PQC Policies';
     case 'platform-policies':
       return 'Policy Distribution';
     case 'operations':

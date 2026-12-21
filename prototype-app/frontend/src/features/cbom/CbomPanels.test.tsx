@@ -39,7 +39,7 @@ const DETAIL: CbomComponentDetail = {
   },
   claims: [{ claimPath: '/cryptoProperties/0/primitive', assuranceLevel: 'DECLARED', evidenceState: 'SUPPORTED', explanation: 'Cryptographic primitive is declared.' }],
   findings: [{
-    id: 'f-1', ruleId: 'CBOM-RSA-SMALL-KEY', ruleVersion: '1', severity: 'HIGH', riskClass: 'KEY_MANAGEMENT', title: 'RSA key size below 2048 bits',
+    id: 'f-1', ruleId: 'CBOM-WEAK-KEY', ruleVersion: '1', severity: 'HIGH', riskClass: 'KEY_MANAGEMENT', title: 'RSA key size below 2048 bits',
     detail: 'Below baseline.', evidence: null, recommendation: 'Rotate to RSA-3072.', status: 'OPEN', evidenceState: 'SUPPORTED',
     firstSeenAt: null, lastSeenAt: null,
     canonical: { id: 'cf-1', displayId: 'F-42', status: 'OPEN', assigneeName: 'alice', dueAt: null, suppressedUntil: null },
@@ -54,7 +54,7 @@ const DIFF: CbomSemanticDiff = {
   componentChanges: [{ changeType: 'CHANGED', identity: 'bom-ref:rsa', name: 'RSA signer', assetType: 'ALGORITHM', baselineComponentId: 'c-0',
     currentComponentId: 'c-1', fields: [{ field: 'keySize', category: 'ALGORITHM', before: '1024', after: '3072' }], riskBefore: 8, riskAfter: 2 }],
   assuranceChanges: [],
-  findingOutcomes: [{ outcome: 'REMEDIATED', identity: 'bom-ref:rsa', componentName: 'RSA signer', ruleId: 'CBOM-RSA-SMALL-KEY',
+  findingOutcomes: [{ outcome: 'REMEDIATED', identity: 'bom-ref:rsa', componentName: 'RSA signer', ruleId: 'CBOM-WEAK-KEY',
     title: 'RSA key size below 2048 bits', severityBefore: 'HIGH', severityAfter: null, baselineFindingId: 'f-0', currentFindingId: null, canonicalStatus: null }],
   ambiguous: [{ identity: 'natural:x', baselineMatches: 2, currentMatches: 1 }],
   posture: { openBefore: 3, openAfter: 1, riskBefore: 10, riskAfter: 4 },

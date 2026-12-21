@@ -43,7 +43,7 @@ public class CbomVisibilityService {
     public static final int TOTAL_CAP = 10_000;
     public static final int MAX_TREND_DAYS = 365;
     private static final Set<String> SEVERITIES = Set.of("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO");
-    private static final Set<String> ASSET_TYPES = Set.of("ALGORITHM", "CERTIFICATE", "PROTOCOL", "RELATED_CRYPTO_MATERIAL", "UNKNOWN");
+    private static final Set<String> ASSET_TYPES = Set.of("ALGORITHM", "CERTIFICATE", "PROTOCOL", "RELATED_CRYPTO_MATERIAL", "LIBRARY");
     private static final Set<String> EVIDENCE_STATES = Set.of("SUPPORTED", "WITHDRAWN", "CONFLICTING", "LEGACY_UNKNOWN");
     private static final String OPEN_SUPPORTED = "r.status = 'OPEN' AND r.evidence_state <> 'WITHDRAWN' AND c.active";
 
@@ -340,9 +340,13 @@ public class CbomVisibilityService {
         InventoryItem item = found.get(0);
         Map<String, Object> properties = jdbc.queryForObject("""
                 SELECT bom_ref, component_fingerprint, description, component_type, parameter_set_identifier, padding, state, format,
-                       transmission, sensitivity, used_in, not_before, issuer, subject, serial_number, signature_algorithm, key_usage,
+                       transmission, sensitivity, used_in, not_before, issuer, subject, oid, mode, algorithm_family, certificate_format, quantum_class, crypto_function_class,
+                       crypto_functions, classical_security_level, nist_quantum_security_level, cipher_suites::text AS cipher_suites,
+                       execution_environment, implementation_platform, certification_levels, material_id, serial_number,
+                       library_purl, library_version,
+                       (SELECT r.name FROM cbom_components r WHERE r.id = c.algorithm_ref_id) AS algorithm_ref_name,
                        active, created_at, updated_at
-                  FROM cbom_components WHERE id = ?
+                  FROM cbom_components c WHERE c.id = ?
                 """, (rs, row) -> {
                     Map<String, Object> values = new LinkedHashMap<>();
                     var meta = rs.getMetaData();
@@ -351,6 +355,9 @@ public class CbomVisibilityService {
                         if (value instanceof java.sql.Date d) value = d.toLocalDate();
                         else if (value instanceof Timestamp t) value = t.toInstant();
                         else if (value instanceof java.time.OffsetDateTime o) value = o.toInstant();
+                        else if (value instanceof java.sql.Array array) value = textArray(array);
+                        if ("cipher_suites".equals(meta.getColumnLabel(i)) && value instanceof String json) value = jsonOrNull(json);
+                        if (value instanceof java.util.List<?> list && list.isEmpty()) value = null;
                         if (value != null) values.put(camel(meta.getColumnLabel(i)), value);
                     }
                     return values;
@@ -416,6 +423,23 @@ public class CbomVisibilityService {
     }
     private static BigDecimal scale(BigDecimal value, int places) { return value == null ? null : value.setScale(places, RoundingMode.HALF_UP); }
     private static Instant instant(Timestamp value) { return value == null ? null : value.toInstant(); }
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    private static List<String> textArray(java.sql.Array array) throws java.sql.SQLException {
+        Object[] items = (Object[]) array.getArray();
+        List<String> out = new java.util.ArrayList<>(items.length);
+        for (Object item : items) if (item != null) out.add(item.toString());
+        return out;
+    }
+
+    private static Object jsonOrNull(String json) {
+        try {
+            return JSON.readTree(json);
+        } catch (java.io.IOException e) {
+            return null;
+        }
+    }
+
     private static String camel(String snake) {
         StringBuilder out = new StringBuilder();
         boolean upper = false;

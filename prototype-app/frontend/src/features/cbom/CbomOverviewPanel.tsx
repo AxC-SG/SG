@@ -1,3 +1,4 @@
+import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { AsyncSection } from '../../components/AsyncSection';
@@ -5,6 +6,9 @@ import { MetricValue } from '../../components/MetricValue';
 import { StatCard } from '../../components/StatCard';
 import { formatDate, percent, titleCase } from './labels';
 import type { CbomTrendPoint } from './types';
+import { Link } from 'react-router-dom';
+import { PQC_STATE_LABELS, PQC_STATE_ORDER } from './labels';
+import { ReadinessBar } from './readiness/ReadinessParts';
 
 const TREND_DAYS = 90;
 
@@ -43,10 +47,11 @@ export function CbomOverviewPanel() {
               <StatCard title="Open high" value={overview.risk.openHigh} tone={overview.risk.openHigh > 0 ? 'warn' : 'neutral'} caption="Supported CBOM findings" />
               <StatCard title="Production assets at risk" value={overview.risk.productionAssetsWithCriticalOrHigh}
                 tone={overview.risk.productionAssetsWithCriticalOrHigh > 0 ? 'critical' : 'neutral'} caption={`${overview.risk.assetsWithCriticalOrHigh} assets in any environment`} />
-              <StatCard title="Quantum-vulnerable" value={overview.pqc.quantumVulnerableComponents} caption={`${overview.pqc.quantumVulnerableFindings} open PQC findings`} />
               <StatCard title="Overdue crypto findings" value={overview.remediation.overdue} tone={overview.remediation.overdue > 0 ? 'warn' : 'neutral'} caption={`${overview.remediation.open} open in the Findings queue`} />
               <StatCard title="Suppressed" value={overview.remediation.suppressed} caption={`${overview.remediation.suppressionsExpiringIn30Days} expire within 30 days`} />
             </div>
+
+            <ApplicationReadinessCard />
 
             <div className="cbom-overview-grid">
               <section className="panel" aria-labelledby="cbom-assurance-heading">
@@ -132,6 +137,35 @@ function TrendSection({ points, pending, failed, onRetry }: { points?: CbomTrend
             </tbody>
           </table>
         </div>
+      </AsyncSection>
+    </section>
+  );
+}
+
+/** Application PQC readiness (mock screen 5): counts per state, the segmented bar, HNDL and crypto-blind lines. */
+function ApplicationReadinessCard() {
+  const summaryQuery = useQuery({ queryKey: ['cbom', 'readiness-summary', {}], queryFn: () => api.getCbomApplicationSummary({}) });
+  const summary = summaryQuery.data;
+  return (
+    <section className="panel" aria-labelledby="cbom-app-readiness-heading">
+      <h3 id="cbom-app-readiness-heading">Application PQC readiness</h3>
+      <AsyncSection state={summaryQuery.isPending ? 'pending' : summaryQuery.isError ? 'error' : summary && summary.applications > 0 ? 'ready' : 'empty'}
+        loadingLabel="Loading application readiness…" errorMessage="Application readiness could not be loaded."
+        onRetry={() => void summaryQuery.refetch()} retryLabel="Retry application readiness" retrying={summaryQuery.isFetching}
+        emptyMessage="No application readiness yet. It appears after an application's first CBOM or SBOM is ingested.">
+        {summary && (
+          <>
+            <ReadinessBar states={summary.states} />
+            <dl className="cbom-definition-list">
+              {PQC_STATE_ORDER.map((state) => (
+                <React.Fragment key={state}><dt>{PQC_STATE_LABELS[state]}</dt><dd>{summary.states[state] ?? 0}</dd></React.Fragment>
+              ))}
+              <dt>Exposed to harvest now, decrypt later</dt><dd>{summary.hndlExposed}</dd>
+              <dt>Crypto-blind (no CBOM)</dt><dd>{summary.states.NO_CRYPTO_EVIDENCE ?? 0}</dd>
+            </dl>
+            <Link to="/inventory/bom-inventory?bomView=app-readiness">Open application readiness</Link>
+          </>
+        )}
       </AsyncSection>
     </section>
   );

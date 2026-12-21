@@ -2,23 +2,26 @@
  "packageId": "test-pack",
  "version": "1.0.0",
  "title": "Test pack 1.0.0",
- "evaluatorMajor": 1,
+ "evaluatorMajor": 2,
  "evaluatorVersion": "1.0",
  "rules": [
   {
    "id": "A",
    "version": 1,
-   "mode": "mandatory"
+   "mode": "mandatory",
+   "severity": "MEDIUM"
   },
   {
    "id": "B",
    "version": 1,
-   "mode": "mandatory"
+   "mode": "mandatory",
+   "severity": "MEDIUM"
   },
   {
    "id": "C",
    "version": 1,
-   "mode": "enabled"
+   "mode": "optional",
+   "severity": "MEDIUM"
   }
  ],
  "parameters": {
@@ -28,5 +31,6 @@
    "min": 1,
    "max": 10
   }
- }
+ },
+ "identities": []
 }

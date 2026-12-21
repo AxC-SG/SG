@@ -72,8 +72,15 @@ public class CbomOperationsMetrics {
         if (registry != null) registry.counter("cbom.mirror.repair.failures").increment();
     }
 
-    public void recordBackfillEnqueued(int enqueued) {
-        if (registry != null) registry.counter("cbom.assessment.backfill.enqueued").increment(enqueued);
+    /** One document's classification and rule pass: components evaluated and the time it took. */
+    public void recordEvaluation(int components, long nanos) {
+        if (registry == null || components <= 0 || nanos < 0) return;
+        registry.counter("cbom.ingest.components").increment(components);
+        registry.timer("cbom.ingest.evaluation.duration").record(Duration.ofNanos(nanos));
+    }
+
+    public void recordReassessmentEnqueued(int enqueued) {
+        if (registry != null) registry.counter("cbom.assessment.reassessment.enqueued").increment(enqueued);
     }
 
     long oldestQueuedAgeSeconds() { return oldestQueuedAgeSeconds.get(); }

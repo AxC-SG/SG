@@ -71,6 +71,16 @@ public class CbomRiskFinding {
 
     private String recommendation;
 
+    /** Migration deadline under the tenant's PQC policy profile; null when the remediation SLA applies. */
+    @Column(name = "due_date")
+    private java.time.LocalDate dueDate;
+
+    @Column(name = "profile_id", length = 64)
+    private String profileId;
+
+    @Column(name = "recommended_replacement", length = 300)
+    private String recommendedReplacement;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private CbomFindingStatus status = CbomFindingStatus.OPEN;
@@ -114,6 +124,12 @@ public class CbomRiskFinding {
     public void setSeverity(CbomRiskSeverity severity) { this.severity = severity; }
     public String getTitle() { return title; }
     public void setTitle(String title) { this.title = title; }
+    public java.time.LocalDate getDueDate() { return dueDate; }
+    public void setDueDate(java.time.LocalDate dueDate) { this.dueDate = dueDate; }
+    public String getProfileId() { return profileId; }
+    public void setProfileId(String profileId) { this.profileId = profileId; }
+    public String getRecommendedReplacement() { return recommendedReplacement; }
+    public void setRecommendedReplacement(String recommendedReplacement) { this.recommendedReplacement = recommendedReplacement; }
     public String getDetail() { return detail; }
     public void setDetail(String detail) { this.detail = detail; }
     public String getEvidence() { return evidence; }

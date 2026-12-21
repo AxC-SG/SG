@@ -20,7 +20,8 @@ export function CbomRulesPanel() {
 
   React.useEffect(() => {
     if (config && !draft) {
-      setDraft({ versionPolicy: config.versionPolicy, pinnedVersion: config.pinnedVersion, parameters: { ...config.parameters }, reason: '' });
+      setDraft({ versionPolicy: config.versionPolicy, pinnedVersion: config.pinnedVersion, parameters: { ...config.parameters },
+        disabledRuleIds: [...config.disabledRuleIds], reason: '' });
     }
   }, [config, draft]);
 
@@ -91,8 +92,8 @@ export function CbomRulesPanel() {
               {preview && previewed && (
                 <div className="notice" role="status">
                   <div>
-                    Impact over {preview.result.activeComponents} active components: RSA key-size findings {preview.result.currentRsaFindings}
-                    {' → '}{preview.result.projectedRsaFindings}; expiring-certificate findings {preview.result.currentExpiringCertificateFindings}
+                    Impact over {preview.result.activeComponents} active components: weak-key findings {preview.result.currentWeakKeyFindings}
+                    {' → '}{preview.result.projectedWeakKeyFindings}; expiring-certificate findings {preview.result.currentExpiringCertificateFindings}
                     {' → '}{preview.result.projectedExpiringCertificateFindings}.
                   </div>
                   <div>Package {preview.result.fromVersion ?? 'none'} → {preview.result.toVersion}
@@ -117,20 +118,33 @@ export function CbomRulesPanel() {
             <section aria-labelledby="cbom-package-rules">
               <h4 id="cbom-package-rules">Rules in this package ({config.rules.length})</h4>
               <p className="panel-caption">
-                Mandatory rules always run. Rules marked “On by default” are part of the baseline; turning them off per workspace is not available yet.
-                Thresholds shown are this workspace&apos;s current values.
+                Mandatory rules always run. A tenant administrator can switch optional rules off for this workspace; the change is
+                previewed and activated with the rest of the configuration. Thresholds shown are this workspace&apos;s current values.
               </p>
               <div className="table-scroll">
                 <table className="data-table">
                   <thead>
-                    <tr><th>Rule</th><th>Severity</th><th>Mode</th><th>Category</th><th>When it fires</th><th>Recommended fix</th><th>Open findings</th></tr>
+                    <tr><th>Rule</th><th>Severity</th><th>Mode</th><th>Runs</th><th>Category</th><th>When it fires</th><th>Recommended fix</th><th>Open findings</th></tr>
                   </thead>
                   <tbody>
                     {config.rules.map((rule) => (
                       <tr key={rule.id}>
                         <td><strong>{rule.title ?? rule.id}</strong><div className="panel-caption mono">{rule.id} v{rule.version}</div></td>
                         <td>{rule.severity ? <span className={`status-badge ${severityBadgeClass(rule.severity)}`}>{rule.severity}</span> : '—'}</td>
-                        <td>{rule.mode === 'mandatory' ? 'Mandatory' : rule.mode === 'enabled' ? 'On by default' : 'Optional'}</td>
+                        <td>{rule.mode === 'mandatory' ? 'Mandatory' : 'Optional'}</td>
+                        <td>
+                          {rule.mode === 'mandatory' ? 'Always' : (
+                            <label>
+                              <input type="checkbox" disabled={!isTenantAdmin || busy}
+                                checked={!draft.disabledRuleIds.includes(rule.id)}
+                                aria-label={`Run ${rule.title ?? rule.id}`}
+                                onChange={(event) => setDraft({ ...draft, disabledRuleIds: event.target.checked
+                                  ? draft.disabledRuleIds.filter((id) => id !== rule.id)
+                                  : [...draft.disabledRuleIds, rule.id] })} />
+                              {' '}{draft.disabledRuleIds.includes(rule.id) ? 'Off' : 'On'}
+                            </label>
+                          )}
+                        </td>
                         <td>{titleCase(rule.category)}</td>
                         <td>{rule.condition ?? '—'}</td>
                         <td>{rule.recommendation ?? '—'}</td>

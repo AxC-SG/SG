@@ -649,6 +649,8 @@ public class BomIngestionOrchestrator {
             findingsGenerated = inventoryResult.findingsGenerated();
             record.setComponentCount(componentCount);
             bomRecordRepository.save(record);
+            // SBOM crypto libraries move an application's library status and CBOM coverage.
+            cbomIngestionService.refreshSoftwareReadiness(tenant, record.getAssetId());
         }
 
         if (bomType == BomType.AI_BOM) {

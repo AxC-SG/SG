@@ -4,6 +4,8 @@ import { api, type ApplicationRiskSummary } from '../../api/client';
 import { AsyncSection } from '../../components/AsyncSection';
 import { timeAgo } from '../../lib/time';
 import { ApplicationDetailPanel } from './ApplicationDetailPanel';
+import { HndlTag, PqcStatePill } from '../cbom/readiness/ReadinessParts';
+import { PQC_STATE_LABELS } from '../cbom/labels';
 
 // ── Shared helpers ────────────────────────────────────────────────────────────
 
@@ -160,12 +162,20 @@ function FilterPills({ value, options, onChange }: {
 
 // ── Summary widgets ───────────────────────────────────────────────────────────
 
+const PQC_WIDGET_ROWS = [
+  { state: 'PQC_READY', color: 'var(--dp-success, #2f7d4f)' },
+  { state: 'IN_TRANSITION', color: 'var(--dp-accent, #5b5bd6)' },
+  { state: 'QUANTUM_VULNERABLE', color: 'var(--dp-critical, #b42318)' },
+  { state: 'NO_CRYPTO_EVIDENCE', color: null },
+] as const;
+
 function SummaryWidgets({ apps }: { apps: ApplicationRiskSummary[] }) {
   const highRisk = apps.filter(a => a.riskLevel === 'CRITICAL' || a.riskLevel === 'HIGH').length;
   const totalComponents = apps.reduce((s, a) => s + a.totalComponents, 0);
   const totalVulnerable = apps.reduce((s, a) => s + a.vulnerableComponents, 0);
   const totalCritical = apps.reduce((s, a) => s + a.criticalCveCount, 0);
   const bomTypeSet = new Set(apps.flatMap(a => a.bomTypes));
+  const pqcCount = (state: string) => apps.filter(a => a.pqcState === state).length;
   const stats = [
     { label: 'Applications tracked',  value: apps.length,                      sub: `${highRisk} high / critical risk` },
     { label: 'Total components',      value: totalComponents.toLocaleString(),  sub: 'across all BOMs' },
@@ -173,7 +183,7 @@ function SummaryWidgets({ apps }: { apps: ApplicationRiskSummary[] }) {
     { label: 'BOM types ingested',    value: bomTypeSet.size,                   sub: [...bomTypeSet].map(bomLabel).join(' · ') || '—' },
   ];
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: 20 }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 12, marginBottom: 20 }}>
       {stats.map(({ label, value, sub }) => (
         <div key={label} className="panel" style={{ padding: '16px 20px' }}>
           <div className="panel-caption" style={{ marginBottom: 4 }}>{label}</div>
@@ -181,6 +191,19 @@ function SummaryWidgets({ apps }: { apps: ApplicationRiskSummary[] }) {
           <div className="panel-caption" style={{ marginTop: 4 }}>{sub}</div>
         </div>
       ))}
+      <div className="panel" style={{ padding: '16px 20px' }} aria-label="PQC readiness">
+        <div className="panel-caption" style={{ marginBottom: 6 }}>PQC readiness</div>
+        <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 4 }}>
+          {PQC_WIDGET_ROWS.map(({ state, color }) => (
+            <li key={state} style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 14 }}>
+              <span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: '50%', flex: 'none',
+                ...(color ? { background: color } : { border: '2px solid var(--dp-text-muted, #6b7280)' }) }} />
+              <span style={{ flex: 1 }}>{PQC_STATE_LABELS[state]}</span>
+              <span>{pqcCount(state)}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
     </div>
   );
 }
@@ -234,6 +257,7 @@ function AppCard({ app, onSelect }: { app: ApplicationRiskSummary; onSelect: (ap
 
       <CveSeverityRow critical={app.criticalCveCount} high={app.highCveCount} medium={app.mediumCveCount} low={app.lowCveCount} />
       {(app.declaredAiComponents ?? 0) > 0 && <p className="panel-caption">{app.declaredAiComponents} declared AI resources · runtime policy coverage requires observed evidence</p>}
+      <div className="panel-caption" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>PQC readiness: <PqcStatePill state={app.pqcState} /></div>
       {(app.cryptoComponents ?? 0) > 0 && <p className="panel-caption">{app.cryptoComponents} cryptographic assets · {app.cryptoFindingCount ?? 0} open crypto policy findings</p>}
       <details onClick={event => event.stopPropagation()}>
         <summary>Risk calculation and coverage</summary>
@@ -316,6 +340,8 @@ function AllApplicationsListView({
                   <th>Vulnerable</th>
                   <th>Software findings</th>
                   <th>Crypto findings</th>
+                  <th>PQC readiness</th>
+                  <th>Confidence</th>
                   <th>EOL</th>
                   <th>CVEs</th>
                   <th>Risk score</th>
@@ -351,6 +377,8 @@ function AllApplicationsListView({
                         : <span className="panel-caption">—</span>}
                     </td>
                     <td>{app.cryptoFindingCount ?? 0}</td>
+                    <td><PqcStatePill state={app.pqcState} /> <HndlTag exposed={app.hndlExposed} /></td>
+                    <td>{app.pqcConfidence == null ? <span className="panel-caption">—</span> : `${app.pqcConfidence}%`}</td>
                     <td>
                       {app.eolComponents > 0
                         ? <span style={{ fontWeight: 700, color: '#d88f3d' }}>{app.eolComponents}</span>

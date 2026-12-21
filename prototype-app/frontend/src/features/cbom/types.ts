@@ -52,7 +52,7 @@ export type CbomInventoryFilters = {
 
 export type CbomComponentDetail = {
   component: CbomInventoryItem;
-  properties: Record<string, string | number | boolean | null>;
+  properties: Record<string, string | number | boolean | string[] | Array<Record<string, unknown>> | null>;
   provenance: {
     bomId: string; documentName: string | null; serialNumber: string | null; checksumSha256: string | null;
     sourceType: string | null; sourceMethod: string | null; sourceLabel: string | null; bomStatus: string | null;

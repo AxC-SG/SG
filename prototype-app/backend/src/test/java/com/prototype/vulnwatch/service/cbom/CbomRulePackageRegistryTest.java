@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
+import com.prototype.vulnwatch.domain.CbomCryptoFunctionClass;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.DefaultResourceLoader;
@@ -18,19 +19,38 @@ class CbomRulePackageRegistryTest {
     }
 
     @Test
-    void packagedBaselineKeepsTheLegacyManifestDigestSoExistingAssessmentsStayAuthoritative() {
+    void packagedBaselineIsPackageTwoWithItsIdentityTableAndSeverityMatrix() {
         var production = new CbomRulePackageRegistry(MAPPER, "classpath:cbom-rules/index.json", "");
-        var baseline = production.find("scoutgrid-baseline", "1.0.0").orElseThrow();
-        assertThat(baseline.digest()).isEqualTo("sha256:60f075150e63c596d843d7b81c40ba036ef226283d151fe0317b1721fb475c4e");
+        assertThat(production.all()).extracting(CbomRulePackageRegistry.RulePackage::version).containsExactly("2.0.0");
+        var baseline = production.find("scoutgrid-baseline", "2.0.0").orElseThrow();
+        assertThat(baseline.evaluatorMajor()).isEqualTo(2);
         assertThat(baseline.stage()).isEqualTo(CbomRulePackageRegistry.Stage.GENERAL);
-        assertThat(baseline.mandatoryRuleIds()).contains("CBOM-WEAK-ALGO").doesNotContain("CBOM-CERT-EXPIRING");
+        assertThat(baseline.mandatoryRuleIds()).contains("CBOM-WEAK-ALGORITHM", "CBOM-WEAK-KEY", "CBOM-QUANTUM-VULNERABLE")
+                .doesNotContain("CBOM-CERT-EXPIRING", "CBOM-PQC-TRANSITION");
         assertThat(baseline.defaults()).containsEntry("minimumRsaBits", 2048).containsEntry("certificateExpiryWarningDays", 90);
-        assertThat(baseline.rules()).hasSize(11).allSatisfy(rule -> {
+        assertThat(baseline.rules()).hasSize(12).allSatisfy(rule -> {
+            assertThat(rule.mode()).isIn("mandatory", "optional");
             assertThat(rule.title()).isNotBlank();
             assertThat(rule.severity()).isIn("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO");
             assertThat(rule.condition()).isNotBlank();
             assertThat(rule.recommendation()).isNotBlank();
         });
+        assertThat(baseline.identity().entries()).hasSizeGreaterThan(30);
+        assertThat(baseline.severity("CBOM-QUANTUM-VULNERABLE", CbomCryptoFunctionClass.KEY_ESTABLISHMENT)).isEqualTo("HIGH");
+        assertThat(baseline.severity("CBOM-QUANTUM-VULNERABLE", CbomCryptoFunctionClass.SIGNATURE)).isEqualTo("MEDIUM");
+        assertThat(baseline.severity("CBOM-WEAK-KEY", CbomCryptoFunctionClass.SIGNATURE)).isEqualTo("HIGH");
+        assertThat(baseline.severity("CBOM-WEAK-KEY", null)).isEqualTo("HIGH");
+    }
+
+    @Test
+    void digestCoversTheIdentityTableAndSeverityMatrix() {
+        var baseline = new CbomRulePackageRegistry(MAPPER, "classpath:cbom-rules/index.json", "")
+                .find("scoutgrid-baseline", "2.0.0").orElseThrow();
+        String full = baseline.digest();
+        String rulesOnly = CbomRulePackageRegistry.digest(baseline.rules(), Map.of(), CbomAlgorithmIdentity.EMPTY);
+        String noMatrix = CbomRulePackageRegistry.digest(baseline.rules(), Map.of(), baseline.identity());
+        assertThat(full).isNotEqualTo(rulesOnly).isNotEqualTo(noMatrix);
+        assertThat(CbomRulePackageRegistry.digest(baseline.rules(), baseline.severityMatrix(), baseline.identity())).isEqualTo(full);
     }
 
     @Test
@@ -49,17 +69,6 @@ class CbomRulePackageRegistryTest {
         assertThat(registry.generalDefault("test-pack", NOW).orElseThrow().version()).isEqualTo("1.3.0");
         assertThatThrownBy(() -> registry("index.json", "test-pack@9.9.9=CANARY"))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("unknown package");
-    }
-
-    @Test
-    void lowestCompatibleUpgradeKeepsMandatoryRulesAndParameterBounds() {
-        var registry = registry("index.json", "");
-        var retired = registry.find("test-pack", "1.0.0").orElseThrow();
-        // 1.1.0 drops mandatory rule B; 1.2.0 caps x at 5.
-        assertThat(registry.lowestCompatibleUpgrade(retired, Map.of("x", 4), NOW).orElseThrow().version()).isEqualTo("1.2.0");
-        assertThat(registry.lowestCompatibleUpgrade(retired, Map.of("x", 8), NOW).orElseThrow().version()).isEqualTo("1.3.0");
-        assertThat(registry.lowestCompatibleUpgrade(retired, Map.of("x", 11), NOW)).isEmpty();
-        assertThat(registry.lowestCompatibleUpgrade(retired, Map.of("unknown", 1), NOW)).isEmpty();
     }
 
     @Test

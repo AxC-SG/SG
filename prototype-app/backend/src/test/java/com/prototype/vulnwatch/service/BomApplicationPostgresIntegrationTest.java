@@ -65,7 +65,7 @@ class BomApplicationPostgresIntegrationTest {
         assertNotEquals(frontend.sourceId(),backend.sourceId());assertNotEquals(crypto.sourceId(),ai.sourceId());
         upload(tenant,frontend,BomType.SBOM,library("frontend-one","1.0.0"));
         upload(tenant,backend,BomType.SBOM,library("backend-one","1.0.0"));
-        upload(tenant,crypto,BomType.CBOM,"{\"type\":\"cryptographic-asset\",\"bom-ref\":\"sha1\",\"name\":\"SHA-1\",\"cryptoProperties\":{\"assetType\":\"algorithm\",\"algorithmProperties\":{\"primitive\":\"SHA-1\"}}}");
+        upload(tenant,crypto,BomType.CBOM,"{\"type\":\"cryptographic-asset\",\"bom-ref\":\"cert\",\"name\":\"Expired certificate\",\"cryptoProperties\":{\"assetType\":\"certificate\",\"certificateProperties\":{\"notValidAfter\":\"2020-01-01T00:00:00Z\"}}}");
         upload(tenant,ai,BomType.AI_BOM,"{\"type\":\"machine-learning-model\",\"bom-ref\":\"model-one\",\"name\":\"declared-model\",\"version\":\"1\"}");
         // Same serial number, changed contents: this is a new source version, not a duplicate.
         upload(tenant,frontend,BomType.SBOM,library("frontend-two","2.0.0"));

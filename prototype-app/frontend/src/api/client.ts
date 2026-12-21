@@ -338,29 +338,108 @@ export type CbomRuleConfiguration = {
   }>;
   /** Rules of the effective package; condition and recommendation carry this workspace's thresholds. */
   rules: Array<{
-    id: string; version: number; mode: 'mandatory' | 'enabled' | 'optional'; title: string | null; severity: string | null;
+    id: string; version: number; mode: 'mandatory' | 'optional'; title: string | null; severity: string | null;
     category: string | null; condition: string | null; recommendation: string | null; openFindings: number;
+    /** False when this workspace switched the optional rule off. */
+    enabled: boolean;
   }>;
+  /** Optional rules this workspace switched off. */
+  disabledRuleIds: string[];
 };
+export type CbomCryptoFunctionClass = 'KEY_ESTABLISHMENT' | 'SIGNATURE' | 'ENCRYPTION' | 'HASH_MAC' | 'OTHER';
+export type PqcDeadline = { deprecateAfter: string | null; disallowAfter: string | null };
+export type PqcPolicyProfile = {
+  id: string; name: string; version: number; citationUrl: string | null; description: string | null;
+  deadlines: Partial<Record<CbomCryptoFunctionClass, PqcDeadline>>;
+  minimumClassicalBits: number; hndlSecrecyYears: number; custom: boolean;
+};
+export type PqcProfileOverrides = {
+  deadlines?: Partial<Record<CbomCryptoFunctionClass, PqcDeadline>>;
+  minimumClassicalBits?: number | null; hndlSecrecyYears?: number | null;
+};
+export type CbomPolicyProfileSelection = {
+  profiles: PqcPolicyProfile[]; profileId: string; profileVersion: number; overrides: PqcProfileOverrides;
+  maxEvidenceAgeDays: number; effective: PqcPolicyProfile; updatedBy: string | null; updatedAt: string | null; reevaluatedCboms?: number | null;
+};
+export type CryptoLibraryCatalogEntry = {
+  libraryKey: string; displayName: string; purlType: string | null; purlName: string | null;
+  cpeVendor: string | null; cpeProduct: string | null; versionScheme: 'SEMVER' | 'NONE';
+  mlKemMinVersion: string | null; mlDsaMinVersion: string | null; slhDsaMinVersion: string | null;
+  hybridTlsMinVersion: string | null; pqcSupported: boolean; sourceUrl: string; reviewedAt: string;
+  catalogVersion: number; note: string | null;
+};
+export type CryptoLibraryOverrideStatus = 'PQC_READY' | 'UPGRADE_NEEDED' | 'NOT_CRYPTO';
+export type CryptoLibraryOverride = {
+  purlName: string; status: CryptoLibraryOverrideStatus; note: string | null; updatedBy?: string | null; updatedAt?: string | null;
+  mlKemMinVersion?: string | null; mlDsaMinVersion?: string | null; slhDsaMinVersion?: string | null; hybridTlsMinVersion?: string | null;
+};
+export type CryptoLibraryOverrides = { catalog: CryptoLibraryCatalogEntry[]; overrides: CryptoLibraryOverride[] };
+
+export type PqcState = 'NO_CRYPTO_EVIDENCE' | 'QUANTUM_VULNERABLE' | 'IN_TRANSITION' | 'PQC_READY';
+export type CryptoLibraryStatus = 'OK' | 'UPGRADE_NEEDED' | 'UNKNOWN' | 'NONE';
+export type CbomApplicationReadiness = {
+  assetId: string; name: string; identifier: string; type: string; department: string | null; environment: string | null;
+  criticality: string | null; ownerTeamId: string | null; ownerTeamName: string | null; state: PqcState;
+  noEvidenceReason: 'NO_CBOM' | 'CRYPTO_LIBRARIES_WITHOUT_CBOM' | null;
+  vulnerableKeyEstablishment: number; vulnerableSignature: number; weakAlgorithms: number; hndlExposed: boolean;
+  confidence: number; nextDeadline: string | null; blockerCount: number; libraryStatus: CryptoLibraryStatus; computedAt: string;
+};
+export type CbomReadinessBlocker = { kind: string; detail: string };
+export type CbomReadinessLibrary = {
+  library: string; version: string | null; status: 'OK' | 'UPGRADE_NEEDED' | 'UNKNOWN'; reason: string;
+  readyVersion: string | null; libraryKey: string | null;
+};
+export type CbomApplicationDetail = {
+  application: CbomApplicationReadiness;
+  /** Counts per function class and quantum class, e.g. {"KEY_ESTABLISHMENT":{"QUANTUM_VULNERABLE":2}}. */
+  functionCounts: Partial<Record<CbomCryptoFunctionClass, Record<string, number>>>;
+  blockers: CbomReadinessBlocker[]; libraries: CbomReadinessLibrary[]; completeness: number; freshnessDays: number | null;
+  coverage: number; sourceBomIds: string[]; newestCbomAt: string | null; profileId: string | null; profileVersion: number | null;
+  dataSecrecyYears: number | null;
+};
+export type CbomApplicationPage = { items: CbomApplicationReadiness[]; nextCursor?: string | null };
+export type CbomReadinessFilter = {
+  state?: PqcState | ''; department?: string; environment?: string; criticality?: string; ownerTeamId?: string;
+  hndl?: boolean; q?: string;
+};
+export type CbomReadinessSummary = {
+  applications: number; states: Record<PqcState, number>; hndlExposed: number; nextDeadline: string | null;
+  averageConfidence: number; departments: Array<{ department: string; states: Partial<Record<PqcState, number>>; hndlExposed: number }>;
+};
+
+export type CbomReadinessGroupBy = 'department' | 'ownerTeam' | 'environment' | 'businessCriticality';
+export type CbomPortfolioReadiness = {
+  groupBy: CbomReadinessGroupBy;
+  groups: Array<{ group: string; label: string; applications: number; states: Partial<Record<PqcState, number>>; hndlExposed: number; averageConfidence: number }>;
+};
+export type CbomReadinessTrendPoint = { date: string; states: Partial<Record<PqcState, number>>; hndlExposed: number };
+export type CbomFindingMigration = {
+  cbomFindingId: string; ruleId: string; functionClass: CbomCryptoFunctionClass | null; profileId: string; profileName: string;
+  dueDate: string | null; deprecateAfter: string | null; disallowAfter: string | null; recommendedReplacement: string | null;
+  assetId: string | null; applicationState: PqcState | null; hndlExposed: boolean; libraryBlockers: string[];
+  campaigns: Array<{ id: string; name: string; status: string }>;
+};
+
+function readinessSearch(filter: CbomReadinessFilter, extra: Record<string, string> = {}): string {
+  const search = new URLSearchParams();
+  Object.entries(filter).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') search.set(key, String(value));
+  });
+  Object.entries(extra).forEach(([key, value]) => search.set(key, value));
+  const text = search.toString();
+  return text ? `?${text}` : '';
+}
+
 export type CbomRuleConfigurationRequest = {
-  versionPolicy: 'FOLLOW_LATEST' | 'PINNED'; pinnedVersion: string | null; parameters: Record<string, number>; reason: string;
+  versionPolicy: 'FOLLOW_LATEST' | 'PINNED'; pinnedVersion: string | null; parameters: Record<string, number>;
+  /** Optional rules to switch off; mandatory rules cannot be disabled. */
+  disabledRuleIds: string[];
+  reason: string;
 };
 export type CbomRuleImpactPreview = {
-  activeComponents: number; projectedRsaFindings: number; projectedExpiringCertificateFindings: number; safetyBounds: string[];
+  activeComponents: number; projectedWeakKeyFindings: number; projectedExpiringCertificateFindings: number; safetyBounds: string[];
   fromVersion: string | null; toVersion: string; addedRules: string[]; removedRules: string[]; changedRuleModes: string[];
-  changedParameters: Record<string, [number | null, number]>; currentRsaFindings: number; currentExpiringCertificateFindings: number;
-};
-export type CbomPqcReadiness = {
-  total: number; quantumVulnerable: number; pqcReady: number; unknown: number;
-  /** Symmetric, hash, MAC or KDF at adequate strength. */
-  quantumSafe: number;
-  /** Broken or deprecated today (MD5, SHA-1, 3DES, RC4…), regardless of quantum risk. */
-  classicallyWeak: number;
-  highestPriority: Array<{
-    componentId: string; name: string; primitive: string | null;
-    readiness: 'QUANTUM_VULNERABLE' | 'CLASSICALLY_WEAK' | 'PQC_READY' | 'QUANTUM_SAFE' | 'UNKNOWN';
-    migrationPriority: string; reason: string;
-  }>;
+  changedParameters: Record<string, [number | null, number]>; currentWeakKeyFindings: number; currentExpiringCertificateFindings: number;
 };
 
 /** One cryptographic asset reported by a CBOM document, with the findings raised against it. */
@@ -503,6 +582,10 @@ export type BomComponentDetail = BomComponentSummaryItem & {
 };
 
 export type ApplicationRiskSummary = {
+  pqcState?: PqcState | null;
+  pqcConfidence?: number | null;
+  hndlExposed?: boolean;
+  nextPqcDeadline?: string | null;
   cryptoComponents?: number;
   declaredAiComponents?: number;
   cryptoFindingCount?: number;
@@ -2910,9 +2993,21 @@ export const api = {
     request<CbomAssessment[]>(`/bom/cbom/assessments?bomId=${encodeURIComponent(bomId)}`),
   requestCbomAssessment: (bomId: string) =>
     request<IngestionJobAccepted>(`/bom/cbom/assessments/${encodeURIComponent(bomId)}`, { method: 'POST' }),
-  getCbomDiff: (fromBomId: string, toBomId: string) =>
-    request<{ fromBomId: string; toBomId: string; addedCount: number; removedCount: number; changedCount: number; changes: Array<{ changeType: string; identity: string; name: string; changedFields: string[] }> }>(
-      `/bom/cbom/diff?fromBomId=${encodeURIComponent(fromBomId)}&toBomId=${encodeURIComponent(toBomId)}`),
+  getCbomPolicyProfile: () => request<CbomPolicyProfileSelection>('/bom/cbom/policy-profile'),
+  putCbomPolicyProfile: (payload: { profileId: string; overrides: PqcProfileOverrides; maxEvidenceAgeDays: number }) =>
+    request<CbomPolicyProfileSelection>('/bom/cbom/policy-profile', { method: 'PUT', body: JSON.stringify(payload) }),
+  getCbomApplications: (filter: CbomReadinessFilter, cursor?: string | null, limit = 50) =>
+    request<CbomApplicationPage>(`/bom/cbom/applications${readinessSearch(filter, { limit: String(limit), ...(cursor ? { cursor } : {}) })}`),
+  getCbomApplicationSummary: (filter: CbomReadinessFilter = {}) =>
+    request<CbomReadinessSummary>(`/bom/cbom/applications/summary${readinessSearch(filter)}`),
+  getCbomApplication: (assetId: string) => request<CbomApplicationDetail>(`/bom/cbom/applications/${encodeURIComponent(assetId)}`),
+  putCbomApplicationDataSecrecy: (assetId: string, dataSecrecyYears: number | null) =>
+    request<CbomApplicationDetail>(`/bom/cbom/applications/${encodeURIComponent(assetId)}/data-secrecy`,
+      { method: 'PUT', body: JSON.stringify({ dataSecrecyYears }) }),
+  getCryptoLibraryOverrides: () => request<CryptoLibraryOverrides>('/bom/cbom/library-overrides'),
+  putCryptoLibraryOverrides: (payload: Array<Pick<CryptoLibraryOverride, 'purlName' | 'status' | 'note' | 'mlKemMinVersion' | 'mlDsaMinVersion' | 'slhDsaMinVersion' | 'hybridTlsMinVersion'>>) =>
+    request<CryptoLibraryOverrides>('/bom/cbom/library-overrides', { method: 'PUT', body: JSON.stringify(payload) }),
+  getCryptoLibraryCatalog: () => request<CryptoLibraryCatalogEntry[]>('/crypto-library-catalog'),
   getCbomRuleConfiguration: () =>
     request<CbomRuleConfiguration>('/bom/cbom/governance/rules'),
   previewCbomRuleConfiguration: (payload: CbomRuleConfigurationRequest) =>
@@ -3012,8 +3107,6 @@ export const api = {
   getOwnershipPrincipal: (id: string) => request<OwnershipPrincipal>(`/ownership/principals/${encodeURIComponent(id)}`),
   previewTickets: (payload: TicketPreviewRequest) =>
     request<TicketPreview>('/tickets/preview', { method: 'POST', body: JSON.stringify(payload) }),
-  getCbomPqcReadiness: () =>
-    request<CbomPqcReadiness>('/bom/cbom/governance/pqc-readiness'),
   getCbomOverview: () =>
     request<CbomOverview>('/bom/cbom/overview'),
   getCbomTrends: (days = 90) =>
@@ -3049,6 +3142,29 @@ export const api = {
     const disposition = response.headers.get('content-disposition') ?? '';
     const filename = /filename="?([^";]+)"?/i.exec(disposition)?.[1] ?? 'cbom-assessment-report';
     return { filename, blob: await response.blob(), checksum: response.headers.get('x-content-sha256') };
+  },
+  getCbomPortfolioReadiness: (groupBy: CbomReadinessGroupBy) =>
+    request<CbomPortfolioReadiness>(`/bom/cbom/portfolio/readiness?groupBy=${encodeURIComponent(groupBy)}`),
+  getCbomReadinessTrend: (days = 180) => request<CbomReadinessTrendPoint[]>(`/bom/cbom/portfolio/readiness/trend?days=${days}`),
+  getCbomFindingMigration: (cbomFindingId: string, findingId?: string) =>
+    request<CbomFindingMigration>(`/bom/cbom/findings/${encodeURIComponent(cbomFindingId)}/migration${findingId ? `?findingId=${encodeURIComponent(findingId)}` : ''}`),
+  downloadCbomApplicationExport: async (assetId: string, specVersion: '1.6' | '1.7' = '1.6') => {
+    const headers = buildApiHeaders(undefined, false);
+    const response = await fetch(`${API_BASE}/bom/cbom/applications/${encodeURIComponent(assetId)}/cbom?specVersion=${specVersion}`,
+      { headers, credentials: 'include' });
+    if (!response.ok) throw await parseApiError(response);
+    const disposition = response.headers.get('content-disposition') ?? '';
+    const filename = /filename="?([^";]+)"?/i.exec(disposition)?.[1] ?? `cbom-${assetId}.cdx.json`;
+    return { filename, blob: await response.blob(), checksum: null as string | null };
+  },
+  downloadCbomApplicationReport: async (assetId: string, format: 'json' | 'csv' | 'html' | 'pdf') => {
+    const headers = buildApiHeaders(undefined, false);
+    const response = await fetch(`${API_BASE}/bom/cbom/applications/${encodeURIComponent(assetId)}/report?format=${format}`,
+      { headers, credentials: 'include' });
+    if (!response.ok) throw await parseApiError(response);
+    const disposition = response.headers.get('content-disposition') ?? '';
+    const filename = /filename="?([^";]+)"?/i.exec(disposition)?.[1] ?? `pqc-readiness.${format}`;
+    return { filename, blob: await response.blob(), checksum: response.headers.get('x-report-checksum') };
   },
   downloadCbomAssessmentReport: async (runId: string, format: 'json' | 'html') => {
     const headers = buildApiHeaders(undefined, false);

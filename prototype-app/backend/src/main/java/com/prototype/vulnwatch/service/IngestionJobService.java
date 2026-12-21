@@ -626,7 +626,7 @@ public class IngestionJobService {
         }
 
         if (List.of(JOB_TYPE_REMOTE_ENDPOINT, JOB_TYPE_GITHUB_REPOSITORY, JOB_TYPE_GITHUB_GHCR, JOB_TYPE_BOM_UPLOAD).contains(jobType)) {
-            tenantQuotaService.assertCanCreateSbomIngestionJob(tenant, sourceType);
+            tenantQuotaService.assertCanCreateBomIngestionJob(tenant, sourceType);
         }
         IngestionJob newJob = new IngestionJob();
         newJob.setTenant(tenant);

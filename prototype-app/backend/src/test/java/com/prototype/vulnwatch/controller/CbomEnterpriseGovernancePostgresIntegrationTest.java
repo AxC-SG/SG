@@ -119,10 +119,10 @@ class CbomEnterpriseGovernancePostgresIntegrationTest {
     @Test
     void directTenantAdminActivatesRulesWithARuleAndParameterDiffAndHistory() throws Exception {
         String admin = tokenFor("TENANT_ADMIN");
-        String draft = "{\"versionPolicy\":\"PINNED\",\"pinnedVersion\":\"1.0.0\",\"parameters\":{\"minimumRsaBits\":3072},\"reason\":\"raise baseline\"}";
+        String draft = "{\"versionPolicy\":\"PINNED\",\"pinnedVersion\":\"2.0.0\",\"parameters\":{\"minimumRsaBits\":3072},\"reason\":\"raise baseline\"}";
         JsonNode preview = json(mockMvc.perform(post("/api/bom/cbom/governance/rules/preview").header("Authorization", "Bearer " + admin)
                 .contentType(MediaType.APPLICATION_JSON).content(draft)).andExpect(status().isOk()).andReturn());
-        assertEquals("1.0.0", preview.path("toVersion").asText());
+        assertEquals("2.0.0", preview.path("toVersion").asText());
         assertEquals(2048, preview.path("changedParameters").path("minimumRsaBits").get(0).asInt());
         assertEquals(3072, preview.path("changedParameters").path("minimumRsaBits").get(1).asInt());
         assertEquals(0, preview.path("addedRules").size());
@@ -141,15 +141,91 @@ class CbomEnterpriseGovernancePostgresIntegrationTest {
         JsonNode saved = json(mockMvc.perform(put("/api/bom/cbom/governance/rules").header("Authorization", "Bearer " + admin)
                 .contentType(MediaType.APPLICATION_JSON).content(draft)).andExpect(status().isOk()).andReturn());
         assertEquals(1L, (long) rsaFindings(bomId), "activating a 3072-bit minimum re-evaluates existing CBOMs");
-        assertEquals("RSA key size below 3072 bits", inTenant(() -> jdbc.queryForObject("""
-                select r.title from cbom_risk_findings r join cbom_components c on c.id = r.cbom_component_id
-                 where c.source_bom_id = ?::uuid and r.rule_id = 'CBOM-RSA-SMALL-KEY' and r.status = 'OPEN'
+        assertEquals("RSA keys of 2048 bits are below the minimum of 3072 bits.", inTenant(() -> jdbc.queryForObject("""
+                select r.detail from cbom_risk_findings r join cbom_components c on c.id = r.cbom_component_id
+                 where c.source_bom_id = ?::uuid and r.rule_id = 'CBOM-WEAK-KEY' and r.status = 'OPEN'
                 """, String.class, bomId)));
         assertTrue(saved.path("history").get(0).path("impactJson").asText().contains("reevaluatedCboms"));
         assertEquals("PINNED", saved.path("versionPolicy").asText());
         assertEquals(3072, saved.path("parameters").path("minimumRsaBits").asInt());
         assertEquals("TENANT_UPDATE", saved.path("history").get(0).path("action").asText());
         assertEquals("raise baseline", saved.path("history").get(0).path("reason").asText());
+    }
+
+    @Test
+    void policyProfileDefaultsToNistAndOnlyTighteningOverridesRestampExistingFindings() throws Exception {
+        String admin = tokenFor("TENANT_ADMIN");
+        JsonNode initial = json(mockMvc.perform(get("/api/bom/cbom/policy-profile").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andReturn());
+        assertEquals("NIST-IR-8547", initial.path("profileId").asText());
+        assertTrue(initial.path("profiles").toString().contains("CNSA-2.0"));
+        String nistKeyEstablishment = initial.path("effective").path("deadlines").path("KEY_ESTABLISHMENT").path("deprecateAfter").asText();
+
+        String bomId = json(mockMvc.perform(push(admin, "?bomType=CBOM", "profile-" + UUID.randomUUID())).andExpect(status().is2xxSuccessful()).andReturn())
+                .path("bomId").asText();
+        inTenant(() -> jdbc.update("""
+                insert into cbom_components (id, tenant_id, asset_id, source_bom_id, bom_ref, component_fingerprint, name, asset_type,
+                    primitive, key_size, active, created_at, updated_at)
+                select gen_random_uuid(), tenant_id, asset_id, id, 'crypto/algorithm/rsa-oaep', 'rsa-oaep-' || id, 'RSA-OAEP-3072', 'ALGORITHM',
+                       'pke', 3072, true, now(), now() from bom_ingestion_records where id = ?::uuid
+                """, bomId));
+
+        String looser = "{\"profileId\":\"NIST-IR-8547\",\"overrides\":{\"deadlines\":{\"KEY_ESTABLISHMENT\":{\"deprecateAfter\":\"2040-01-01\"}},\"minimumClassicalBits\":1024}}";
+        JsonNode rejected = json(mockMvc.perform(put("/api/bom/cbom/policy-profile").header("Authorization", "Bearer " + admin)
+                .contentType(MediaType.APPLICATION_JSON).content(looser)).andExpect(status().isBadRequest()).andReturn());
+        assertEquals("PROFILE_OVERRIDE_REJECTED", rejected.path("code").asText());
+        assertEquals(2, rejected.path("problems").size());
+
+        String analyst = tokenFor("SECURITY_ANALYST");
+        String stricter = "{\"profileId\":\"NIST-IR-8547\",\"overrides\":{\"deadlines\":{\"KEY_ESTABLISHMENT\":{\"deprecateAfter\":\"2029-06-30\"}}}}";
+        mockMvc.perform(put("/api/bom/cbom/policy-profile").header("Authorization", "Bearer " + analyst)
+                .contentType(MediaType.APPLICATION_JSON).content(stricter)).andExpect(status().isForbidden());
+        JsonNode saved = json(mockMvc.perform(put("/api/bom/cbom/policy-profile").header("Authorization", "Bearer " + admin)
+                .contentType(MediaType.APPLICATION_JSON).content(stricter)).andExpect(status().isOk()).andReturn());
+        assertTrue(saved.path("reevaluatedCboms").asInt() >= 1);
+        assertEquals("2029-06-30", saved.path("effective").path("deadlines").path("KEY_ESTABLISHMENT").path("deprecateAfter").asText());
+        assertTrue(!"2029-06-30".equals(nistKeyEstablishment), "the override is stricter than the published profile");
+
+        Map<String, Object> stamped = inTenant(() -> jdbc.queryForMap("""
+                select r.due_date::text as due, r.profile_id, r.recommended_replacement from cbom_risk_findings r
+                  join cbom_components c on c.id = r.cbom_component_id
+                 where c.source_bom_id = ?::uuid and c.bom_ref = 'crypto/algorithm/rsa-oaep' and r.rule_id = 'CBOM-QUANTUM-VULNERABLE'
+                """, bomId));
+        assertEquals("2029-06-30", stamped.get("due"));
+        assertEquals("NIST-IR-8547", stamped.get("profile_id"));
+        assertTrue(String.valueOf(stamped.get("recommended_replacement")).contains("ML-KEM-768"));
+    }
+
+    @Test
+    void theLibraryCatalogIsPlatformReferenceDataAndOverridesBelongToTheTenant() throws Exception {
+        String admin = tokenFor("TENANT_ADMIN");
+        JsonNode catalog = json(mockMvc.perform(get("/api/crypto-library-catalog").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andReturn());
+        assertTrue(catalog.toString().contains("\"libraryKey\":\"openssl\""));
+        assertEquals(0L, (long) jdbc.queryForObject("""
+                select count(*) from information_schema.columns where table_schema = 'platform'
+                   and table_name in ('crypto_library_catalog', 'pqc_policy_profiles') and column_name = 'tenant_id'
+                """, Long.class), "platform reference tables hold no tenant data");
+        mockMvc.perform(put("/api/platform/crypto-library-catalog").header("Authorization", "Bearer " + admin)
+                .contentType(MediaType.APPLICATION_JSON).content("[]")).andExpect(status().isForbidden());
+
+        JsonNode overrides = json(mockMvc.perform(put("/api/bom/cbom/library-overrides").header("Authorization", "Bearer " + admin)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("[{\"purlName\":\"Org.Example/Crypto-Fork\",\"status\":\"PQC_READY\",\"note\":\"ML-KEM backport\",\"mlKemMinVersion\":\"2.1\",\"mlDsaMinVersion\":\" 2.3 \"}]"))
+                .andExpect(status().isOk()).andReturn());
+        assertEquals("org.example/crypto-fork", overrides.path("overrides").get(0).path("purlName").asText());
+        assertEquals("2.1", overrides.path("overrides").get(0).path("mlKemMinVersion").asText());
+        assertEquals("2.3", overrides.path("overrides").get(0).path("mlDsaMinVersion").asText());
+        mockMvc.perform(put("/api/bom/cbom/library-overrides").header("Authorization", "Bearer " + admin)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("[{\"purlName\":\"x/y\",\"status\":\"NOT_CRYPTO\",\"mlKemMinVersion\":\"1.0\"}]"))
+                .andExpect(status().isBadRequest());
+        assertTrue(overrides.path("catalog").size() >= 10);
+        mockMvc.perform(put("/api/bom/cbom/library-overrides").header("Authorization", "Bearer " + admin)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("[{\"purlName\":\"a/b\",\"status\":\"PQC_READY\"},{\"purlName\":\"A/B\",\"status\":\"NOT_CRYPTO\"}]"))
+                .andExpect(status().isBadRequest());
+        assertEquals(1L, (long) inTenant(() -> jdbc.queryForObject("select count(*) from crypto_library_overrides", Long.class)));
     }
 
     @Test
@@ -245,7 +321,7 @@ class CbomEnterpriseGovernancePostgresIntegrationTest {
     private long rsaFindings(String bomId) {
         return inTenant(() -> jdbc.queryForObject("""
                 select count(*) from cbom_risk_findings r join cbom_components c on c.id = r.cbom_component_id
-                 where c.source_bom_id = ?::uuid and r.rule_id = 'CBOM-RSA-SMALL-KEY' and r.status = 'OPEN'
+                 where c.source_bom_id = ?::uuid and r.rule_id = 'CBOM-WEAK-KEY' and r.status = 'OPEN'
                 """, Long.class, bomId));
     }
 

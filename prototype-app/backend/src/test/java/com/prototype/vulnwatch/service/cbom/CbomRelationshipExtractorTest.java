@@ -11,4 +11,11 @@ class CbomRelationshipExtractorTest {
         assertThat(new CbomRelationshipExtractor(new ObjectMapper()).extract(json.getBytes(StandardCharsets.UTF_8)))
                 .containsExactly(new CbomRelationshipExtractor.DeclaredRelationship("crypto:key","crypto:algorithm"));
     }
+
+    @Test void extractsLibraryProvidesEdges(){
+        String json="{\"dependencies\":[{\"ref\":\"lib:openssl\",\"provides\":[\"alg:aes\"]}]}";
+        assertThat(new CbomRelationshipExtractor(new ObjectMapper()).extract(json.getBytes(StandardCharsets.UTF_8)))
+                .containsExactly(new CbomRelationshipExtractor.DeclaredRelationship("lib:openssl","alg:aes",
+                        CbomRelationshipExtractor.PROVIDES,"Crypto library provides this asset (CycloneDX provides)"));
+    }
 }

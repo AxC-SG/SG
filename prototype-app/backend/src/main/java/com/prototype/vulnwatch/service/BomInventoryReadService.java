@@ -78,6 +78,9 @@ public class BomInventoryReadService {
 
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.jdbc.core.JdbcTemplate evaluationJdbc;
+    /** Share of the crypto risk score that counts towards the application risk score (0 to 1); the crypto score itself is always reported separately. */
+    @org.springframework.beans.factory.annotation.Value("${app.cbom.crypto-risk-weight:0.5}")
+    private double cryptoRiskWeight = 0.5;
     private final com.prototype.vulnwatch.service.cbom.CbomRiskScorer cryptoScorer = new com.prototype.vulnwatch.service.cbom.CbomRiskScorer();
     private final com.prototype.vulnwatch.service.cbom.CbomIngestionService cbomIngestionService;
     private final com.prototype.vulnwatch.repo.CbomComponentRepository cbomComponentRepository;
@@ -357,6 +360,9 @@ public class BomInventoryReadService {
         }
         record.setStatus(BomStatus.SUPERSEDED);
         bomRecordRepository.save(record);
+        if (record.getBomType() == BomType.CBOM) {
+            cbomIngestionService.refreshReadiness(tenant, record.getAssetId());
+        }
     }
 
     private Map<UUID,String> completedSoftwareEvaluations(Tenant tenant) {
@@ -744,6 +750,11 @@ public class BomInventoryReadService {
             evaluationJdbc.queryForList("select b.asset_id,count(*) as resources from ai_bom_declared_resources r join bom_ingestion_records b on b.id=r.bom_id and b.tenant_id=r.tenant_id where b.tenant_id=? and b.status='ACTIVE' group by b.asset_id",tenant.getId())
                 .forEach(row -> aiCountByAsset.put((UUID)row.get("asset_id"),((Number)row.get("resources")).intValue()));
         }
+        Map<UUID,Map<String,Object>> pqcByAsset=new HashMap<>();
+        if(evaluationJdbc!=null) {
+            evaluationJdbc.queryForList("select asset_id,state,confidence,hndl_exposed,next_deadline from cbom_application_readiness where tenant_id=?",tenant.getId())
+                .forEach(row -> pqcByAsset.put((UUID)row.get("asset_id"),row));
+        }
         return assets.stream().map(asset -> {
             List<ComponentVulnerabilityStateRepository.HostApplicableCveRow> cves =
                     componentVulnerabilityStateRepository
@@ -760,7 +771,7 @@ public class BomInventoryReadService {
             int low = (int) severityByVulnId.values().stream()
                     .filter(s -> "LOW".equals(s) || "NONE".equals(s)).count();
             int total = severityByVulnId.size();
-            double riskScore = Math.max(computeApplicationRiskScore(critical, high, medium, low),cryptoRiskByAsset.getOrDefault(asset.getId(),0.0));
+            double riskScore = Math.max(computeApplicationRiskScore(critical, high, medium, low),cryptoRiskByAsset.getOrDefault(asset.getId(),0.0)*cryptoRiskWeight);
             String evaluationStatus="NOT_EVALUATED";
             var coverage=coverageByAsset.get(asset.getId());
             if(coverage!=null) {
@@ -768,6 +779,7 @@ public class BomInventoryReadService {
                 evaluationStatus=((Number)coverage.get("pending")).longValue()>0?"IN_PROGRESS":expected>0 && completed==expected?(((Number)coverage.get("gaps")).longValue()>0?"EVALUATED_WITH_GAPS":"EVALUATED"):completed>0?"PARTIAL":"NOT_EVALUATED";
             }
             int declaredAi=aiCountByAsset.getOrDefault(asset.getId(),0);
+            Map<String,Object> pqc=pqcByAsset.get(asset.getId());
             List<String> bomTypes = bomTypesByAsset.getOrDefault(asset.getId(), List.of())
                     .stream().distinct().sorted().toList();
             Instant lastIngested = lastIngestedByAsset.get(asset.getId());
@@ -787,7 +799,11 @@ public class BomInventoryReadService {
                     findingCountByAsset.getOrDefault(asset.getId(), 0L).intValue(),
                     cryptoCountByAsset.getOrDefault(asset.getId(),0L).intValue(),declaredAi,
                     cryptoFindingsByAsset.getOrDefault(asset.getId(),0),
-                    cryptoRiskByAsset.getOrDefault(asset.getId(),0.0),evaluationStatus
+                    cryptoRiskByAsset.getOrDefault(asset.getId(),0.0),evaluationStatus,
+                    pqc==null?null:(String)pqc.get("state"),
+                    pqc==null?null:((Number)pqc.get("confidence")).intValue(),
+                    pqc!=null && Boolean.TRUE.equals(pqc.get("hndl_exposed")),
+                    pqc==null||pqc.get("next_deadline")==null?null:pqc.get("next_deadline").toString()
             );
         })
         .sorted(Comparator.comparingDouble(ApplicationRiskResponse::riskScore).reversed())

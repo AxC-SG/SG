@@ -120,15 +120,12 @@ describe('BomInventoryPage', () => {
     vi.spyOn(api, 'listBomInventory').mockResolvedValue([BOM_ITEM]);
     const overview = vi.spyOn(api, 'getCbomOverview').mockRejectedValue(new Error('down'));
     vi.spyOn(api, 'getCbomTrends').mockResolvedValue({ days: 90, points: [] });
-    const inventory = vi.spyOn(api, 'listCbomInventory').mockResolvedValue({ items: [], page: 0, size: 50, total: 0, totalCapped: false, hasNext: false });
     renderWithProviders(<BomInventoryPage />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Cryptographic posture' }));
     expect(await screen.findByText('Cryptographic posture could not be loaded.')).toBeInTheDocument();
     expect(overview).toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Cryptographic inventory' }));
-    expect(await screen.findByText(/No CBOM has reported cryptographic assets yet/)).toBeInTheDocument();
-    expect(inventory).toHaveBeenCalledWith({}, 0, 50);
+    expect(screen.queryByRole('button', { name: 'Cryptographic inventory' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
     expect(await screen.findByRole('button', { name: 'Cryptographic posture' })).toHaveAttribute('aria-pressed', 'false');
   });

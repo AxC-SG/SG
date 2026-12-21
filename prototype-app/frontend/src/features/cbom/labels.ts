@@ -1,4 +1,5 @@
 /** Presentation helpers for CBOM visibility. Pure; no data access. */
+import type { CbomCryptoFunctionClass, CryptoLibraryOverrideStatus } from '../../api/client';
 
 export function titleCase(value: string | null | undefined): string {
   if (!value) return '—';
@@ -53,3 +54,53 @@ export function newIdempotencyKey(prefix: string): string {
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   return `${prefix}-${random}`;
 }
+
+/** Application PQC readiness copy. The state is always shown as text beside its dot, never colour alone. */
+export const PQC_STATE_LABELS: Record<string, string> = {
+  QUANTUM_VULNERABLE: 'Quantum-vulnerable',
+  IN_TRANSITION: 'In transition',
+  PQC_READY: 'PQC-ready',
+  NO_CRYPTO_EVIDENCE: 'No crypto evidence',
+};
+
+export const PQC_STATE_ORDER = ['QUANTUM_VULNERABLE', 'NO_CRYPTO_EVIDENCE', 'IN_TRANSITION', 'PQC_READY'] as const;
+
+export const NO_EVIDENCE_REASONS: Record<string, string> = {
+  NO_CBOM: 'No CBOM has been ingested for this application.',
+  CRYPTO_LIBRARIES_WITHOUT_CBOM: 'Its SBOM lists cryptographic libraries, but no CBOM describes how they are used.',
+};
+
+export const BLOCKER_LABELS: Record<string, string> = {
+  VULNERABLE_KEY_ESTABLISHMENT: 'Quantum-vulnerable key establishment',
+  VULNERABLE_SIGNATURE: 'Quantum-vulnerable signatures',
+  WEAK_ALGORITHM: 'Classically weak algorithm',
+  LIBRARY_UPGRADE_NEEDED: 'Library upgrade needed',
+  LIBRARY_VERSION_UNKNOWN: 'Library version unknown',
+  STALE_EVIDENCE: 'Stale evidence',
+};
+
+export const HNDL_COPY = 'Harvest now, decrypt later: data protected by quantum-vulnerable key establishment must stay secret '
+  + 'longer than the profile allows, so traffic recorded today could be decrypted later.';
+
+/** Recommended replacements per function, as stamped on findings by the deadline service. */
+export const FUNCTION_REPLACEMENTS: Record<string, string> = {
+  KEY_ESTABLISHMENT: 'X25519MLKEM768, then ML-KEM-768',
+  ENCRYPTION: 'ML-KEM plus an AEAD cipher',
+  SIGNATURE: 'ML-DSA-65 (SLH-DSA for long-lived signing)',
+  HASH_MAC: 'SHA-256 or stronger',
+  OTHER: '—',
+};
+
+export const FUNCTION_LABELS: Record<CbomCryptoFunctionClass, string> = {
+  KEY_ESTABLISHMENT: 'Key establishment',
+  SIGNATURE: 'Signatures',
+  ENCRYPTION: 'Encryption',
+  HASH_MAC: 'Hashes and MACs',
+  OTHER: 'Other',
+};
+
+export const OVERRIDE_LABELS: Record<CryptoLibraryOverrideStatus, string> = {
+  PQC_READY: 'PQC-ready (our build)',
+  UPGRADE_NEEDED: 'Needs an upgrade',
+  NOT_CRYPTO: 'Not a crypto library',
+};

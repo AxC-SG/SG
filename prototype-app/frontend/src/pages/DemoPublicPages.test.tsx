@@ -292,6 +292,10 @@ describe('Demo public pages', () => {
     expect(table.getAllByRole('row')).toHaveLength(7);
     expect(table.getByRole('rowheader', { name: 'Who owns each fix?' })).toBeInTheDocument();
     expect(screen.getByText('Key takeaways')).toBeInTheDocument();
+    // The claims follow what ships: six asset classes, per-application readiness and no rule-package grace period.
+    expect(screen.getByText(/places it in one of six classes/)).toBeInTheDocument();
+    expect(screen.getByText(/Each application then gets one readiness state/)).toBeInTheDocument();
+    expect(screen.queryByText(/grace period/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Scout[G]rid/)).not.toBeInTheDocument();
   });
 

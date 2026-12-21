@@ -1,0 +1,963 @@
+{
+  "packageId": "scoutgrid-baseline",
+  "version": "2.0.0",
+  "title": "ScoutGrid Recommended Cryptography Baseline",
+  "evaluatorMajor": 2,
+  "evaluatorVersion": "2.0",
+  "rules": [
+    {
+      "id": "CBOM-QUANTUM-VULNERABLE",
+      "version": 2,
+      "mode": "mandatory",
+      "tags": [
+        "PQC"
+      ],
+      "title": "Quantum-vulnerable public-key cryptography",
+      "severity": "MEDIUM",
+      "condition": "An algorithm is classical public-key cryptography (RSA, DSA, Diffie-Hellman, elliptic curve, EdDSA), which a cryptographically relevant quantum computer can break. Severity follows the algorithm's function: key establishment is the highest because recorded traffic can be decrypted later.",
+      "recommendation": "Plan migration to ML-KEM for key establishment and ML-DSA or SLH-DSA for signatures; use hybrid key exchange during the transition."
+    },
+    {
+      "id": "CBOM-PQC-TRANSITION",
+      "version": 2,
+      "mode": "optional",
+      "tags": [
+        "PQC"
+      ],
+      "title": "Hybrid key exchange alongside classical-only paths",
+      "severity": "MEDIUM",
+      "condition": "A protocol offers a hybrid post-quantum key exchange but still allows classical-only key exchange.",
+      "recommendation": "Remove the classical-only key exchange groups and cipher suites once every peer supports the hybrid group."
+    },
+    {
+      "id": "CBOM-WEAK-ALGORITHM",
+      "version": 2,
+      "mode": "mandatory",
+      "tags": [
+        "ALGORITHM"
+      ],
+      "title": "Weak cryptographic algorithm",
+      "severity": "HIGH",
+      "condition": "An algorithm is MD5, MD4, SHA-1, DES, 3DES, RC4, RC2 or another algorithm that is broken or deprecated today.",
+      "recommendation": "Replace with AES-GCM or ChaCha20-Poly1305 for encryption and SHA-256 or stronger for hashing and signatures."
+    },
+    {
+      "id": "CBOM-WEAK-KEY",
+      "version": 2,
+      "mode": "mandatory",
+      "tags": [
+        "KEY_MANAGEMENT"
+      ],
+      "title": "Key size below the minimum",
+      "severity": "HIGH",
+      "condition": "An RSA, DSA or Diffie-Hellman key is shorter than {minimumRsaBits} bits, a symmetric key is shorter than 128 bits, or an elliptic curve is smaller than 224 bits.",
+      "recommendation": "Rotate to RSA-{minimumRsaBits} or stronger, 128-bit or longer symmetric keys and P-256 or stronger curves, or move to a post-quantum algorithm."
+    },
+    {
+      "id": "CBOM-CERT-EXPIRED",
+      "version": 2,
+      "mode": "mandatory",
+      "tags": [
+        "CERTIFICATE"
+      ],
+      "title": "Certificate is expired",
+      "severity": "CRITICAL",
+      "condition": "A certificate's notValidAfter date is in the past.",
+      "recommendation": "Replace or renew the certificate immediately."
+    },
+    {
+      "id": "CBOM-CERT-EXPIRING",
+      "version": 2,
+      "mode": "optional",
+      "tags": [
+        "CERTIFICATE"
+      ],
+      "title": "Certificate expires soon",
+      "severity": "MEDIUM",
+      "condition": "A certificate expires within {certificateExpiryWarningDays} days.",
+      "recommendation": "Schedule certificate renewal before expiry."
+    },
+    {
+      "id": "CBOM-CERT-WEAK-SIGNATURE",
+      "version": 2,
+      "mode": "mandatory",
+      "tags": [
+        "CERTIFICATE"
+      ],
+      "title": "Weak certificate signature algorithm",
+      "severity": "HIGH",
+      "condition": "A certificate's signatureAlgorithmRef names a weak algorithm, such as SHA-1 or MD5 with RSA.",
+      "recommendation": "Reissue the certificate with SHA-256 or stronger."
+    },
+    {
+      "id": "CBOM-DEPRECATED-PROTOCOL",
+      "version": 2,
+      "mode": "mandatory",
+      "tags": [
+        "TLS"
+      ],
+      "title": "Deprecated protocol or cipher suite",
+      "severity": "HIGH",
+      "condition": "A protocol declares SSL, TLS 1.0 or TLS 1.1, or a cipher suite with NULL, EXPORT, RC4, DES or 3DES.",
+      "recommendation": "Require TLS 1.2 or TLS 1.3 and remove weak cipher suites."
+    },
+    {
+      "id": "CBOM-MATERIAL-COMPROMISED",
+      "version": 2,
+      "mode": "mandatory",
+      "tags": [
+        "KEY_MANAGEMENT"
+      ],
+      "title": "Cryptographic material is marked compromised",
+      "severity": "CRITICAL",
+      "condition": "Key material is declared with state compromised.",
+      "recommendation": "Revoke, rotate, and investigate all dependent systems."
+    },
+    {
+      "id": "CBOM-MATERIAL-EXPIRED",
+      "version": 2,
+      "mode": "mandatory",
+      "tags": [
+        "KEY_MANAGEMENT"
+      ],
+      "title": "Cryptographic material is past its expiration date",
+      "severity": "HIGH",
+      "condition": "Key material's expirationDate is in the past.",
+      "recommendation": "Rotate the material and retire the expired key."
+    },
+    {
+      "id": "CBOM-SECRET-ENV-STORAGE",
+      "version": 2,
+      "mode": "optional",
+      "tags": [
+        "KEY_MANAGEMENT"
+      ],
+      "title": "Sensitive material stored in environment variables",
+      "severity": "MEDIUM",
+      "condition": "A key, secret or credential declares environment-variable storage.",
+      "recommendation": "Move sensitive material to a managed secret store with rotation and audit controls."
+    },
+    {
+      "id": "CBOM-MISSING-USAGE",
+      "version": 2,
+      "mode": "optional",
+      "tags": [
+        "COMPLETENESS"
+      ],
+      "title": "Cryptographic material usage is not documented",
+      "severity": "LOW",
+      "condition": "A key, secret or credential does not declare where it is used (usedIn).",
+      "recommendation": "Document consuming systems so rotation and incident response can be targeted."
+    }
+  ],
+  "severityMatrix": {
+    "CBOM-QUANTUM-VULNERABLE": {
+      "KEY_ESTABLISHMENT": "HIGH",
+      "SIGNATURE": "MEDIUM",
+      "ENCRYPTION": "HIGH",
+      "HASH_MAC": "LOW",
+      "OTHER": "LOW"
+    }
+  },
+  "identities": [
+    {
+      "family": "RSA",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "KEY_ESTABLISHMENT",
+      "sizeRule": "FACTORING",
+      "algorithmFamilies": [
+        "RSAES-OAEP",
+        "RSAES-PKCS1"
+      ],
+      "oids": [
+        "1.2.840.113549.1.1.1",
+        "1.2.840.113549.1.1.7"
+      ],
+      "names": [
+        "rsa",
+        "rsaencryption",
+        "rsaesoaep",
+        "rsaespkcs1",
+        "rsaoaep",
+        "rsapkcs1"
+      ]
+    },
+    {
+      "family": "RSA",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "SIGNATURE",
+      "sizeRule": "FACTORING",
+      "algorithmFamilies": [
+        "RSASSA-PKCS1",
+        "RSASSA-PSS"
+      ],
+      "oids": [
+        "1.2.840.113549.1.1.10",
+        "1.2.840.113549.1.1.11",
+        "1.2.840.113549.1.1.12",
+        "1.2.840.113549.1.1.13",
+        "1.2.840.113549.1.1.14"
+      ],
+      "names": [
+        "rsassapss",
+        "rsassapkcs1",
+        "rsapss",
+        "sha224withrsaencryption",
+        "sha256withrsaencryption",
+        "sha384withrsaencryption",
+        "sha512withrsaencryption",
+        "sha256withrsa",
+        "sha384withrsa",
+        "sha512withrsa",
+        "rs256",
+        "rs384",
+        "rs512",
+        "ps256",
+        "ps384",
+        "ps512"
+      ]
+    },
+    {
+      "family": "DSA",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "SIGNATURE",
+      "sizeRule": "FACTORING",
+      "algorithmFamilies": [
+        "DSA"
+      ],
+      "oids": [
+        "1.2.840.10040.4.1",
+        "2.16.840.1.101.3.4.3.2"
+      ],
+      "names": [
+        "dsa",
+        "dsawithsha256"
+      ]
+    },
+    {
+      "family": "FFDH",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "KEY_ESTABLISHMENT",
+      "sizeRule": "FACTORING",
+      "algorithmFamilies": [
+        "FFDH"
+      ],
+      "oids": [
+        "1.2.840.113549.1.3.1",
+        "1.2.840.10046.2.1"
+      ],
+      "names": [
+        "dh",
+        "dhe",
+        "ffdh",
+        "ffdhe",
+        "diffiehellman",
+        "dhkeyagreement"
+      ]
+    },
+    {
+      "family": "ECDH",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "KEY_ESTABLISHMENT",
+      "sizeRule": "CURVE",
+      "algorithmFamilies": [
+        "ECDH",
+        "ECIES",
+        "MQV",
+        "X3DH",
+        "HPKE"
+      ],
+      "oids": [
+        "1.3.132.1.12",
+        "1.3.101.110",
+        "1.3.101.111"
+      ],
+      "names": [
+        "ecdh",
+        "ecdhe",
+        "ecies",
+        "ecmqv",
+        "x3dh",
+        "hpke",
+        "x25519",
+        "x448",
+        "curve25519",
+        "curve448"
+      ]
+    },
+    {
+      "family": "ECDSA",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "SIGNATURE",
+      "sizeRule": "CURVE",
+      "algorithmFamilies": [
+        "ECDSA"
+      ],
+      "oids": [
+        "1.2.840.10045.2.1",
+        "1.2.840.10045.4.3.2",
+        "1.2.840.10045.4.3.3",
+        "1.2.840.10045.4.3.4"
+      ],
+      "names": [
+        "ecdsa",
+        "ecpublickey",
+        "ecdsawithsha256",
+        "ecdsawithsha384",
+        "ecdsawithsha512",
+        "es256",
+        "es384",
+        "es512"
+      ]
+    },
+    {
+      "family": "EdDSA",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "SIGNATURE",
+      "sizeRule": "CURVE",
+      "algorithmFamilies": [
+        "EdDSA"
+      ],
+      "oids": [
+        "1.3.101.112",
+        "1.3.101.113"
+      ],
+      "names": [
+        "eddsa",
+        "ed25519",
+        "ed448"
+      ]
+    },
+    {
+      "family": "ElGamal",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "ENCRYPTION",
+      "sizeRule": "FACTORING",
+      "algorithmFamilies": [
+        "ElGamal"
+      ],
+      "oids": [],
+      "names": [
+        "elgamal"
+      ]
+    },
+    {
+      "family": "SM2",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "SIGNATURE",
+      "sizeRule": "CURVE",
+      "algorithmFamilies": [
+        "SM2"
+      ],
+      "oids": [
+        "1.2.156.10197.1.301"
+      ],
+      "names": [
+        "sm2"
+      ]
+    },
+    {
+      "family": "SM9",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [
+        "SM9"
+      ],
+      "oids": [],
+      "names": [
+        "sm9"
+      ]
+    },
+    {
+      "family": "BLS",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [
+        "BLS"
+      ],
+      "oids": [],
+      "names": [
+        "bls",
+        "bls12381"
+      ]
+    },
+    {
+      "family": "Hybrid ML-KEM",
+      "class": "HYBRID",
+      "function": "KEY_ESTABLISHMENT",
+      "algorithmFamilies": [],
+      "oids": [],
+      "names": [
+        "x25519mlkem768",
+        "secp256r1mlkem768",
+        "secp384r1mlkem1024",
+        "x25519kyber768",
+        "x25519kyber768draft00",
+        "p256kyber768"
+      ]
+    },
+    {
+      "family": "ML-KEM",
+      "class": "PQC",
+      "function": "KEY_ESTABLISHMENT",
+      "algorithmFamilies": [
+        "ML-KEM"
+      ],
+      "oids": [
+        "2.16.840.1.101.3.4.4.1",
+        "2.16.840.1.101.3.4.4.2",
+        "2.16.840.1.101.3.4.4.3"
+      ],
+      "names": [
+        "mlkem",
+        "mlkem512",
+        "mlkem768",
+        "mlkem1024",
+        "kyber",
+        "kyber512",
+        "kyber768",
+        "kyber1024"
+      ]
+    },
+    {
+      "family": "ML-DSA",
+      "class": "PQC",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [
+        "ML-DSA"
+      ],
+      "oids": [
+        "2.16.840.1.101.3.4.3.17",
+        "2.16.840.1.101.3.4.3.18",
+        "2.16.840.1.101.3.4.3.19"
+      ],
+      "names": [
+        "mldsa",
+        "mldsa44",
+        "mldsa65",
+        "mldsa87",
+        "dilithium",
+        "dilithium2",
+        "dilithium3",
+        "dilithium5"
+      ]
+    },
+    {
+      "family": "SLH-DSA",
+      "class": "PQC",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [
+        "SLH-DSA"
+      ],
+      "oids": [
+        "2.16.840.1.101.3.4.3.20",
+        "2.16.840.1.101.3.4.3.21",
+        "2.16.840.1.101.3.4.3.22",
+        "2.16.840.1.101.3.4.3.23",
+        "2.16.840.1.101.3.4.3.24",
+        "2.16.840.1.101.3.4.3.25",
+        "2.16.840.1.101.3.4.3.26",
+        "2.16.840.1.101.3.4.3.27",
+        "2.16.840.1.101.3.4.3.28",
+        "2.16.840.1.101.3.4.3.29",
+        "2.16.840.1.101.3.4.3.30",
+        "2.16.840.1.101.3.4.3.31"
+      ],
+      "names": [
+        "slhdsa",
+        "sphincs",
+        "sphincsplus"
+      ]
+    },
+    {
+      "family": "Stateful hash-based signature",
+      "class": "PQC",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [
+        "LMS",
+        "XMSS"
+      ],
+      "oids": [
+        "1.2.840.113549.1.9.16.3.17"
+      ],
+      "names": [
+        "lms",
+        "hsslms",
+        "xmss",
+        "xmssmt"
+      ]
+    },
+    {
+      "family": "FN-DSA",
+      "class": "PQC",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [],
+      "oids": [],
+      "names": [
+        "fndsa",
+        "falcon",
+        "falcon512",
+        "falcon1024"
+      ]
+    },
+    {
+      "family": "Code-based KEM",
+      "class": "PQC",
+      "function": "KEY_ESTABLISHMENT",
+      "algorithmFamilies": [],
+      "oids": [],
+      "names": [
+        "hqc",
+        "frodokem",
+        "frodo",
+        "mceliece",
+        "classicmceliece"
+      ]
+    },
+    {
+      "family": "MD5",
+      "class": "CLASSICALLY_WEAK",
+      "function": "HASH_MAC",
+      "algorithmFamilies": [
+        "MD5"
+      ],
+      "oids": [
+        "1.2.840.113549.2.5"
+      ],
+      "names": [
+        "md5"
+      ]
+    },
+    {
+      "family": "MD2/MD4",
+      "class": "CLASSICALLY_WEAK",
+      "function": "HASH_MAC",
+      "algorithmFamilies": [
+        "MD2",
+        "MD4"
+      ],
+      "oids": [
+        "1.2.840.113549.2.2",
+        "1.2.840.113549.2.4"
+      ],
+      "names": [
+        "md2",
+        "md4"
+      ]
+    },
+    {
+      "family": "SHA-1",
+      "class": "CLASSICALLY_WEAK",
+      "function": "HASH_MAC",
+      "algorithmFamilies": [
+        "SHA-1"
+      ],
+      "oids": [
+        "1.3.14.3.2.26"
+      ],
+      "names": [
+        "sha1"
+      ]
+    },
+    {
+      "family": "RSA with SHA-1",
+      "class": "CLASSICALLY_WEAK",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [],
+      "oids": [
+        "1.2.840.113549.1.1.5"
+      ],
+      "names": [
+        "sha1withrsaencryption",
+        "sha1withrsa"
+      ]
+    },
+    {
+      "family": "RSA with MD5",
+      "class": "CLASSICALLY_WEAK",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [],
+      "oids": [
+        "1.2.840.113549.1.1.4"
+      ],
+      "names": [
+        "md5withrsaencryption",
+        "md5withrsa"
+      ]
+    },
+    {
+      "family": "ECDSA with SHA-1",
+      "class": "CLASSICALLY_WEAK",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [],
+      "oids": [
+        "1.2.840.10045.4.1"
+      ],
+      "names": [
+        "ecdsawithsha1"
+      ]
+    },
+    {
+      "family": "DSA with SHA-1",
+      "class": "CLASSICALLY_WEAK",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [],
+      "oids": [
+        "1.2.840.10040.4.3"
+      ],
+      "names": [
+        "dsawithsha1"
+      ]
+    },
+    {
+      "family": "DES",
+      "class": "CLASSICALLY_WEAK",
+      "function": "ENCRYPTION",
+      "algorithmFamilies": [
+        "DES"
+      ],
+      "oids": [
+        "1.3.14.3.2.7"
+      ],
+      "names": [
+        "des",
+        "descbc",
+        "des40"
+      ]
+    },
+    {
+      "family": "3DES",
+      "class": "CLASSICALLY_WEAK",
+      "function": "ENCRYPTION",
+      "algorithmFamilies": [
+        "3DES"
+      ],
+      "oids": [
+        "1.2.840.113549.3.7"
+      ],
+      "names": [
+        "3des",
+        "tripledes",
+        "desede",
+        "desedecbc",
+        "tdea"
+      ]
+    },
+    {
+      "family": "RC4",
+      "class": "CLASSICALLY_WEAK",
+      "function": "ENCRYPTION",
+      "algorithmFamilies": [
+        "RC4"
+      ],
+      "oids": [
+        "1.2.840.113549.3.4"
+      ],
+      "names": [
+        "rc4",
+        "arcfour"
+      ]
+    },
+    {
+      "family": "RC2",
+      "class": "CLASSICALLY_WEAK",
+      "function": "ENCRYPTION",
+      "algorithmFamilies": [
+        "RC2"
+      ],
+      "oids": [
+        "1.2.840.113549.3.2"
+      ],
+      "names": [
+        "rc2"
+      ]
+    },
+    {
+      "family": "Legacy cipher",
+      "class": "CLASSICALLY_WEAK",
+      "function": "ENCRYPTION",
+      "algorithmFamilies": [
+        "A5/1",
+        "A5/2",
+        "Skipjack"
+      ],
+      "oids": [],
+      "names": [
+        "a51",
+        "a52",
+        "skipjack"
+      ]
+    },
+    {
+      "family": "AES",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "ENCRYPTION",
+      "sizeRule": "SYMMETRIC",
+      "algorithmFamilies": [
+        "AES"
+      ],
+      "oids": [
+        "2.16.840.1.101.3.4.1.1",
+        "2.16.840.1.101.3.4.1.2",
+        "2.16.840.1.101.3.4.1.21",
+        "2.16.840.1.101.3.4.1.22",
+        "2.16.840.1.101.3.4.1.25",
+        "2.16.840.1.101.3.4.1.26",
+        "2.16.840.1.101.3.4.1.41",
+        "2.16.840.1.101.3.4.1.42",
+        "2.16.840.1.101.3.4.1.45",
+        "2.16.840.1.101.3.4.1.46",
+        "2.16.840.1.101.3.4.1.5",
+        "2.16.840.1.101.3.4.1.6"
+      ],
+      "names": [
+        "aes",
+        "aesgcm",
+        "aescbc",
+        "aesctr",
+        "aesccm",
+        "aeskw",
+        "aesgcmsiv"
+      ],
+      "oidSizes": {
+        "2.16.840.1.101.3.4.1.1": 128,
+        "2.16.840.1.101.3.4.1.2": 128,
+        "2.16.840.1.101.3.4.1.5": 128,
+        "2.16.840.1.101.3.4.1.6": 128,
+        "2.16.840.1.101.3.4.1.21": 192,
+        "2.16.840.1.101.3.4.1.22": 192,
+        "2.16.840.1.101.3.4.1.25": 192,
+        "2.16.840.1.101.3.4.1.26": 192,
+        "2.16.840.1.101.3.4.1.41": 256,
+        "2.16.840.1.101.3.4.1.42": 256,
+        "2.16.840.1.101.3.4.1.45": 256,
+        "2.16.840.1.101.3.4.1.46": 256
+      }
+    },
+    {
+      "family": "ChaCha20",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "ENCRYPTION",
+      "sizeRule": "SYMMETRIC",
+      "defaultSize": 256,
+      "algorithmFamilies": [
+        "ChaCha20",
+        "ChaCha",
+        "Salsa20"
+      ],
+      "oids": [],
+      "names": [
+        "chacha20",
+        "chacha20poly1305",
+        "xchacha20",
+        "xchacha20poly1305",
+        "chacha",
+        "salsa20"
+      ]
+    },
+    {
+      "family": "Block cipher",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "ENCRYPTION",
+      "sizeRule": "SYMMETRIC",
+      "algorithmFamilies": [
+        "ARIA",
+        "CAMELLIA",
+        "SM4",
+        "Serpent",
+        "Twofish",
+        "SEED",
+        "Ascon"
+      ],
+      "oids": [],
+      "names": [
+        "aria",
+        "camellia",
+        "sm4",
+        "serpent",
+        "twofish",
+        "seed",
+        "ascon"
+      ]
+    },
+    {
+      "family": "SHA-2",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "HASH_MAC",
+      "algorithmFamilies": [
+        "SHA-2"
+      ],
+      "oids": [
+        "2.16.840.1.101.3.4.2.1",
+        "2.16.840.1.101.3.4.2.2",
+        "2.16.840.1.101.3.4.2.3",
+        "2.16.840.1.101.3.4.2.4",
+        "2.16.840.1.101.3.4.2.6"
+      ],
+      "names": [
+        "sha2",
+        "sha224",
+        "sha256",
+        "sha384",
+        "sha512",
+        "sha512224",
+        "sha512256"
+      ]
+    },
+    {
+      "family": "SHA-3",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "HASH_MAC",
+      "algorithmFamilies": [
+        "SHA-3"
+      ],
+      "oids": [
+        "2.16.840.1.101.3.4.2.7",
+        "2.16.840.1.101.3.4.2.8",
+        "2.16.840.1.101.3.4.2.9",
+        "2.16.840.1.101.3.4.2.10",
+        "2.16.840.1.101.3.4.2.11",
+        "2.16.840.1.101.3.4.2.12"
+      ],
+      "names": [
+        "sha3",
+        "sha3224",
+        "sha3256",
+        "sha3384",
+        "sha3512",
+        "shake128",
+        "shake256"
+      ]
+    },
+    {
+      "family": "Hash",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "HASH_MAC",
+      "algorithmFamilies": [
+        "BLAKE2",
+        "BLAKE3",
+        "SM3",
+        "RIPEMD",
+        "Whirlpool"
+      ],
+      "oids": [],
+      "names": [
+        "blake2",
+        "blake2b",
+        "blake2s",
+        "blake3",
+        "sm3",
+        "ripemd160",
+        "whirlpool"
+      ]
+    },
+    {
+      "family": "MAC",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "HASH_MAC",
+      "algorithmFamilies": [
+        "HMAC",
+        "CMAC",
+        "Poly1305",
+        "SipHash",
+        "UMAC",
+        "PBMAC1"
+      ],
+      "oids": [
+        "1.2.840.113549.2.7",
+        "1.2.840.113549.2.9",
+        "1.2.840.113549.2.10",
+        "1.2.840.113549.2.11"
+      ],
+      "names": [
+        "hmac",
+        "hmacsha1",
+        "hmacsha256",
+        "hmacsha384",
+        "hmacsha512",
+        "cmac",
+        "gmac",
+        "kmac",
+        "kmac128",
+        "kmac256",
+        "poly1305",
+        "siphash",
+        "umac",
+        "hs256",
+        "hs384",
+        "hs512"
+      ]
+    },
+    {
+      "family": "KDF",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "OTHER",
+      "algorithmFamilies": [
+        "HKDF",
+        "PBKDF2",
+        "Argon2",
+        "scrypt",
+        "bcrypt",
+        "yescrypt",
+        "SP800-108",
+        "PBES2"
+      ],
+      "oids": [
+        "1.2.840.113549.1.5.12",
+        "1.2.840.113549.1.5.13"
+      ],
+      "names": [
+        "hkdf",
+        "pbkdf2",
+        "argon2",
+        "argon2id",
+        "argon2i",
+        "scrypt",
+        "bcrypt",
+        "yescrypt",
+        "pbes2"
+      ]
+    },
+    {
+      "family": "DRBG",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "OTHER",
+      "algorithmFamilies": [
+        "CTR_DRBG",
+        "HMAC_DRBG",
+        "Hash_DRBG",
+        "Fortuna",
+        "Yarrow"
+      ],
+      "oids": [],
+      "names": [
+        "drbg",
+        "ctrdrbg",
+        "hmacdrbg",
+        "hashdrbg",
+        "fortuna",
+        "yarrow"
+      ]
+    }
+  ],
+  "parameters": {
+    "minimumRsaBits": {
+      "type": "integer",
+      "default": 2048,
+      "min": 2048,
+      "max": 16384
+    },
+    "certificateExpiryWarningDays": {
+      "type": "integer",
+      "default": 90,
+      "min": 1,
+      "max": 365
+    },
+    "pqcDataLifetimeYears": {
+      "type": "integer",
+      "default": 10,
+      "min": 1,
+      "max": 100
+    }
+  }
+}

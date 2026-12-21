@@ -11,9 +11,9 @@ import { durableBomUploadsEnabled, maxBomUploadBytes, submitBomFile } from '../f
 import { useGithubSbomSourcesQuery, useSyncRunsQuery } from '../features/connect/queries';
 import type { GithubSbomSource, SyncRun } from '../features/connect/types';
 import { FindingSeverityChips } from '../features/findings/components/FindingSeverityChips';
-import { CbomSuppressionSettingsPanel } from '../features/findings/CbomSuppressionSettingsPanel';
-import { CbomRulesPanel } from '../features/cbom/CbomRulesPanel';
 import { CbomGatePoliciesPanel } from '../features/cbom/CbomGatePoliciesPanel';
+import { ValidationIssues } from '../features/cbom/ValidationIssues';
+import { validationIssuesOf, type ValidationIssue } from '../features/cbom/validationIssueParsing';
 import { RUN_QUEUE_REFRESH_INTERVAL_MS } from '../lib/polling';
 import { hasResolvedOwnership, resolvedOwnerLabel } from '../features/ownership/resolvedOwnership';
 
@@ -195,7 +195,7 @@ type Props = {
   initialSection?: BomManagementSection;
 };
 
-type BomManagementSection = 'ingest' | 'pipelines' | 'cbom-governance' | 'tenant-integrations';
+type BomManagementSection = 'ingest' | 'pipelines' | 'tenant-integrations';
 
 export function BomManagementPage({
   title = 'BOM Management',
@@ -252,6 +252,7 @@ export function BomManagementPage({
   const [queueMessage, setQueueMessage] = React.useState('');
   const [queueMessageTone, setQueueMessageTone] = React.useState<'info' | 'success' | 'warning'>('info');
   const [ingestError, setIngestError] = React.useState('');
+  const [ingestIssues, setIngestIssues] = React.useState<ValidationIssue[]>([]);
   const [ingestResult, setIngestResult] = React.useState<BomIngestionResult | null>(null);
   React.useEffect(() => {
     let cancelled = false;
@@ -290,16 +291,6 @@ export function BomManagementPage({
     queryFn: () => api.listCbomPosture(),
     enabled: bomType === 'CBOM',
   });
-  const cbomRuleConfigurationQuery = useQuery({
-    queryKey: ['cbom-rule-configuration'],
-    queryFn: () => api.getCbomRuleConfiguration(),
-    enabled: bomType === 'CBOM' || section === 'cbom-governance',
-  });
-  const cbomPqcReadinessQuery = useQuery({
-    queryKey: ['cbom-pqc-readiness'],
-    queryFn: () => api.getCbomPqcReadiness(),
-    enabled: bomType === 'CBOM' || section === 'cbom-governance',
-  });
   const cbomPosture = cbomPostureQuery.data ?? [];
   const activeCbomAssetId = selectedCbomAssetId ?? cbomPosture[0]?.assetId ?? null;
   const activeCbomPosture = cbomPosture.find(item => item.assetId === activeCbomAssetId) ?? null;
@@ -323,8 +314,8 @@ export function BomManagementPage({
   });
   const latestCbomAssessment = cbomAssessmentsQuery.data?.[0] ?? null;
   const cbomDiffQuery = useQuery({
-    queryKey: ['cbom-diff', latestCbomAssessment?.previousBomId, latestCbomAssessment?.bomId],
-    queryFn: () => api.getCbomDiff(latestCbomAssessment!.previousBomId!, latestCbomAssessment!.bomId),
+    queryKey: ['cbom-semantic-diff', latestCbomAssessment?.bomId, latestCbomAssessment?.previousBomId],
+    queryFn: () => api.getCbomSemanticDiff(latestCbomAssessment!.bomId, latestCbomAssessment!.previousBomId!),
     enabled: Boolean(latestCbomAssessment?.previousBomId),
   });
 
@@ -473,7 +464,7 @@ export function BomManagementPage({
     if (assetType !== 'APPLICATION' && !assetIdentifier.trim()) { setIngestError('Asset Identifier is required'); return; }
     if (manualMode === 'url' && !sourceUrl.trim()) { setIngestError('Source URL is required'); return; }
     if (manualMode === 'file' && !file) { setIngestError('Please select a BOM file'); return; }
-    setIngestError(''); setIngestResult(null); setQueuedJob(null); setQueueMessage(''); setQueueMessageTone('info'); setLoading(true);
+    setIngestError(''); setIngestIssues([]); setIngestResult(null); setQueuedJob(null); setQueueMessage(''); setQueueMessageTone('info'); setLoading(true);
     try {
       let targetName = assetName.trim(), targetIdentifier = assetIdentifier.trim(), targetSourceId = replaceSourceId;
       if (assetType === 'APPLICATION') {
@@ -526,6 +517,7 @@ export function BomManagementPage({
     } catch (err) {
       setQueueMessage('');
       setIngestError(err instanceof Error ? err.message : 'Ingestion failed');
+      setIngestIssues(validationIssuesOf(err));
     } finally { setLoading(false); }
   }
 
@@ -622,7 +614,6 @@ export function BomManagementPage({
         options={[
           { value: 'ingest', label: 'Ingest now' },
           { value: 'pipelines', label: 'CI/CD & pipelines' },
-          { value: 'cbom-governance', label: 'CBOM governance' },
           { value: 'tenant-integrations', label: 'Tenant integrations' },
         ]}
       />
@@ -834,6 +825,7 @@ export function BomManagementPage({
               {loading ? 'Submitting…' : `Ingest ${BOM_META[bomType].short}`}
             </button>
             {ingestError && <p className="form-error" style={{ margin: 0 }}>{ingestError}</p>}
+            <ValidationIssues issues={ingestIssues} />
           </div>
 
           {queueMessage && (
@@ -963,7 +955,7 @@ export function BomManagementPage({
                           )}
                           {latestCbomAssessment.previousBomId && (cbomDiffQuery.isPending ? <p className="panel-caption">Comparing with the previous CBOM…</p>
                             : cbomDiffQuery.data ? <div className="notice" role="status">
-                                <strong>Change from previous CBOM:</strong> {cbomDiffQuery.data.addedCount} added · {cbomDiffQuery.data.removedCount} removed · {cbomDiffQuery.data.changedCount} changed
+                                <strong>Change from previous CBOM:</strong> {cbomDiffQuery.data.componentSummary.ADDED ?? 0} added · {cbomDiffQuery.data.componentSummary.NOT_OBSERVED ?? 0} not observed · {cbomDiffQuery.data.componentSummary.CHANGED ?? 0} changed
                               </div> : null)}
                         </div>}
                   </div>
@@ -1071,6 +1063,7 @@ export function BomManagementPage({
         <>
       {/* ── CI/CD pipeline API ── */}
       <BomApiPanel />
+      <CbomGatePoliciesPanel />
 
       {/* ── GitHub Auto-Pipeline ── */}
       {includeGithubSources && (
@@ -1216,64 +1209,9 @@ export function BomManagementPage({
           )}
         </section>
       )}
-          <p className="panel-caption">Environment pass/fail rules for CBOM pushes are set under CBOM governance → CI gate policies.</p>
         </>
       )}
 
-      {section === 'cbom-governance' && (
-        <>
-        <section className="panel">
-          <div className="panel-header">
-            <h3>Cryptographic Governance</h3>
-            <span className="panel-caption">Effective tenant rule package and post-quantum migration readiness.</span>
-          </div>
-          <div className="summary-grid" style={{ padding: '0 16px 16px' }}>
-            <div className="summary-card">
-              <span className="summary-label">Rule package</span>
-              <span className="summary-value">{cbomRuleConfigurationQuery.data?.packageId ?? '—'}</span>
-              <span className="summary-caption">{cbomRuleConfigurationQuery.data?.versionPolicy ?? 'Loading…'}</span>
-            </div>
-            <div className="summary-card">
-              <span className="summary-label">Quantum-vulnerable</span>
-              <span className="summary-value">{cbomPqcReadinessQuery.data?.quantumVulnerable ?? '—'}</span>
-              <span className="summary-caption">Prioritize long-lived sensitive data first</span>
-            </div>
-            <div className="summary-card">
-              <span className="summary-label">PQC-ready</span>
-              <span className="summary-value">{cbomPqcReadinessQuery.data?.pqcReady ?? '—'}</span>
-              <span className="summary-caption">Post-quantum or hybrid algorithms</span>
-            </div>
-            <div className="summary-card">
-              <span className="summary-label">Quantum-safe</span>
-              <span className="summary-value">{cbomPqcReadinessQuery.data?.quantumSafe ?? '—'}</span>
-              <span className="summary-caption">Symmetric, hash, MAC or KDF at adequate strength</span>
-            </div>
-            <div className="summary-card">
-              <span className="summary-label">Classically weak</span>
-              <span className="summary-value">{cbomPqcReadinessQuery.data?.classicallyWeak ?? '—'}</span>
-              <span className="summary-caption">Broken today; replace regardless of quantum</span>
-            </div>
-            <div className="summary-card">
-              <span className="summary-label">Unknown</span>
-              <span className="summary-value">{cbomPqcReadinessQuery.data?.unknown ?? '—'}</span>
-              <span className="summary-caption">The CBOM declares too little to judge</span>
-            </div>
-          </div>
-          {(cbomRuleConfigurationQuery.isError || cbomPqcReadinessQuery.isError) &&
-            <div className="notice error" role="alert" style={{ margin: '0 16px 16px' }}>Governance data could not be loaded.</div>}
-          {(cbomPqcReadinessQuery.data?.highestPriority ?? []).filter(item => item.migrationPriority === 'HIGH').length > 0 && (
-            <div style={{ padding: '0 16px 16px' }}>
-              <strong>Highest-priority fixes</strong>
-              <ul>{cbomPqcReadinessQuery.data!.highestPriority.filter(item => item.migrationPriority === 'HIGH').slice(0, 5)
-                .map(item => <li key={item.componentId}><strong>{item.name}</strong> — {item.reason}</li>)}</ul>
-            </div>
-          )}
-        </section>
-          <CbomSuppressionSettingsPanel />
-          <CbomRulesPanel />
-          <CbomGatePoliciesPanel />
-        </>
-      )}
     </div>
   );
 }
