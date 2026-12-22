@@ -872,3 +872,35 @@ html[data-ui='2'] .ui2-inventory-family .inv-link-toggle input {
   flex: none;
   margin: 2px 0 0;
 }
+
+/* Application PQC readiness: a dot beside the state text, never colour alone (hollow when there is no evidence). */
+html[data-ui='2'] .ui2-inventory-family .cbom-pqc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+html[data-ui='2'] .ui2-inventory-family .cbom-pqc-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+  border: 2px solid currentColor;
+}
+html[data-ui='2'] .ui2-inventory-family .cbom-pqc-dot--quantum_vulnerable { color: var(--dp-critical); background: var(--dp-critical); }
+html[data-ui='2'] .ui2-inventory-family .cbom-pqc-dot--in_transition { color: var(--dp-warning); background: var(--dp-warning); }
+html[data-ui='2'] .ui2-inventory-family .cbom-pqc-dot--pqc_ready { color: var(--dp-success); background: var(--dp-success); }
+html[data-ui='2'] .ui2-inventory-family .cbom-pqc-dot--no_crypto_evidence { color: var(--dp-text-2); background: transparent; }
+html[data-ui='2'] .ui2-inventory-family .cbom-pqc-reason { display: block; }
+html[data-ui='2'] .ui2-inventory-family .cbom-pqc-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 5px;
+  overflow: hidden;
+  gap: 2px;
+}
+html[data-ui='2'] .ui2-inventory-family .cbom-pqc-bar > span { min-width: 2px; }
+html[data-ui='2'] .ui2-inventory-family .cbom-pqc-bar-segment--quantum_vulnerable { background: var(--dp-critical); }
+html[data-ui='2'] .ui2-inventory-family .cbom-pqc-bar-segment--in_transition { background: var(--dp-warning); }
+html[data-ui='2'] .ui2-inventory-family .cbom-pqc-bar-segment--pqc_ready { background: var(--dp-success); }
+html[data-ui='2'] .ui2-inventory-family .cbom-pqc-bar-segment--no_crypto_evidence { background: var(--dp-text-2); opacity: 0.45; }

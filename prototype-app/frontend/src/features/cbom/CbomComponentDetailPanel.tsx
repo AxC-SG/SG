@@ -11,26 +11,73 @@ import type { CbomComponentDetail } from './types';
 
 type Tab = 'overview' | 'findings' | 'evidence' | 'relationships';
 
-const CRYPTO_FIELDS: Array<{ label: string; value: (d: CbomComponentDetail) => unknown }> = [
-  { label: 'Primitive / algorithm', value: (d) => d.component.primitive },
-  { label: 'Parameter set', value: (d) => d.properties.parameterSetIdentifier },
-  { label: 'Key size', value: (d) => d.component.keySize == null ? null : `${d.component.keySize} bits` },
+type AssetKind = 'ALGORITHM' | 'CERTIFICATE' | 'PROTOCOL' | 'RELATED_CRYPTO_MATERIAL' | 'LIBRARY';
+type CryptoField = {
+  label: string;
+  /** The asset types this field always applies to; it shows "—" there when the CBOM does not declare it. */
+  core?: AssetKind[];
+  value: (d: CbomComponentDetail) => unknown;
+};
+
+const prop = (d: CbomComponentDetail, key: string): unknown => d.properties[key];
+const list = (value: unknown): string | null => Array.isArray(value) && value.length > 0 ? value.join(', ') : null;
+const bits = (value: unknown): string | null => value == null ? null : `${value} bits`;
+
+type CipherSuite = { name?: string | null; algorithms?: string[]; identifiers?: string[] };
+function cipherSuites(value: unknown): string | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  return (value as CipherSuite[]).map((suite) => suite.name || (suite.algorithms ?? []).join(' + ')).filter(Boolean).join('; ') || null;
+}
+
+/**
+ * Cryptographic properties as the CBOM declares them, grouped by what each asset type can carry. A field marked `core`
+ * always shows for those types ("—" when not declared); any other field shows only when the CBOM gives a value, so a hash
+ * is not listed with a curve and a key slot is not listed with a mode.
+ */
+const CRYPTO_FIELDS: CryptoField[] = [
+  { label: 'Primitive / algorithm', core: ['ALGORITHM'], value: (d) => d.component.primitive },
+  { label: 'Parameter set', core: ['ALGORITHM'], value: (d) => prop(d, 'parameterSetIdentifier') },
+  { label: 'Mode', value: (d) => prop(d, 'mode') },
+  { label: 'Padding', value: (d) => prop(d, 'padding') },
   { label: 'Curve', value: (d) => d.component.curve },
-  { label: 'Padding', value: (d) => d.properties.padding },
-  { label: 'Protocol version', value: (d) => d.component.protocolVersion },
-  { label: 'Key usage', value: (d) => d.properties.keyUsage },
-  { label: 'Format', value: (d) => d.properties.format },
-  { label: 'Custody / storage', value: (d) => d.component.storageLocation },
-  { label: 'Transmission', value: (d) => d.properties.transmission },
-  { label: 'Sensitivity', value: (d) => d.properties.sensitivity },
-  { label: 'Used in', value: (d) => d.properties.usedIn },
-  { label: 'Subject', value: (d) => d.properties.subject },
-  { label: 'Issuer', value: (d) => d.properties.issuer },
-  { label: 'Serial number', value: (d) => d.properties.serialNumber },
-  { label: 'Signature algorithm', value: (d) => d.properties.signatureAlgorithm },
-  { label: 'Not before', value: (d) => d.properties.notBefore },
-  { label: 'Not after', value: (d) => d.component.notAfter },
+  { label: 'Algorithm family', value: (d) => prop(d, 'algorithmFamily') },
+  { label: 'Cryptographic functions', core: ['ALGORITHM'], value: (d) => list(prop(d, 'cryptoFunctions')) },
+  { label: 'Classical security level', core: ['ALGORITHM'], value: (d) => bits(prop(d, 'classicalSecurityLevel')) },
+  { label: 'NIST quantum security level', value: (d) => prop(d, 'nistQuantumSecurityLevel') },
+  { label: 'OID', value: (d) => prop(d, 'oid') },
+  { label: 'Execution environment', value: (d) => prop(d, 'executionEnvironment') },
+  { label: 'Implementation platform', value: (d) => prop(d, 'implementationPlatform') },
+  { label: 'Certification level', value: (d) => list(prop(d, 'certificationLevels')) },
+  { label: 'Protocol type', core: ['PROTOCOL'], value: (d) => d.component.assetType === 'PROTOCOL' ? prop(d, 'componentType') : null },
+  { label: 'Protocol version', core: ['PROTOCOL'], value: (d) => d.component.protocolVersion },
+  { label: 'Cipher suites', value: (d) => cipherSuites(prop(d, 'cipherSuites')) },
+  { label: 'Material type', core: ['RELATED_CRYPTO_MATERIAL'], value: (d) => d.component.assetType === 'RELATED_CRYPTO_MATERIAL' ? prop(d, 'componentType') : null },
+  { label: 'Identifier', value: (d) => prop(d, 'materialId') },
+  { label: 'Key size', core: ['RELATED_CRYPTO_MATERIAL'], value: (d) => d.component.keySize == null ? null : `${d.component.keySize} bits` },
+  { label: 'Format', core: ['RELATED_CRYPTO_MATERIAL'], value: (d) => prop(d, 'format') },
+  { label: 'Algorithm', core: ['RELATED_CRYPTO_MATERIAL'], value: (d) => prop(d, 'algorithmRefName') },
+  { label: 'Custody / storage', core: ['RELATED_CRYPTO_MATERIAL'], value: (d) => d.component.storageLocation },
+  { label: 'Transmission', value: (d) => prop(d, 'transmission') },
+  { label: 'Sensitivity', value: (d) => prop(d, 'sensitivity') },
+  { label: 'Used in', value: (d) => prop(d, 'usedIn') },
+  { label: 'Subject', core: ['CERTIFICATE'], value: (d) => prop(d, 'subject') },
+  { label: 'Issuer', core: ['CERTIFICATE'], value: (d) => prop(d, 'issuer') },
+  { label: 'Serial number', value: (d) => prop(d, 'serialNumber') },
+  { label: 'Signature algorithm', core: ['CERTIFICATE'], value: (d) => d.component.assetType === 'CERTIFICATE' ? prop(d, 'algorithmRefName') : null },
+  { label: 'Certificate format', value: (d) => prop(d, 'certificateFormat') },
+  { label: 'Not before', core: ['CERTIFICATE'], value: (d) => prop(d, 'notBefore') },
+  { label: 'Not after', core: ['CERTIFICATE'], value: (d) => d.component.notAfter },
+  { label: 'Library', core: ['LIBRARY'], value: (d) => prop(d, 'libraryPurl') },
+  { label: 'Library version', core: ['LIBRARY'], value: (d) => prop(d, 'libraryVersion') },
+  { label: 'Cryptographic function class', value: (d) => prop(d, 'cryptoFunctionClass') == null ? null : titleCase(String(prop(d, 'cryptoFunctionClass'))) },
+  { label: 'Quantum class', value: (d) => prop(d, 'quantumClass') == null ? null : titleCase(String(prop(d, 'quantumClass'))) },
 ];
+
+function visibleFields(d: CbomComponentDetail) {
+  const kind = d.component.assetType as AssetKind;
+  return CRYPTO_FIELDS.map((field) => ({ field, value: field.value(d) }))
+    .filter(({ field, value }) => (field.core?.includes(kind) ?? false) || (value != null && value !== ''));
+}
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -129,10 +176,9 @@ export function CbomComponentDetailPanel({ componentId, applicationName, onClose
                   <section className="panel" aria-labelledby="cbom-crypto-heading">
                     <h4 id="cbom-crypto-heading">Cryptographic properties</h4>
                     <dl>
-                      {CRYPTO_FIELDS.map((field) => {
-                        const value = field.value(d);
-                        return <Row key={field.label} label={field.label}>{value == null ? null : String(value)}</Row>;
-                      })}
+                      {visibleFields(d).map(({ field, value }) => (
+                        <Row key={field.label} label={field.label}>{value == null ? null : String(value)}</Row>
+                      ))}
                     </dl>
                   </section>
                 </div>

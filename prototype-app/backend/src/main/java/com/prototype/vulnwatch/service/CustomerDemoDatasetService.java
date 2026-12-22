@@ -69,6 +69,7 @@ public class CustomerDemoDatasetService {
 
     @org.springframework.beans.factory.annotation.Autowired private FindingCreationService findingCreation;
     @org.springframework.beans.factory.annotation.Autowired private jakarta.persistence.EntityManager entities;
+    @org.springframework.beans.factory.annotation.Autowired private com.prototype.vulnwatch.service.cbom.CbomIngestionService cbomIngestion;
     @org.springframework.beans.factory.annotation.Autowired private com.prototype.vulnwatch.repo.FindingExposureRepository findingExposures;
     @org.springframework.beans.factory.annotation.Autowired private org.springframework.transaction.PlatformTransactionManager transactions;
     @org.springframework.beans.factory.annotation.Autowired private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
@@ -530,32 +531,22 @@ public class CustomerDemoDatasetService {
 
         List<UUID> cbomIds = List.of(
                 seedBomRecord(tenantId, assetIds.get(0), "cbom-checkout", "CBOM",
-                        "checkout-crypto.cbom.json", "Kanra Security Engineering", 4, now.minus(3, ChronoUnit.DAYS)),
+                        "checkout-crypto.cbom.json", "Kanra Security Engineering", 5, now.minus(3, ChronoUnit.DAYS)),
                 seedBomRecord(tenantId, assetIds.get(4), "cbom-partner", "CBOM",
-                        "partner-gateway.cbom.json", "Kanra Platform Security", 4, now.minus(2, ChronoUnit.DAYS))
+                        "partner-gateway.cbom.json", "Kanra Platform Security", 7, now.minus(2, ChronoUnit.DAYS))
         );
         List<DemoCbomComponent> cryptoComponents = List.of(
-                new DemoCbomComponent("Checkout TLS certificate", "CERTIFICATE", "X.509", 2048,
-                        "RSA", null, "TLS termination", 62.0),
-                new DemoCbomComponent("Legacy payment signing key", "RELATED_CRYPTO_MATERIAL", "RSA", 1024,
-                        "RSA", "vault://payments/legacy-signing", "Payment signature", 88.0),
-                new DemoCbomComponent("Legacy receipt digest", "ALGORITHM", "SHA-1", null,
-                        null, null, "Receipt integrity", 78.0),
-                new DemoCbomComponent("Checkout data encryption", "ALGORITHM", "AES-256-GCM", 256,
-                        null, "kms://payments/checkout", "Card-data encryption", 12.0),
-                new DemoCbomComponent("Partner gateway TLS", "PROTOCOL", "TLS", null,
-                        "TLS 1.0", null, "Partner transport", 82.0),
-                new DemoCbomComponent("Partner ECDSA certificate", "CERTIFICATE", "ECDSA", 256,
-                        "P-256", null, "Mutual TLS", 48.0),
-                new DemoCbomComponent("Partner API signing secret", "RELATED_CRYPTO_MATERIAL", "HMAC-SHA256", 256,
-                        null, "env://PARTNER_SIGNING_SECRET", "Webhook signing", 95.0),
-                new DemoCbomComponent("Partner RSA encryption key", "RELATED_CRYPTO_MATERIAL", "RSA", 2048,
-                        "RSA", "hsm://partner/rsa-primary", "Payload encryption", 45.0)
+                new DemoCbomComponent("Checkout TLS certificate", "CERTIFICATE", "X.509"),
+                new DemoCbomComponent("Legacy payment signing key", "RELATED_CRYPTO_MATERIAL", "RSA"),
+                new DemoCbomComponent("Legacy receipt digest", "ALGORITHM", "SHA-1"),
+                new DemoCbomComponent("Checkout data encryption", "ALGORITHM", "AES-256-GCM"),
+                new DemoCbomComponent("Partner gateway TLS", "PROTOCOL", "TLS"),
+                new DemoCbomComponent("Partner ECDSA certificate", "CERTIFICATE", "ECDSA"),
+                new DemoCbomComponent("Partner API signing secret", "RELATED_CRYPTO_MATERIAL", "HMAC-SHA256"),
+                new DemoCbomComponent("Partner RSA encryption key", "RELATED_CRYPTO_MATERIAL", "RSA")
         );
-        List<UUID> cbomComponentIds = new ArrayList<>();
         for (int i = 0; i < cryptoComponents.size(); i++) {
             UUID bomId = cbomIds.get(i < 4 ? 0 : 1);
-            UUID assetId = assetIds.get(i < 4 ? 0 : 4);
             DemoCbomComponent component = cryptoComponents.get(i);
             UUID genericId = stableId(tenantId, "cbom-generic-component:" + component.name());
             jdbcTemplate.update("""
@@ -579,58 +570,19 @@ public class CustomerDemoDatasetService {
                     component.assetType(), "github.com/kanra/platform/"
                             + (i < 4 ? "checkout-crypto.cbom.json" : "partner-gateway.cbom.json"),
                     ts(now.minus(2, ChronoUnit.DAYS)));
-            UUID cbomComponentId = stableId(tenantId, "cbom-component:" + component.name());
-            cbomComponentIds.add(cbomComponentId);
-            jdbcTemplate.update("""
-                    INSERT INTO cbom_components
-                        (id, tenant_id, asset_id, source_bom_id, bom_ref, component_fingerprint,
-                         name, description, asset_type, component_type, primitive, key_size, curve,
-                         protocol_version, storage_location, used_in, not_before, not_after,
-                         issuer, subject, signature_algorithm, risk_score, active, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'cryptographic-asset', ?, ?, ?, ?, ?, ?,
-                            current_date - 300, current_date + ?, 'Kanra Internal CA', ?, ?, ?, true, ?, ?)
-                    ON CONFLICT (id) DO NOTHING
-                    """, cbomComponentId, tenantId, assetId, bomId, "crypto:" + component.name(),
-                    stableId(tenantId, "cbom-fingerprint:" + component.name()).toString(),
-                    component.name(), "Synthetic CBOM asset for the Kanra customer demonstration",
-                    component.assetType(), component.primitive(), component.keySize(),
-                    component.curve(), component.curve(), component.storageLocation(), component.usedIn(),
-                    i == 0 ? 25 : 365, component.name(), i == 0 ? "sha256WithRSAEncryption" : null,
-                    component.riskScore(), ts(now.minus(3, ChronoUnit.DAYS)), ts(now));
         }
-        int cbomFindingCount = 0;
-        cbomFindingCount += seedCbomFinding(tenantId, cbomComponentIds.get(0), "CBOM-CERT-EXPIRING",
-                "CERT_EXPIRY", "MEDIUM", "Checkout certificate expires soon",
-                "Renew the public certificate and validate the deployment before expiry.", now);
-        cbomFindingCount += seedCbomFinding(tenantId, cbomComponentIds.get(1), "CBOM-RSA-SMALL-KEY",
-                "KEY_MANAGEMENT", "HIGH", "RSA signing key is below 2048 bits",
-                "Rotate the signing key to RSA-3072 or an approved elliptic-curve algorithm.", now);
-        cbomFindingCount += seedCbomFinding(tenantId, cbomComponentIds.get(1), "CBOM-QUANTUM-VULNERABLE",
-                "QUANTUM_VULNERABLE", "MEDIUM", "Signing key is not post-quantum resistant",
-                "Track migration to an approved hybrid post-quantum signature scheme.", now);
-        cbomFindingCount += seedCbomFinding(tenantId, cbomComponentIds.get(2), "CBOM-WEAK-ALGO",
-                "WEAK_ALGORITHM", "HIGH", "SHA-1 is used for receipt integrity",
-                "Replace SHA-1 with SHA-256 or SHA-384 and reissue stored digests.", now);
-        cbomFindingCount += seedCbomFinding(tenantId, cbomComponentIds.get(4), "CBOM-DEPRECATED-PROTOCOL",
-                "DEPRECATED_PROTOCOL", "HIGH", "Partner endpoint permits TLS 1.0",
-                "Require TLS 1.2 or later and remove legacy cipher suites.", now);
-        cbomFindingCount += seedCbomFinding(tenantId, cbomComponentIds.get(5), "CBOM-QUANTUM-VULNERABLE",
-                "QUANTUM_VULNERABLE", "MEDIUM", "ECDSA certificate needs a quantum migration plan",
-                "Inventory dependencies and plan hybrid certificate adoption.", now);
-        cbomFindingCount += seedCbomFinding(tenantId, cbomComponentIds.get(6), "CBOM-MATERIAL-COMPROMISED",
-                "CREDENTIAL_EXPOSURE", "CRITICAL", "Partner signing secret is marked compromised",
-                "Revoke and rotate the secret immediately, then review webhook access logs.", now);
-        cbomFindingCount += seedCbomFinding(tenantId, cbomComponentIds.get(6), "CBOM-SECRET-ENV-STORAGE",
-                "STORAGE_RISK", "MEDIUM", "Signing secret is stored in an environment variable",
-                "Move the secret to the managed vault and use workload identity.", now);
-        cbomFindingCount += seedCbomFinding(tenantId, cbomComponentIds.get(7), "CBOM-QUANTUM-VULNERABLE",
-                "QUANTUM_VULNERABLE", "MEDIUM", "RSA encryption key is quantum vulnerable",
-                "Plan migration to hybrid post-quantum key encapsulation.", now);
-
-        seedCbomPosture(tenantId, assetIds.get(0), cbomIds.get(0), 4, 0, 2, 2, 0, 1, 1, 1, 42.0, now);
-        seedCbomPosture(tenantId, assetIds.get(4), cbomIds.get(1), 4, 1, 1, 3, 0, 2, 0, 0, 28.0, now);
+        // The CBOMs go through the real pipeline, so components, findings, posture and PQC readiness
+        // are what a customer upload of the same documents would produce.
+        int cbomComponentCount = ingestDemoCbom(tenantId, assetIds.get(0), cbomIds.get(0), "checkout-crypto.cbom.json")
+                .componentCount();
+        var partner = ingestDemoCbom(tenantId, assetIds.get(4), cbomIds.get(1), "partner-gateway.cbom.json");
+        cbomComponentCount += partner.componentCount();
+        int cbomFindingCount = ((Number) jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM cbom_risk_findings f JOIN cbom_components c ON c.id = f.cbom_component_id
+                 WHERE c.source_bom_id IN (?, ?)
+                """, Long.class, cbomIds.get(0), cbomIds.get(1))).intValue();
         return new BomDatasetSummary(2, aiComponents.size(), aiFindingCount,
-                2, cryptoComponents.size(), cbomFindingCount);
+                2, cbomComponentCount, cbomFindingCount);
     }
 
     private UUID seedBomRecord(
@@ -663,58 +615,17 @@ public class CustomerDemoDatasetService {
         return id;
     }
 
-    private int seedCbomFinding(
-            UUID tenantId,
-            UUID componentId,
-            String ruleId,
-            String riskClass,
-            String severity,
-            String title,
-            String recommendation,
-            Instant now
-    ) {
-        UUID id = stableId(tenantId, "cbom-finding:" + componentId + ":" + ruleId);
-        jdbcTemplate.update("""
-                INSERT INTO cbom_risk_findings
-                    (id, tenant_id, cbom_component_id, rule_id, rule_version, finding_fingerprint,
-                     risk_class, severity, title, detail, evidence, recommendation, status,
-                     first_seen_at, last_seen_at, created_at)
-                VALUES (?, ?, ?, ?, '1', ?, ?, ?, ?,
-                        'Detected by the ScoutGrid customer-demo CBOM policy engine.',
-                        ?::jsonb, ?, 'OPEN', ?, ?, ?)
-                ON CONFLICT (id) DO NOTHING
-                """, id, tenantId, componentId, ruleId,
-                stableId(tenantId, "cbom-finding-fingerprint:" + componentId + ":" + ruleId).toString(),
-                riskClass, severity, title, "{\"dataset\":\"" + DATASET_VERSION + "\"}",
-                recommendation, ts(now.minus(2, ChronoUnit.DAYS)), ts(now), ts(now.minus(2, ChronoUnit.DAYS)));
-        return 1;
-    }
-
-    private void seedCbomPosture(
-            UUID tenantId,
-            UUID assetId,
-            UUID bomId,
-            int total,
-            int critical,
-            int high,
-            int medium,
-            int low,
-            int quantum,
-            int weak,
-            int expiring,
-            double score,
-            Instant now
-    ) {
-        jdbcTemplate.update("""
-                INSERT INTO cbom_posture_summary
-                    (id, tenant_id, asset_id, last_source_bom_id, total_components,
-                     critical_findings, high_findings, medium_findings, low_findings,
-                     info_findings, accepted_findings, quantum_vulnerable, weak_algorithms,
-                     expiring_certs, posture_score, last_evaluated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)
-                ON CONFLICT (tenant_id, asset_id) DO NOTHING
-                """, stableId(tenantId, "cbom-posture:" + assetId), tenantId, assetId, bomId, total,
-                critical, high, medium, low, quantum, weak, expiring, score, ts(now));
+    private com.prototype.vulnwatch.service.cbom.CbomIngestionResult ingestDemoCbom(
+            UUID tenantId, UUID assetId, UUID bomId, String filename) {
+        var resource = new org.springframework.core.io.ClassPathResource("demo-data/" + filename);
+        try (var in = resource.getInputStream()) {
+            byte[] content = in.readAllBytes();
+            return cbomIngestion.ingest(entities.find(Tenant.class, tenantId),
+                    entities.find(com.prototype.vulnwatch.domain.Asset.class, assetId),
+                    entities.find(com.prototype.vulnwatch.domain.BomIngestionRecord.class, bomId), content);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("Demo CBOM " + filename + " could not be ingested", e);
+        }
     }
 
     /** Intelligence must already be approved; demo generation never publishes central data. */
@@ -998,12 +909,7 @@ public class CustomerDemoDatasetService {
     private record DemoCbomComponent(
             String name,
             String assetType,
-            String primitive,
-            Integer keySize,
-            String curve,
-            String storageLocation,
-            String usedIn,
-            double riskScore
+            String primitive
     ) {
     }
 

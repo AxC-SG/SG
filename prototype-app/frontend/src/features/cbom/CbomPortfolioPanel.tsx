@@ -6,6 +6,7 @@ import { AsyncSection } from '../../components/AsyncSection';
 import { Dialog } from '../../components/Dialog';
 import { ownerBucketLabel } from '../campaigns/ownership';
 import { formatDate, percent } from './labels';
+import { PortfolioReadiness } from './readiness/PortfolioReadiness';
 
 const GROUPS = [
   { value: 'department', label: 'Business unit' },
@@ -25,6 +26,7 @@ export function CbomPortfolioPanel({ canManage }: { canManage: boolean }) {
 
   return (
     <div className="cbom-overview">
+      <PortfolioReadiness />
       <section className="panel" aria-labelledby="cbom-pqc-heading">
         <h3 id="cbom-pqc-heading">Post-quantum migration</h3>
         {created && <div className="notice success" role="status">Campaign <Link to={`/vuln-repo/campaigns/${encodeURIComponent(created.id)}`}>{created.name}</Link> created.</div>}

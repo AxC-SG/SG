@@ -239,7 +239,7 @@ public class CbomSemanticDiffService {
     static String identity(CbomComponent c) {
         if (c.getBomRef() != null && !c.getBomRef().isBlank()) return "bom-ref:" + c.getBomRef().trim();
         return "natural:" + (c.getAssetType() == null ? "UNKNOWN" : c.getAssetType().name()) + "|" + lower(c.getName())
-                + "|" + lower(c.getPrimitive()) + "|" + lower(c.getSerialNumber());
+                + "|" + lower(c.getPrimitive()) + "|" + lower(c.getSubject());
     }
 
     private static List<FieldChange> fields(CbomComponent a, CbomComponent b) {
@@ -251,14 +251,22 @@ public class CbomSemanticDiffService {
         field(out, "padding", "ALGORITHM", a.getPadding(), b.getPadding());
         field(out, "protocolVersion", "PROTOCOL", a.getProtocolVersion(), b.getProtocolVersion());
         field(out, "notAfter", "CERTIFICATE", a.getNotAfter(), b.getNotAfter());
-        field(out, "signatureAlgorithm", "CERTIFICATE", a.getSignatureAlgorithm(), b.getSignatureAlgorithm());
+        field(out, "oid", "ALGORITHM", a.getOid(), b.getOid());
+        field(out, "algorithmFamily", "ALGORITHM", a.getAlgorithmFamily(), b.getAlgorithmFamily());
+        field(out, "algorithmRef", "CERTIFICATE", refName(a), refName(b));
         field(out, "issuer", "CERTIFICATE", a.getIssuer(), b.getIssuer());
         field(out, "storageLocation", "CUSTODY_USAGE", a.getStorageLocation(), b.getStorageLocation());
         field(out, "usedIn", "CUSTODY_USAGE", a.getUsedIn(), b.getUsedIn());
         field(out, "transmission", "CUSTODY_USAGE", a.getTransmission(), b.getTransmission());
         field(out, "state", "STATE", a.getState(), b.getState());
         field(out, "sensitivity", "STATE", a.getSensitivity(), b.getSensitivity());
+        field(out, "quantumClass", "STATE", a.getQuantumClass(), b.getQuantumClass());
         return out;
+    }
+
+    /** The referenced algorithm by name: ids differ between documents, names do not. */
+    private static String refName(CbomComponent c) {
+        return c.getAlgorithmRef() == null ? null : c.getAlgorithmRef().getName();
     }
 
     private static void field(List<FieldChange> out, String name, String category, Object a, Object b) {

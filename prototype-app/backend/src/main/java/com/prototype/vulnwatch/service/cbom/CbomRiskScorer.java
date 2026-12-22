@@ -36,7 +36,7 @@ public class CbomRiskScorer {
             case "deactivated", "destroyed", "retired" -> 0.4;
             default -> 1.0;
         };
-        return BigDecimal.valueOf(Math.min(10.0, base * sensitivity * exposure * state))
+        return BigDecimal.valueOf(Math.min(10.0, base * sensitivity * exposure * state * functionWeight(component)))
                 .setScale(2, RoundingMode.HALF_UP);
     }
 
@@ -52,6 +52,21 @@ public class CbomRiskScorer {
         double max = scores.get(0);
         double topMean = scores.stream().limit(3).mapToDouble(Double::doubleValue).average().orElse(0.0);
         return BigDecimal.valueOf((max * 0.6) + (topMean * 0.4)).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * Key establishment weighs most: traffic recorded today can be decrypted once its key exchange
+     * breaks ("harvest now, decrypt later"). Signatures follow, since forgery needs a live attack.
+     */
+    static double functionWeight(CbomComponent component) {
+        String function = component.getCryptoFunctionClass();
+        if (function == null) return 1.0;
+        return switch (function) {
+            case "KEY_ESTABLISHMENT" -> 1.2;
+            case "SIGNATURE" -> 1.1;
+            case "ENCRYPTION" -> 1.0;
+            default -> 0.9;
+        };
     }
 
     private double severityScore(CbomRiskSeverity severity) {

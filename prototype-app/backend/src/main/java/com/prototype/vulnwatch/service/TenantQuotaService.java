@@ -114,13 +114,28 @@ public class TenantQuotaService {
         }
     }
 
-    public void assertCanCreateSbomIngestionJob(Tenant tenant, String sourceType) {
+    private com.prototype.vulnwatch.repo.BomIngestionRecordRepository bomRecords;
+
+    /** Synchronous CI pushes create no job, so their stored records count toward the same windows. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setBomRecords(com.prototype.vulnwatch.repo.BomIngestionRecordRepository value) { this.bomRecords = value; }
+
+    private long acceptedSince(Instant since) {
+        long jobs = ingestionJobRepository.countAcceptedSince(since);
+        return bomRecords == null ? jobs : jobs + bomRecords.countApiPushesSince(since);
+    }
+
+    /**
+     * Admission for every BOM channel (endpoint fetch, GitHub, durable upload and CI push): the daily
+     * quota and burst window count accepted jobs plus CI pushes; the backlog counts active jobs.
+     */
+    public void assertCanCreateBomIngestionJob(Tenant tenant, String sourceType) {
         int max = safeLimit(tenant.getMaxDailySbomUploads());
         int rateLimitWindowSeconds = effectiveTenantLimit(tenant.getSbomRateLimitWindowSeconds(), sbomRateLimitWindowSeconds);
         int maxAcceptedJobsPerWindow = effectiveTenantLimit(tenant.getMaxSbomJobsPerRateLimitWindow(), sbomRateLimitMaxAcceptedJobs);
         int maxActiveSbomJobs = effectiveTenantLimit(tenant.getMaxActiveSbomJobs(), sbomAdmissionMaxActiveJobs);
         Instant since = Instant.now().minus(24, ChronoUnit.HOURS);
-        long current = tenantSchemaExecutionService.run(tenant, () -> ingestionJobRepository.countAcceptedSince(since));
+        long current = tenantSchemaExecutionService.run(tenant, () -> acceptedSince(since));
         if (current >= max) {
             recordSbomAdmissionFailure(
                     "ingestion.job.quota_denied",
@@ -136,7 +151,7 @@ public class TenantQuotaService {
         }
 
         Instant burstSince = Instant.now().minus(rateLimitWindowSeconds, ChronoUnit.SECONDS);
-        long acceptedInWindow = tenantSchemaExecutionService.run(tenant, () -> ingestionJobRepository.countAcceptedSince(burstSince));
+        long acceptedInWindow = tenantSchemaExecutionService.run(tenant, () -> acceptedSince(burstSince));
         if (acceptedInWindow >= maxAcceptedJobsPerWindow) {
             recordSbomAdmissionFailure(
                     "ingestion.job.rate_limited",

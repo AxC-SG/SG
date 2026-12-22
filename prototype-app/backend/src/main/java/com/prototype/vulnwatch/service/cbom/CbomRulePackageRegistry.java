@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
+import com.prototype.vulnwatch.domain.CbomCryptoFunctionClass;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.core.io.ResourceLoader;
@@ -35,32 +36,46 @@ public class CbomRulePackageRegistry {
 
     public enum Stage { OBSERVE, CANARY, BATCHED, GENERAL }
 
-    /** Evaluator majors this binary can execute. */
-    public static final Set<Integer> SUPPORTED_EVALUATOR_MAJORS = Set.of(1);
+    /** Evaluator majors this binary can execute. Major 2 classifies by algorithm identity. */
+    public static final Set<Integer> SUPPORTED_EVALUATOR_MAJORS = Set.of(2);
     /** Minimum notice a pinned tenant gets between deprecation and retirement. */
     public static final Duration MINIMUM_DEPRECATION_NOTICE = Duration.ofDays(90);
     private static final Pattern SEMVER = Pattern.compile("^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$");
-    private static final Set<String> MODES = Set.of("mandatory", "enabled", "optional");
+    /** {@code mandatory} rules always run; {@code optional} rules run unless the tenant disables them. */
+    private static final Set<String> MODES = Set.of("mandatory", "optional");
 
     /**
-     * One packaged rule. Only {@code id:version:mode} is digested (what the evaluator executes);
-     * title, severity, category, condition and recommendation describe the rule to tenants. A
-     * condition may contain {@code {parameterName}} placeholders filled with the tenant's values.
+     * One packaged rule. {@code id:version:mode:severity} is digested (what the evaluator executes);
+     * title, category, condition and recommendation describe the rule to tenants. A condition may
+     * contain {@code {parameterName}} placeholders filled with the tenant's values.
      */
     public record Rule(String id, int version, String mode, String title, String severity, String category,
             String condition, String recommendation) {
         public Rule(String id, int version, String mode) { this(id, version, mode, null, null, null, null, null); }
         public boolean mandatory() { return "mandatory".equals(mode); }
+        public boolean optional() { return "optional".equals(mode); }
     }
 
     private static final Set<String> SEVERITIES = Set.of("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO");
 
     public record Parameter(String type, int defaultValue, int min, int max) { }
 
+    /**
+     * A released package. {@code identity} is the algorithm identity table and {@code severityMatrix}
+     * maps a rule ID to the severity per crypto function; both are covered by the digest.
+     */
     public record RulePackage(String packageId, String version, String title, int evaluatorMajor,
             String evaluatorVersion, List<Rule> rules, Map<String, Parameter> parameters, String digest,
-            Instant releasedAt, Stage stage, Instant deprecatedAt, Instant retiresAt) {
+            Instant releasedAt, Stage stage, Instant deprecatedAt, Instant retiresAt,
+            CbomAlgorithmIdentity identity, Map<String, Map<CbomCryptoFunctionClass, String>> severityMatrix) {
         public String key() { return packageId + "@" + version; }
+        public Optional<Rule> rule(String id) { return rules.stream().filter(r -> r.id().equals(id)).findFirst(); }
+        /** Severity of a rule for a crypto function: the matrix entry, else the rule's own severity. */
+        public String severity(String ruleId, CbomCryptoFunctionClass function) {
+            Map<CbomCryptoFunctionClass, String> row = severityMatrix.get(ruleId);
+            if (row != null && function != null && row.containsKey(function)) return row.get(function);
+            return rule(ruleId).map(Rule::severity).orElse(null);
+        }
         public boolean deprecated(Instant now) { return deprecatedAt != null && !now.isBefore(deprecatedAt); }
         public boolean retired(Instant now) { return retiresAt != null && !now.isBefore(retiresAt); }
         public Set<String> mandatoryRuleIds() {
@@ -120,21 +135,6 @@ public class CbomRulePackageRegistry {
                 .filter(p -> p.stage() == Stage.GENERAL && !p.retired(now)).max(VERSION_ORDER);
     }
 
-    /**
-     * Lowest supported version above {@code from} on the same evaluator major whose parameter schema
-     * accepts the tenant configuration and whose mandatory rules are a superset of {@code from}'s.
-     */
-    public Optional<RulePackage> lowestCompatibleUpgrade(RulePackage from, Map<String, Integer> parameters, Instant now) {
-        return packages.stream()
-                .filter(p -> p.packageId().equals(from.packageId()))
-                .filter(p -> VERSION_ORDER.compare(p, from) > 0)
-                .filter(p -> !p.retired(now))
-                .filter(p -> p.evaluatorMajor() == from.evaluatorMajor())
-                .filter(p -> p.accepts(parameters))
-                .filter(p -> p.mandatoryRuleIds().containsAll(from.mandatoryRuleIds()))
-                .min(VERSION_ORDER);
-    }
-
     public static final Comparator<RulePackage> VERSION_ORDER = Comparator.comparing(RulePackage::version, CbomRulePackageRegistry::compareVersions);
 
     public static int compareVersions(String left, String right) {
@@ -146,16 +146,42 @@ public class CbomRulePackageRegistry {
         return 0;
     }
 
-    /** Canonical digest of what the evaluator executes: one {@code id:version:mode} line per rule. */
-    public static String digest(List<Rule> rules) {
+    /**
+     * Canonical digest of what the evaluator executes: one {@code id:version:mode:severity} line per
+     * rule, then one line per severity-matrix cell and per identity-table row, each sorted.
+     */
+    public static String digest(List<Rule> rules, Map<String, Map<CbomCryptoFunctionClass, String>> severityMatrix,
+            CbomAlgorithmIdentity identity) {
         List<String> lines = new ArrayList<>();
-        for (Rule rule : rules) lines.add(rule.id() + ":" + rule.version() + ":" + rule.mode());
+        for (Rule rule : rules) lines.add(rule.id() + ":" + rule.version() + ":" + rule.mode() + ":" + rule.severity());
+        List<String> matrix = new ArrayList<>();
+        severityMatrix.forEach((ruleId, row) -> row.forEach((function, severity) ->
+                matrix.add("severity|" + ruleId + "|" + function + "|" + severity)));
+        matrix.sort(null);
+        lines.addAll(matrix);
+        List<String> table = new ArrayList<>();
+        for (CbomAlgorithmIdentity.Entry e : identity.entries()) {
+            List<String> oidSizes = new ArrayList<>();
+            e.oidSizes().forEach((oid, size) -> oidSizes.add(oid + "=" + size));
+            oidSizes.sort(null);
+            table.add("identity|" + e.family() + "|" + e.quantumClass() + "|" + e.function() + "|" + e.sizeRule()
+                    + "|" + e.defaultSize() + "|" + sorted(e.algorithmFamilies()) + "|" + sorted(e.oids())
+                    + "|" + sorted(e.names()) + "|" + oidSizes);
+        }
+        table.sort(null);
+        lines.addAll(table);
         try {
             return "sha256:" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest(String.join("\n", lines).getBytes(StandardCharsets.UTF_8)));
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private static List<String> sorted(List<String> values) {
+        List<String> copy = new ArrayList<>(values);
+        copy.sort(null);
+        return copy;
     }
 
     private static Map<String, Stage> parseOverrides(String value) {
@@ -193,8 +219,8 @@ public class CbomRulePackageRegistry {
                 String mode = text(rule, "mode", where);
                 if (!MODES.contains(mode)) throw invalid(where, "rule " + id + " has unsupported mode " + mode);
                 if (!ruleIds.add(id)) throw invalid(where, "duplicate rule " + id);
-                String severity = optional(rule, "severity");
-                if (severity != null && !SEVERITIES.contains(severity)) throw invalid(where, "rule " + id + " has unsupported severity " + severity);
+                String severity = text(rule, "severity", where);
+                if (!SEVERITIES.contains(severity)) throw invalid(where, "rule " + id + " has unsupported severity " + severity);
                 JsonNode tags = rule.path("tags");
                 rules.add(new Rule(id, required(rule, "version", where).asInt(), mode, optional(rule, "title"), severity,
                         tags.isArray() && tags.size() > 0 ? tags.get(0).asText() : null, optional(rule, "condition"),
@@ -212,7 +238,9 @@ public class CbomRulePackageRegistry {
                 }
                 parameters.put(field.getKey(), parameter);
             });
-            String digest = digest(rules);
+            Map<String, Map<CbomCryptoFunctionClass, String>> matrix = severityMatrix(body, ruleIds, where);
+            CbomAlgorithmIdentity identity = identities(required(body, "identities", where), where);
+            String digest = digest(rules, matrix, identity);
             if (!digest.equals(text(entry, "digest", where))) {
                 throw invalid(where, "digest mismatch: packaged content changed after release (computed " + digest + ")");
             }
@@ -224,7 +252,7 @@ public class CbomRulePackageRegistry {
             Stage stage = overrides.getOrDefault(where, Stage.valueOf(text(entry, "rolloutStage", where)));
             loaded.add(new RulePackage(packageId, version, text(body, "title", where), major,
                     text(body, "evaluatorVersion", where), List.copyOf(rules), Map.copyOf(parameters), digest,
-                    instant(entry, "releasedAt"), stage, deprecatedAt, retiresAt));
+                    instant(entry, "releasedAt"), stage, deprecatedAt, retiresAt, identity, matrix));
         }
         for (String key : overrides.keySet()) {
             if (!keys.contains(key)) throw new IllegalStateException("CBOM rollout stage override names an unknown package: " + key);
@@ -232,6 +260,58 @@ public class CbomRulePackageRegistry {
         if (loaded.isEmpty()) throw new IllegalStateException("No CBOM rule packages are packaged");
         loaded.sort(Comparator.comparing(RulePackage::packageId).thenComparing(VERSION_ORDER));
         return List.copyOf(loaded);
+    }
+
+    private static Map<String, Map<CbomCryptoFunctionClass, String>> severityMatrix(JsonNode body, Set<String> ruleIds, String where) {
+        Map<String, Map<CbomCryptoFunctionClass, String>> matrix = new LinkedHashMap<>();
+        JsonNode node = body.path("severityMatrix");
+        if (node.isMissingNode() || node.isNull()) return Map.of();
+        node.fields().forEachRemaining(row -> {
+            if (!ruleIds.contains(row.getKey())) throw invalid(where, "severity matrix names unknown rule " + row.getKey());
+            Map<CbomCryptoFunctionClass, String> cells = new LinkedHashMap<>();
+            row.getValue().fields().forEachRemaining(cell -> {
+                CbomCryptoFunctionClass function;
+                try { function = CbomCryptoFunctionClass.valueOf(cell.getKey()); }
+                catch (IllegalArgumentException e) { throw invalid(where, "severity matrix has unknown function " + cell.getKey()); }
+                if (!SEVERITIES.contains(cell.getValue().asText())) throw invalid(where, "severity matrix has unsupported severity " + cell.getValue().asText());
+                cells.put(function, cell.getValue().asText());
+            });
+            matrix.put(row.getKey(), Map.copyOf(cells));
+        });
+        return Map.copyOf(matrix);
+    }
+
+    private static CbomAlgorithmIdentity identities(JsonNode node, String where) {
+        if (!node.isArray()) throw invalid(where, "identities must be an array");
+        List<CbomAlgorithmIdentity.Entry> entries = new ArrayList<>();
+        for (JsonNode e : node) {
+            String family = text(e, "family", where);
+            try {
+                Map<String, Integer> oidSizes = new LinkedHashMap<>();
+                e.path("oidSizes").fields().forEachRemaining(f -> oidSizes.put(f.getKey(), f.getValue().asInt()));
+                JsonNode sizeRule = e.get("sizeRule");
+                JsonNode defaultSize = e.get("defaultSize");
+                entries.add(new CbomAlgorithmIdentity.Entry(family,
+                        com.prototype.vulnwatch.domain.CbomQuantumClass.valueOf(text(e, "class", where)),
+                        CbomCryptoFunctionClass.valueOf(text(e, "function", where)),
+                        sizeRule == null || sizeRule.isNull() ? null : CbomAlgorithmIdentity.SizeRule.valueOf(sizeRule.asText()),
+                        defaultSize == null || defaultSize.isNull() ? null : defaultSize.asInt(),
+                        strings(e, "algorithmFamilies"), strings(e, "oids"), strings(e, "names"), oidSizes));
+            } catch (IllegalArgumentException invalidValue) {
+                throw invalid(where, "identity " + family + " has an unsupported class, function or size rule");
+            }
+        }
+        try {
+            return new CbomAlgorithmIdentity(entries);
+        } catch (IllegalStateException duplicate) {
+            throw invalid(where, duplicate.getMessage());
+        }
+    }
+
+    private static List<String> strings(JsonNode node, String field) {
+        List<String> values = new ArrayList<>();
+        for (JsonNode value : node.path(field)) values.add(value.asText());
+        return values;
     }
 
     private static JsonNode read(ObjectMapper mapper, ResourceLoader loader, String location) {

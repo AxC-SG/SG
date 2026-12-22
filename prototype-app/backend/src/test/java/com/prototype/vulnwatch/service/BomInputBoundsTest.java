@@ -82,17 +82,24 @@ class BomInputBoundsTest {
     }
 
     private byte[] document(String format, int count) {
-        String component = "xml".equals(format)
-                ? "<component><name>a</name></component>" : "{\"name\":\"a\"}";
-        String entries = component.repeat(count);
-        if ("xml".equals(format)) {
+        // Components must be unique (CycloneDX), so each entry carries its index.
+        boolean xml = "xml".equals(format);
+        StringBuilder entries = new StringBuilder();
+        for (int i = 0; i < count; i++) {
+            if (i > 0) {
+                entries.append(xml ? "" : ",");
+            }
+            entries.append(xml
+                    ? "<component type=\"library\"><name>a" + i + "</name></component>"
+                    : "{\"type\":\"library\",\"name\":\"a" + i + "\"}");
+        }
+        if (xml) {
             return bytes("<bom xmlns=\"http://cyclonedx.org/schema/bom/1.6\"><components>"
                     + entries + "</components></bom>");
         }
-        entries = (component + ",").repeat(count - 1) + component;
         String body = "spdx".equals(format) || "wrapped-spdx".equals(format)
                 ? "{\"spdxVersion\":\"SPDX-2.3\",\"packages\":[" + entries + "]}"
-                : "{\"bomFormat\":\"CycloneDX\",\"components\":[" + entries + "]}";
+                : "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\",\"components\":[" + entries + "]}";
         return bytes("wrapped-spdx".equals(format) ? "{\"sbom\":" + body + "}" : body);
     }
 

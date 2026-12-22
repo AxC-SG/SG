@@ -36,10 +36,10 @@ import org.springframework.test.web.servlet.MvcResult;
 
 /**
  * CBOM Milestone 1 operations against real PostgreSQL: CBOM_DELTA publication on ingest and
- * withdrawal, the bounded mirror repair query, and the assessment backfill endpoints.
+ * withdrawal, the bounded mirror repair query, and the removal of the retired CBOM routes.
  */
 @PostgresControllerIntegrationTest
-class CbomDeltaAndBackfillPostgresIntegrationTest {
+class CbomDeltaPostgresIntegrationTest {
 
     private static final LocalPostgresTestDatabase.DatabaseConfig DATABASE =
             LocalPostgresTestDatabase.provision("cbom_delta_backfill");
@@ -110,39 +110,15 @@ class CbomDeltaAndBackfillPostgresIntegrationTest {
     }
 
     @Test
-    void backfillReportsProgressAndIsIdempotentAcrossStarts() throws Exception {
-        pushCbom();
-
-        JsonNode before = json(mockMvc.perform(asPlatformOwner(authedGet("/api/bom/cbom/assessment-backfill")))
-                .andExpect(status().isOk()).andReturn());
-        assertTrue(before.path("activeArtifacts").asInt() >= 1);
-        assertTrue(before.path("rulePackageDigest").asText().length() > 0);
-
-        // Ingest already queued an assessment for the new artifact, so a start finds nothing new
-        // for it; a second start never duplicates work that is queued.
-        JsonNode first = json(mockMvc.perform(asPlatformOwner(authedPost("/api/bom/cbom/assessment-backfill?limit=50")))
-                .andExpect(status().isOk()).andReturn());
-        JsonNode second = json(mockMvc.perform(asPlatformOwner(authedPost("/api/bom/cbom/assessment-backfill?limit=50")))
-                .andExpect(status().isOk()).andReturn());
-        assertEquals(0, second.path("enqueued").asInt());
-        JsonNode status = second.path("status");
-        assertEquals(status.path("activeArtifacts").asInt(),
-                status.path("assessed").asInt() + status.path("queued").asInt() + status.path("running").asInt()
-                        + status.path("failed").asInt() + status.path("notStarted").asInt());
-        assertEquals(0, status.path("notStarted").asInt(), "every active artifact is assessed or queued after a start");
-        assertTrue(first.path("enqueued").asInt() >= 0);
-
-        JsonNode fleet = json(mockMvc.perform(asPlatformOwner(authedGet("/api/platform/cbom/assessment-backfill")))
-                .andExpect(status().isOk()).andReturn());
-        assertTrue(fleet.isArray() && fleet.size() >= 1);
-    }
-
-    @Test
-    void backfillStartRequiresTenantAdmin() throws Exception {
-        // The plain API key carries OPERATOR/SECURITY_ANALYST only.
-        mockMvc.perform(authedPost("/api/bom/cbom/assessment-backfill")).andExpect(status().isForbidden());
-        mockMvc.perform(authedPost("/api/platform/cbom/assessment-backfill")).andExpect(status().isForbidden());
-        mockMvc.perform(authedGet("/api/bom/cbom/assessment-backfill")).andExpect(status().isOk());
+    void retiredCbomRoutesAreGone() throws Exception {
+        mockMvc.perform(asPlatformOwner(authedGet("/api/bom/cbom/assessment-backfill"))).andExpect(status().isNotFound());
+        mockMvc.perform(asPlatformOwner(authedPost("/api/bom/cbom/assessment-backfill"))).andExpect(status().isNotFound());
+        mockMvc.perform(asPlatformOwner(authedGet("/api/platform/cbom/assessment-backfill"))).andExpect(status().isNotFound());
+        mockMvc.perform(asPlatformOwner(authedGet("/api/bom/cbom/diff?fromBomId=" + java.util.UUID.randomUUID()
+                + "&toBomId=" + java.util.UUID.randomUUID()))).andExpect(status().isNotFound());
+        mockMvc.perform(asPlatformOwner(authedGet("/api/bom/cbom/governance/pqc-readiness"))).andExpect(status().isNotFound());
+        mockMvc.perform(asPlatformOwner(authedPost("/api/bom/cbom/findings/" + java.util.UUID.randomUUID() + "/accept")))
+                .andExpect(status().isNotFound());
     }
 
     // ---------------------------------------------------------------- helpers

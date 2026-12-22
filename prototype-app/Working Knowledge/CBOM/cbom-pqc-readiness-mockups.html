@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CBOM Grid · PQC readiness mockups</title>
+<style>
+  :root {
+    --dp-font: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --dp-bg: #f7f7f8; --dp-surface: #ffffff; --dp-surface-2: #fafafa;
+    --dp-border: #e7e7ea; --dp-border-strong: #d4d4d8;
+    --dp-text: #18181b; --dp-text-2: #52525b; --dp-text-3: #686873;
+    --dp-accent: #5b5bd6; --dp-accent-fg: #ffffff;
+    --dp-critical: #bb2329; --dp-high: #a84300; --dp-medium: #8d5a00; --dp-low: #1d7449;
+    --dp-success: #1d7449; --dp-warning: #a05100;
+    --dp-radius-sm: 6px; --dp-radius: 8px; --dp-radius-lg: 12px;
+    --st-ready: #1d7449; --st-transition: #5b5bd6; --st-vuln: #bb2329; --st-none: #686873;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--dp-font); font-size: 13px; color: var(--dp-text); background: var(--dp-bg); }
+  .mock-banner { background: #18181b; color: #fff; padding: 8px 20px; font-size: 12px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  .mock-banner strong { font-weight: 600; }
+  .mock-banner select { font: inherit; padding: 3px 6px; border-radius: 6px; }
+  .shell { display: grid; grid-template-columns: 208px 1fr; min-height: calc(100vh - 34px); }
+  nav.side { background: var(--dp-surface); border-right: 1px solid var(--dp-border); padding: 16px 10px; }
+  nav.side .brand { font-weight: 700; font-size: 14px; padding: 4px 10px 16px; }
+  nav.side a { display: block; padding: 7px 10px; border-radius: var(--dp-radius-sm); color: var(--dp-text-2); text-decoration: none; cursor: pointer; }
+  nav.side a.active { background: #eeeefb; color: var(--dp-accent); font-weight: 600; }
+  nav.side .grp { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--dp-text-3); padding: 14px 10px 4px; }
+  main { padding: 20px 28px 48px; max-width: 1320px; }
+  h1 { font-size: 20px; margin: 0 0 4px; font-weight: 650; }
+  h3 { font-size: 14px; margin: 0 0 10px; font-weight: 600; }
+  .sub { color: var(--dp-text-3); margin: 0 0 16px; }
+  .seg { display: inline-flex; border: 1px solid var(--dp-border); border-radius: var(--dp-radius); background: var(--dp-surface); padding: 2px; margin-bottom: 16px; flex-wrap: wrap; }
+  .seg button { font: inherit; border: 0; background: none; padding: 6px 12px; border-radius: 6px; color: var(--dp-text-2); cursor: pointer; }
+  .seg button.on { background: var(--dp-accent); color: #fff; }
+  .seg button.new::after { content: "NEW"; font-size: 9px; font-weight: 700; margin-left: 6px; padding: 1px 4px; border-radius: 4px; background: #fde68a; color: #713f12; }
+  .seg button.on.new::after { background: #fff; color: var(--dp-accent); }
+  .card { background: var(--dp-surface); border: 1px solid var(--dp-border); border-radius: var(--dp-radius-lg); padding: 16px; }
+  .cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin-bottom: 16px; }
+  .stat .lbl { font-size: 12px; color: var(--dp-text-3); }
+  .stat .val { font-size: 24px; font-weight: 650; margin: 4px 0 2px; }
+  .stat .s2 { font-size: 12px; color: var(--dp-text-2); }
+  .new-outline { outline: 2px dashed #f59e0b; outline-offset: 2px; position: relative; }
+  .new-tag { position: absolute; top: -9px; right: 10px; font-size: 9px; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: #fde68a; color: #713f12; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 11px; font-weight: 600; color: var(--dp-text-3); text-transform: uppercase; letter-spacing: .03em; padding: 8px 10px; border-bottom: 1px solid var(--dp-border); background: var(--dp-surface-2); white-space: nowrap; }
+  td { padding: 9px 10px; border-bottom: 1px solid var(--dp-border); vertical-align: top; }
+  tr.click { cursor: pointer; }
+  tr.click:hover td { background: #f4f4fd; }
+  th.newcol, td.newcol { background: #fffbeb; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+  .dot.hollow { background: none !important; border: 2px solid var(--st-none); width: 9px; height: 9px; }
+  .why { display: block; font-weight: 400; font-size: 11px; color: var(--dp-text-3); margin-top: 2px; white-space: normal; }
+  .hndl { display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: #fee2e2; color: #991b1b; margin-left: 4px; }
+  .lib-ok { color: var(--dp-success); font-weight: 600; }
+  .lib-bad { color: var(--dp-critical); font-weight: 600; }
+  .lib-unk { color: var(--dp-text-3); font-weight: 600; }
+  .muted { color: var(--dp-text-3); }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  .toolbar input, .toolbar select { font: inherit; padding: 6px 9px; border: 1px solid var(--dp-border-strong); border-radius: var(--dp-radius-sm); background: #fff; }
+  .toolbar input { width: 200px; }
+  .btn { font: inherit; padding: 6px 12px; border-radius: var(--dp-radius-sm); border: 1px solid var(--dp-border-strong); background: #fff; color: var(--dp-text); cursor: pointer; }
+  .btn.primary { background: var(--dp-accent); color: #fff; border-color: var(--dp-accent); }
+  .btn.link { border: 0; background: none; color: var(--dp-accent); padding: 0; }
+  .profile { display: flex; justify-content: space-between; align-items: center; background: #eeeefb; border: 1px solid #d9d9f5; border-radius: var(--dp-radius); padding: 8px 12px; margin-bottom: 12px; flex-wrap: wrap; gap: 8px; }
+  .tabs { display: flex; border-bottom: 2px solid var(--dp-border); margin: 14px 0 16px; }
+  .tabs button { font: inherit; border: 0; background: none; padding: 8px 16px; cursor: pointer; color: var(--dp-text-2); border-bottom: 2px solid transparent; margin-bottom: -2px; }
+  .tabs button.on { color: var(--dp-accent); border-bottom-color: var(--dp-accent); font-weight: 600; }
+  .grid2 { display: grid; gap: 16px; grid-template-columns: 1fr 1fr; }
+  @media (max-width: 1000px) { .grid2 { grid-template-columns: 1fr; } .shell { grid-template-columns: 1fr; } nav.side { display: none; } }
+  .bar { height: 14px; border-radius: 3px; display: inline-block; vertical-align: middle; margin-right: 6px; }
+  .note { font-size: 12px; color: var(--dp-text-2); background: #fffbeb; border: 1px solid #fde68a; border-radius: var(--dp-radius); padding: 8px 12px; margin-top: 14px; }
+  .empty { border: 1px dashed var(--dp-border-strong); border-radius: var(--dp-radius-lg); padding: 20px; background: var(--dp-surface); }
+  .stale { display: flex; gap: 8px; align-items: center; background: #fff7ed; border: 1px solid #fed7aa; color: #7c2d12; border-radius: var(--dp-radius); padding: 8px 12px; }
+  .kv { display: grid; grid-template-columns: 140px 1fr; gap: 6px 12px; }
+  .kv div:nth-child(odd) { color: var(--dp-text-3); }
+  .crumb { color: var(--dp-text-3); margin-bottom: 6px; }
+  .crumb a { color: var(--dp-accent); cursor: pointer; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--dp-text-2); margin-top: 8px; }
+  .screen { display: none; }
+  .screen.on { display: block; }
+</style>
+</head>
+<body>
+
+<div class="mock-banner">
+  <strong>MOCKUP · CBOM Grid PQC readiness</strong>
+  <span>All data is made up. Amber dashed outlines and <span style="background:#fde68a;color:#713f12;padding:0 4px;border-radius:3px;font-weight:700">NEW</span> tags mark what changes.</span>
+  <label>Screen
+    <select id="screenPick">
+      <option value="s1">1 · Applications dashboard (tile and columns)</option>
+      <option value="s2" selected>2 · Application readiness grid (new segment)</option>
+      <option value="s3">3 · Application detail: PQC readiness tab</option>
+      <option value="s4">4 · Portfolio &amp; PQC: heatmap and burn-down</option>
+      <option value="s5">5 · Cryptographic posture: readiness card</option>
+      <option value="s6">6 · Crypto finding detail: migration block</option>
+      <option value="s7">7 · Empty and stale states</option>
+    </select>
+  </label>
+</div>
+
+<div class="shell">
+  <nav class="side">
+    <div class="brand">Scoutgrid</div>
+    <a>Overview</a><a>Findings</a>
+    <div class="grp">Inventory</div>
+    <a data-go="s1">Applications</a>
+    <a class="active" data-go="s2">BOM Inventory</a>
+    <a>Software identities</a>
+    <div class="grp">Remediation</div>
+    <a>Campaigns</a><a>Fix Intelligence</a>
+  </nav>
+
+  <main>
+    <!-- 1 -->
+    <section class="screen" id="s1">
+      <h1>Applications</h1>
+      <p class="sub">Aggregated risk from SBOM, CBOM and AI-BOM per application.</p>
+      <div class="cards">
+        <div class="card stat"><div class="lbl">Applications tracked</div><div class="val">128</div><div class="s2">14 high / critical risk</div></div>
+        <div class="card stat"><div class="lbl">Total components</div><div class="val">41,210</div><div class="s2">across all BOMs</div></div>
+        <div class="card stat"><div class="lbl">Vulnerable components</div><div class="val">312</div><div class="s2">40 with critical CVEs</div></div>
+        <div class="card stat new-outline"><span class="new-tag">NEW</span><div class="lbl">PQC readiness</div>
+          <div id="s1tile" style="margin-top:6px;display:grid;gap:3px"></div></div>
+      </div>
+      <div class="card" style="padding:0">
+        <div style="padding:14px 16px"><h3 style="margin:0">All Applications</h3></div>
+        <table><thead><tr>
+          <th>Application</th><th>BOM types</th><th>Criticality</th><th>Vulnerable</th><th>CVEs</th>
+          <th class="newcol">PQC readiness</th><th class="newcol">Confidence</th><th>Risk score</th>
+        </tr></thead><tbody id="s1rows"></tbody></table>
+      </div>
+      <div class="note">The two highlighted columns come from the new per-application readiness rollup. Clicking a row opens the application detail, which gets the new PQC readiness tab.</div>
+    </section>
+
+    <!-- 2 -->
+    <section class="screen on" id="s2">
+      <h1>BOM Inventory</h1>
+      <p class="sub">Imported SBOM, CBOM and AI-BOM documents and what they declare.</p>
+      <div class="seg">
+        <button>Documents</button><button>Cryptographic posture</button><button>Cryptographic inventory</button>
+        <button class="on new">Application readiness</button><button>Crypto remediation</button><button>Portfolio &amp; PQC</button>
+      </div>
+      <div class="profile">
+        <span><strong>Policy profile:</strong> NIST IR 8547 · classical public-key deprecated 2030, disallowed 2035</span>
+        <span style="display:flex;gap:8px"><button class="btn">Change profile</button><button class="btn">Export CSV</button></span>
+      </div>
+      <div class="cards" id="s2summary"></div>
+      <div class="toolbar">
+        <input id="q" placeholder="Search applications…">
+        <select id="fState"><option value="">State: All</option><option value="vuln">Vulnerable</option><option value="transition">In transition</option><option value="ready">PQC-ready</option><option value="none">No crypto evidence</option></select>
+        <select id="fBu"><option value="">Business unit: All</option></select>
+        <select><option>Environment: Prod</option><option>Environment: All</option></select>
+        <select id="fHndl"><option value="">HNDL: Any</option><option value="y">HNDL exposure only</option></select>
+        <span class="muted" id="count" style="margin-left:auto"></span>
+      </div>
+      <div class="card" style="padding:0;overflow-x:auto">
+        <table><thead><tr>
+          <th>Application</th><th>Crit.</th><th>Owner</th><th>Readiness</th><th>Conf.</th>
+          <th>Key exch.<br>vulnerable</th><th>Signatures<br>vulnerable</th><th>PQC libs</th><th>CBOM age</th><th>Deadline</th>
+        </tr></thead><tbody id="s2rows"></tbody></table>
+      </div>
+      <div class="legend">
+        <span><span class="hndl">HNDL</span> vulnerable key exchange on long-lived sensitive data (harvest now, decrypt later)</span>
+        <span><span class="lib-ok">✓</span> PQC-capable version · <span class="lib-bad">✗</span> upgrade needed · <span class="lib-unk">?</span> version unknown (from SBOM)</span>
+      </div>
+      <div class="note">Click a row to open the application's PQC readiness tab. The filters work in this mock.</div>
+    </section>
+
+    <!-- 3 -->
+    <section class="screen" id="s3">
+      <div class="crumb"><a data-go="s2">BOM Inventory · Application readiness</a> / <span id="s3crumb"></span></div>
+      <h1 id="s3title"></h1>
+      <p class="sub" id="s3sub"></p>
+      <div class="tabs">
+        <button>Overview</button><button>Depends on</button><button>Vulnerabilities</button><button>Findings</button>
+        <button class="on">PQC readiness <span class="new-tag" style="position:static;margin-left:4px">NEW</span></button>
+      </div>
+      <div id="s3body"></div>
+    </section>
+
+    <!-- 4 -->
+    <section class="screen" id="s4">
+      <h1>BOM Inventory</h1>
+      <p class="sub">Portfolio view of PQC readiness.</p>
+      <div class="seg">
+        <button>Documents</button><button>Cryptographic posture</button><button>Cryptographic inventory</button>
+        <button class="new">Application readiness</button><button>Crypto remediation</button><button class="on">Portfolio &amp; PQC</button>
+      </div>
+      <div class="toolbar"><select><option>Group by: Department</option><option>Owner team</option><option>Environment</option><option>Business criticality</option></select>
+        <span class="muted" style="margin-left:auto">Profile: NIST IR 8547</span></div>
+      <div class="grid2">
+        <div class="card new-outline"><span class="new-tag">NEW</span>
+          <h3>Readiness by department (applications)</h3>
+          <table><thead><tr><th>Department</th><th>Vulnerable</th><th>In transition</th><th>PQC-ready</th><th>No evidence</th></tr></thead>
+          <tbody id="s4heat"></tbody></table>
+          <div class="legend">Bars carry their counts, so the table can be read without colour.</div>
+        </div>
+        <div class="card new-outline"><span class="new-tag">NEW</span>
+          <h3>Vulnerable applications over time</h3>
+          <svg viewBox="0 0 460 230" width="100%" role="img" aria-label="Vulnerable applications fell from 70 in July to 63 in December, against a target line reaching zero at the 2030 deadline">
+            <g font-size="11" fill="#686873">
+              <line x1="40" y1="20" x2="40" y2="190" stroke="#e7e7ea"/><line x1="40" y1="190" x2="450" y2="190" stroke="#e7e7ea"/>
+              <text x="8" y="24">80</text><text x="8" y="66">60</text><text x="8" y="108">40</text><text x="8" y="150">20</text><text x="14" y="193">0</text>
+              <line x1="40" y1="62" x2="450" y2="62" stroke="#f2f2f4"/><line x1="40" y1="104" x2="450" y2="104" stroke="#f2f2f4"/><line x1="40" y1="146" x2="450" y2="146" stroke="#f2f2f4"/>
+              <text x="52" y="208">Jul</text><text x="122" y="208">Aug</text><text x="192" y="208">Sep</text><text x="262" y="208">Oct</text><text x="332" y="208">Nov</text><text x="402" y="208">Dec</text>
+            </g>
+            <line x1="60" y1="43" x2="450" y2="120" stroke="#686873" stroke-dasharray="5 4"/>
+            <text x="300" y="112" font-size="11" fill="#686873">target path to 2030</text>
+            <polyline fill="none" stroke="#bb2329" stroke-width="2.5" points="60,43 130,57 200,57 270,66 340,72 410,58"/>
+            <g fill="#bb2329"><circle cx="60" cy="43" r="3.5"/><circle cx="130" cy="57" r="3.5"/><circle cx="200" cy="57" r="3.5"/><circle cx="270" cy="66" r="3.5"/><circle cx="340" cy="72" r="3.5"/><circle cx="410" cy="58" r="3.5"/></g>
+            <text x="416" y="52" font-size="11" fill="#bb2329" font-weight="600">63</text>
+          </svg>
+          <div class="legend"><span><span class="dot" style="background:#bb2329"></span> Vulnerable apps (daily snapshot)</span><span>– – Target path</span></div>
+          <div class="note" style="margin-top:8px">December went up because 7 newly imported CBOMs exposed RSA key exchange. The trend tells the user when new evidence arrived, not only when fixes landed.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5 -->
+    <section class="screen" id="s5">
+      <h1>BOM Inventory</h1>
+      <p class="sub">Cryptographic posture.</p>
+      <div class="seg">
+        <button>Documents</button><button class="on">Cryptographic posture</button><button>Cryptographic inventory</button>
+        <button class="new">Application readiness</button><button>Crypto remediation</button><button>Portfolio &amp; PQC</button>
+      </div>
+      <div class="cards">
+        <div class="card stat"><div class="lbl">Open critical / high</div><div class="val">47</div><div class="s2">crypto findings</div></div>
+        <div class="card stat"><div class="lbl">Production assets at risk</div><div class="val">38</div><div class="s2">risk ≥ 7.0</div></div>
+        <div class="card stat"><div class="lbl">Overdue</div><div class="val">5</div><div class="s2">past SLA</div></div>
+        <div class="card stat"><div class="lbl">Suppressed</div><div class="val">3</div><div class="s2">within tenant maxima</div></div>
+      </div>
+      <div class="card new-outline" style="max-width:720px"><span class="new-tag">NEW · replaces “Quantum-vulnerable” count</span>
+        <h3>Application PQC readiness</h3>
+        <div id="s5row" style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:10px"></div>
+        <div style="display:flex;height:12px;border-radius:6px;overflow:hidden;margin-bottom:12px" id="s5bar"></div>
+        <div>18 vulnerable applications carry <span class="hndl">HNDL</span> key exchange.</div>
+        <div style="margin:4px 0 12px">35 applications have crypto libraries in their SBOM but no CBOM.</div>
+        <button class="btn primary" data-go="s2">Open Application readiness →</button>
+      </div>
+    </section>
+
+    <!-- 6 -->
+    <section class="screen" id="s6">
+      <div class="crumb"><a>Findings</a> / CRY-1042</div>
+      <h1>ECDH P-256 key exchange is quantum-vulnerable</h1>
+      <p class="sub">CBOM-QUANTUM-VULNERABLE · payments-api · Prod · Owner: Payments</p>
+      <div class="grid2">
+        <div class="card">
+          <h3>Evidence</h3>
+          <div class="kv">
+            <div>Asset type</div><div>Algorithm</div>
+            <div>Function</div><div>Key agreement (TLS 1.3)</div>
+            <div>OID</div><div>1.2.840.10045.3.1.7</div>
+            <div>Source</div><div>CBOM payments-api-2026.12.13 (CI push) · bom-ref <code>crypto/ecdh-p256</code></div>
+            <div>Severity</div><div><span class="pill"><span class="dot" style="background:var(--dp-medium)"></span>Medium</span></div>
+            <div>Status</div><div>Open · SLA due 2027-03-01</div>
+          </div>
+        </div>
+        <div class="card new-outline"><span class="new-tag">NEW</span>
+          <h3>Migration</h3>
+          <div class="kv">
+            <div>Policy profile</div><div>NIST IR 8547</div>
+            <div>Due</div><div><strong>2030-12-31</strong> (deprecated) · disallowed after 2035</div>
+            <div>Replace with</div><div><strong>X25519MLKEM768</strong> (hybrid), then <strong>ML-KEM-768</strong></div>
+            <div>Blocked by</div><div><span class="lib-bad">✗</span> openssl 3.0.13 (from SBOM). PQC needs 3.5+</div>
+            <div>Urgency</div><div><span class="hndl">HNDL</span> data kept secret for 10 years · sensitivity high</div>
+            <div>Campaign</div><div>PQC wave 1 · Payments <button class="btn link">Open →</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7 -->
+    <section class="screen" id="s7">
+      <h1>Empty and stale states</h1>
+      <p class="sub">PQC readiness must never show missing evidence as a good result.</p>
+      <div class="empty" style="max-width:720px;margin-bottom:16px">
+        <div class="pill" style="font-size:14px"><span class="dot hollow"></span>No crypto evidence for hr-sync</div>
+        <p style="margin:8px 0 12px;color:var(--dp-text-2)">Its SBOM lists 2 crypto libraries (<code>openssl 1.1.1w</code>, <code>libsodium 1.0.18</code>), but no CBOM has been imported. PQC readiness is <strong>unknown, not safe</strong>.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary">Upload CBOM</button><button class="btn">Request from supplier</button><button class="btn">Set up CI push</button></div>
+      </div>
+      <div class="stale" style="max-width:720px;margin-bottom:16px">⚠ <span><strong>Stale evidence.</strong> The newest CBOM for portal-web is 120 days old (tenant limit 90). Confidence lowered from 64% to 41%.</span></div>
+      <div class="empty" style="max-width:720px">
+        <div class="pill" style="font-size:14px"><span class="dot hollow"></span>No CBOMs imported yet</div>
+        <p style="margin:8px 0 12px;color:var(--dp-text-2)">Application readiness appears once a CBOM is imported for at least one application. 35 applications already have crypto libraries in their SBOMs.</p>
+        <div style="display:flex;gap:8px"><button class="btn primary">Import a CBOM</button><button class="btn">How CI push works</button></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+const ST = {
+  vuln:       { label: 'Vulnerable',         color: 'var(--st-vuln)' },
+  transition: { label: 'In transition',      color: 'var(--st-transition)' },
+  ready:      { label: 'PQC-ready',          color: 'var(--st-ready)' },
+  none:       { label: 'No crypto evidence', color: 'var(--st-none)', hollow: true },
+};
+const APPS = [
+  { id:'payments-api', crit:'High',   owner:'Payments', bu:'Payments', st:'vuln',       conf:82, kx:6, sig:3, hndl:true,  libs:'bad', libTxt:'openssl 3.0.13', age:'4 d',  dl:'2030-12-31', vulnC:12, cves:31, risk:8.4, boms:'SBOM · CBOM · AI-BOM' },
+  { id:'card-vault',   crit:'High',   owner:'Payments', bu:'Payments', st:'vuln',       conf:77, kx:4, sig:2, hndl:true,  libs:'ok',  libTxt:'openssl 3.5.1',  age:'9 d',  dl:'2030-12-31', vulnC:3,  cves:8,  risk:7.9, boms:'SBOM · CBOM' },
+  { id:'portal-web',   crit:'Medium', owner:'Web',      bu:'Web',      st:'transition', conf:64, kx:1, sig:2, hndl:false, libs:'ok',  libTxt:'go 1.24',        age:'12 d', dl:'2030-12-31', vulnC:4,  cves:9,  risk:5.1, boms:'SBOM · CBOM' },
+  { id:'ledger-core',  crit:'High',   owner:'Finance',  bu:'Finance',  st:'ready',      conf:91, kx:0, sig:0, hndl:false, libs:'ok',  libTxt:'jdk 25',         age:'2 d',  dl:'—',          vulnC:1,  cves:2,  risk:2.6, boms:'SBOM · CBOM' },
+  { id:'partner-gw',   crit:'Medium', owner:'Web',      bu:'Web',      st:'vuln',       conf:58, kx:2, sig:1, hndl:false, libs:'unk', libTxt:'bouncycastle ?', age:'31 d', dl:'2030-12-31', vulnC:6,  cves:14, risk:6.2, boms:'SBOM · CBOM' },
+  { id:'hr-sync',      crit:'Low',    owner:'People',   bu:'Finance',  st:'none',       conf:null, kx:null, sig:null, hndl:false, libs:'unk', libTxt:'2 libs', age:'none', dl:'Request CBOM', vulnC:2, cves:3, risk:3.0, boms:'SBOM', why:'crypto libraries in SBOM, no CBOM' },
+  { id:'ml-scoring',   crit:'High',   owner:'Data',     bu:'Finance',  st:'transition', conf:70, kx:1, sig:0, hndl:true,  libs:'ok',  libTxt:'openssl 3.5.0',  age:'6 d',  dl:'2030-12-31', vulnC:5,  cves:11, risk:6.8, boms:'SBOM · CBOM · AI-BOM' },
+];
+const pill = s => { const d = ST[s]; return `<span class="pill"><span class="dot${d.hollow?' hollow':''}" style="background:${d.color}"></span>${d.label}</span>`; };
+const libCell = a => ({ ok:`<span class="lib-ok">✓</span> ${a.libTxt}`, bad:`<span class="lib-bad">✗</span> upgrade · ${a.libTxt}`, unk:`<span class="lib-unk">?</span> ${a.libTxt}` })[a.libs];
+const dash = v => v === null ? '<span class="muted">—</span>' : v;
+const counts = { ready: 9, transition: 21, vuln: 63, none: 35 };
+
+function show(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id));
+  document.getElementById('screenPick').value = id;
+  document.querySelectorAll('nav.side a').forEach(a => a.classList.toggle('active', (id === 's1' && a.dataset.go === 's1') || (id !== 's1' && a.dataset.go === 's2')));
+  window.scrollTo(0, 0);
+}
+document.getElementById('screenPick').onchange = e => show(e.target.value);
+document.addEventListener('click', e => { const g = e.target.closest('[data-go]'); if (g) show(g.dataset.go); });
+
+// 1
+document.getElementById('s1tile').innerHTML = ['ready','transition','vuln','none'].map(k => `<div>${pill(k)} <span style="float:right;font-weight:650">${counts[k]}</span></div>`).join('');
+document.getElementById('s1rows').innerHTML = APPS.map(a => `<tr class="click" data-app="${a.id}">
+  <td><strong>${a.id}</strong></td><td class="muted">${a.boms}</td><td>${a.crit}</td><td>${a.vulnC}</td><td>${a.cves}</td>
+  <td class="newcol">${pill(a.st)}</td><td class="newcol">${a.conf===null?'<span class="muted">—</span>':a.conf+'%'}</td><td>${a.risk.toFixed(1)}</td></tr>`).join('');
+
+// 2
+document.getElementById('s2summary').innerHTML = ['vuln','transition','ready','none'].map(k => `<div class="card stat"><div class="lbl">${pill(k)}</div><div class="val">${counts[k]}</div><div class="s2">${{vuln:'18 with HNDL key exchange',transition:'hybrid in use, classical remains',ready:'public-key use is PQC or hybrid only',none:'35 have crypto libraries in SBOM'}[k]}</div></div>`).join('');
+const bus = [...new Set(APPS.map(a => a.bu))];
+document.getElementById('fBu').innerHTML += bus.map(b => `<option>${b}</option>`).join('');
+function renderGrid() {
+  const q = document.getElementById('q').value.toLowerCase(), st = document.getElementById('fState').value,
+        bu = document.getElementById('fBu').value, h = document.getElementById('fHndl').value;
+  const rows = APPS.filter(a => (!q || a.id.includes(q) || a.owner.toLowerCase().includes(q)) && (!st || a.st === st)
+    && (!bu || a.bu === bu) && (!h || a.hndl));
+  document.getElementById('count').textContent = `${rows.length} of ${APPS.length} shown (mock subset of 128)`;
+  document.getElementById('s2rows').innerHTML = rows.length ? rows.map(a => `<tr class="click" data-app="${a.id}">
+    <td><strong>${a.id}</strong></td><td>${a.crit}</td><td>${a.owner}</td>
+    <td>${pill(a.st)}${a.why?`<span class="why">${a.why}</span>`:''}</td>
+    <td>${a.conf===null?'<span class="muted">—</span>':a.conf+'%'}</td>
+    <td>${dash(a.kx)}${a.hndl?'<span class="hndl">HNDL</span>':''}</td><td>${dash(a.sig)}</td>
+    <td>${libCell(a)}</td><td class="${a.age==='none'?'muted':''}">${a.age}</td>
+    <td>${a.st==='none'?'<button class="btn link">Request CBOM →</button>':a.dl}</td></tr>`).join('')
+    : `<tr><td colspan="10" class="muted" style="padding:20px;text-align:center">No applications match these filters.</td></tr>`;
+}
+['q','fState','fBu','fHndl'].forEach(id => document.getElementById(id).addEventListener('input', renderGrid));
+renderGrid();
+
+// 3
+const DETAIL = {
+  kx:  [['ECDH P-256', 4], ['RSA-2048 key transport', 2]],
+  sig: [['ECDSA P-256', 2], ['RSA-3072 (PKCS#1 v1.5)', 1]],
+};
+function openApp(id) {
+  const a = APPS.find(x => x.id === id); if (!a) return;
+  document.getElementById('s3crumb').textContent = a.id;
+  document.getElementById('s3title').textContent = a.id;
+  document.getElementById('s3sub').textContent = `${a.crit} criticality · Owner: ${a.owner} · Prod`;
+  if (a.st === 'none') {
+    document.getElementById('s3body').innerHTML = `<div class="empty" style="max-width:720px">
+      <div class="pill" style="font-size:14px"><span class="dot hollow"></span>No crypto evidence for ${a.id}</div>
+      <p style="margin:8px 0 12px;color:var(--dp-text-2)">Its SBOM lists 2 crypto libraries, but no CBOM has been imported. PQC readiness is <strong>unknown, not safe</strong>.</p>
+      <div style="display:flex;gap:8px"><button class="btn primary">Upload CBOM</button><button class="btn">Request from supplier</button><button class="btn">Set up CI push</button></div></div>`;
+    show('s3'); return;
+  }
+  const classical = (a.kx||0) + (a.sig||0);
+  document.getElementById('s3body').innerHTML = `
+    <div class="cards">
+      <div class="card stat"><div class="lbl">Readiness</div><div class="val" style="font-size:18px">${pill(a.st)}</div><div class="s2">${classical} classical public-key uses · ${a.st==='transition'?'1 hybrid':'0 hybrid'} · ${a.st==='ready'?'4 PQC':'0 PQC'}</div></div>
+      <div class="card stat"><div class="lbl">Confidence</div><div class="val">${a.conf}%</div><div class="s2">Completeness 90% · Fresh (${a.age}) · Coverage 75%</div></div>
+      <div class="card stat"><div class="lbl">Next deadline</div><div class="val" style="font-size:18px">${a.dl}</div><div class="s2">${a.dl==='—'?'Nothing due':'NIST IR 8547 · 1,475 days left'}</div></div>
+      <div class="card stat"><div class="lbl">Blockers</div><div class="val">${a.libs==='bad'?2:a.libs==='unk'?1:0}</div><div class="s2">${a.libs==='bad'?'1 library upgrade · 1 supplier CBOM pending':a.libs==='unk'?'1 library version unknown':'None'}</div></div>
+    </div>
+    <div class="card" style="padding:0;margin-bottom:16px">
+      <div style="padding:14px 16px 0"><h3>By function</h3></div>
+      <table><thead><tr><th>Function</th><th>Uses</th><th>Found</th><th>Recommended replacement</th></tr></thead><tbody>
+        <tr><td><strong>Key exchange</strong>${a.hndl?'<span class="hndl">HNDL</span>':''}</td><td>${a.kx}</td><td>${a.kx?DETAIL.kx.map(([n,c])=>`${n} (${c})`).join(', '):'<span class="lib-ok">✓</span> X25519MLKEM768'}</td><td>${a.kx?'X25519MLKEM768 → ML-KEM-768':'—'}</td></tr>
+        <tr><td><strong>Signatures</strong></td><td>${a.sig}</td><td>${a.sig?DETAIL.sig.map(([n,c])=>`${n} (${c})`).join(', '):'<span class="lib-ok">✓</span> ML-DSA-65'}</td><td>${a.sig?'ML-DSA-65 (SLH-DSA for long-lived signing)':'—'}</td></tr>
+        <tr><td><strong>Hash / symmetric</strong></td><td>4</td><td>AES-256-GCM, SHA-384 <span class="lib-ok">✓ OK</span></td><td>—</td></tr>
+      </tbody></table>
+    </div>
+    <div class="grid2">
+      <div class="card" style="padding:0">
+        <div style="padding:14px 16px 0"><h3>Crypto libraries (from SBOM)</h3></div>
+        <table><thead><tr><th>Library</th><th>Version</th><th>PQC support</th><th>Action</th></tr></thead><tbody>
+          <tr><td>openssl</td><td>${a.libs==='bad'?'3.0.13':'3.5.1'}</td><td>${a.libs==='bad'?'<span class="lib-bad">✗</span> needs 3.5+':'<span class="lib-ok">✓</span> ML-KEM, ML-DSA, SLH-DSA'}</td><td>${a.libs==='bad'?'Upgrade before migrating':'—'}</td></tr>
+          <tr><td>bouncycastle</td><td class="muted">unknown</td><td><span class="lib-unk">?</span> version unknown</td><td><button class="btn link">Confirm version</button></td></tr>
+        </tbody></table>
+      </div>
+      <div class="card">
+        <h3>Evidence sources</h3>
+        <div class="kv">
+          <div>CBOM</div><div>${a.id}-2026.12.13 · CI push · 214 crypto assets</div>
+          <div>SBOM</div><div>${a.id}-2026.12.13 · 1,322 components</div>
+          <div>AI-BOM</div><div>${a.boms.includes('AI')?'2026.11.02 · dataset sensitivity: high':'<span class="muted">none</span>'}</div>
+          <div>Data lifetime</div><div>10 years (set by Payments)</div>
+        </div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px">
+      <button class="btn">View crypto assets</button><button class="btn">Blast radius</button>
+      <button class="btn primary">Add to PQC campaign</button><button class="btn">Export CBOM</button><button class="btn">Readiness report ▾</button>
+    </div>`;
+  show('s3');
+}
+document.addEventListener('click', e => { const r = e.target.closest('tr[data-app]'); if (r) openApp(r.dataset.app); });
+openApp('payments-api'); show('s2');
+
+// 4
+const HEAT = [['Payments',18,5,2,9],['Web',9,11,4,3],['Finance',6,3,3,15],['Data',12,2,0,4],['People',18,0,0,4]];
+const maxH = 18;
+document.getElementById('s4heat').innerHTML = HEAT.map(([d,...v]) => `<tr><td><strong>${d}</strong></td>${v.map((n,i)=>{
+  const c = ['var(--st-vuln)','var(--st-transition)','var(--st-ready)','var(--st-none)'][i];
+  return `<td style="white-space:nowrap"><span class="bar" style="width:${Math.max(3,n/maxH*70)}px;background:${c};opacity:${n?1:.25}"></span>${n}</td>`;}).join('')}</tr>`).join('');
+
+// 5
+document.getElementById('s5row').innerHTML = ['ready','transition','vuln','none'].map(k => `<span>${pill(k)} <strong style="margin-left:4px">${counts[k]}</strong></span>`).join('');
+const tot = Object.values(counts).reduce((a,b)=>a+b,0);
+document.getElementById('s5bar').innerHTML = ['ready','transition','vuln','none'].map(k => `<span title="${ST[k].label}: ${counts[k]}" style="width:${counts[k]/tot*100}%;background:${ST[k].color}"></span>`).join('');
+</script>
+</body>
+</html>

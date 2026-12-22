@@ -24,6 +24,8 @@ import com.prototype.vulnwatch.support.PostgresIntegrationTest;
 import com.prototype.vulnwatch.support.PostgresITSupport;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -106,7 +108,7 @@ class BomUploadRollbackPostgresIntegrationTest {
 
         assertThrows(IOException.class, () -> rejectThrough(path, type, identifier, invalid, url));
 
-        assertEquals(before, snapshot(initial.assetId()),
+        assertSnapshotEquals(before, snapshot(initial.assetId()),
                 "Rejected documents must preserve the old BOM, components, evidence, asset and source pointer/revision");
         server.verify();
     }
@@ -141,7 +143,27 @@ class BomUploadRollbackPostgresIntegrationTest {
 
         assertThrows(IOException.class, () -> upload(BomType.CBOM, identifier, valid(BomType.CBOM, "2"), url));
 
-        assertEquals(before, snapshot(initial.assetId()));
+        assertSnapshotEquals(before, snapshot(initial.assetId()), "Checked failure must roll back every change");
+    }
+
+    private static void assertSnapshotEquals(Map<String, List<Map<String, Object>>> expected,
+            Map<String, List<Map<String, Object>>> actual, String message) {
+        for (String table : expected.keySet()) {
+            List<Map<String, Object>> want = expected.get(table);
+            List<Map<String, Object>> got = actual.get(table);
+            assertEquals(want.size(), got.size(), message + ": row count differs in " + table);
+            for (int i = 0; i < want.size(); i++) {
+                Map<String, Object> w = want.get(i);
+                Map<String, Object> g = got.get(i);
+                for (String column : w.keySet()) {
+                    Object wv = w.get(column);
+                    Object gv = g.get(column);
+                    assertEquals(wv, gv, message + ": " + table + "[" + i + "]." + column + " differs ("
+                            + (wv == null ? null : wv.getClass().getSimpleName()) + " vs "
+                            + (gv == null ? null : gv.getClass().getSimpleName()) + ")");
+                }
+            }
+        }
     }
 
     private com.prototype.vulnwatch.dto.BomIngestionResultResponse upload(
@@ -175,14 +197,44 @@ class BomUploadRollbackPostgresIntegrationTest {
 
     private String valid(BomType type, String serial) {
         String component = type == BomType.CBOM
-                ? "{\"type\":\"cryptographic-asset\",\"name\":\"weak-rsa\",\"cryptoProperties\":{"
-                    + "\"assetType\":\"algorithm\",\"algorithmProperties\":{\"primitive\":\"RSA\",\"keySize\":1024}}}"
+                ? "{\"type\":\"cryptographic-asset\",\"name\":\"expired-cert\",\"cryptoProperties\":{"
+                    + "\"assetType\":\"certificate\",\"certificateProperties\":{\"notValidAfter\":\"2020-01-01T00:00:00Z\"}}}"
                 : "{\"type\":\"library\",\"name\":\"a\",\"version\":\"1\",\"purl\":\"pkg:npm/a@1\"}";
-        return "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\",\"serialNumber\":\"" + serial
+        String uuid = UUID.nameUUIDFromBytes(("serial-" + serial).getBytes(StandardCharsets.UTF_8)).toString();
+        return "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\",\"serialNumber\":\"urn:uuid:" + uuid
                 + "\",\"components\":[" + component + "]}";
     }
 
     private Map<String, List<Map<String, Object>>> snapshot(UUID assetId) {
+        Map<String, List<Map<String, Object>>> rows = new LinkedHashMap<>();
+        Map<String, List<Map<String, Object>>> raw = snapshotRaw(assetId);
+        raw.forEach((table, list) -> rows.put(table, list.stream().map(BomUploadRollbackPostgresIntegrationTest::comparable)
+                .toList()));
+        return rows;
+    }
+
+    /** JDBC array and json values have identity equality; compare them by content. */
+    private static Map<String, Object> comparable(Map<String, Object> row) {
+        Map<String, Object> copy = new LinkedHashMap<>();
+        row.forEach((column, value) -> copy.put(column, comparableValue(value)));
+        return copy;
+    }
+
+    private static Object comparableValue(Object value) {
+        if (value instanceof java.sql.Array array) {
+            try {
+                return Arrays.asList((Object[]) array.getArray());
+            } catch (SQLException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        if (value instanceof org.postgresql.util.PGobject json) {
+            return json.getValue();
+        }
+        return value;
+    }
+
+    private Map<String, List<Map<String, Object>>> snapshotRaw(UUID assetId) {
         Map<String, List<Map<String, Object>>> rows = new LinkedHashMap<>();
         rows.put("assets", jdbc.queryForList("select * from assets where id = ?", assetId));
         for (String table : List.of("bom_sources", "bom_ingestion_records", "sbom_uploads", "inventory_components")) {

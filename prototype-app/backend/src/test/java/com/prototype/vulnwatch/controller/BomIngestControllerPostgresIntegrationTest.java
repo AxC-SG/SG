@@ -32,6 +32,24 @@ class BomIngestControllerPostgresIntegrationTest {
     @DynamicPropertySource
     static void registerDatabaseProperties(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
+        // A low per-document cap so the over-cap case needs only a few assets.
+        registry.add("app.cbom.max-components", () -> "3");
+        // Stored pushes count against the ingestion rate window; this class pushes far more than one window allows
+        // within seconds. The quota itself is covered by TenantQuotaServiceTest and AdmissionBoundaryPostgresIntegrationTest.
+        registry.add("app.ingestion.admission.max-accepted-jobs-per-window", () -> "1000");
+    }
+
+    private static String cbom(String app, String... algorithms) {
+        StringBuilder components = new StringBuilder();
+        for (String primitive : algorithms) {
+            if (components.length() > 0) components.append(',');
+            components.append("{\"type\":\"cryptographic-asset\",\"bom-ref\":\"alg-").append(components.length())
+                    .append("\",\"name\":\"AES-").append(components.length()).append("\",\"cryptoProperties\":{\"assetType\":\"algorithm\",")
+                    .append("\"algorithmProperties\":{\"primitive\":\"").append(primitive).append("\"}}}");
+        }
+        return "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\",\"serialNumber\":\"urn:uuid:" + java.util.UUID.randomUUID()
+                + "\",\"version\":1,\"metadata\":{\"component\":{\"type\":\"application\",\"name\":\"" + app
+                + "\",\"bom-ref\":\"app\"}},\"components\":[" + components + "]}";
     }
 
     @Autowired
@@ -249,6 +267,27 @@ class BomIngestControllerPostgresIntegrationTest {
                 + "\"components\":[{\"type\":\"library\",\"name\":\"left-pad\",\"version\":\"1.0.0\"}]}";
         assertEquals("ASSET_NOT_DERIVABLE", json(mockMvc.perform(push("SBOM", "application/json", noMetadata, "?bomType=SBOM"))
                 .andExpect(status().isUnprocessableEntity()).andReturn()).path("code").asText());
+    }
+
+    @Test
+    void aCbomFailingTheSchemaIsRejectedWithEveryIssueAndItsPath() throws Exception {
+        JsonNode rejected = json(mockMvc.perform(push("CBOM", "application/json", cbom("schema-" + java.util.UUID.randomUUID(), "RSA"),
+                        "?bomType=CBOM")).andExpect(status().isUnprocessableEntity()).andReturn());
+        assertEquals("CBOM_SCHEMA_INVALID", rejected.path("code").asText());
+        assertTrue(rejected.path("issues").size() >= 1);
+        assertTrue(rejected.path("issues").get(0).path("path").asText().startsWith("/components/0"),
+                rejected.path("issues").toString());
+    }
+
+    @Test
+    void aCbomAboveTheComponentCapIsRefusedBeforeAnythingIsStored() throws Exception {
+        String app = "cap-" + java.util.UUID.randomUUID();
+        JsonNode refused = json(mockMvc.perform(push("CBOM", "application/json", cbom(app, "ae", "ae", "ae", "ae"), "?bomType=CBOM"))
+                .andExpect(status().isPayloadTooLarge()).andReturn());
+        assertEquals("CBOM_TOO_MANY_COMPONENTS", refused.path("code").asText());
+        assertTrue(refused.path("error").asText().contains("at most 3"));
+        mockMvc.perform(push("CBOM", "application/json", cbom(app, "ae", "block-cipher"), "?bomType=CBOM"))
+                .andExpect(status().isCreated());
     }
 
     @Test

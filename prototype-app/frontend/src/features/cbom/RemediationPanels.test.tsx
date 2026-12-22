@@ -45,17 +45,19 @@ const EFFECTIVENESS: CryptoEffectiveness = {
 };
 const RULES: CbomRuleConfiguration = {
   packageId: 'scoutgrid-baseline', versionPolicy: 'FOLLOW_LATEST', pinnedVersion: null, parameters: { minimumRsaBits: 2048 }, version: 1,
-  updatedBy: 'system', effectiveVersion: '1.0.0', pinState: 'UPGRADE_AVAILABLE', remediation: 'A newer rule package is available.',
-  availableVersions: [{ version: '1.0.0', title: 'Baseline', digest: 'sha256:x', evaluatorMajor: 1, rolloutStage: 'GENERAL', deprecatedAt: null,
+  updatedBy: 'system', effectiveVersion: '2.0.0', pinState: 'UPGRADE_AVAILABLE', remediation: 'A newer rule package is available.',
+  availableVersions: [{ version: '2.0.0', title: 'Baseline', digest: 'sha256:x', evaluatorMajor: 2, rolloutStage: 'GENERAL', deprecatedAt: null,
     retiresAt: null, pinnable: true, tenantStatus: 'EFFECTIVE' }],
-  history: [{ id: 'h-1', action: 'ROLLOUT_UPGRADE', fromVersion: null, toVersion: '1.0.0', versionPolicy: 'FOLLOW_LATEST', actor: 'system',
+  history: [{ id: 'h-1', action: 'ROLLOUT_UPGRADE', fromVersion: null, toVersion: '2.0.0', versionPolicy: 'FOLLOW_LATEST', actor: 'system',
     reason: 'Rollout stage GENERAL', impactJson: null, createdAt: '2026-11-01T00:00:00Z' }],
   rules: [
-    { id: 'CBOM-RSA-SMALL-KEY', version: 1, mode: 'mandatory', title: 'RSA key size below the minimum', severity: 'HIGH', category: 'KEY_MANAGEMENT',
-      condition: 'An RSA algorithm declares a key smaller than 2048 bits.', recommendation: 'Rotate to RSA-2048 or stronger.', openFindings: 0 },
-    { id: 'CBOM-MISSING-USAGE', version: 1, mode: 'enabled', title: 'Cryptographic material usage is not documented', severity: 'LOW',
-      category: 'COMPLETENESS', condition: 'A key does not declare where it is used.', recommendation: 'Document consuming systems.', openFindings: 6 },
+    { id: 'CBOM-WEAK-KEY', version: 2, mode: 'mandatory', title: 'Key size below the minimum', severity: 'HIGH', category: 'KEY_MANAGEMENT',
+      condition: 'An RSA key is shorter than 2048 bits.', recommendation: 'Rotate to RSA-2048 or stronger.', openFindings: 0, enabled: true },
+    { id: 'CBOM-MISSING-USAGE', version: 2, mode: 'optional', title: 'Cryptographic material usage is not documented', severity: 'LOW',
+      category: 'COMPLETENESS', condition: 'A key does not declare where it is used.', recommendation: 'Document consuming systems.', openFindings: 6,
+      enabled: true },
   ],
+  disabledRuleIds: [],
 };
 
 describe('crypto remediation panels', () => {
@@ -98,9 +100,9 @@ describe('crypto remediation panels', () => {
   it('requires an impact preview of the exact draft before a tenant admin can activate rules', async () => {
     vi.spyOn(api, 'getCbomRuleConfiguration').mockResolvedValue(RULES);
     const preview = vi.spyOn(api, 'previewCbomRuleConfiguration').mockResolvedValue({
-      activeComponents: 9, projectedRsaFindings: 2, projectedExpiringCertificateFindings: 1, safetyBounds: ['minimumRsaBits=2048..16384'],
-      fromVersion: '1.0.0', toVersion: '1.0.0', addedRules: [], removedRules: [], changedRuleModes: [],
-      changedParameters: { minimumRsaBits: [2048, 3072] }, currentRsaFindings: 0, currentExpiringCertificateFindings: 1,
+      activeComponents: 9, projectedWeakKeyFindings: 2, projectedExpiringCertificateFindings: 1, safetyBounds: ['minimumRsaBits=2048..16384'],
+      fromVersion: '2.0.0', toVersion: '2.0.0', addedRules: [], removedRules: [], changedRuleModes: [],
+      changedParameters: { minimumRsaBits: [2048, 3072] }, currentWeakKeyFindings: 0, currentExpiringCertificateFindings: 1,
     });
     const update = vi.spyOn(api, 'updateCbomRuleConfiguration').mockResolvedValue(RULES);
     renderAs(ADMIN, <CbomRulesPanel />);
@@ -112,7 +114,7 @@ describe('crypto remediation panels', () => {
     const activate = screen.getByRole('button', { name: 'Activate configuration' });
     expect(activate).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Preview impact' }));
-    expect(await screen.findByText(/RSA key-size findings 0 → 2/)).toBeInTheDocument();
+    expect(await screen.findByText(/weak-key findings 0 → 2/)).toBeInTheDocument();
     expect(screen.getByText(/minimumRsaBits 2048 → 3072/)).toBeInTheDocument();
     expect(preview).toHaveBeenCalledWith(expect.objectContaining({ parameters: { minimumRsaBits: 3072 } }));
     fireEvent.change(screen.getByLabelText('Minimum rsa bits'), { target: { value: '4096' } });
@@ -121,8 +123,37 @@ describe('crypto remediation panels', () => {
     await waitFor(() => expect(activate).not.toBeDisabled());
     fireEvent.click(activate);
     await waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({
-      versionPolicy: 'FOLLOW_LATEST', parameters: { minimumRsaBits: 4096 }, reason: 'Raise baseline',
+      versionPolicy: 'FOLLOW_LATEST', parameters: { minimumRsaBits: 4096 }, disabledRuleIds: [], reason: 'Raise baseline',
     })));
+  });
+
+  it('lets a tenant admin switch an optional rule off, which needs a new preview', async () => {
+    vi.spyOn(api, 'getCbomRuleConfiguration').mockResolvedValue(RULES);
+    const preview = vi.spyOn(api, 'previewCbomRuleConfiguration').mockResolvedValue({
+      activeComponents: 9, projectedWeakKeyFindings: 0, projectedExpiringCertificateFindings: 0, safetyBounds: [],
+      fromVersion: '2.0.0', toVersion: '2.0.0', addedRules: [], removedRules: [], changedRuleModes: [],
+      changedParameters: {}, currentWeakKeyFindings: 0, currentExpiringCertificateFindings: 0,
+    });
+    const update = vi.spyOn(api, 'updateCbomRuleConfiguration').mockResolvedValue(RULES);
+    renderAs(ADMIN, <CbomRulesPanel />);
+
+    const table = (await screen.findByRole('heading', { name: 'Rules in this package (2)' })).closest('section') as HTMLElement;
+    // Mandatory rules have no switch.
+    expect(within(table).getByText('Always')).toBeInTheDocument();
+    const toggle = within(table).getByLabelText('Run Cryptographic material usage is not documented');
+    expect(toggle).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Preview impact' }));
+    await waitFor(() => expect(preview).toHaveBeenCalledTimes(1));
+    fireEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+    fireEvent.change(screen.getByLabelText('Reason for the change'), { target: { value: 'Usage is tracked elsewhere' } });
+    const activate = screen.getByRole('button', { name: 'Activate configuration' });
+    expect(activate).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Preview impact' }));
+    await waitFor(() => expect(preview).toHaveBeenLastCalledWith(expect.objectContaining({ disabledRuleIds: ['CBOM-MISSING-USAGE'] })));
+    await waitFor(() => expect(activate).not.toBeDisabled());
+    fireEvent.click(activate);
+    await waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({ disabledRuleIds: ['CBOM-MISSING-USAGE'] })));
   });
 
   it('shows rule configuration read-only to non-administrators', async () => {
@@ -130,11 +161,12 @@ describe('crypto remediation panels', () => {
     renderAs(AUDITOR, <CbomRulesPanel />);
     expect(await screen.findByText('Only a tenant administrator can change the rule configuration.')).toBeInTheDocument();
     const table = screen.getByRole('heading', { name: 'Rules in this package (2)' }).closest('section') as HTMLElement;
-    expect(within(table).getByText('RSA key size below the minimum')).toBeInTheDocument();
-    expect(within(table).getByText('CBOM-RSA-SMALL-KEY v1')).toBeInTheDocument();
+    expect(within(table).getByText('Key size below the minimum')).toBeInTheDocument();
+    expect(within(table).getByText('CBOM-WEAK-KEY v2')).toBeInTheDocument();
     expect(within(table).getByText('Mandatory')).toBeInTheDocument();
-    expect(within(table).getByText('On by default')).toBeInTheDocument();
-    expect(within(table).getByText('An RSA algorithm declares a key smaller than 2048 bits.')).toBeInTheDocument();
+    expect(within(table).getByText('Optional')).toBeInTheDocument();
+    expect(within(table).getByLabelText('Run Cryptographic material usage is not documented')).toBeDisabled();
+    expect(within(table).getByText('An RSA key is shorter than 2048 bits.')).toBeInTheDocument();
     expect(within(table).getByText('6')).toBeInTheDocument();
     expect(screen.getByLabelText('Minimum rsa bits')).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Activate configuration' })).not.toBeInTheDocument();

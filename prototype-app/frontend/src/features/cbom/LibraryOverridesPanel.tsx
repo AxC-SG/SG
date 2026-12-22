@@ -1,0 +1,186 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import React from 'react';
+import { api, type CryptoLibraryCatalogEntry, type CryptoLibraryOverrideStatus } from '../../api/client';
+import { AsyncSection } from '../../components/AsyncSection';
+import { useActor } from '../auth/context';
+import { hasRole } from '../auth/roles';
+import { formatDate, OVERRIDE_LABELS } from './labels';
+
+type Row = {
+  purlName: string; status: CryptoLibraryOverrideStatus; note: string;
+  mlKemMinVersion: string; mlDsaMinVersion: string; slhDsaMinVersion: string; hybridTlsMinVersion: string;
+};
+
+const VERSION_FIELDS = [
+  { key: 'mlKemMinVersion', label: 'ML-KEM from' },
+  { key: 'mlDsaMinVersion', label: 'ML-DSA from' },
+  { key: 'slhDsaMinVersion', label: 'SLH-DSA from' },
+  { key: 'hybridTlsMinVersion', label: 'Hybrid TLS from' },
+] as const;
+
+const EMPTY_ROW: Row = {
+  purlName: '', status: 'PQC_READY', note: '', mlKemMinVersion: '', mlDsaMinVersion: '', slhDsaMinVersion: '', hybridTlsMinVersion: '',
+};
+
+/** The package name an override uses for a catalog library: the purl namespace/name, else the CPE product. */
+function catalogPackage(entry: CryptoLibraryCatalogEntry): string {
+  return entry.purlName ?? entry.cpeProduct ?? entry.libraryKey;
+}
+
+function versionOrNull(row: Row, key: typeof VERSION_FIELDS[number]['key']): string | null {
+  return row[key].trim() || null;
+}
+
+function support(entry: CryptoLibraryCatalogEntry, version: string | null): string {
+  if (!entry.pqcSupported) return 'No support';
+  if (entry.versionScheme === 'NONE') return version ? 'Supported (unversioned)' : '—';
+  return version ? `${version}+` : '—';
+}
+
+/** The platform's crypto library catalog (read-only) and this workspace's overrides for in-house forks. */
+export function LibraryOverridesPanel() {
+  const actor = useActor();
+  const isTenantAdmin = hasRole(actor, 'TENANT_ADMIN');
+  const client = useQueryClient();
+  const query = useQuery({ queryKey: ['cbom-library-overrides'], queryFn: () => api.getCryptoLibraryOverrides() });
+  // Edits start from the saved overrides; null means "not edited", so the saved list shows.
+  const [edited, setRows] = React.useState<Row[] | null>(null);
+  const saved: Row[] | undefined = query.data?.overrides.map((override) => ({
+    purlName: override.purlName, status: override.status, note: override.note ?? '',
+    mlKemMinVersion: override.mlKemMinVersion ?? '', mlDsaMinVersion: override.mlDsaMinVersion ?? '',
+    slhDsaMinVersion: override.slhDsaMinVersion ?? '', hybridTlsMinVersion: override.hybridTlsMinVersion ?? '',
+  }));
+  const rows = edited ?? saved ?? null;
+  const [busy, setBusy] = React.useState(false);
+  const [message, setMessage] = React.useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+
+  function update(index: number, change: Partial<Row>) {
+    setRows((current) => (current ?? saved ?? []).map((row, at) => (at === index ? { ...row, ...change } : row)));
+  }
+
+  /** Starts an override from a catalog library: its package name and the catalog's own versions are filled in. */
+  function overrideFromCatalog(entry: CryptoLibraryCatalogEntry) {
+    const name = catalogPackage(entry).toLowerCase();
+    setRows((current) => {
+      const list = current ?? saved ?? [];
+      if (list.some((row) => row.purlName.trim().toLowerCase() === name)) return list;
+      return [...list, { ...EMPTY_ROW, purlName: name, mlKemMinVersion: entry.mlKemMinVersion ?? '', mlDsaMinVersion: entry.mlDsaMinVersion ?? '',
+        slhDsaMinVersion: entry.slhDsaMinVersion ?? '', hybridTlsMinVersion: entry.hybridTlsMinVersion ?? '' }];
+    });
+  }
+
+  async function save() {
+    if (!rows) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      await api.putCryptoLibraryOverrides(rows.filter((row) => row.purlName.trim())
+        .map((row) => ({
+          purlName: row.purlName.trim(), status: row.status, note: row.note.trim() || null,
+          mlKemMinVersion: versionOrNull(row, 'mlKemMinVersion'), mlDsaMinVersion: versionOrNull(row, 'mlDsaMinVersion'),
+          slhDsaMinVersion: versionOrNull(row, 'slhDsaMinVersion'), hybridTlsMinVersion: versionOrNull(row, 'hybridTlsMinVersion'),
+        })));
+      setMessage({ tone: 'success', text: 'Library overrides saved. Readiness uses them from the next recompute.' });
+      setRows(null);
+      await client.invalidateQueries({ queryKey: ['cbom-library-overrides'] });
+    } catch (failure) {
+      setMessage({ tone: 'error', text: failure instanceof Error ? failure.message : 'The overrides could not be saved.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="panel cbom-library-overrides-panel">
+      <div className="panel-header">
+        <h3>Crypto library catalog</h3>
+        <span className="panel-caption">First versions with post-quantum algorithms, maintained by the platform</span>
+      </div>
+      <AsyncSection state={query.isPending ? 'pending' : query.isError ? 'error' : 'ready'} loadingLabel="Loading library catalog…"
+        errorMessage="The crypto library catalog could not be loaded." onRetry={() => void query.refetch()} retryLabel="Retry library catalog">
+        {query.data && (
+          <>
+            <table className="data-table">
+              <thead><tr><th>Library</th><th>Package</th><th>ML-KEM</th><th>ML-DSA</th><th>SLH-DSA</th><th>Hybrid TLS</th><th>Reviewed</th>{isTenantAdmin && <th><span className="ui2-sr-only">Action</span></th>}</tr></thead>
+              <tbody>
+                {query.data.catalog.map((entry) => (
+                  <tr key={entry.libraryKey}>
+                    <td><a href={entry.sourceUrl} target="_blank" rel="noreferrer">{entry.displayName}</a>{entry.note && <div className="panel-caption">{entry.note}</div>}</td>
+                    <td><code>{entry.purlType ? `${entry.purlType}/${entry.purlName}` : entry.cpeProduct}</code></td>
+                    <td>{support(entry, entry.mlKemMinVersion)}</td>
+                    <td>{support(entry, entry.mlDsaMinVersion)}</td>
+                    <td>{support(entry, entry.slhDsaMinVersion)}</td>
+                    <td>{support(entry, entry.hybridTlsMinVersion)}</td>
+                    <td>{formatDate(entry.reviewedAt)}</td>
+                    {isTenantAdmin && (
+                      <td>
+                        <button type="button" className="button button-secondary" disabled={busy}
+                          aria-label={`Override ${entry.displayName}`} onClick={() => overrideFromCatalog(entry)}>Override</button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <h4 style={{ marginBottom: 4 }}>Your overrides</h4>
+            <p className="panel-caption" style={{ marginTop: 0 }}>
+              For in-house forks, or a catalog library you ship differently (use Override in the table above). The package is the purl namespace and name, for example <code>org.example/crypto-fork</code>. With minimum versions, the library counts as PQC-ready only from the key-establishment version (ML-KEM, else hybrid TLS).
+            </p>
+            {rows && rows.length === 0 && <p className="panel-caption">No overrides.</p>}
+            <datalist id="cbom-library-packages">
+              {query.data.catalog.map((entry) => <option key={entry.libraryKey} value={catalogPackage(entry)}>{entry.displayName}</option>)}
+            </datalist>
+            {rows && rows.map((row, index) => {
+              const match = query.data.catalog.find((entry) => catalogPackage(entry).toLowerCase() === row.purlName.trim().toLowerCase());
+              return (
+                <div key={index} className="form-row" style={{ display: 'grid', gap: 6, marginBottom: 12 }}>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input aria-label={`Override ${index + 1} package`} list="cbom-library-packages" value={row.purlName} disabled={!isTenantAdmin || busy}
+                      onChange={(event) => update(index, { purlName: event.target.value })} placeholder="namespace/name" />
+                    <select aria-label={`Override ${index + 1} status`} value={row.status} disabled={!isTenantAdmin || busy}
+                      onChange={(event) => update(index, { status: event.target.value as CryptoLibraryOverrideStatus })}>
+                      {(Object.keys(OVERRIDE_LABELS) as CryptoLibraryOverrideStatus[]).map((status) => (
+                        <option key={status} value={status}>{OVERRIDE_LABELS[status]}</option>
+                      ))}
+                    </select>
+                    <input aria-label={`Override ${index + 1} note`} value={row.note} disabled={!isTenantAdmin || busy}
+                      onChange={(event) => update(index, { note: event.target.value })} placeholder="Note" />
+                    {isTenantAdmin && (
+                      <button type="button" className="button button-secondary" disabled={busy}
+                        onClick={() => setRows((current) => (current ?? saved ?? []).filter((_, at) => at !== index))}>Remove</button>
+                    )}
+                  </div>
+                  {row.status === 'PQC_READY' && (
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      {VERSION_FIELDS.map(({ key, label }) => (
+                        <label key={key} style={{ display: 'grid', gap: 2, flex: '1 1 140px' }}>
+                          <span className="panel-caption">{label}</span>
+                          <input aria-label={`Override ${index + 1} ${label}`} value={row[key]} disabled={!isTenantAdmin || busy}
+                            onChange={(event) => update(index, { [key]: event.target.value })} placeholder="any version" />
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  {match && (
+                    <p className="panel-caption" style={{ margin: 0 }}>
+                      Catalog: {match.displayName} — ML-KEM {support(match, match.mlKemMinVersion)}, ML-DSA {support(match, match.mlDsaMinVersion)},
+                      SLH-DSA {support(match, match.slhDsaMinVersion)}, Hybrid TLS {support(match, match.hybridTlsMinVersion)}.
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+            {isTenantAdmin ? (
+              <div className="button-row" style={{ marginTop: 8 }}>
+                <button type="button" className="button button-secondary" disabled={busy}
+                  onClick={() => setRows((current) => [...(current ?? saved ?? []), EMPTY_ROW])}>Add override</button>
+                <button type="button" className="button button-primary" disabled={busy} onClick={() => void save()}>Save overrides</button>
+              </div>
+            ) : <p className="panel-caption">Only a tenant administrator can change overrides.</p>}
+            {message && <p className={message.tone === 'error' ? 'form-error' : 'form-success'} role={message.tone === 'error' ? 'alert' : 'status'}>{message.text}</p>}
+          </>
+        )}
+      </AsyncSection>
+    </div>
+  );
+}

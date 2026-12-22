@@ -133,7 +133,7 @@ class IngestionJobServiceTest {
         assertTrue(saved.getPayloadJson().contains("\"encryptedAuthorizationHeader\":\"enc-secret\""));
         assertFalse(saved.getPayloadJson().contains("Bearer secret"));
         assertNotNull(saved.getVisibleAt());
-        verify(tenantQuotaService).assertCanCreateSbomIngestionJob(tenant, "remote-endpoint");
+        verify(tenantQuotaService).assertCanCreateBomIngestionJob(tenant, "remote-endpoint");
         verify(auditEventService).record(eq("ingestion.job.created"), eq("ingestion_job"), eq(response.jobId().toString()), eq(null));
         verify(ingestionJobMetricsService).recordEnqueued("remote-endpoint");
     }
@@ -190,7 +190,7 @@ class IngestionJobServiceTest {
         IngestionJobAcceptedResponse response = service.enqueueBomFetchJob(tenant, request, "architect");
 
         assertFalse(response.existingJob());
-        verify(tenantQuotaService).assertCanCreateSbomIngestionJob(tenant, "bom-fetch");
+        verify(tenantQuotaService).assertCanCreateBomIngestionJob(tenant, "bom-fetch");
         verify(ingestionJobMetricsService).recordEnqueued("bom-fetch");
     }
 

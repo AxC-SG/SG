@@ -18,6 +18,8 @@ public class CbomRuleConfiguration {
     @Column(name="pin_state",nullable=false,length=24) private String pinState="CURRENT";
     @Column(name="deprecation_notice_at") private Instant deprecationNoticeAt;
     @Column(name="upgrade_required_at") private Instant upgradeRequiredAt;
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.ARRAY)
+    @Column(name="disabled_rule_ids",nullable=false,columnDefinition="text[]") private String[] disabledRuleIds=new String[0];
     @Version private long version;
     public UUID getTenantId(){return tenantId;} public void setTenantId(UUID v){tenantId=v;} public String getPackageId(){return packageId;} public void setPackageId(String v){packageId=v;}
     public String getVersionPolicy(){return versionPolicy;} public void setVersionPolicy(String v){versionPolicy=v;} public String getPinnedVersion(){return pinnedVersion;} public void setPinnedVersion(String v){pinnedVersion=v;}
@@ -26,5 +28,7 @@ public class CbomRuleConfiguration {
     public String getPinState(){return pinState;} public void setPinState(String v){pinState=v;}
     public Instant getDeprecationNoticeAt(){return deprecationNoticeAt;} public void setDeprecationNoticeAt(Instant v){deprecationNoticeAt=v;}
     public Instant getUpgradeRequiredAt(){return upgradeRequiredAt;} public void setUpgradeRequiredAt(Instant v){upgradeRequiredAt=v;}
+    public String[] getDisabledRuleIds(){return disabledRuleIds==null?null:disabledRuleIds.clone();}
+    public void setDisabledRuleIds(String[] v){disabledRuleIds=v==null?new String[0]:v.clone();}
     public Instant getUpdatedAt(){return updatedAt;} public void touch(){updatedAt=Instant.now();} public long getVersion(){return version;}
 }

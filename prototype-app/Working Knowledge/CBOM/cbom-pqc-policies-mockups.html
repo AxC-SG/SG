@@ -1,0 +1,43 @@
+<!doctype html><html><head><meta charset="utf-8"><title>CBOM and PQC Policies — mocks</title>
+<style>
+body{font:14px system-ui;background:#f4f4f5;margin:0;padding:24px;color:#18181b}
+h2{margin:32px 0 8px}.frame{display:flex;border:1px solid #d4d4d8;border-radius:12px;background:#fff;overflow:hidden;min-height:420px}
+nav{width:210px;background:#fafafa;border-right:1px solid #e4e4e7;padding:16px;font-size:13px}
+nav div{padding:7px 10px;border-radius:6px;color:#3f3f46}nav .h{font-size:11px;color:#71717a;margin-top:12px;padding:4px 10px}
+nav .on{background:#e8e8ff;font-weight:600}nav .new{outline:2px dashed #f59e0b;position:relative}
+nav .new:after{content:"NEW";position:absolute;right:4px;top:-9px;background:#fde68a;font-size:9px;padding:1px 5px;border-radius:4px}
+main{flex:1;padding:20px 28px}.tabs{display:inline-flex;border:1px solid #e4e4e7;border-radius:8px;margin:12px 0}
+.tabs span{padding:8px 14px}.tabs .on{background:#5b5bd6;color:#fff;border-radius:7px}
+.card{border:1px solid #e4e4e7;border-radius:10px;padding:16px;margin:12px 0}.cap{color:#71717a;font-size:12px}
+.btn{background:#5b5bd6;color:#fff;padding:8px 14px;border-radius:6px;display:inline-block}
+.note{background:#fffbe6;border:1px solid #fde68a;border-radius:8px;padding:10px;margin-top:16px}
+</style></head><body>
+<h1>CBOM and PQC Policies — mocks</h1>
+<h2>1. Sidebar: new module below Policies</h2>
+<div class="frame"><nav><div class="h">Assets</div><div>Inventory</div><div>AI Inventory</div>
+<div class="h">Governance</div><div>Policies</div><div class="new on">CBOM and PQC Policies</div><div>Operational Dashboard</div>
+<div class="h" style="margin-top:60px">&nbsp;</div><div>Connectors</div><div>Configurations</div><div>Administration</div></nav>
+<main><h2 style="margin-top:0">CBOM and PQC Policies</h2><div class="cap">Rules, PQC profile, CI gates and exceptions for cryptographic posture.</div>
+<div class="note">Same sidebar position as Policies, one row lower. Visible independent of the AI security entitlement.</div></main></div>
+
+<h2>2. Page: Rules &amp; package (default section)</h2>
+<div class="frame"><nav><div class="h">Governance</div><div>Policies</div><div class="new on">CBOM and PQC Policies</div></nav>
+<main><h2 style="margin:0">CBOM and PQC Policies</h2>
+<div class="tabs"><span class="on">Rules &amp; package</span><span>PQC profile &amp; libraries</span><span>CI gate policies</span><span>Suppression &amp; exceptions</span></div>
+<div class="card"><b>Cryptographic Governance</b><div class="cap">Effective tenant rule package.</div><p>Rule package <b>scoutgrid-baseline</b> · FOLLOW_LATEST</p></div>
+<div class="card"><b>CBOM rule package</b><div class="cap">scoutgrid-baseline · effective 2.0.0 · Current</div><p class="cap">Rule table with enable/disable per rule (existing CbomRulesPanel).</p></div></main></div>
+
+<h2>3. Page: PQC profile &amp; libraries</h2>
+<div class="frame"><nav><div class="h">Governance</div><div>Policies</div><div class="new on">CBOM and PQC Policies</div></nav>
+<main><h2 style="margin:0">CBOM and PQC Policies</h2>
+<div class="tabs"><span>Rules &amp; package</span><span class="on">PQC profile &amp; libraries</span><span>CI gate policies</span><span>Suppression &amp; exceptions</span></div>
+<div class="card"><b>PQC policy profile</b><div class="cap">Assessed against NIST IR 8547 (version 1)</div><span class="btn">Change profile</span></div>
+<div class="card"><b>Library overrides</b><div class="cap">Per-workspace override of the shared crypto library catalog (tenant admin).</div></div></main></div>
+
+<h2>4. Page: Suppression &amp; exceptions</h2>
+<div class="frame"><nav><div class="h">Governance</div><div>Policies</div><div class="new on">CBOM and PQC Policies</div></nav>
+<main><h2 style="margin:0">CBOM and PQC Policies</h2>
+<div class="tabs"><span>Rules &amp; package</span><span>PQC profile &amp; libraries</span><span>CI gate policies</span><span class="on">Suppression &amp; exceptions</span></div>
+<div class="card"><b>CBOM Suppression Policy</b><div class="cap">Tenant-owned approval deadlines and maximum exception periods.</div>
+<p>☐ Require a different tenant admin to approve suppression requests</p><p>Decision deadline 14 · Low 365 · Medium 180 · High 90 · Critical 30</p><span class="btn">Save policy</span></div></main></div>
+</body></html>

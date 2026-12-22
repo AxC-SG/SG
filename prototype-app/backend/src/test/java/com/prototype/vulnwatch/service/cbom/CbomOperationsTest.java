@@ -45,7 +45,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** Repair sweep, assessment worker and backfill operations for CBOM Milestone 1. */
+/** Repair sweep, assessment worker and reassessment operations for CBOM Milestone 1. */
 class CbomOperationsTest {
 
     private TenantService tenants;
@@ -194,61 +194,33 @@ class CbomOperationsTest {
         assertThat(registry.counter("cbom.assessment.executor.rejections").count()).isEqualTo(1.0);
     }
 
-    // ---------------------------------------------------------------- backfill
+    // ---------------------------------------------------------------- reassessment
 
     @Test
-    void backfillEnqueuesOnlyUnassessedIdleArtifactsAndReportsDurableProgress() {
+    void reassessmentEnqueuesOnlyUnassessedIdleCboms() {
         BomIngestionRecordRepository boms = mock(BomIngestionRecordRepository.class);
         CbomAssessmentRunRepository runs = mock(CbomAssessmentRunRepository.class);
         CbomRulePackageService packages = mock(CbomRulePackageService.class);
         IngestionJobService jobs = mock(IngestionJobService.class);
-        BomIngestionRecord assessed = bom(BomType.CBOM), queued = bom(BomType.CBOM), failed = bom(BomType.CBOM),
+        BomIngestionRecord assessed = bom(BomType.CBOM), queued = bom(BomType.CBOM), running = bom(BomType.CBOM),
                 fresh = bom(BomType.CBOM), sbom = bom(BomType.SBOM);
-        when(boms.findByTenant_IdAndStatus(tenant.getId(), BomStatus.ACTIVE)).thenReturn(List.of(assessed, queued, failed, fresh, sbom));
+        when(boms.findByTenant_IdAndStatus(tenant.getId(), BomStatus.ACTIVE)).thenReturn(List.of(assessed, queued, running, fresh, sbom));
         when(packages.effective(tenant)).thenReturn(new CbomRulePackageService.EffectivePackage("scoutgrid-baseline", "1.0.0", "sha256:rules", "1.0", "{}"));
         when(runs.findAssessedBomIds(tenant.getId(), "sha256:rules", "1.0")).thenReturn(Set.of(assessed.getId()));
         when(jobs.assetIdentifiersByTypeAndStatus(any(), any(), eq(IngestionJobService.STATUS_QUEUED))).thenReturn(Set.of(queued.getId().toString()));
-        when(jobs.assetIdentifiersByTypeAndStatus(any(), any(), eq(IngestionJobService.STATUS_RUNNING))).thenReturn(Set.of());
-        when(jobs.assetIdentifiersByTypeAndStatus(any(), any(), eq(IngestionJobService.STATUS_FAILED))).thenReturn(Set.of(failed.getId().toString()));
+        when(jobs.assetIdentifiersByTypeAndStatus(any(), any(), eq(IngestionJobService.STATUS_RUNNING))).thenReturn(Set.of(running.getId().toString()));
         when(jobs.enqueueCbomAssessmentJob(eq(tenant), any(), any()))
                 .thenReturn(new IngestionJobAcceptedResponse(UUID.randomUUID(), "QUEUED", "queued", false, null));
-        AuditEventService audit = mock(AuditEventService.class);
-        CbomAssessmentBackfillService backfill = new CbomAssessmentBackfillService(boms, runs, packages, jobs, schemas,
-                transactions, tenants, audit, metrics);
+        CbomReassessmentEnqueuer enqueuer = new CbomReassessmentEnqueuer(boms, runs, packages, jobs, schemas, transactions, metrics);
 
-        var status = backfill.status(tenant);
-        assertThat(status.activeArtifacts()).isEqualTo(4);
-        assertThat(status.assessed()).isEqualTo(1);
-        assertThat(status.queued()).isEqualTo(1);
-        assertThat(status.failed()).isEqualTo(1);
-        assertThat(status.notStarted()).isEqualTo(1);
-        assertThat(status.complete()).isFalse();
+        assertThat(enqueuer.enqueue(tenant, "cbom-rule-rollout", 10)).isEqualTo(1);
 
-        var started = backfill.start(tenant, "admin", 1);
-
-        assertThat(started.enqueued()).isEqualTo(1);
-        verify(jobs, times(1)).enqueueCbomAssessmentJob(eq(tenant), any(), eq("admin"));
+        verify(jobs, times(1)).enqueueCbomAssessmentJob(tenant, fresh.getId(), "cbom-rule-rollout");
         verify(jobs, never()).enqueueCbomAssessmentJob(eq(tenant), eq(assessed.getId()), any());
         verify(jobs, never()).enqueueCbomAssessmentJob(eq(tenant), eq(queued.getId()), any());
+        verify(jobs, never()).enqueueCbomAssessmentJob(eq(tenant), eq(running.getId()), any());
         verify(jobs, never()).enqueueCbomAssessmentJob(eq(tenant), eq(sbom.getId()), any());
-        verify(audit).record(eq("cbom.assessment.backfill.started"), eq("tenant"), eq(tenant.getId().toString()), any());
-        assertThat(registry.counter("cbom.assessment.backfill.enqueued").count()).isEqualTo(1.0);
-    }
-
-    @Test
-    void platformBackfillContinuesPastATenantFailure() {
-        CbomAssessmentBackfillService backfill = mock(CbomAssessmentBackfillService.class, org.mockito.Mockito.CALLS_REAL_METHODS);
-        Tenant broken = tenant();
-        ReflectionTestUtils.setField(backfill, "tenants", tenants);
-        when(tenants.listActiveTenants()).thenReturn(List.of(broken, tenant));
-        org.mockito.Mockito.doThrow(new IllegalStateException("schema drifted")).when(backfill).start(eq(broken), any(), any());
-        org.mockito.Mockito.doReturn(new CbomAssessmentBackfillService.BackfillStart(3, null)).when(backfill).start(eq(tenant), any(), any());
-
-        var result = backfill.startAllTenants("platform", 10);
-
-        assertThat(result.tenants()).isEqualTo(2);
-        assertThat(result.tenantFailures()).isEqualTo(1);
-        assertThat(result.enqueued()).isEqualTo(3);
+        assertThat(registry.counter("cbom.assessment.reassessment.enqueued").count()).isEqualTo(1.0);
     }
 
     // ---------------------------------------------------------------- helpers

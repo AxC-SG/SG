@@ -1,19 +1,40 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
-  "serialNumber": "urn:uuid:4d7d8b14-a55f-4c76-9651-ad2b260c0d69",
-  "version": 1,
+  "serialNumber": "urn:uuid:3b0f5c1e-6a3d-4c58-9f1e-2d7a8c4b9e10",
+  "version": 2,
   "metadata": {
-    "component": {
-      "type": "application",
-      "name": "Kanra Partner Gateway Cryptography",
-      "version": "2026.07"
-    }
+    "component": {"type": "application", "bom-ref": "app:partner-gateway", "name": "Kanra Partner Gateway Cryptography", "version": "2026.12"}
   },
   "components": [
-    {"type": "cryptographic-asset", "bom-ref": "crypto:partner-tls", "name": "Partner gateway TLS", "version": "TLS 1.0"},
-    {"type": "cryptographic-asset", "bom-ref": "crypto:partner-ecdsa", "name": "Partner ECDSA certificate", "version": "ECDSA P-256"},
-    {"type": "cryptographic-asset", "bom-ref": "crypto:partner-signing", "name": "Partner API signing secret", "version": "HMAC-SHA256"},
-    {"type": "cryptographic-asset", "bom-ref": "crypto:partner-rsa", "name": "Partner RSA encryption key", "version": "RSA-2048"}
+    {"type": "cryptographic-asset", "bom-ref": "crypto:partner-tls", "name": "Partner gateway TLS",
+     "cryptoProperties": {"assetType": "protocol", "protocolProperties": {"type": "tls", "version": "1.0"}},
+     "properties": [{"name": "scoutgrid:usedIn", "value": "Partner transport"}]},
+    {"type": "cryptographic-asset", "bom-ref": "crypto:ecdsa", "name": "ECDSA-P256",
+     "cryptoProperties": {"assetType": "algorithm", "oid": "1.2.840.10045.4.3.2",
+       "algorithmProperties": {"primitive": "signature", "curve": "P-256", "cryptoFunctions": ["sign", "verify"]}}},
+    {"type": "cryptographic-asset", "bom-ref": "crypto:partner-cert", "name": "Partner ECDSA certificate",
+     "cryptoProperties": {"assetType": "certificate",
+       "certificateProperties": {"subjectName": "CN=partners.kanra.example", "issuerName": "CN=Kanra Internal CA",
+         "notValidBefore": "2026-06-01T00:00:00Z", "notValidAfter": "2027-09-30T00:00:00Z",
+         "signatureAlgorithmRef": "crypto:ecdsa", "certificateFormat": "X.509"}},
+     "properties": [{"name": "scoutgrid:usedIn", "value": "Mutual TLS"}]},
+    {"type": "cryptographic-asset", "bom-ref": "crypto:partner-secret", "name": "Partner API signing secret",
+     "cryptoProperties": {"assetType": "related-crypto-material",
+       "relatedCryptoMaterialProperties": {"type": "secret-key", "size": 256, "state": "compromised"}},
+     "properties": [{"name": "scoutgrid:storageLocation", "value": "env://PARTNER_SIGNING_SECRET"},
+       {"name": "scoutgrid:usedIn", "value": "Webhook signing"}]},
+    {"type": "cryptographic-asset", "bom-ref": "crypto:rsa-oaep", "name": "RSA-OAEP-2048",
+     "cryptoProperties": {"assetType": "algorithm",
+       "algorithmProperties": {"primitive": "pke", "parameterSetIdentifier": "2048", "padding": "oaep", "cryptoFunctions": ["encrypt", "decrypt"]}}},
+    {"type": "cryptographic-asset", "bom-ref": "crypto:partner-rsa", "name": "Partner RSA encryption key",
+     "cryptoProperties": {"assetType": "related-crypto-material",
+       "relatedCryptoMaterialProperties": {"type": "private-key", "algorithmRef": "crypto:rsa-oaep", "size": 2048, "state": "active"}},
+     "properties": [{"name": "scoutgrid:storageLocation", "value": "hsm://partner/rsa-primary"},
+       {"name": "scoutgrid:usedIn", "value": "Payload encryption"}, {"name": "scoutgrid:sensitivity", "value": "confidential"}]},
+    {"type": "cryptographic-asset", "bom-ref": "crypto:hybrid-kem", "name": "X25519MLKEM768",
+     "description": "Hybrid key exchange on the new partner endpoint",
+     "cryptoProperties": {"assetType": "algorithm",
+       "algorithmProperties": {"primitive": "kem", "cryptoFunctions": ["encapsulate", "decapsulate"]}}}
   ]
 }

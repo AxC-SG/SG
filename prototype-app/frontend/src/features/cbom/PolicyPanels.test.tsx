@@ -1,0 +1,152 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type React from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { api, ApiError, type CbomPolicyProfileSelection, type CryptoLibraryOverrides, type PqcPolicyProfile } from '../../api/client';
+import { ActorContextState } from '../auth/context';
+import type { ActorContext } from '../auth/types';
+import { LibraryOverridesPanel } from './LibraryOverridesPanel';
+import { PolicyProfilePanel } from './PolicyProfilePanel';
+
+const ADMIN: ActorContext = { creator: false, principal: 'admin@example.com', userId: 'admin-1', tenantId: 't-1', tenantName: 'Acme', roles: ['ROLE_TENANT_ADMIN'] };
+const ANALYST: ActorContext = { ...ADMIN, roles: ['ROLE_SECURITY_ANALYST'] };
+
+function renderAs(actor: ActorContext, element: React.ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}><ActorContextState.Provider value={actor}>{element}</ActorContextState.Provider></QueryClientProvider>);
+}
+
+const NIST: PqcPolicyProfile = {
+  id: 'NIST-IR-8547', name: 'NIST IR 8547', version: 1, citationUrl: 'https://csrc.nist.gov/pubs/ir/8547/ipd', description: null,
+  deadlines: { KEY_ESTABLISHMENT: { deprecateAfter: '2030-12-31', disallowAfter: '2035-12-31' },
+    SIGNATURE: { deprecateAfter: '2030-12-31', disallowAfter: '2035-12-31' } },
+  minimumClassicalBits: 2048, hndlSecrecyYears: 10, custom: false,
+};
+const CNSA: PqcPolicyProfile = { ...NIST, id: 'CNSA-2.0', name: 'NSA CNSA 2.0', minimumClassicalBits: 3072 };
+const SELECTION: CbomPolicyProfileSelection = {
+  profiles: [NIST, CNSA], profileId: 'NIST-IR-8547', profileVersion: 1, overrides: {}, maxEvidenceAgeDays: 90, effective: NIST, updatedBy: null, updatedAt: null,
+};
+
+describe('PolicyProfilePanel', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('shows the profile deadlines and lets an admin save a stricter override', async () => {
+    vi.spyOn(api, 'getCbomPolicyProfile').mockResolvedValue(SELECTION);
+    const put = vi.spyOn(api, 'putCbomPolicyProfile').mockResolvedValue({ ...SELECTION, reevaluatedCboms: 3 });
+    renderAs(ADMIN, <PolicyProfilePanel />);
+
+    expect(await screen.findByRole('link', { name: 'Source: NIST IR 8547' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Key establishment deprecation override'), { target: { value: '2029-06-30' } });
+    fireEvent.change(screen.getByLabelText('Minimum classical key size'), { target: { value: '3072' } });
+    fireEvent.change(screen.getByLabelText('Maximum evidence age'), { target: { value: '60' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+
+    await waitFor(() => expect(put).toHaveBeenCalledWith({ profileId: 'NIST-IR-8547', overrides: {
+      deadlines: { KEY_ESTABLISHMENT: { deprecateAfter: '2029-06-30', disallowAfter: null } }, minimumClassicalBits: 3072 },
+      maxEvidenceAgeDays: 60 }));
+    expect(await screen.findByRole('status')).toHaveTextContent('3 active CBOMs were re-evaluated');
+  });
+
+  it('lists every problem when the server rejects a loosening override', async () => {
+    vi.spyOn(api, 'getCbomPolicyProfile').mockResolvedValue(SELECTION);
+    vi.spyOn(api, 'putCbomPolicyProfile').mockRejectedValue(new ApiError('Overrides rejected', 400, {
+      code: 'PROFILE_OVERRIDE_REJECTED', problems: ['KEY_ESTABLISHMENT: later date.', 'Minimum key size is below the profile.'] }));
+    renderAs(ADMIN, <PolicyProfilePanel />);
+    fireEvent.change(await screen.findByLabelText('Policy profile'), { target: { value: 'CNSA-2.0' } });
+    expect(screen.getByText('Minimum classical key size (profile 3072 bits)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Minimum key size is below the profile.');
+  });
+
+  it('is read-only for non-admins', async () => {
+    vi.spyOn(api, 'getCbomPolicyProfile').mockResolvedValue(SELECTION);
+    renderAs(ANALYST, <PolicyProfilePanel />);
+    expect(await screen.findByText('Only a tenant administrator can change the profile.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Policy profile')).toBeDisabled();
+  });
+});
+
+const OVERRIDES: CryptoLibraryOverrides = {
+  catalog: [
+    { libraryKey: 'openssl', displayName: 'OpenSSL', purlType: 'generic', purlName: 'openssl', cpeVendor: 'openssl', cpeProduct: 'openssl',
+      versionScheme: 'SEMVER', mlKemMinVersion: '3.5.0', mlDsaMinVersion: '3.5.0', slhDsaMinVersion: '3.5.0', hybridTlsMinVersion: '3.5.0',
+      pqcSupported: true, sourceUrl: 'https://openssl-library.org/news/openssl-3.5-notes/', reviewedAt: '2026-12-20', catalogVersion: 1, note: null },
+    { libraryKey: 'libsodium', displayName: 'libsodium', purlType: 'generic', purlName: 'libsodium', cpeVendor: null, cpeProduct: 'libsodium',
+      versionScheme: 'SEMVER', mlKemMinVersion: null, mlDsaMinVersion: null, slhDsaMinVersion: null, hybridTlsMinVersion: null,
+      pqcSupported: false, sourceUrl: 'https://doc.libsodium.org/', reviewedAt: '2026-12-20', catalogVersion: 1, note: null },
+  ],
+  overrides: [{ purlName: 'org.example/fork', status: 'PQC_READY', note: 'patched' }],
+};
+
+describe('LibraryOverridesPanel', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('shows the catalog and saves the edited overrides', async () => {
+    vi.spyOn(api, 'getCryptoLibraryOverrides').mockResolvedValue(OVERRIDES);
+    const put = vi.spyOn(api, 'putCryptoLibraryOverrides').mockResolvedValue(OVERRIDES);
+    renderAs(ADMIN, <LibraryOverridesPanel />);
+
+    expect(await screen.findByRole('link', { name: 'OpenSSL' })).toBeInTheDocument();
+    expect(screen.getAllByText('3.5.0+')).toHaveLength(4);
+    expect(screen.getAllByText('No support')).toHaveLength(4);
+    fireEvent.click(screen.getByRole('button', { name: 'Add override' }));
+    fireEvent.change(screen.getByLabelText('Override 2 package'), { target: { value: ' Org.Example/Legacy ' } });
+    fireEvent.change(screen.getByLabelText('Override 2 status'), { target: { value: 'UPGRADE_NEEDED' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save overrides' }));
+
+    await waitFor(() => expect(put).toHaveBeenCalledWith([
+      { purlName: 'org.example/fork', status: 'PQC_READY', note: 'patched', mlKemMinVersion: null, mlDsaMinVersion: null,
+        slhDsaMinVersion: null, hybridTlsMinVersion: null },
+      { purlName: 'Org.Example/Legacy', status: 'UPGRADE_NEEDED', note: null, mlKemMinVersion: null, mlDsaMinVersion: null,
+        slhDsaMinVersion: null, hybridTlsMinVersion: null },
+    ]));
+  });
+
+  it('starts an override from a catalog library and saves the tenant minimum versions', async () => {
+    vi.spyOn(api, 'getCryptoLibraryOverrides').mockResolvedValue({ ...OVERRIDES, overrides: [] });
+    const put = vi.spyOn(api, 'putCryptoLibraryOverrides').mockResolvedValue(OVERRIDES);
+    renderAs(ADMIN, <LibraryOverridesPanel />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Override OpenSSL' }));
+    expect(screen.getByLabelText('Override 1 package')).toHaveValue('openssl');
+    expect(screen.getByLabelText('Override 1 ML-KEM from')).toHaveValue('3.5.0');
+    expect(screen.getByText(/Catalog: OpenSSL/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Override OpenSSL' }));
+    expect(screen.queryByLabelText('Override 2 package')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Override 1 ML-KEM from'), { target: { value: '3.6.0' } });
+    fireEvent.change(screen.getByLabelText('Override 1 ML-DSA from'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save overrides' }));
+    await waitFor(() => expect(put).toHaveBeenCalledWith([
+      { purlName: 'openssl', status: 'PQC_READY', note: null, mlKemMinVersion: '3.6.0', mlDsaMinVersion: null,
+        slhDsaMinVersion: '3.5.0', hybridTlsMinVersion: '3.5.0' },
+    ]));
+  });
+
+  it('hides version fields unless the override is PQC-ready, and has no Override buttons for non-admins', async () => {
+    vi.spyOn(api, 'getCryptoLibraryOverrides').mockResolvedValue(OVERRIDES);
+    renderAs(ADMIN, <LibraryOverridesPanel />);
+    expect(await screen.findByLabelText('Override 1 ML-KEM from')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Override 1 status'), { target: { value: 'NOT_CRYPTO' } });
+    expect(screen.queryByLabelText('Override 1 ML-KEM from')).not.toBeInTheDocument();
+  });
+
+  it('lets an admin remove an override and reports a failed save', async () => {
+    vi.spyOn(api, 'getCryptoLibraryOverrides').mockResolvedValue(OVERRIDES);
+    vi.spyOn(api, 'putCryptoLibraryOverrides').mockRejectedValue(new Error('Package org.example/fork is overridden twice.'));
+    renderAs(ADMIN, <LibraryOverridesPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    expect(screen.getByText('No overrides.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save overrides' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('overridden twice');
+  });
+
+  it('is read-only for non-admins', async () => {
+    vi.spyOn(api, 'getCryptoLibraryOverrides').mockResolvedValue(OVERRIDES);
+    renderAs(ANALYST, <LibraryOverridesPanel />);
+    expect(await screen.findByText('Only a tenant administrator can change overrides.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Override 1 package')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Override OpenSSL' })).not.toBeInTheDocument();
+  });
+});

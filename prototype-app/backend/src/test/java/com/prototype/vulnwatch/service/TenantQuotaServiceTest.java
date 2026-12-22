@@ -168,13 +168,13 @@ class TenantQuotaServiceTest {
     }
 
     @Test
-    void assertCanCreateSbomIngestionJobRejectsWhenBurstRateLimitExceeded() {
+    void assertCanCreateBomIngestionJobRejectsWhenBurstRateLimitExceeded() {
         Tenant tenant = tenant(10);
         when(ingestionJobRepository.countAcceptedSince(any(Instant.class))).thenReturn(2L, 10L);
 
         QuotaExceededException ex = assertThrows(
                 QuotaExceededException.class,
-                () -> service.assertCanCreateSbomIngestionJob(tenant, "remote-endpoint"));
+                () -> service.assertCanCreateBomIngestionJob(tenant, "remote-endpoint"));
 
         assertEquals("TENANT_SBOM_RATE_LIMIT_EXCEEDED", ex.getQuotaCode());
         assertEquals(300, ex.getRetryAfterSeconds());
@@ -182,14 +182,30 @@ class TenantQuotaServiceTest {
     }
 
     @Test
-    void assertCanCreateSbomIngestionJobRejectsWhenActiveJobBacklogIsFull() {
+    void ciPushesCountTowardTheDailyQuotaBesideAcceptedJobs() {
+        Tenant tenant = tenant(10);
+        com.prototype.vulnwatch.repo.BomIngestionRecordRepository records =
+                org.mockito.Mockito.mock(com.prototype.vulnwatch.repo.BomIngestionRecordRepository.class);
+        service.setBomRecords(records);
+        when(ingestionJobRepository.countAcceptedSince(any(Instant.class))).thenReturn(40L);
+        when(records.countApiPushesSince(any(Instant.class))).thenReturn(60L);
+
+        QuotaExceededException ex = assertThrows(
+                QuotaExceededException.class,
+                () -> service.assertCanCreateBomIngestionJob(tenant, "bom-api-cbom"));
+
+        assertEquals("TENANT_SBOM_DAILY_LIMIT_EXCEEDED", ex.getQuotaCode());
+    }
+
+    @Test
+    void assertCanCreateBomIngestionJobRejectsWhenActiveJobBacklogIsFull() {
         Tenant tenant = tenant(10);
         when(ingestionJobRepository.countAcceptedSince(any(Instant.class))).thenReturn(2L, 1L);
         when(ingestionJobRepository.countByStatusIn(any())).thenReturn(1L);
 
         QuotaExceededException ex = assertThrows(
                 QuotaExceededException.class,
-                () -> service.assertCanCreateSbomIngestionJob(tenant, "github"));
+                () -> service.assertCanCreateBomIngestionJob(tenant, "github"));
 
         assertEquals("TENANT_SBOM_ACTIVE_JOB_LIMIT_EXCEEDED", ex.getQuotaCode());
         assertEquals(60, ex.getRetryAfterSeconds());
@@ -197,7 +213,7 @@ class TenantQuotaServiceTest {
     }
 
     @Test
-    void assertCanCreateSbomIngestionJobUsesTenantSpecificAdmissionOverrides() {
+    void assertCanCreateBomIngestionJobUsesTenantSpecificAdmissionOverrides() {
         Tenant tenant = tenant(10);
         tenant.setSbomRateLimitWindowSeconds(30);
         tenant.setMaxSbomJobsPerRateLimitWindow(2);
@@ -206,7 +222,7 @@ class TenantQuotaServiceTest {
 
         QuotaExceededException ex = assertThrows(
                 QuotaExceededException.class,
-                () -> service.assertCanCreateSbomIngestionJob(tenant, "remote-endpoint"));
+                () -> service.assertCanCreateBomIngestionJob(tenant, "remote-endpoint"));
 
         assertEquals("TENANT_SBOM_RATE_LIMIT_EXCEEDED", ex.getQuotaCode());
         assertEquals(30, ex.getRetryAfterSeconds());

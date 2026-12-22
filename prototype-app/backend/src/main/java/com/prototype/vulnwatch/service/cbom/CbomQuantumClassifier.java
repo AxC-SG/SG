@@ -1,205 +1,270 @@
 package com.prototype.vulnwatch.service.cbom;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.CbomAssetType;
 import com.prototype.vulnwatch.domain.CbomComponent;
-import java.util.Arrays;
+import com.prototype.vulnwatch.domain.CbomCryptoFunctionClass;
+import com.prototype.vulnwatch.domain.CbomQuantumClass;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
- * Post-quantum readiness of one cryptographic asset. Pure and shared: the PQC readiness counts and
- * the CBOM-QUANTUM-VULNERABLE rule use the same algorithm lists, so a card and a finding never
- * disagree about whether an algorithm is quantum-vulnerable.
+ * The only post-quantum classifier. Rules and readiness both read its result, so a finding and a
+ * readiness count never disagree.
  *
- * <p>An asset is classified from what it declares (primitive, name, parameter set, curve,
- * certificate signature algorithm, key-material type). Protocols and key material usually point at
- * the algorithm they use instead of naming it, so an asset that is not decided by its own fields
- * takes the outcome of the assets it uses (declared relationships), worst first. Anything still
- * undecided is UNKNOWN; nothing is guessed.
+ * <ul>
+ *   <li><b>Algorithms</b> are classified by their identity ({@link CbomAlgorithmIdentity}) and their
+ *       key or curve size. Hard floors decide {@code CLASSICALLY_WEAK}: RSA, DSA and Diffie-Hellman
+ *       under 2048 bits, curves under 224 bits, symmetric keys under 128 bits. Tenant minimums are
+ *       a rule concern ({@code CBOM-WEAK-KEY}), not a class.</li>
+ *   <li><b>Certificates</b> take the worst class of their signature algorithm
+ *       ({@code signatureAlgorithmRef}) and their subject public key ({@code subjectPublicKeyRef}).</li>
+ *   <li><b>Key material</b> takes the class of its {@code algorithmRef}; symmetric material without
+ *       one is quantum-safe.</li>
+ *   <li><b>Protocols</b> take the class of their key exchange, from cipher-suite names and the
+ *       algorithms their suites and {@code cryptoRefArray} reference. A hybrid group next to a
+ *       classical one leaves the protocol {@code QUANTUM_VULNERABLE} and marks it transitional.</li>
+ *   <li><b>Libraries</b> are not classified here (the library catalog decides them).</li>
+ * </ul>
+ * Anything undecided is {@code UNKNOWN}; nothing is guessed.
  */
 public final class CbomQuantumClassifier {
 
-    public enum Readiness { QUANTUM_VULNERABLE, CLASSICALLY_WEAK, PQC_READY, QUANTUM_SAFE, UNKNOWN }
+    public record Result(CbomQuantumClass quantumClass, CbomCryptoFunctionClass function,
+            CbomAlgorithmIdentity.Identity identity, String reason, boolean transitional, List<String> weakCipherSuites) {
+        static Result unknown(CbomCryptoFunctionClass function, String reason) {
+            return new Result(CbomQuantumClass.UNKNOWN, function, null, reason, false, List.of());
+        }
+    }
 
-    public record Result(Readiness readiness, String reason) { }
+    /** Hard floors for {@code CLASSICALLY_WEAK}. */
+    public static final int FACTORING_FLOOR_BITS = 2048;
+    public static final int CURVE_FLOOR_BITS = 224;
+    public static final int SYMMETRIC_FLOOR_BITS = 128;
 
-    /** Algorithm primitives the CBOM-QUANTUM-VULNERABLE rule flags (normalised primitive, exact match). */
-    public static final Set<String> QUANTUM_VULNERABLE_PRIMITIVES = Set.of(
-            "rsa", "dsa", "ecdsa", "ecdh", "ecdhe", "dh", "dhe", "ffdhe", "diffie-hellman", "ecc", "ecies",
-            "ed25519", "ed448", "eddsa", "x25519", "x448", "elgamal");
-
-    private static final List<String> PQC = List.of("mlkem", "mldsa", "slhdsa", "kyber", "dilithium", "sphincs",
-            "falcon", "fndsa", "xmss", "frodo", "ntru", "hqc", "mceliece");
-    /** Classical halves of hybrid names written as one word (X25519MLKEM768, SecP256r1MLKEM768). */
-    private static final List<String> HYBRID_CLASSICAL = List.of("x25519", "x448", "secp256", "secp384", "p256", "p384",
-            "ecdh", "ecdsa", "ed25519", "ed448", "rsa");
-    private static final Set<String> WEAK_TOKENS = Set.of("md5", "md4", "md2", "sha1", "sha-1", "des", "3des", "tripledes",
-            "desede", "rc4", "rc2", "arcfour");
-    private static final Set<String> VULNERABLE_TOKENS = Set.of("rsa", "dsa", "ecdsa", "ecdh", "ecdhe", "ecc", "ecies",
-            "dh", "dhe", "ffdhe", "ed25519", "ed448", "eddsa", "x25519", "x448", "elgamal", "curve25519", "curve448",
-            "secp256r1", "secp384r1", "secp521r1", "secp256k1", "prime256v1", "p256", "p384", "p521", "brainpool",
-            "rs256", "rs384", "rs512", "ps256", "ps384", "ps512", "es256", "es384", "es512");
-    private static final Set<String> SYMMETRIC_TOKENS = Set.of("aes", "chacha20", "xchacha20", "camellia", "aria",
-            "sm4", "twofish", "serpent");
-    private static final Set<String> SAFE_TOKENS = Set.of("sha224", "sha256", "sha384", "sha512", "sha3", "shake128",
-            "shake256", "blake2", "blake2b", "blake2s", "blake3", "hmac", "cmac", "gmac", "kmac", "poly1305", "hs256",
-            "hs384", "hs512", "bcrypt", "scrypt", "argon2", "argon2id", "pbkdf2", "hkdf", "drbg", "ctrdrbg", "hmacdrbg");
-    private static final Set<String> SAFE_PRIMITIVES = Set.of("ae", "block-cipher", "stream-cipher", "hash", "mac",
-            "kdf", "drbg", "xof");
-    /** Key-material types that are not asymmetric keys, so Shor's algorithm does not apply to them. */
     private static final Set<String> SYMMETRIC_MATERIAL = Set.of("secret-key", "shared-secret", "password",
-            "credential", "token", "seed", "tag", "nonce", "salt", "initialization-vector", "iv", "digest", "hash");
-    private static final Pattern BITS = Pattern.compile("(?<![0-9])(64|80|96|112|128|192|256)(?![0-9])");
+            "credential", "token", "seed", "tag", "nonce", "salt", "initialization-vector", "digest");
+    /** Cipher-suite tokens that make a suite weak today. */
+    private static final Set<String> WEAK_SUITE_TOKENS = Set.of("NULL", "EXPORT", "EXPORT1024", "RC4", "RC2", "DES",
+            "DES40", "3DES", "IDEA", "MD5", "ANON");
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final int MAX_DEPTH = 3;
 
     private CbomQuantumClassifier() { }
 
-    public static boolean isQuantumVulnerablePrimitive(String primitive) {
-        return primitive != null && QUANTUM_VULNERABLE_PRIMITIVES.contains(primitive.trim().toLowerCase(Locale.ROOT));
+    /** Classification from the component's own declared fields only. */
+    public static Result classifyOwn(CbomComponent c, CbomAlgorithmIdentity table) {
+        if (c.getAssetType() == null) return Result.unknown(CbomCryptoFunctionClass.OTHER, "The asset declares no type");
+        return switch (c.getAssetType()) {
+            case ALGORITHM -> algorithm(c, table);
+            case CERTIFICATE -> Result.unknown(CbomCryptoFunctionClass.SIGNATURE,
+                    "The certificate references no signature algorithm or public key the CBOM describes");
+            case PROTOCOL -> protocol(c, table, List.of());
+            case RELATED_CRYPTO_MATERIAL -> material(c);
+            case LIBRARY -> Result.unknown(CbomCryptoFunctionClass.OTHER,
+                    "A crypto library is judged by the library catalog, not by its own fields");
+        };
     }
 
-    /** Classification from the asset's own declared fields only. */
-    public static Result classifyOwn(CbomComponent c) {
-        String text = String.join(" ", nz(c.getPrimitive()), nz(c.getName()), nz(c.getParameterSetIdentifier()),
-                nz(c.getCurve()), nz(c.getSignatureAlgorithm())).toLowerCase(Locale.ROOT);
-        String collapsed = text.replaceAll("[^a-z0-9]", "");
-        Set<String> tokens = new HashSet<>(Arrays.asList(text.replaceAll("[^a-z0-9]+", " ").trim().split(" ")));
-        tokens.addAll(Arrays.asList(text.replaceAll("[^a-z0-9-]+", " ").trim().split(" ")));
-        String primitive = nz(c.getPrimitive()).trim().toLowerCase(Locale.ROOT);
+    /** Classification that follows the algorithms and keys a component references. */
+    public static Result classify(CbomComponent c, CbomComponentGraph graph, CbomAlgorithmIdentity table) {
+        return classify(c, graph, table, new HashSet<>(), 0);
+    }
 
-        for (String marker : PQC) {
-            if (collapsed.contains(marker)) {
-                boolean hybrid = hasAny(tokens, VULNERABLE_TOKENS)
-                        || HYBRID_CLASSICAL.stream().anyMatch(classical -> collapsed.replace(marker, "").contains(classical));
-                return new Result(Readiness.PQC_READY, hybrid
-                        ? "Hybrid post-quantum scheme (" + marker.toUpperCase(Locale.ROOT) + " with a classical algorithm)"
-                        : "Post-quantum algorithm (" + marker.toUpperCase(Locale.ROOT) + ")");
+    private static Result classify(CbomComponent c, CbomComponentGraph graph, CbomAlgorithmIdentity table,
+            Set<UUID> seen, int depth) {
+        if (c.getAssetType() == CbomAssetType.ALGORITHM || c.getAssetType() == CbomAssetType.LIBRARY
+                || c.getAssetType() == null) {
+            return classifyOwn(c, table);
+        }
+        if (c.getId() != null && !seen.add(c.getId())) return classifyOwn(c, table);
+        List<Referenced> referenced = new ArrayList<>();
+        if (depth < MAX_DEPTH) {
+            for (CbomComponentGraph.Edge edge : graph.edges(c.getId())) {
+                if (!CbomRelationshipExtractor.USES_ALGORITHM.equals(edge.type())
+                        && !CbomRelationshipExtractor.CERTIFIES_KEY.equals(edge.type())) continue;
+                CbomComponent target = graph.component(edge.target());
+                if (target == null) continue;
+                referenced.add(new Referenced(target, edge.type(), classify(target, graph, table, seen, depth + 1)));
             }
         }
-        // Certificate signature names are one word (sha256WithRSAEncryption), so match inside them.
-        String signature = nz(c.getSignatureAlgorithm()).toLowerCase(Locale.ROOT);
-        String weak = firstOf(tokens, collapsed, WEAK_TOKENS);
-        if (weak == null) weak = signatureMatch(signature, SIGNATURE_WEAK);
-        if (weak != null) {
-            return new Result(Readiness.CLASSICALLY_WEAK, weak.toUpperCase(Locale.ROOT)
-                    + " is already broken or deprecated today; replace it regardless of quantum risk");
+        return switch (c.getAssetType()) {
+            case PROTOCOL -> protocol(c, table, referenced);
+            case CERTIFICATE -> inherit(classifyOwn(c, table), referenced, CbomCryptoFunctionClass.SIGNATURE);
+            case RELATED_CRYPTO_MATERIAL -> inherit(classifyOwn(c, table), referenced, null);
+            default -> classifyOwn(c, table);
+        };
+    }
+
+    private record Referenced(CbomComponent component, String type, Result result) { }
+
+    private static Result algorithm(CbomComponent c, CbomAlgorithmIdentity table) {
+        CbomCryptoFunctionClass declared = declaredFunction(c);
+        Optional<CbomAlgorithmIdentity.Identity> resolved = table.resolve(c);
+        if (resolved.isEmpty()) {
+            return Result.unknown(declared == null ? CbomCryptoFunctionClass.OTHER : declared,
+                    "The identity table does not recognise this algorithm (OID, algorithmFamily or name)");
         }
-        String vulnerable = firstOf(tokens, collapsed, VULNERABLE_TOKENS);
-        if (vulnerable == null) vulnerable = signatureMatch(signature, SIGNATURE_VULNERABLE);
-        if (vulnerable != null || isQuantumVulnerablePrimitive(primitive) || !nz(c.getCurve()).isBlank()) {
-            String which = vulnerable != null ? vulnerable.toUpperCase(Locale.ROOT)
-                    : !nz(c.getCurve()).isBlank() ? "Elliptic-curve (" + c.getCurve() + ")" : primitive.toUpperCase(Locale.ROOT);
-            return new Result(Readiness.QUANTUM_VULNERABLE, which
-                    + " is broken by Shor's algorithm on a cryptographically relevant quantum computer; plan migration to ML-KEM / ML-DSA");
+        CbomAlgorithmIdentity.Identity identity = resolved.get();
+        CbomCryptoFunctionClass function = declared == null ? identity.defaultFunction() : declared;
+        String family = identity.family();
+        CbomQuantumClass base = identity.baseClass();
+        CbomAlgorithmIdentity.SizeRule rule = identity.entry().sizeRule();
+        if (base == CbomQuantumClass.QUANTUM_VULNERABLE && rule == CbomAlgorithmIdentity.SizeRule.FACTORING
+                && identity.keySize() != null && identity.keySize() < FACTORING_FLOOR_BITS) {
+            return result(CbomQuantumClass.CLASSICALLY_WEAK, function, identity,
+                    family + "-" + identity.keySize() + " is too short to be safe today, and is broken by Shor's algorithm");
         }
-        String symmetric = firstOf(tokens, collapsed, SYMMETRIC_TOKENS);
-        if (symmetric != null || Set.of("ae", "block-cipher", "stream-cipher").contains(primitive)) {
-            Integer bits = symmetricBits(c, text);
-            if (bits != null && bits < 128) {
-                return new Result(Readiness.CLASSICALLY_WEAK, bits + "-bit symmetric keys are too short today and under quantum search");
-            }
-            if (bits != null && bits < 256) {
-                return new Result(Readiness.QUANTUM_SAFE, (symmetric == null ? "Symmetric cipher" : symmetric.toUpperCase(Locale.ROOT))
-                        + "-" + bits + " remains acceptable against quantum attack (Grover halves its strength); prefer 256-bit keys for long-lived data");
-            }
-            return new Result(Readiness.QUANTUM_SAFE, (symmetric == null ? "Symmetric cipher" : symmetric.toUpperCase(Locale.ROOT))
-                    + (bits == null ? "" : "-" + bits) + " is not meaningfully weakened by quantum computers");
+        Integer curveBits = CbomAlgorithmIdentity.curveBits(identity.curve());
+        if (base == CbomQuantumClass.QUANTUM_VULNERABLE && rule == CbomAlgorithmIdentity.SizeRule.CURVE
+                && curveBits != null && curveBits < CURVE_FLOOR_BITS) {
+            return result(CbomQuantumClass.CLASSICALLY_WEAK, function, identity,
+                    family + " on " + identity.curve() + " (" + curveBits + "-bit curve) is too small to be safe today");
         }
-        String safe = firstOf(tokens, collapsed, SAFE_TOKENS);
-        if (safe != null || SAFE_PRIMITIVES.contains(primitive)) {
-            return new Result(Readiness.QUANTUM_SAFE, (safe == null ? primitive.toUpperCase(Locale.ROOT) : safe.toUpperCase(Locale.ROOT))
-                    + " (hash, MAC or key derivation) is not meaningfully weakened by quantum computers");
+        if (base == CbomQuantumClass.QUANTUM_SAFE_SYMMETRIC && rule == CbomAlgorithmIdentity.SizeRule.SYMMETRIC
+                && identity.keySize() != null && identity.keySize() < SYMMETRIC_FLOOR_BITS) {
+            return result(CbomQuantumClass.CLASSICALLY_WEAK, function, identity,
+                    family + "-" + identity.keySize() + " keys are too short today and under quantum search");
         }
-        if (c.getAssetType() == CbomAssetType.RELATED_CRYPTO_MATERIAL
-                && SYMMETRIC_MATERIAL.contains(nz(c.getComponentType()).trim().toLowerCase(Locale.ROOT))) {
-            return new Result(Readiness.QUANTUM_SAFE, "Symmetric " + c.getComponentType() + " (not an asymmetric key); quantum computers do not break it");
+        return result(base, function, identity, switch (base) {
+            case CLASSICALLY_WEAK -> family + " is broken or deprecated today; replace it regardless of quantum risk";
+            case QUANTUM_VULNERABLE -> family + " is broken by Shor's algorithm on a cryptographically relevant quantum computer";
+            case HYBRID -> family + " combines a classical and a post-quantum algorithm";
+            case PQC -> family + " is a post-quantum algorithm";
+            case QUANTUM_SAFE_SYMMETRIC -> family + (identity.keySize() == null ? "" : "-" + identity.keySize())
+                    + " is not meaningfully weakened by quantum computers";
+            case UNKNOWN -> "Undecided";
+        });
+    }
+
+    private static Result result(CbomQuantumClass quantumClass, CbomCryptoFunctionClass function,
+            CbomAlgorithmIdentity.Identity identity, String reason) {
+        return new Result(quantumClass, function, identity, reason, false, List.of());
+    }
+
+    private static Result material(CbomComponent c) {
+        String type = c.getComponentType() == null ? "" : c.getComponentType().trim().toLowerCase(Locale.ROOT);
+        if (SYMMETRIC_MATERIAL.contains(type)) {
+            return new Result(CbomQuantumClass.QUANTUM_SAFE_SYMMETRIC, CbomCryptoFunctionClass.OTHER, null,
+                    "Symmetric " + type + " (not an asymmetric key); quantum computers do not break it", false, List.of());
         }
-        return new Result(Readiness.UNKNOWN, unknownReason(c));
+        return Result.unknown(CbomCryptoFunctionClass.OTHER, "The key material declares no algorithm it is used with");
+    }
+
+    /** Worst referenced class wins; a quantum-safe result stands only when every reference is decided. */
+    private static Result inherit(Result own, List<Referenced> referenced, CbomCryptoFunctionClass fixedFunction) {
+        if (own.quantumClass() != CbomQuantumClass.UNKNOWN) return own;
+        Referenced worst = null;
+        boolean allDecided = true;
+        for (Referenced ref : referenced) {
+            if (ref.result().quantumClass() == CbomQuantumClass.UNKNOWN) { allDecided = false; continue; }
+            if (worst == null || ref.result().quantumClass().rank() < worst.result().quantumClass().rank()) worst = ref;
+        }
+        if (worst == null) return own;
+        if (worst.result().quantumClass() == CbomQuantumClass.QUANTUM_SAFE_SYMMETRIC && !allDecided) return own;
+        CbomCryptoFunctionClass function = fixedFunction != null ? fixedFunction : worst.result().function();
+        return new Result(worst.result().quantumClass(), function, worst.result().identity(),
+                "Uses " + worst.component().getName() + ": " + worst.result().reason(), false, List.of());
     }
 
     /**
-     * Classification that also follows the algorithms an asset uses. {@code uses} maps a component id
-     * to the ids it depends on or uses; {@code byId} resolves them. Worst outcome wins.
+     * Key exchange decides a protocol. Weak suites make it {@code CLASSICALLY_WEAK}; with no key
+     * exchange declared it is {@code UNKNOWN}.
      */
-    public static Result classify(CbomComponent c, Map<UUID, List<UUID>> uses, Map<UUID, CbomComponent> byId) {
-        return classify(c, uses, byId, new HashSet<>(), 0);
-    }
-
-    private static Result classify(CbomComponent c, Map<UUID, List<UUID>> uses, Map<UUID, CbomComponent> byId, Set<UUID> seen, int depth) {
-        Result own = classifyOwn(c);
-        if (own.readiness() != Readiness.UNKNOWN || depth >= 3 || c.getId() == null || !seen.add(c.getId())) return own;
-        Result worst = null;
-        boolean allDecided = true;
-        for (UUID target : uses.getOrDefault(c.getId(), List.of())) {
-            CbomComponent next = byId.get(target);
-            if (next == null) continue;
-            Result result = classify(next, uses, byId, seen, depth + 1);
-            if (result.readiness() == Readiness.UNKNOWN) { allDecided = false; continue; }
-            if (worst == null || rank(result.readiness()) < rank(worst.readiness())) {
-                worst = new Result(result.readiness(), "Uses " + next.getName() + ": " + result.reason());
+    private static Result protocol(CbomComponent c, CbomAlgorithmIdentity table, List<Referenced> referenced) {
+        List<String> weakSuites = new ArrayList<>();
+        List<KeyExchange> exchanges = new ArrayList<>();
+        for (String suite : cipherSuiteNames(c.getCipherSuites())) {
+            String upper = suite.toUpperCase(Locale.ROOT);
+            List<String> tokens = List.of(upper.split("_"));
+            if (tokens.stream().anyMatch(WEAK_SUITE_TOKENS::contains)) weakSuites.add(suite);
+            int with = tokens.indexOf("WITH");
+            if (with > 1) {
+                table.resolveName(tokens.get(1)).ifPresent(identity -> exchanges.add(new KeyExchange(suite, identity.baseClass(), identity)));
             }
         }
-        if (worst == null) return own;
-        // A safe result only stands when every algorithm the asset uses is decided.
-        if (worst.readiness() == Readiness.QUANTUM_SAFE && !allDecided) return own;
-        return worst;
-    }
-
-    private static int rank(Readiness readiness) {
-        return switch (readiness) {
-            case QUANTUM_VULNERABLE -> 0;
-            case CLASSICALLY_WEAK -> 1;
-            case PQC_READY -> 2;
-            case QUANTUM_SAFE -> 3;
-            case UNKNOWN -> 4;
-        };
-    }
-
-    /** Declared key size, else the largest key-size number in the name or parameter set (AES-256-GCM -> 256). */
-    private static Integer symmetricBits(CbomComponent c, String text) {
-        if (c.getKeySize() != null && c.getKeySize() > 0) return c.getKeySize();
-        Matcher matcher = BITS.matcher(text);
-        Integer best = null;
-        while (matcher.find()) {
-            int value = Integer.parseInt(matcher.group(1));
-            best = best == null ? value : Math.max(best, value);
+        for (Referenced ref : referenced) {
+            Result r = ref.result();
+            if (r.quantumClass() == CbomQuantumClass.CLASSICALLY_WEAK && r.function() != CbomCryptoFunctionClass.KEY_ESTABLISHMENT) {
+                weakSuites.add(ref.component().getName());
+            }
+            if (r.function() == CbomCryptoFunctionClass.KEY_ESTABLISHMENT && r.quantumClass() != CbomQuantumClass.UNKNOWN) {
+                exchanges.add(new KeyExchange(ref.component().getName(), r.quantumClass(), r.identity()));
+            }
         }
-        return best;
+        List<String> weak = List.copyOf(weakSuites);
+        if (!weak.isEmpty()) {
+            return new Result(CbomQuantumClass.CLASSICALLY_WEAK, CbomCryptoFunctionClass.KEY_ESTABLISHMENT, null,
+                    "Weak cipher suite or algorithm: " + String.join(", ", weak), false, weak);
+        }
+        if (exchanges.isEmpty()) {
+            return Result.unknown(CbomCryptoFunctionClass.KEY_ESTABLISHMENT,
+                    "The protocol declares no key exchange (cipher suites or referenced key-establishment algorithms)");
+        }
+        KeyExchange weakExchange = exchanges.stream().filter(k -> k.quantumClass() == CbomQuantumClass.CLASSICALLY_WEAK).findFirst().orElse(null);
+        if (weakExchange != null) {
+            return new Result(CbomQuantumClass.CLASSICALLY_WEAK, CbomCryptoFunctionClass.KEY_ESTABLISHMENT, weakExchange.identity(),
+                    "Weak key exchange: " + weakExchange.name(), false, List.of());
+        }
+        KeyExchange classical = exchanges.stream().filter(k -> k.quantumClass() == CbomQuantumClass.QUANTUM_VULNERABLE).findFirst().orElse(null);
+        KeyExchange modern = exchanges.stream().filter(k -> k.quantumClass() == CbomQuantumClass.HYBRID
+                || k.quantumClass() == CbomQuantumClass.PQC).findFirst().orElse(null);
+        if (classical != null) {
+            return new Result(CbomQuantumClass.QUANTUM_VULNERABLE, CbomCryptoFunctionClass.KEY_ESTABLISHMENT, classical.identity(),
+                    modern == null ? "Classical key exchange (" + classical.name() + ") is broken by Shor's algorithm"
+                            : "Offers " + modern.name() + " but still allows classical key exchange (" + classical.name() + ")",
+                    modern != null, List.of());
+        }
+        boolean hybrid = exchanges.stream().anyMatch(k -> k.quantumClass() == CbomQuantumClass.HYBRID);
+        if (modern != null) {
+            return new Result(hybrid ? CbomQuantumClass.HYBRID : CbomQuantumClass.PQC, CbomCryptoFunctionClass.KEY_ESTABLISHMENT,
+                    modern.identity(), (hybrid ? "Hybrid" : "Post-quantum") + " key exchange only (" + modern.name() + ")", false, List.of());
+        }
+        return Result.unknown(CbomCryptoFunctionClass.KEY_ESTABLISHMENT, "The protocol's key exchange is not recognised");
     }
 
-    private static final Pattern SIGNATURE_WEAK = Pattern.compile("(md5|md2|sha1(?![0-9]))");
-    private static final Pattern SIGNATURE_VULNERABLE = Pattern.compile("(ecdsa|rsa|dsa|ed25519|ed448)");
+    private record KeyExchange(String name, CbomQuantumClass quantumClass, CbomAlgorithmIdentity.Identity identity) { }
 
-    private static String signatureMatch(String signature, Pattern pattern) {
-        if (signature.isBlank()) return null;
-        Matcher matcher = pattern.matcher(signature.replaceAll("[^a-z0-9]", ""));
-        return matcher.find() ? matcher.group(1) : null;
+    static List<String> cipherSuiteNames(String json) {
+        List<String> names = new ArrayList<>();
+        if (json == null || json.isBlank()) return names;
+        try {
+            for (JsonNode suite : MAPPER.readTree(json)) {
+                JsonNode name = suite.get("name");
+                if (name != null && name.isTextual() && !name.asText().isBlank()) names.add(name.asText().trim());
+            }
+        } catch (Exception unreadable) {
+            // Stored by the parser from a schema-valid document; unreadable content declares nothing.
+        }
+        return names;
     }
 
-    private static String unknownReason(CbomComponent c) {
-        return switch (c.getAssetType() == null ? CbomAssetType.UNKNOWN : c.getAssetType()) {
-            case PROTOCOL -> "The protocol declares no cipher suites or algorithm references, so its key exchange cannot be judged";
-            case RELATED_CRYPTO_MATERIAL -> "The key material declares no algorithm it is used with";
-            case CERTIFICATE -> "The certificate declares no signature algorithm";
-            default -> "The CBOM does not declare a recognised algorithm for this asset";
-        };
-    }
-
-    private static String firstOf(Set<String> tokens, String collapsed, Set<String> candidates) {
-        for (String token : tokens) if (candidates.contains(token)) return token;
-        for (String candidate : candidates) if (candidate.length() >= 5 && collapsed.contains(candidate)) return candidate;
+    /** Function from the spec primitive, else from cryptoFunctions; null when neither says. */
+    static CbomCryptoFunctionClass declaredFunction(CbomComponent c) {
+        String primitive = c.getPrimitive() == null ? "" : c.getPrimitive().trim().toLowerCase(Locale.ROOT);
+        switch (primitive) {
+            case "signature": return CbomCryptoFunctionClass.SIGNATURE;
+            case "key-agree", "kem", "pke": return CbomCryptoFunctionClass.KEY_ESTABLISHMENT;
+            case "block-cipher", "stream-cipher", "ae": return CbomCryptoFunctionClass.ENCRYPTION;
+            case "hash", "mac", "xof": return CbomCryptoFunctionClass.HASH_MAC;
+            case "kdf", "drbg", "combiner": return CbomCryptoFunctionClass.OTHER;
+            default: break;
+        }
+        String[] functions = c.getCryptoFunctions();
+        if (functions == null) return null;
+        Set<String> declared = new HashSet<>();
+        for (String f : functions) if (f != null) declared.add(f.trim().toLowerCase(Locale.ROOT));
+        if (declared.contains("encapsulate") || declared.contains("decapsulate")) return CbomCryptoFunctionClass.KEY_ESTABLISHMENT;
+        if (declared.contains("sign") || declared.contains("verify")) return CbomCryptoFunctionClass.SIGNATURE;
+        if (declared.contains("encrypt") || declared.contains("decrypt")) return CbomCryptoFunctionClass.ENCRYPTION;
+        if (declared.contains("digest") || declared.contains("tag")) return CbomCryptoFunctionClass.HASH_MAC;
+        if (declared.contains("keyderive")) return CbomCryptoFunctionClass.OTHER;
         return null;
     }
-
-    private static boolean hasAny(Set<String> tokens, Set<String> candidates) {
-        for (String token : tokens) if (candidates.contains(token)) return true;
-        return false;
-    }
-
-    private static String nz(String value) { return value == null ? "" : value; }
 }

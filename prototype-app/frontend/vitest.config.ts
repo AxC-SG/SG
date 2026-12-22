@@ -22,10 +22,10 @@ export default mergeConfig(viteConfig, defineConfig({
       ],
       // Ratcheted 2026-10-30 after NVD credential lifecycle and dashboard navigation regressions.
       thresholds: {
-        lines: 65.9,
-        statements: 63.3,
-        functions: 56.2,
-        branches: 55.8
+        lines: 67.8,
+        statements: 65.4,
+        functions: 58.5,
+        branches: 58.1
       }
     }
   }

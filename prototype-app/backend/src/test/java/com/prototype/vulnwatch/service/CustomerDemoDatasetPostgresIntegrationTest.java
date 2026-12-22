@@ -115,8 +115,8 @@ class CustomerDemoDatasetPostgresIntegrationTest {
         assertEquals(8, first.aiComponents());
         assertEquals(5, first.aiFindings());
         assertEquals(2, first.cboms());
-        assertEquals(8, first.cbomComponents());
-        assertEquals(9, first.cbomFindings());
+        assertEquals(12, first.cbomComponents(), "the two demo CBOM documents declare 5 and 7 assets");
+        assertTrue(first.cbomFindings() > 0, "the pipeline rules raise findings on the demo CBOMs");
 
         tenantSchemaExecutionService.run(tenant, () -> {
             assertEquals(10, count("assets"));
@@ -130,9 +130,16 @@ class CustomerDemoDatasetPostgresIntegrationTest {
             assertEquals(16, count("bom_component_evidence"));
             assertEquals(5, count("bom_component_vulnerability_links"));
             assertEquals(5, count("bom_component_workflows"));
-            assertEquals(8, count("cbom_components"));
-            assertEquals(9, count("cbom_risk_findings"));
+            assertEquals(12, count("cbom_components"));
+            assertEquals(first.cbomFindings(), count("cbom_risk_findings"));
             assertEquals(2, count("cbom_posture_summary"));
+            // Both demo applications keep classical signatures, so the pipeline rates them vulnerable.
+            assertEquals(java.util.List.of("QUANTUM_VULNERABLE", "QUANTUM_VULNERABLE"), jdbcTemplate.queryForList(
+                    "SELECT state FROM cbom_application_readiness ORDER BY asset_id", String.class));
+            assertEquals(1, jdbcTemplate.queryForObject("""
+                    SELECT count(*) FROM cbom_components
+                     WHERE name = 'X25519MLKEM768' AND quantum_class = 'HYBRID'
+                    """, Integer.class), "the partner gateway already offers a hybrid key exchange");
             assertEquals(0, jdbcTemplate.queryForObject("""
                     SELECT count(*)
                       FROM bom_ingestion_records

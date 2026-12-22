@@ -58,7 +58,7 @@ class CbomSemanticDiffServiceTest {
         CbomComponent duplicateB = component("key", "ref-key", 4096);
         when(components.findByTenant_IdAndSourceBom_IdOrderByNameAsc(tenant.getId(), before)).thenReturn(List.of(priorKey));
         when(components.findByTenant_IdAndSourceBom_IdOrderByNameAsc(tenant.getId(), after)).thenReturn(List.of(duplicateA, duplicateB));
-        when(findings.findBySourceBomId(before)).thenReturn(List.of(finding(priorKey, "CBOM-RSA-SMALL-KEY", BomEvidenceState.SUPPORTED)));
+        when(findings.findBySourceBomId(before)).thenReturn(List.of(finding(priorKey, "CBOM-WEAK-KEY", BomEvidenceState.SUPPORTED)));
         when(findings.findBySourceBomId(after)).thenReturn(List.of());
 
         var diff = service.diff(tenant, after, null);
@@ -81,7 +81,7 @@ class CbomSemanticDiffServiceTest {
         when(components.findByTenant_IdAndSourceBom_IdOrderByNameAsc(tenant.getId(), before)).thenReturn(List.of(priorRsa, priorCert));
         when(components.findByTenant_IdAndSourceBom_IdOrderByNameAsc(tenant.getId(), after)).thenReturn(List.of(nextRsa, nextCert));
         when(findings.findBySourceBomId(before)).thenReturn(List.of(
-                finding(priorRsa, "CBOM-RSA-SMALL-KEY", BomEvidenceState.SUPPORTED),
+                finding(priorRsa, "CBOM-WEAK-KEY", BomEvidenceState.SUPPORTED),
                 finding(priorCert, "CBOM-CERT-EXPIRING", BomEvidenceState.SUPPORTED)));
         when(findings.findBySourceBomId(after)).thenReturn(List.of(finding(nextCert, "CBOM-CERT-EXPIRING", BomEvidenceState.WITHDRAWN)));
 
