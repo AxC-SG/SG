@@ -51,14 +51,14 @@ class CbomRuleLifecyclePostgresIntegrationTest {
     void reconcilerRecordsBaselineAvailabilityUnderTheLeaseAndOnlyAdminsChangeRules() throws Exception {
         JsonNode initial = rules();
         assertEquals("scoutgrid-baseline", initial.path("packageId").asText());
-        assertEquals("1.0.0", initial.path("effectiveVersion").asText());
+        assertEquals("2.0.0", initial.path("effectiveVersion").asText());
         assertEquals("CURRENT", initial.path("pinState").asText());
-        assertEquals("1.0.0", initial.path("availableVersions").get(0).path("version").asText());
+        assertEquals("2.0.0", initial.path("availableVersions").get(0).path("version").asText());
         assertTrue(initial.path("availableVersions").get(0).path("pinnable").asBoolean());
         assertEquals(2048, initial.path("parameters").path("minimumRsaBits").asInt());
-        assertEquals(11, initial.path("rules").size(), "every packaged rule is visible to the workspace");
+        assertEquals(12, initial.path("rules").size(), "every packaged rule is visible to the workspace");
         JsonNode rsaRule = null;
-        for (JsonNode rule : initial.path("rules")) if ("CBOM-RSA-SMALL-KEY".equals(rule.path("id").asText())) rsaRule = rule;
+        for (JsonNode rule : initial.path("rules")) if ("CBOM-WEAK-KEY".equals(rule.path("id").asText())) rsaRule = rule;
         assertTrue(rsaRule != null && rsaRule.path("condition").asText().contains("2048 bits"));
         assertEquals("HIGH", rsaRule.path("severity").asText());
         assertTrue(rsaRule.path("openFindings").isNumber());
@@ -70,7 +70,7 @@ class CbomRuleLifecyclePostgresIntegrationTest {
 
         var lease = TenantContext.runAsPlatform(() -> jdbc.queryForMap(
                 "select owner, stage, completed_stage, tenants_processed from platform.cbom_rule_rollout_leases where package_key = ?",
-                "scoutgrid-baseline@1.0.0"));
+                "scoutgrid-baseline@2.0.0"));
         assertEquals(null, lease.get("owner"), "the lease is released after the run");
         assertEquals("GENERAL", lease.get("completed_stage"));
         assertEquals("EFFECTIVE", rules().path("availableVersions").get(0).path("tenantStatus").asText());
@@ -81,13 +81,13 @@ class CbomRuleLifecyclePostgresIntegrationTest {
         // (not 500) and nothing is recorded.
         mockMvc.perform(asPlatformOwner(authedPut("/api/bom/cbom/governance/rules"))
                         .contentType("application/json")
-                        .content("{\"versionPolicy\":\"PINNED\",\"pinnedVersion\":\"1.0.0\",\"reason\":\"freeze\"}"))
+                        .content("{\"versionPolicy\":\"PINNED\",\"pinnedVersion\":\"2.0.0\",\"reason\":\"freeze\"}"))
                 .andExpect(status().isForbidden());
         assertEquals(0L, (long) inTenant(() -> jdbc.queryForObject("select count(*) from cbom_rule_selection_history", Long.class)));
 
         // The selection history store itself works against the real tenant table.
         inTenant(() -> {
-            lifecycle.recordHistory(tenantService.getDefaultTenant().getId(), "scoutgrid-baseline", "TENANT_UPDATE", "1.0.0", "1.0.0",
+            lifecycle.recordHistory(tenantService.getDefaultTenant().getId(), "scoutgrid-baseline", "TENANT_UPDATE", "2.0.0", "2.0.0",
                     "PINNED", "admin", "freeze", "{\"minimumRsaBits\":3072}", null);
             return null;
         });

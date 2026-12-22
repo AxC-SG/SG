@@ -83,6 +83,11 @@ public class BomApiIngestService {
         this.auditEventService = auditEventService;
     }
 
+    private TenantQuotaService quotas;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setQuotas(TenantQuotaService value) { this.quotas = value; }
+
     public BomIngestResponse ingest(byte[] body, String contentType, Request request) {
         requireSupportedContentType(contentType);
         if (body == null || body.length == 0) {
@@ -125,6 +130,10 @@ public class BomApiIngestService {
         BomIngestionRecord unchanged = currentRecordIfIdentical(sourceKey, checksum);
         if (unchanged != null) {
             return unchangedResponse(unchanged);
+        }
+        // An unchanged retry is free; anything that will be stored counts toward the tenant's quotas.
+        if (quotas != null) {
+            quotas.assertCanCreateBomIngestionJob(tenant, "bom-api-" + request.bomType().name().toLowerCase(Locale.ROOT));
         }
 
         String pipeline = trimToNull(request.pipeline());
@@ -201,7 +210,16 @@ public class BomApiIngestService {
         return format;
     }
 
-    private BomIngestException classify(IOException e) {
+    public static BomIngestException classify(IOException e) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof com.prototype.vulnwatch.service.cbom.CbomValidationException invalid) {
+                return new BomIngestException(HttpStatus.UNPROCESSABLE_ENTITY, "CBOM_SCHEMA_INVALID", invalid.getMessage(),
+                        invalid.issues().stream().map(issue -> java.util.Map.of("path", issue.path(), "message", issue.message())).toList());
+            }
+            if (cause instanceof com.prototype.vulnwatch.service.cbom.CbomTooManyComponentsException tooMany) {
+                return new BomIngestException(HttpStatus.PAYLOAD_TOO_LARGE, "CBOM_TOO_MANY_COMPONENTS", tooMany.getMessage());
+            }
+        }
         String message = e.getMessage() == null ? "" : e.getMessage();
         if (BomIngestionOrchestrator.DUPLICATE_BOM_MESSAGE.equals(message)) {
             return new BomIngestException(HttpStatus.CONFLICT, "DUPLICATE_SERIAL_NUMBER",

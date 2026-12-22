@@ -9,7 +9,7 @@
   },
   "components": [
     {"type":"cryptographic-asset","bom-ref":"crypto/algorithm/aes-256-gcm","name":"AES-GCM","description":"Credential encryption (CredentialEncryptionService)",
-     "cryptoProperties":{"assetType":"algorithm","algorithmProperties":{"primitive":"ae","parameterSetIdentifier":"256","mode":"gcm","padding":"none","cryptoFunctions":["encrypt","decrypt"]},"oid":"2.16.840.1.101.3.4.1.46"}},
+     "cryptoProperties":{"assetType":"algorithm","algorithmProperties":{"primitive":"ae","parameterSetIdentifier":"256","mode":"gcm","padding":"raw","cryptoFunctions":["encrypt","decrypt"]},"oid":"2.16.840.1.101.3.4.1.46"}},
     {"type":"cryptographic-asset","bom-ref":"crypto/algorithm/hmac-sha256","name":"HMAC-SHA-256","description":"Auth token signing, AI security digests, test persona tokens; JWT HS256 verification (JwtDecoderConfig)",
      "cryptoProperties":{"assetType":"algorithm","algorithmProperties":{"primitive":"mac","parameterSetIdentifier":"256","cryptoFunctions":["tag","verify"]},"oid":"1.2.840.113549.2.9"}},
     {"type":"cryptographic-asset","bom-ref":"crypto/algorithm/sha-256","name":"SHA-256","description":"Content checksums, API and ingest key hashing, fingerprints (44 call sites)",

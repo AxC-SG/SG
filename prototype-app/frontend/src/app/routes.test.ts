@@ -41,6 +41,7 @@ describe('routes', () => {
     ['/inventory/ai', 'ai-inventory'],
     ['/inventory/ai/declared-resources/resource-1', 'ai-inventory'],
     ['/policies/policy-1', 'policies'],
+    ['/cbom-policies', 'cbom-policies'],
     ['/connect/copilot-studio', 'connect'],
     ['/configurations/triage', 'configurations'],
     ['/admin/audit', 'admin'],
@@ -63,6 +64,7 @@ describe('routes', () => {
     expect(routeTitleForPath('/vuln-repo/org-cves/CVE-1')).toBe('Vulnerability Repository');
     expect(routeTitleForPath('/inventory/ai/agents')).toBe('AI Inventory');
     expect(routeTitleForPath('/policies')).toBe('Policies');
+    expect(routeTitleForPath('/cbom-policies')).toBe('CBOM and PQC Policies');
     expect(routeTitleForPath('/admin/users')).toBe('Tenant Administration');
     expect(routeTitleForPath('/platform/tenants')).toBe('Tenant Management');
     expect(routeTitleForPath('/platform/vuln-intel')).toBe('Vulnerability Intelligence');

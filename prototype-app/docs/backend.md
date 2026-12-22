@@ -167,7 +167,7 @@ For saved-source and standalone repository runs, `assetsIngested` counts reposit
 
 **AiBomDeclaredResourceController — `/api/bom/declared-resources`** — declared AI-BOM models/datasets. Reads (`SECURITY_ANALYST`/`INVENTORY_ADMIN`/`TENANT_ADMIN`/`CREATOR`/`OPERATOR`): `GET /`, `/setup-actions`, `/{resourceId}`, `/{resourceId}/findings`, `/{resourceId}/correlation`. Reviewed deployment-mapping workflow: `POST /{resourceId}/mapping/propose` (adds `SECURITY_ANALYST`), `/mapping/approve` and `/mapping/remove` (`INVENTORY_ADMIN`/`TENANT_ADMIN`/`CREATOR`), all `@SensitiveTenantAction`.
 
-**CbomController — `/api/bom/cbom`** *(undocumented until now — cloud/container BOM posture tracking)*
+**CbomController — `/api/bom/cbom`** — cryptographic BOM (CycloneDX CBOM) posture
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -175,7 +175,24 @@ For saved-source and standalone repository runs, `assetsIngested` counts reposit
 | GET | `/posture/{assetId}` | Get asset CBOM posture |
 | GET | `/components` | List components for an asset |
 | GET | `/findings` | List risk findings for an asset |
-| POST | `/findings/{findingId}/accept` | Accept a finding (`SECURITY_ANALYST`/`TENANT_ADMIN`/`CREATOR`) |
+
+**CBOM PQC readiness controllers** — `CbomReadinessController`, `CbomReadinessPortfolioController`, `CbomMigrationController`, `CbomPolicyController`, `CryptoLibraryCatalogController`. Reads are open to `TENANT_ADMIN`/`INVENTORY_ADMIN`/`SECURITY_ANALYST`/`READ_ONLY_AUDITOR` unless noted; see "PQC readiness" in [business-logic-guide.md](business-logic-guide.md#pqc-readiness-december-2026).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/bom/cbom/applications` | Readiness grid: `state`, `department`, `environment`, `criticality`, `ownerTeamId`, `hndl`, `q`, keyset `cursor`, `limit` (≤ 200); 400 for an unknown state or criticality |
+| GET | `/api/bom/cbom/applications/summary` | Counts per state, HNDL and crypto-blind counts |
+| GET | `/api/bom/cbom/applications/{assetId}` | Readiness detail (404 when the asset has none) |
+| PUT | `/api/bom/cbom/applications/{assetId}/data-secrecy` | `{dataSecrecyYears}` 0–100 (`TENANT_ADMIN`/`INVENTORY_ADMIN`, `@SensitiveTenantAction`) |
+| GET | `/api/bom/cbom/applications/{assetId}/cbom?specVersion=1.6\|1.7` | Merged CycloneDX CBOM download, schema-validated (500 `CBOM_EXPORT_INVALID`), audited |
+| GET | `/api/bom/cbom/applications/{assetId}/report?format=json\|csv\|html` | Readiness report with `X-Report-Checksum`, audited |
+| GET | `/api/bom/cbom/portfolio/readiness?groupBy=` | Heatmap by `department`, `environment`, `businessCriticality` or `ownerTeam` |
+| GET | `/api/bom/cbom/portfolio/readiness/trend?days=` | Daily snapshots, 1–730 days |
+| GET | `/api/bom/cbom/findings/{cbomFindingId}/migration?findingId=` | Profile dates, replacement, readiness, HNDL, library blockers, campaigns |
+| GET, PUT | `/api/bom/cbom/policy-profile` | Tenant PQC profile and tighten-only overrides (PUT `TENANT_ADMIN`) |
+| GET, PUT | `/api/bom/cbom/library-overrides` | Tenant crypto library overrides (PUT `TENANT_ADMIN`) |
+| GET | `/api/crypto-library-catalog` | Reference catalog (tenant roles and `PLATFORM_OWNER`) |
+| GET, PUT | `/api/platform/crypto-library-catalog` | Catalog administration (`PLATFORM_OWNER`) |
 
 ### Inventory
 
@@ -1033,7 +1050,7 @@ Suppression rules evaluated at finding creation and on the 15-minute reopen swee
 
 ### BOM / CBOM
 
-`BomController` (`/api/bom`) handles general Bill-of-Materials ingestion (fetch by URL or upload) with dashboard/support/lineage views. `CbomController` (`/api/bom/cbom`) tracks cloud/container BOM posture and risk findings per asset, with an accept-finding workflow.
+`BomController` (`/api/bom`) handles general Bill-of-Materials ingestion (fetch by URL or upload) with dashboard/support/lineage views. `CbomController` (`/api/bom/cbom`) tracks cryptographic BOM posture and risk findings per asset; findings are triaged as canonical `CRYPTO` findings.
 
 ### AI Security / AI Grid Service Layer
 

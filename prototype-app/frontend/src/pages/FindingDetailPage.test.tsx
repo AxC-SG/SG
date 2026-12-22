@@ -553,7 +553,7 @@ describe('FindingDetailPage', () => {
     vi.spyOn(api, 'listFindingSuppressionRequests').mockResolvedValue([]);
     vi.spyOn(api, 'listFindingTicketAttempts').mockResolvedValue([]);
     const prompt = vi.spyOn(window, 'prompt');
-    const crypto: Finding = { ...FINDING, findingKind: 'CRYPTO', vulnerabilityId: 'CBOM-RSA-SMALL-KEY' };
+    const crypto: Finding = { ...FINDING, findingKind: 'CRYPTO', vulnerabilityId: 'CBOM-WEAK-KEY' };
     const update = vi.spyOn(api, 'updateFindingVerification').mockRejectedValueOnce(new Error('Verification store unavailable'))
       .mockResolvedValue({} as never);
     vi.spyOn(api, 'getFinding').mockResolvedValue({ ...crypto, verificationStatus: 'REQUESTED', targetState: 'RSA-3072' });
@@ -595,7 +595,7 @@ describe('FindingDetailPage', () => {
       batches: [{ bucket: 'UNOWNED', teamId: null, teamName: null, assignmentGroup: 'Service Desk', routingSource: 'TENANT_DEFAULT', findingIds: [FINDING.id] }],
       unroutable: [], excluded: [], tenantDefaultGroup: 'Service Desk', routingHash: 'h-1', expiresAt: null,
     });
-    const finding = { ...FINDING, findingKind: 'CRYPTO' as const, vulnerabilityId: 'CBOM-RSA-SMALL-KEY' };
+    const finding = { ...FINDING, findingKind: 'CRYPTO' as const, vulnerabilityId: 'CBOM-WEAK-KEY' };
     vi.spyOn(api, 'getFinding').mockResolvedValue({ ...finding, incidentId: 'JIRA-123' });
     renderWithFinding(finding);
 

@@ -147,10 +147,10 @@ class BomCbomAssetsPostgresIntegrationTest {
             assertTrue(!row.path("vulnerabilityId").asText().isBlank(), "the rule id stands in for the CVE id");
         }
 
-        // Direct CBOM acceptance is a 410 tombstone; it must not suppress the canonical finding.
+        // The direct CBOM accept route is retired (404); it must not suppress the canonical finding.
         String accepted = cbomFindingIds.iterator().next();
         mockMvc.perform(asPlatformOwner(authedPost("/api/bom/cbom/findings/" + accepted + "/accept")))
-                .andExpect(status().isGone());
+                .andExpect(status().isNotFound());
         assertEquals("OPEN", cryptoFindingsFor(cbomFindingIds).get(accepted).path("status").asText());
 
         mockMvc.perform(asPlatformOwner(authedDelete("/api/bom/inventory/" + bomId))).andExpect(status().isOk());

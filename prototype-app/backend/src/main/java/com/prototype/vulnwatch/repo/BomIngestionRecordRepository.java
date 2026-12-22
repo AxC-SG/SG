@@ -44,4 +44,8 @@ public interface BomIngestionRecordRepository extends JpaRepository<BomIngestion
         WHERE r.sourceId IS NULL AND r.assetId IS NOT NULL
         """)
     List<UUID> findAssetIdsAwaitingSourceBackfill(Pageable pageable);
+
+    /** CI pushes ({@code source_method = 'API'}) stored since the instant; they are admitted without a job. */
+    @Query("select count(r) from BomIngestionRecord r where r.sourceMethod = 'API' and r.ingestedAt >= :since")
+    long countApiPushesSince(@org.springframework.data.repository.query.Param("since") java.time.Instant since);
 }

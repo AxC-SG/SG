@@ -115,6 +115,21 @@ public class ApiExceptionHandler {
         return error("BAD_REQUEST", ex.getMessage() == null ? "Invalid request" : ex.getMessage());
     }
 
+    /** A CBOM rejected by schema validation: every issue is returned with its JSON pointer. */
+    @ExceptionHandler(com.prototype.vulnwatch.service.cbom.CbomValidationException.class)
+    @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
+    public Map<String, Object> handleCbomValidation(com.prototype.vulnwatch.service.cbom.CbomValidationException ex) {
+        Map<String, Object> body = error("CBOM_SCHEMA_INVALID", ex.getMessage());
+        body.put("issues", ex.issues().stream().map(issue -> Map.of("path", issue.path(), "message", issue.message())).toList());
+        return body;
+    }
+
+    @ExceptionHandler(com.prototype.vulnwatch.service.cbom.CbomTooManyComponentsException.class)
+    @ResponseStatus(HttpStatus.PAYLOAD_TOO_LARGE)
+    public Map<String, Object> handleCbomTooLarge(com.prototype.vulnwatch.service.cbom.CbomTooManyComponentsException ex) {
+        return error("CBOM_TOO_MANY_COMPONENTS", ex.getMessage());
+    }
+
     @ExceptionHandler(IOException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public Map<String, Object> handleIo(IOException ex) {

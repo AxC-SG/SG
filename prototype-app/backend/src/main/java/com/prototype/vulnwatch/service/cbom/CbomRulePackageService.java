@@ -13,8 +13,7 @@ import org.springframework.stereotype.Service;
  * <ul>
  *   <li>{@code FOLLOW_LATEST}: the version the rollout reconciler last made effective for this
  *       tenant, or the newest GENERAL-stage version when the rollout has not reached it yet.</li>
- *   <li>{@code PINNED}: the pinned version, including a retired one during its forced-upgrade grace
- *       period. An {@code UNSUPPORTED} pin fails closed: assessment stops and the last assessment
+ *   <li>{@code PINNED}: the pinned version. An {@code UNSUPPORTED} pin fails closed: assessment stops and the last assessment
  *       is retained, without resetting the tenant's parameters.</li>
  * </ul>
  */
@@ -87,6 +86,26 @@ public class CbomRulePackageService {
             }
         }
         return CbomRiskEngine.RuleParameters.from(values);
+    }
+
+    /**
+     * What the engine evaluates this tenant with: the effective package, the tenant's parameters and
+     * the optional rules it disabled. A tenant whose pin is unsupported is evaluated with the packaged
+     * baseline, as its parameters already are.
+     */
+    public CbomRiskEngine.RuleContext context(Tenant tenant) {
+        CbomRuleConfiguration config = repository.findById(tenant.getId()).orElse(null);
+        CbomRulePackageRegistry.RulePackage pkg;
+        try { pkg = resolve(config, Instant.now(clock)); }
+        catch (UnsupportedRulePackageException unsupported) { return CbomRiskEngine.baseline(); }
+        java.util.Set<String> disabled = new java.util.LinkedHashSet<>();
+        if (config != null && config.getDisabledRuleIds() != null) {
+            for (String id : config.getDisabledRuleIds()) {
+                // Only optional rules of the effective package can be switched off.
+                if (pkg.rule(id).filter(CbomRulePackageRegistry.Rule::optional).isPresent()) disabled.add(id);
+            }
+        }
+        return new CbomRiskEngine.RuleContext(parameters(tenant), pkg, disabled);
     }
 
     private static final com.fasterxml.jackson.databind.ObjectMapper MAPPER = new com.fasterxml.jackson.databind.ObjectMapper();

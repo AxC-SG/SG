@@ -1,4 +1,5 @@
 import React from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { BomScopeEvaluationPanel } from '../features/inventory/BomScopeEvaluationPanel';
 import { BomEvaluationPanel } from '../features/inventory/BomEvaluationPanel';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -10,7 +11,6 @@ import {
   type BomWorkflowSummary,
 } from '../api/client';
 import { CbomDocumentPanel } from '../features/cbom/CbomDocumentPanel';
-import { CbomInventoryPanel } from '../features/cbom/CbomInventoryPanel';
 import { CbomOverviewPanel } from '../features/cbom/CbomOverviewPanel';
 import { CryptoRemediationPanel } from '../features/cbom/CryptoRemediationPanel';
 import { CbomPortfolioPanel } from '../features/cbom/CbomPortfolioPanel';
@@ -510,14 +510,23 @@ function OnDemandPanel({ items, onRunTriggered }: {
   );
 }
 
-type BomInventoryView = 'documents' | 'crypto-posture' | 'crypto-inventory' | 'crypto-remediation' | 'crypto-portfolio';
+type BomInventoryView = 'documents' | 'crypto-posture' | 'crypto-remediation' | 'crypto-portfolio';
+const BOM_INVENTORY_VIEWS: BomInventoryView[] = ['documents', 'crypto-posture', 'crypto-remediation', 'crypto-portfolio'];
 
 export function BomInventoryPage() {
   const [selectedBomId, setSelectedBomId] = React.useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = React.useState<string | null>(null);
   const [typeFilter, setTypeFilter] = React.useState('');
   const [page, setPage] = React.useState(0);
-  const [view, setView] = React.useState<BomInventoryView>('documents');
+  // The view is kept in the URL so a readiness filter or application link can be shared.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedView = searchParams.get('bomView') as BomInventoryView | null;
+  const view: BomInventoryView = requestedView && BOM_INVENTORY_VIEWS.includes(requestedView) ? requestedView : 'documents';
+  const setView = (next: BomInventoryView) => {
+    const params = new URLSearchParams(searchParams);
+    if (next === 'documents') params.delete('bomView'); else params.set('bomView', next);
+    setSearchParams(params, { replace: true });
+  };
   const actor = useActor();
 
   const queryClient = useQueryClient();
@@ -569,7 +578,6 @@ export function BomInventoryPage() {
       options={[
         { value: 'documents', label: 'Documents' },
         { value: 'crypto-posture', label: 'Cryptographic posture' },
-        { value: 'crypto-inventory', label: 'Cryptographic inventory' },
         { value: 'crypto-remediation', label: 'Crypto remediation' },
         { value: 'crypto-portfolio', label: 'Portfolio & PQC' },
       ]}
@@ -581,9 +589,6 @@ export function BomInventoryPage() {
       <div className="bom-inventory-page ui2-inventory-family">
         {viewSwitch}
         {view === 'crypto-posture' && <CbomOverviewPanel />}
-        {view === 'crypto-inventory' && (
-          <CbomInventoryPanel showContradictions canReview={hasRole(actor, 'TENANT_ADMIN') || hasRole(actor, 'SECURITY_ANALYST')} />
-        )}
         {view === 'crypto-portfolio' && (
           <CbomPortfolioPanel canManage={hasRole(actor, 'TENANT_ADMIN') || hasRole(actor, 'SECURITY_ANALYST')} />
         )}

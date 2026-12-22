@@ -742,12 +742,18 @@ export function CbomPqcReadinessBlogPage() {
 
             <h3>1. A defensible answer to &ldquo;what do we use?&rdquo;</h3>
             <p>
-              Scoutgrid assesses each ingested cryptographic asset and places it in one of five readiness classes:
+              Scoutgrid assesses each ingested cryptographic asset and places it in one of six classes:
               quantum-vulnerable (RSA, ECDSA, ECDH, DH, DSA, EdDSA, X25519 and similar), classically weak (MD5, SHA-1,
-              DES, 3DES, RC4), PQC-ready (ML-KEM, ML-DSA, SLH-DSA, and hybrid schemes that pair a classical and a
-              post-quantum algorithm), quantum-safe and unknown. Protocols and keys that only point at an algorithm are
-              classified by what they use, worst case first. When Scoutgrid cannot decide it says unknown instead of
-              guessing, so the figure you hand the board holds up under questioning.
+              DES, 3DES, RC4), hybrid (a classical and a post-quantum algorithm together, such as X25519MLKEM768),
+              post-quantum (ML-KEM, ML-DSA, SLH-DSA), quantum-safe symmetric and unknown. Certificates and protocols
+              that only point at an algorithm are classified by what they use, worst case first. When Scoutgrid cannot
+              decide it says unknown instead of guessing, so the figure you hand the board holds up under questioning.
+            </p>
+            <p>
+              Each application then gets one readiness state: quantum-vulnerable, in transition, PQC-ready or no
+              cryptographic evidence. Beside it sit a confidence score, harvest-now-decrypt-later exposure, the
+              blockers in the way, including crypto libraries that need an upgrade, and the next deadline under the
+              policy profile you choose, NIST IR 8547 or CNSA 2.0.
             </p>
 
             <h3>2. Posture you can trust, and the proof of how much you have seen</h3>
@@ -802,8 +808,7 @@ export function CbomPqcReadinessBlogPage() {
               This month showed how quickly the target can shift. Scoutgrid separates what an asset declares from how it
               is judged. Assessment logic ships as versioned rule packages that roll out in stages, from observe to
               canary to batches to general availability, and a rollout reassesses existing inventory. When guidance
-              tightens you do not rebuild the inventory; the same data is re-evaluated against the new rules, with
-              notice and a grace period before anything pinned is retired.
+              tightens you do not rebuild the inventory; the same data is re-evaluated against the new rules.
             </p>
           </section>
 

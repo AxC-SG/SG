@@ -18,8 +18,6 @@ public class CbomGovernanceController {
     public RuleImpactPreview preview(@RequestBody RuleConfigurationRequest request){return governance.preview(workspace.getWorkspace(),request);}
     @PutMapping("/rules") @PreAuthorize("hasRole('TENANT_ADMIN')") @SensitiveTenantAction("cbom.rules.updated")
     public RuleConfiguration update(@RequestBody RuleConfigurationRequest request){return governance.update(workspace.getWorkspace(),request);}
-    @GetMapping("/pqc-readiness") @PreAuthorize("hasAnyRole('TENANT_ADMIN','SECURITY_ANALYST','READ_ONLY_AUDITOR')")
-    public PqcReadiness pqc(){return governance.pqc(workspace.getWorkspace());}
     @PostMapping("/gates/evaluate") @PreAuthorize("hasAnyRole('TENANT_ADMIN','SECURITY_ANALYST')")
     public GateResult gate(@RequestBody GateRequest request){return governance.gate(workspace.getWorkspace(),request);}
 }

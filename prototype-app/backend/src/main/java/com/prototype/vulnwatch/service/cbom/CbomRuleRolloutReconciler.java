@@ -1,6 +1,5 @@
 package com.prototype.vulnwatch.service.cbom;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.BomStatus;
 import com.prototype.vulnwatch.domain.BomType;
@@ -16,7 +15,6 @@ import com.prototype.vulnwatch.service.TenantService;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -34,8 +32,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Advances packaged CBOM rule packages across the fleet (plan section 5.3) and runs the pinned
- * package deprecation/forced-upgrade lifecycle.
+ * Advances packaged CBOM rule packages across the fleet through staged rollout.
  *
  * <p><b>Rollout.</b> For each package's newest version the release-configured stage decides which
  * {@code FOLLOW_LATEST} tenants move: OBSERVE none, CANARY a deterministic hash bucket below
@@ -43,13 +40,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * availability; pinned tenants are told an upgrade exists but their behaviour is unchanged. Work is
  * bounded per run by global tenant and job ceilings, and guarded by a durable platform lease whose
  * committed cursor lets another instance resume after the owner dies. Moved tenants get bounded
- * reassessment through the durable backfill; a tenant whose backfill did not finish within the job
- * budget is revisited before the cursor passes it.
- *
- * <p><b>Lifecycle.</b> A pinned version past {@code deprecatedAt} gets a recorded notice. Past
- * {@code retiresAt} the pin becomes UPGRADE_REQUIRED (final notice); after the grace period an
- * audited system action moves it to the lowest compatible supported version, or marks it
- * UNSUPPORTED (fail closed, parameters untouched) when none exists.
+ * reassessment through {@link CbomReassessmentEnqueuer}; a tenant whose reassessment did not finish
+ * within the job budget is revisited before the cursor passes it.
  */
 @Service
 public class CbomRuleRolloutReconciler {
@@ -61,7 +53,7 @@ public class CbomRuleRolloutReconciler {
     private final CbomRuleConfigurationRepository configs;
     private final CbomRuleLifecycleStore lifecycle;
     private final CbomRuleRolloutLeaseStore leases;
-    private final CbomAssessmentBackfillService backfill;
+    private final CbomReassessmentEnqueuer reassessment;
     private final BomIngestionRecordRepository boms;
     private final TenantService tenants;
     private final TenantSchemaExecutionService schemas;
@@ -78,14 +70,13 @@ public class CbomRuleRolloutReconciler {
     private int canaryPercent = 5;
     private int batchedPercent = 50;
     private long leaseTtlSeconds = 300;
-    private long forcedUpgradeGraceDays = 30;
 
     public CbomRuleRolloutReconciler(CbomRulePackageRegistry registry, CbomRulePackageService packages,
             CbomRuleConfigurationRepository configs, CbomRuleLifecycleStore lifecycle, CbomRuleRolloutLeaseStore leases,
-            CbomAssessmentBackfillService backfill, BomIngestionRecordRepository boms, TenantService tenants,
+            CbomReassessmentEnqueuer reassessment, BomIngestionRecordRepository boms, TenantService tenants,
             TenantSchemaExecutionService schemas, TransactionTemplate transactions, AuditEventService audit, ObjectMapper mapper) {
         this.registry = registry; this.packages = packages; this.configs = configs; this.lifecycle = lifecycle;
-        this.leases = leases; this.backfill = backfill; this.boms = boms; this.tenants = tenants; this.schemas = schemas;
+        this.leases = leases; this.reassessment = reassessment; this.boms = boms; this.tenants = tenants; this.schemas = schemas;
         this.transactions = transactions; this.audit = audit; this.mapper = mapper;
     }
 
@@ -100,7 +91,6 @@ public class CbomRuleRolloutReconciler {
     @Value("${app.cbom.rules.rollout.canary-percent:5}") public void setCanaryPercent(int value) { canaryPercent = clampPercent(value); }
     @Value("${app.cbom.rules.rollout.batched-percent:50}") public void setBatchedPercent(int value) { batchedPercent = clampPercent(value); }
     @Value("${app.cbom.rules.rollout.lease-ttl-seconds:300}") public void setLeaseTtlSeconds(long value) { leaseTtlSeconds = Math.max(30, value); }
-    @Value("${app.cbom.rules.forced-upgrade-grace-days:30}") public void setForcedUpgradeGraceDays(long value) { forcedUpgradeGraceDays = Math.max(0, value); }
 
     public record RunSummary(int tenantsVisited, int tenantsUpgraded, int jobsEnqueued, List<String> skippedPackages) { }
 
@@ -110,13 +100,6 @@ public class CbomRuleRolloutReconciler {
     public void scheduledRollout() {
         if (!enabled || !policy.allowsBackgroundTask("cbom-rules.rollout")) return;
         try { rollout(); } catch (RuntimeException failure) { LOG.warn("CBOM rule rollout failed: {}", failure.getMessage(), failure); }
-    }
-
-    @Scheduled(fixedDelayString = "${app.cbom.rules.lifecycle.interval-ms:3600000}",
-            initialDelayString = "${app.cbom.rules.lifecycle.initial-delay-ms:120000}")
-    public void scheduledLifecycle() {
-        if (!enabled || !policy.allowsBackgroundTask("cbom-rules.lifecycle")) return;
-        try { lifecycleSweep(); } catch (RuntimeException failure) { LOG.warn("CBOM rule lifecycle sweep failed: {}", failure.getMessage(), failure); }
     }
 
     public RunSummary rollout() {
@@ -147,7 +130,7 @@ public class CbomRuleRolloutReconciler {
                     if (outcome.reassess()) {
                         if (budget.jobs <= 0) { finished = false; break; }
                         int limit = budget.jobs;
-                        enqueued = backfill.start(tenant, "cbom-rule-rollout", limit).enqueued();
+                        enqueued = reassessment.enqueue(tenant, "cbom-rule-rollout", limit);
                         budget.jobs -= enqueued;
                         if (enqueued >= limit) { finished = false; break; }
                     }
@@ -236,91 +219,6 @@ public class CbomRuleRolloutReconciler {
         }
     }
 
-    public record LifecycleSummary(int noticed, int upgradeRequired, int forcedUpgrades, int unsupported) { }
-
-    public LifecycleSummary lifecycleSweep() {
-        int[] counts = new int[4];
-        Instant now = Instant.now(clock);
-        for (Tenant tenant : TenantContext.runAsPlatform(() -> tenants.listActiveTenants())) {
-            try {
-                String action = schemas.run(tenant, () -> transactions.execute(tx -> applyLifecycle(tenant, now)));
-                switch (action) {
-                    case "DEPRECATION_NOTICE" -> counts[0]++;
-                    case "UPGRADE_REQUIRED" -> counts[1]++;
-                    case "FORCED_UPGRADE" -> {
-                        counts[2]++;
-                        backfill.start(tenant, "cbom-rule-forced-upgrade", jobsPerMinute);
-                    }
-                    case "UNSUPPORTED" -> counts[3]++;
-                    default -> { }
-                }
-            } catch (RuntimeException failure) {
-                LOG.warn("CBOM rule lifecycle failed for tenant {}: {}", tenant.getId(), failure.getMessage());
-            }
-        }
-        return new LifecycleSummary(counts[0], counts[1], counts[2], counts[3]);
-    }
-
-    /** Returns the lifecycle action taken for one pinned tenant, or NONE. */
-    String applyLifecycle(Tenant tenant, Instant now) {
-        CbomRuleConfiguration config = configs.findById(tenant.getId()).orElse(null);
-        if (config == null || !"PINNED".equals(config.getVersionPolicy()) || "UNSUPPORTED".equals(config.getPinState())) return "NONE";
-        var pinned = registry.find(config.getPackageId(), config.getPinnedVersion()).orElse(null);
-        if (pinned == null) return markUnsupported(tenant, config, "The pinned rule package is no longer packaged");
-        if (pinned.retired(now)) {
-            if (config.getUpgradeRequiredAt() == null) {
-                config.setUpgradeRequiredAt(now);
-                config.setPinState("UPGRADE_REQUIRED");
-                save(config);
-                lifecycle.recordHistory(tenant.getId(), pinned.packageId(), "UPGRADE_REQUIRED", pinned.version(), null, "PINNED", SYSTEM_ACTOR,
-                        "Final notice: the pinned package retired at " + pinned.retiresAt() + "; an automatic compatible upgrade follows after "
-                                + forcedUpgradeGraceDays + " days", null, null);
-                audit.record("cbom.rules.upgrade_required", "tenant", tenant.getId().toString(), "{\"pinnedVersion\":" + quote(pinned.version()) + "}");
-                return "UPGRADE_REQUIRED";
-            }
-            if (now.isBefore(config.getUpgradeRequiredAt().plus(Duration.ofDays(forcedUpgradeGraceDays)))) return "NONE";
-            Map<String, Integer> parameters = parameters(config);
-            var candidate = registry.lowestCompatibleUpgrade(pinned, parameters, now).orElse(null);
-            if (candidate == null) {
-                return markUnsupported(tenant, config, "No supported package on evaluator major " + pinned.evaluatorMajor()
-                        + " accepts the configured parameters and keeps every mandatory rule");
-            }
-            String impact = impact(pinned, candidate, tenant);
-            config.setPinnedVersion(candidate.version());
-            config.setPinState("CURRENT");
-            config.setDeprecationNoticeAt(null);
-            config.setUpgradeRequiredAt(null);
-            config.setUpdatedBy(SYSTEM_ACTOR);
-            save(config);
-            lifecycle.recordAvailability(tenant.getId(), candidate, "EFFECTIVE");
-            lifecycle.recordHistory(tenant.getId(), pinned.packageId(), "FORCED_UPGRADE", pinned.version(), candidate.version(), "PINNED",
-                    SYSTEM_ACTOR, "Retired pinned package moved to the lowest compatible supported version after the grace period",
-                    config.getParametersJson(), impact);
-            audit.record("cbom.rules.forced_upgrade", "tenant", tenant.getId().toString(), impact);
-            return "FORCED_UPGRADE";
-        }
-        if (pinned.deprecated(now) && config.getDeprecationNoticeAt() == null) {
-            config.setDeprecationNoticeAt(now);
-            config.setPinState("DEPRECATED");
-            save(config);
-            lifecycle.recordHistory(tenant.getId(), pinned.packageId(), "DEPRECATION_NOTICE", pinned.version(), null, "PINNED", SYSTEM_ACTOR,
-                    "The pinned package is deprecated and retires at " + pinned.retiresAt(), null, null);
-            audit.record("cbom.rules.deprecation_notice", "tenant", tenant.getId().toString(),
-                    "{\"pinnedVersion\":" + quote(pinned.version()) + ",\"retiresAt\":" + quote(String.valueOf(pinned.retiresAt())) + "}");
-            return "DEPRECATION_NOTICE";
-        }
-        return "NONE";
-    }
-
-    private String markUnsupported(Tenant tenant, CbomRuleConfiguration config, String reason) {
-        config.setPinState("UNSUPPORTED");
-        save(config);
-        lifecycle.recordHistory(tenant.getId(), config.getPackageId(), "UNSUPPORTED", config.getPinnedVersion(), null, "PINNED",
-                SYSTEM_ACTOR, reason + "; assessment is paused and the last assessment is retained as stale", config.getParametersJson(), null);
-        audit.record("cbom.rules.unsupported", "tenant", tenant.getId().toString(), "{\"pinnedVersion\":" + quote(config.getPinnedVersion()) + "}");
-        return "UNSUPPORTED";
-    }
-
     /** Before/after summary: rule additions/removals and how many active CBOMs will be reassessed. */
     private String impact(CbomRulePackageRegistry.RulePackage from, CbomRulePackageRegistry.RulePackage to, Tenant tenant) {
         Set<String> before = new LinkedHashSet<>();
@@ -342,12 +240,6 @@ public class CbomRuleRolloutReconciler {
         return write(impact);
     }
 
-    private Map<String, Integer> parameters(CbomRuleConfiguration config) {
-        try { return mapper.readValue(config.getParametersJson(), new TypeReference<Map<String, Integer>>() { }); }
-        catch (Exception e) { throw new IllegalStateException("Invalid stored CBOM rule configuration", e); }
-    }
-
-    private void save(CbomRuleConfiguration config) { config.touch(); configs.save(config); }
     private String write(Object value) { try { return mapper.writeValueAsString(value); } catch (Exception e) { throw new IllegalStateException(e); } }
     private String quote(String value) { return value == null ? "null" : write(value); }
     private static int clampPercent(int value) { return Math.max(0, Math.min(100, value)); }

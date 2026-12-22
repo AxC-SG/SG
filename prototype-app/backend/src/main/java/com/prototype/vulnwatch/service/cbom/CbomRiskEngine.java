@@ -3,6 +3,8 @@ package com.prototype.vulnwatch.service.cbom;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.CbomAssetType;
 import com.prototype.vulnwatch.domain.CbomComponent;
+import com.prototype.vulnwatch.domain.CbomCryptoFunctionClass;
+import com.prototype.vulnwatch.domain.CbomQuantumClass;
 import com.prototype.vulnwatch.domain.CbomRiskClass;
 import com.prototype.vulnwatch.domain.CbomRiskFinding;
 import com.prototype.vulnwatch.domain.CbomRiskSeverity;
@@ -10,28 +12,23 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Service;
 
+/**
+ * Evaluates the effective rule package against one component. Every rule reads the component's
+ * classification ({@link CbomQuantumClassifier}) and algorithm identity, never raw primitive
+ * strings. Severity, title and recommendation come from the package; a rule the package does not
+ * contain, or an optional rule the tenant disabled, does not run.
+ */
 @Service
 public class CbomRiskEngine {
 
-    private static final Set<String> WEAK_PRIMITIVES = Set.of("md5", "sha1", "sha-1", "des", "3des", "rc4");
-    private static final Set<String> DEPRECATED_PROTOCOLS = Set.of("ssl", "ssl2", "ssl3", "tls1.0", "tls1", "tls1.1", "tlsv1", "tlsv1.0", "tlsv1.1");
-
-    private final ObjectMapper objectMapper;
-
-    public CbomRiskEngine(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper;
-    }
-
-    /**
-     * Tenant-tunable thresholds from the effective rule package. {@link #DEFAULTS} reproduces the
-     * baseline package exactly; tenant values are validated against the package's hard bounds.
-     */
+    /** Tenant-tunable thresholds from the effective rule package. */
     public record RuleParameters(int minimumRsaBits, int certificateExpiryWarningDays) {
         public static RuleParameters from(Map<String, Integer> values) {
             if (values == null) return DEFAULTS;
@@ -42,180 +39,265 @@ public class CbomRiskEngine {
 
     public static final RuleParameters DEFAULTS = new RuleParameters(2048, 90);
 
-    public List<CbomRiskFinding> evaluate(CbomComponent component) {
-        return evaluate(component, DEFAULTS);
+    /** What one evaluation runs with: the tenant's parameters, the effective package and the optional rules it disabled. */
+    public record RuleContext(RuleParameters parameters, CbomRulePackageRegistry.RulePackage rulePackage,
+            Set<String> disabledRuleIds) {
+        public RuleContext {
+            parameters = parameters == null ? DEFAULTS : parameters;
+            disabledRuleIds = disabledRuleIds == null ? Set.of() : Set.copyOf(disabledRuleIds);
+        }
+
+        public boolean runs(String ruleId) {
+            return rulePackage.rule(ruleId).map(rule -> rule.mandatory() || !disabledRuleIds.contains(ruleId)).orElse(false);
+        }
+
+        public CbomAlgorithmIdentity identity() { return rulePackage.identity(); }
     }
 
-    public List<CbomRiskFinding> evaluate(CbomComponent component, RuleParameters parameters) {
-        RuleParameters p = parameters == null ? DEFAULTS : parameters;
+    /** The classification stored on the component and the findings the rules raised. */
+    public record Evaluation(CbomQuantumClassifier.Result classification, List<CbomRiskFinding> findings) { }
+
+    private static final Set<String> LEGACY_TLS_VERSIONS = Set.of("1", "10", "11", "tls1", "tls10", "tls11",
+            "tlsv1", "tlsv10", "tlsv11");
+    private static final Set<String> SECRET_MATERIAL = Set.of("private-key", "secret-key", "shared-secret", "password",
+            "credential", "token", "key");
+
+    private static volatile RuleContext baseline;
+
+    private final ObjectMapper objectMapper;
+
+    public CbomRiskEngine(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
+
+    /** The packaged baseline with default parameters, for contexts without a tenant rule configuration. */
+    public static RuleContext baseline() {
+        RuleContext value = baseline;
+        if (value == null) {
+            var registry = new CbomRulePackageRegistry(new ObjectMapper(), "classpath:cbom-rules/index.json", "");
+            value = new RuleContext(DEFAULTS, registry.newest(CbomRulePackageService.PACKAGE_ID).orElseThrow(), Set.of());
+            baseline = value;
+        }
+        return value;
+    }
+
+    public Evaluation evaluate(CbomComponent component, RuleContext context) {
+        return evaluate(component, CbomComponentGraph.EMPTY, context);
+    }
+
+    public Evaluation evaluate(CbomComponent component, CbomComponentGraph graph, RuleContext context) {
+        CbomQuantumClassifier.Result result = CbomQuantumClassifier.classify(component, graph, context.identity());
         List<CbomRiskFinding> findings = new ArrayList<>();
-        CbomAssetType assetType = component.getAssetType() == null ? CbomAssetType.UNKNOWN : component.getAssetType();
-        switch (assetType) {
-            case ALGORITHM -> runAlgorithmRules(component, findings, p);
-            case CERTIFICATE -> runCertificateRules(component, findings, p);
-            case PROTOCOL -> runProtocolRules(component, findings);
-            case RELATED_CRYPTO_MATERIAL -> runMaterialRules(component, findings);
-            case UNKNOWN -> runGenericRules(component, findings);
-        }
-        return findings;
-    }
-
-    private void runAlgorithmRules(CbomComponent component, List<CbomRiskFinding> findings, RuleParameters p) {
-        String primitive = norm(component.getPrimitive());
-        if (WEAK_PRIMITIVES.contains(primitive)) {
-            findings.add(finding(component, "CBOM-WEAK-ALGO", CbomRiskClass.WEAK_ALGORITHM, CbomRiskSeverity.HIGH,
-                    "Weak cryptographic primitive",
-                    "The component uses " + component.getPrimitive() + ", which is not suitable for new cryptographic use.",
-                    "primitive", component.getPrimitive(),
-                    "Replace with a modern primitive such as AES-GCM, SHA-256/SHA-384, or an approved signature algorithm."));
-        }
-        if ("rsa".equals(primitive) && component.getKeySize() != null && component.getKeySize() < p.minimumRsaBits()) {
-            findings.add(finding(component, "CBOM-RSA-SMALL-KEY", CbomRiskClass.KEY_MANAGEMENT, CbomRiskSeverity.HIGH,
-                    "RSA key size below " + p.minimumRsaBits() + " bits",
-                    p.minimumRsaBits() == DEFAULTS.minimumRsaBits()
-                            ? "RSA keys below 2048 bits are below common minimum security baselines."
-                            : "RSA keys below " + p.minimumRsaBits() + " bits are below this workspace's minimum key size.",
-                    "keySize", component.getKeySize(),
-                    "Rotate to RSA-2048 or stronger, or an approved elliptic-curve/post-quantum alternative."));
-        }
-        if (CbomQuantumClassifier.isQuantumVulnerablePrimitive(primitive)) {
-            findings.add(finding(component, "CBOM-QUANTUM-VULNERABLE", CbomRiskClass.QUANTUM_VULNERABLE, CbomRiskSeverity.MEDIUM,
-                    "Quantum-vulnerable asymmetric cryptography",
-                    "This asymmetric primitive is vulnerable to future cryptographically relevant quantum computers.",
-                    "primitive", component.getPrimitive(),
-                    "Track migration plans and prefer hybrid or post-quantum schemes where supported."));
-        }
-    }
-
-    private void runCertificateRules(CbomComponent component, List<CbomRiskFinding> findings, RuleParameters p) {
-        if (component.getNotAfter() != null) {
-            LocalDate today = LocalDate.now();
-            if (component.getNotAfter().isBefore(today)) {
-                findings.add(finding(component, "CBOM-CERT-EXPIRED", CbomRiskClass.CERT_EXPIRY, CbomRiskSeverity.CRITICAL,
-                        "Certificate is expired",
-                        "The certificate expiry date is in the past.",
-                        "notAfter", component.getNotAfter(),
-                        "Replace or renew the certificate immediately."));
-            } else if (!component.getNotAfter().isAfter(today.plusDays(p.certificateExpiryWarningDays()))) {
-                findings.add(finding(component, "CBOM-CERT-EXPIRING", CbomRiskClass.CERT_EXPIRY, CbomRiskSeverity.MEDIUM,
-                        "Certificate expires within " + p.certificateExpiryWarningDays() + " days",
-                        "The certificate is approaching expiry.",
-                        "notAfter", component.getNotAfter(),
-                        "Schedule certificate renewal before expiry."));
+        Rules rules = new Rules(component, context, findings);
+        if (component.getAssetType() != null) {
+            switch (component.getAssetType()) {
+                case ALGORITHM -> algorithmRules(rules, result, context.parameters());
+                case CERTIFICATE -> certificateRules(rules, component, graph, context);
+                case PROTOCOL -> protocolRules(rules, component, result);
+                case RELATED_CRYPTO_MATERIAL -> materialRules(rules, component, result, context.parameters());
+                case LIBRARY -> { }
             }
         }
-        String signature = norm(component.getSignatureAlgorithm());
-        if (signature.contains("sha1") || signature.contains("md5")) {
-            findings.add(finding(component, "CBOM-CERT-WEAK-SIGNATURE", CbomRiskClass.WEAK_ALGORITHM, CbomRiskSeverity.HIGH,
-                    "Weak certificate signature algorithm",
-                    "The certificate uses a weak signature algorithm.",
-                    "signatureAlgorithm", component.getSignatureAlgorithm(),
-                    "Reissue the certificate with SHA-256 or stronger signature algorithms."));
+        return new Evaluation(result, findings);
+    }
+
+    private void algorithmRules(Rules rules, CbomQuantumClassifier.Result result, RuleParameters p) {
+        CbomAlgorithmIdentity.Identity identity = result.identity();
+        if (identity == null) return;
+        if (identity.baseClass() == CbomQuantumClass.CLASSICALLY_WEAK) {
+            rules.add("CBOM-WEAK-ALGORITHM", CbomRiskClass.WEAK_ALGORITHM, null,
+                    identity.family() + " is broken or deprecated and is not suitable for cryptographic use.",
+                    "algorithm", identity.family());
+        }
+        weakKey(rules, identity, p);
+        if (identity.baseClass() == CbomQuantumClass.QUANTUM_VULNERABLE) {
+            rules.add("CBOM-QUANTUM-VULNERABLE", CbomRiskClass.QUANTUM_VULNERABLE, result.function(),
+                    identity.family() + " (" + functionLabel(result.function()) + ") is classical public-key cryptography that a "
+                            + "cryptographically relevant quantum computer can break.",
+                    "algorithm", identity.family() + "|" + result.function());
         }
     }
 
-    private void runProtocolRules(CbomComponent component, List<CbomRiskFinding> findings) {
-        String version = norm(component.getProtocolVersion()).replace(" ", "");
-        String primitive = norm(component.getPrimitive());
-        if (DEPRECATED_PROTOCOLS.contains(version) || DEPRECATED_PROTOCOLS.contains(primitive + version)) {
-            findings.add(finding(component, "CBOM-DEPRECATED-PROTOCOL", CbomRiskClass.DEPRECATED_PROTOCOL, CbomRiskSeverity.HIGH,
-                    "Deprecated cryptographic protocol",
-                    "The protocol version is no longer considered safe for production use.",
-                    "protocolVersion", component.getProtocolVersion(),
-                    "Disable deprecated protocols and require TLS 1.2 or TLS 1.3 as appropriate."));
+    /** Key length checks against the tenant minimum (RSA, DSA, DH) and the fixed floors (curves, symmetric). */
+    private void weakKey(Rules rules, CbomAlgorithmIdentity.Identity identity, RuleParameters p) {
+        CbomAlgorithmIdentity.SizeRule sizeRule = identity.entry().sizeRule();
+        if (sizeRule == null) return;
+        switch (sizeRule) {
+            case FACTORING -> {
+                if (identity.keySize() != null && identity.keySize() < p.minimumRsaBits()) {
+                    rules.add("CBOM-WEAK-KEY", CbomRiskClass.KEY_MANAGEMENT, null,
+                            identity.family() + " keys of " + identity.keySize() + " bits are below the minimum of "
+                                    + p.minimumRsaBits() + " bits.", "keySize", identity.family() + "-" + identity.keySize());
+                }
+            }
+            case CURVE -> {
+                Integer bits = CbomAlgorithmIdentity.curveBits(identity.curve());
+                if (bits != null && bits < CbomQuantumClassifier.CURVE_FLOOR_BITS) {
+                    rules.add("CBOM-WEAK-KEY", CbomRiskClass.KEY_MANAGEMENT, null,
+                            identity.family() + " on " + identity.curve() + " uses a " + bits + "-bit curve, below "
+                                    + CbomQuantumClassifier.CURVE_FLOOR_BITS + " bits.", "curve", identity.curve());
+                }
+            }
+            case SYMMETRIC -> {
+                if (identity.keySize() != null && identity.keySize() < CbomQuantumClassifier.SYMMETRIC_FLOOR_BITS) {
+                    rules.add("CBOM-WEAK-KEY", CbomRiskClass.KEY_MANAGEMENT, null,
+                            identity.family() + " keys of " + identity.keySize() + " bits are below "
+                                    + CbomQuantumClassifier.SYMMETRIC_FLOOR_BITS + " bits.", "keySize",
+                            identity.family() + "-" + identity.keySize());
+                }
+            }
         }
     }
 
-    private void runMaterialRules(CbomComponent component, List<CbomRiskFinding> findings) {
+    private void certificateRules(Rules rules, CbomComponent component, CbomComponentGraph graph, RuleContext context) {
+        LocalDate notAfter = component.getNotAfter();
+        if (notAfter != null) {
+            LocalDate today = LocalDate.now();
+            int warningDays = context.parameters().certificateExpiryWarningDays();
+            if (notAfter.isBefore(today)) {
+                rules.add("CBOM-CERT-EXPIRED", CbomRiskClass.CERT_EXPIRY, null,
+                        "The certificate's notValidAfter date (" + notAfter + ") is in the past.", "notValidAfter", notAfter);
+            } else if (!notAfter.isAfter(today.plusDays(warningDays))) {
+                rules.add("CBOM-CERT-EXPIRING", CbomRiskClass.CERT_EXPIRY, null,
+                        "The certificate expires on " + notAfter + ", within " + warningDays + " days.", "notValidAfter", notAfter);
+            }
+        }
+        for (CbomComponentGraph.Edge edge : graph.edges(component.getId())) {
+            if (!CbomRelationshipExtractor.USES_ALGORITHM.equals(edge.type())) continue;
+            CbomComponent signature = graph.component(edge.target());
+            if (signature == null) continue;
+            CbomQuantumClassifier.Result r = CbomQuantumClassifier.classifyOwn(signature, context.identity());
+            if (r.quantumClass() == CbomQuantumClass.CLASSICALLY_WEAK) {
+                rules.add("CBOM-CERT-WEAK-SIGNATURE", CbomRiskClass.WEAK_ALGORITHM, null,
+                        "The certificate is signed with " + signature.getName() + ": " + r.reason() + ".",
+                        "signatureAlgorithmRef", signature.getName());
+            }
+        }
+    }
+
+    private void protocolRules(Rules rules, CbomComponent component, CbomQuantumClassifier.Result result) {
+        String type = norm(component.getComponentType());
+        String version = norm(component.getProtocolVersion()).replaceAll("[\\s._-]", "");
+        boolean ssl = type.equals("ssl") || version.startsWith("ssl");
+        boolean legacyTls = (type.isEmpty() || type.equals("tls") || type.equals("dtls")) && LEGACY_TLS_VERSIONS.contains(version);
+        if (ssl || legacyTls) {
+            rules.add("CBOM-DEPRECATED-PROTOCOL", CbomRiskClass.DEPRECATED_PROTOCOL, null,
+                    (ssl ? "SSL" : "TLS " + component.getProtocolVersion()) + " is no longer safe for production use.",
+                    "version", component.getProtocolVersion());
+        }
+        for (String suite : result.weakCipherSuites()) {
+            rules.add("CBOM-DEPRECATED-PROTOCOL", CbomRiskClass.DEPRECATED_PROTOCOL, null,
+                    "The protocol allows the weak cipher suite or algorithm " + suite + ".", "cipherSuite", suite);
+        }
+        if (result.transitional()) {
+            rules.add("CBOM-PQC-TRANSITION", CbomRiskClass.QUANTUM_VULNERABLE, null, result.reason() + ".",
+                    "keyExchange", result.reason());
+        }
+    }
+
+    private void materialRules(Rules rules, CbomComponent component, CbomQuantumClassifier.Result result, RuleParameters p) {
         String type = norm(component.getComponentType());
         String state = norm(component.getState());
-        String storage = norm(component.getStorageLocation());
-        if (state.contains("compromised")) {
-            findings.add(finding(component, "CBOM-MATERIAL-COMPROMISED", CbomRiskClass.CREDENTIAL_EXPOSURE, CbomRiskSeverity.CRITICAL,
-                    "Cryptographic material is marked compromised",
-                    "The CBOM marks this key, secret, or credential as compromised.",
-                    "state", component.getState(),
-                    "Revoke, rotate, and investigate all dependent systems."));
+        if (state.equals("compromised")) {
+            rules.add("CBOM-MATERIAL-COMPROMISED", CbomRiskClass.CREDENTIAL_EXPOSURE, null,
+                    "The CBOM declares this " + (type.isEmpty() ? "material" : type) + " with state compromised.",
+                    "state", component.getState());
         }
-        if ((type.contains("credential") || type.contains("private") || type.contains("secret") || type.contains("key"))
-                && storage.contains("env")) {
-            findings.add(finding(component, "CBOM-SECRET-ENV-STORAGE", CbomRiskClass.STORAGE_RISK, CbomRiskSeverity.MEDIUM,
-                    "Sensitive material stored in environment variables",
+        if (component.getNotAfter() != null && component.getNotAfter().isBefore(LocalDate.now())) {
+            rules.add("CBOM-MATERIAL-EXPIRED", CbomRiskClass.MISSING_ROTATION, null,
+                    "The material's expirationDate (" + component.getNotAfter() + ") is in the past.",
+                    "expirationDate", component.getNotAfter());
+        }
+        if (SECRET_MATERIAL.contains(type) && norm(component.getStorageLocation()).startsWith("env")) {
+            rules.add("CBOM-SECRET-ENV-STORAGE", CbomRiskClass.STORAGE_RISK, null,
                     "Environment variables can leak through logs, process dumps, and platform metadata.",
-                    "storageLocation", component.getStorageLocation(),
-                    "Move sensitive material to a managed secret store with rotation and audit controls."));
+                    "storageLocation", component.getStorageLocation());
         }
-        if ((type.contains("credential") || type.contains("secret") || type.contains("key")) && isBlank(component.getUsedIn())) {
-            findings.add(finding(component, "CBOM-MISSING-USAGE", CbomRiskClass.MISSING_ROTATION, CbomRiskSeverity.LOW,
-                    "Cryptographic material usage is not documented",
-                    "The CBOM does not identify where this material is used.",
-                    "usedIn", component.getUsedIn(),
-                    "Document consuming systems so rotation and incident response can be targeted."));
+        if (SECRET_MATERIAL.contains(type) && isBlank(component.getUsedIn())) {
+            rules.add("CBOM-MISSING-USAGE", CbomRiskClass.MISSING_ROTATION, null,
+                    "The CBOM does not identify where this material is used.", "usedIn", "");
         }
-    }
-
-    private void runGenericRules(CbomComponent component, List<CbomRiskFinding> findings) {
-        String primitive = norm(component.getPrimitive());
-        if (WEAK_PRIMITIVES.contains(primitive)) {
-            findings.add(finding(component, "CBOM-WEAK-CRYPTO", CbomRiskClass.WEAK_ALGORITHM, CbomRiskSeverity.HIGH,
-                    "Weak cryptographic asset",
-                    "The CBOM contains a weak cryptographic primitive.",
-                    "primitive", component.getPrimitive(),
-                    "Replace with a modern approved primitive."));
+        // Key material declares its own size; its algorithm comes from algorithmRef.
+        if (result.identity() != null && component.getKeySize() != null) {
+            CbomAlgorithmIdentity.Identity identity = result.identity();
+            weakKey(rules, new CbomAlgorithmIdentity.Identity(identity.entry(), identity.matchedBy(), identity.matchedValue(),
+                    component.getKeySize(), identity.parameterSet(), identity.curve()), p);
         }
     }
 
-    private CbomRiskFinding finding(
-            CbomComponent component,
-            String ruleId,
-            CbomRiskClass riskClass,
-            CbomRiskSeverity severity,
-            String title,
-            String detail,
-            String evidenceField,
-            Object evidenceValue,
-            String recommendation
-    ) {
-        CbomRiskFinding finding = new CbomRiskFinding();
-        finding.setTenant(component.getTenant());
-        finding.setComponent(component);
-        finding.setRuleId(ruleId);
-        finding.setRuleVersion("1");
-        finding.setRiskClass(riskClass);
-        finding.setSeverity(severity);
-        finding.setTitle(title);
-        finding.setDetail(detail);
-        finding.setEvidence(writeEvidence(evidenceField, evidenceValue));
-        finding.setRecommendation(recommendation);
-        finding.setFindingFingerprint(fingerprint(ruleId, component.getComponentFingerprint(), evidenceField, String.valueOf(evidenceValue)));
-        return finding;
+    /** Collects findings for the rules the context runs, filling title, severity and recommendation from the package. */
+    private final class Rules {
+        private final CbomComponent component;
+        private final RuleContext context;
+        private final List<CbomRiskFinding> out;
+
+        Rules(CbomComponent component, RuleContext context, List<CbomRiskFinding> out) {
+            this.component = component;
+            this.context = context;
+            this.out = out;
+        }
+
+        void add(String ruleId, CbomRiskClass riskClass, CbomCryptoFunctionClass function, String detail,
+                String evidenceField, Object evidenceValue) {
+            if (!context.runs(ruleId)) return;
+            CbomRulePackageRegistry.Rule rule = context.rulePackage().rule(ruleId).orElseThrow();
+            CbomRiskFinding finding = new CbomRiskFinding();
+            finding.setTenant(component.getTenant());
+            finding.setComponent(component);
+            finding.setRuleId(ruleId);
+            finding.setRuleVersion(String.valueOf(rule.version()));
+            finding.setRiskClass(riskClass);
+            finding.setSeverity(CbomRiskSeverity.valueOf(context.rulePackage().severity(ruleId, function)));
+            finding.setTitle(fill(rule.title(), context.parameters()));
+            finding.setDetail(detail);
+            finding.setEvidence(writeEvidence(evidenceField, evidenceValue));
+            finding.setRecommendation(fill(rule.recommendation(), context.parameters()));
+            finding.setFindingFingerprint(fingerprint(ruleId, component.getComponentFingerprint(), evidenceField,
+                    String.valueOf(evidenceValue)));
+            for (CbomRiskFinding existing : out) {
+                if (existing.getFindingFingerprint().equals(finding.getFindingFingerprint())) return;
+            }
+            out.add(finding);
+        }
+    }
+
+    static String fill(String template, RuleParameters p) {
+        if (template == null) return null;
+        return template.replace("{minimumRsaBits}", String.valueOf(p.minimumRsaBits()))
+                .replace("{certificateExpiryWarningDays}", String.valueOf(p.certificateExpiryWarningDays()));
+    }
+
+    private static String functionLabel(CbomCryptoFunctionClass function) {
+        return function == null ? "unknown use" : function.name().toLowerCase(Locale.ROOT).replace('_', ' ');
     }
 
     private String writeEvidence(String field, Object value) {
         try {
-            return objectMapper.writeValueAsString(Map.of("field", field, "value", value == null ? "" : value));
+            return objectMapper.writeValueAsString(Map.of("field", field, "value", value == null ? "" : String.valueOf(value)));
         } catch (Exception e) {
             return "{\"field\":\"" + field + "\"}";
         }
     }
 
-    private String fingerprint(String... parts) {
+    private static String fingerprint(String... parts) {
         try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(String.join("|", parts).getBytes(StandardCharsets.UTF_8));
-            StringBuilder builder = new StringBuilder("sha256:");
-            for (byte b : hash) builder.append(String.format("%02x", b));
-            return builder.toString();
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(String.join("|", parts).getBytes(StandardCharsets.UTF_8));
+            return "sha256:" + HexFormat.of().formatHex(hash);
         } catch (Exception e) {
-            return String.join("|", parts);
+            throw new IllegalStateException(e);
         }
     }
 
-    private String norm(String value) {
+    private static String norm(String value) {
         return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
     }
 
-    private boolean isBlank(String value) {
+    private static boolean isBlank(String value) {
         return value == null || value.isBlank();
+    }
+
+    /** True for asset types the classifier decides; libraries are left to the catalog. */
+    public static boolean classified(CbomAssetType type) {
+        return type != null && type != CbomAssetType.LIBRARY;
     }
 }

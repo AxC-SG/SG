@@ -90,6 +90,19 @@ class CbomTenantMigrationIsolationPostgresIntegrationTest {
         }
 
         leaseAdmitsOneOwnerAndResumesFromTheCommittedCursor();
+
+        // V110: package 1.0.0 is no longer shipped, so its pin returns to FOLLOW_LATEST with no disabled rules.
+        tenant("tenant_default", TENANT_A, "110").migrate();
+        assertEquals("FOLLOW_LATEST", queryText("select version_policy from tenant_default.cbom_rule_configurations"));
+        assertNull(queryText("select pinned_version from tenant_default.cbom_rule_configurations"));
+        assertEquals("{}", queryText("select disabled_rule_ids::text from tenant_default.cbom_rule_configurations"));
+        assertFalse(queryBoolean("select count(*) = 1 from information_schema.columns where table_schema = 'tenant_default'"
+                + " and table_name = 'cbom_components' and column_name = 'signature_algorithm'"), "V110 drops signature_algorithm");
+        assertTrue(queryBoolean("select count(*) = 2 from pg_constraint c join pg_class t on t.oid = c.conrelid"
+                + " join pg_namespace n on n.oid = t.relnamespace where n.nspname = 'tenant_default'"
+                + " and t.relname = 'cbom_components' and c.contype = 'c'"
+                + " and (pg_get_constraintdef(c.oid) like '%quantum_class%' or pg_get_constraintdef(c.oid) like '%crypto_function_class%')"),
+                "V110 checks the quantum and function classes");
     }
 
     private void leaseAdmitsOneOwnerAndResumesFromTheCommittedCursor() throws SQLException {

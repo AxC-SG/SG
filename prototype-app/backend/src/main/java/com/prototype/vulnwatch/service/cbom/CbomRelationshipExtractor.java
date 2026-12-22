@@ -29,6 +29,7 @@ public class CbomRelationshipExtractor {
     public static final String SECURED_BY = "SECURED_BY";
     public static final String CERTIFIES_KEY = "CERTIFIES_KEY";
     public static final String APPLICATION_USES = "APPLICATION_USES";
+    public static final String PROVIDES = "PROVIDES";
 
     private final ObjectMapper mapper;
     public CbomRelationshipExtractor(ObjectMapper mapper){this.mapper=mapper;}
@@ -38,11 +39,14 @@ public class CbomRelationshipExtractor {
     }
 
     private List<DeclaredRelationship> json(byte[] content)throws Exception{
-        JsonNode root=mapper.readTree(content);if(root.path("cbom").isObject())root=root.path("cbom");
+        JsonNode root=mapper.readTree(content);
         Set<DeclaredRelationship> result=new LinkedHashSet<>();
         for(JsonNode dependency:root.path("dependencies")){String source=text(dependency,"ref");
             for(JsonNode target:dependency.path("dependsOn"))if(source!=null&&target.isTextual())
-                result.add(new DeclaredRelationship(source,target.asText(),DEPENDS_ON,"Declared by CycloneDX dependency graph"));}
+                result.add(new DeclaredRelationship(source,target.asText(),DEPENDS_ON,"Declared by CycloneDX dependency graph"));
+            // A crypto library that provides an asset: library -> asset.
+            for(JsonNode target:dependency.path("provides"))if(source!=null&&target.isTextual())
+                add(result,source,target.asText(),PROVIDES,"Crypto library provides this asset (CycloneDX provides)");}
         for(JsonNode component:root.path("components")){
             String ref=text(component,"bom-ref");if(ref==null)continue;
             JsonNode crypto=component.path("cryptoProperties");

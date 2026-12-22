@@ -11,6 +11,7 @@ import { timeAgo } from '../../lib/time';
 import { pathForFindingDetail, pathForAiBomDeclaredResourceDetail } from '../../app/routes';
 import { BomComponentDetailPanel } from './BomComponentDetailPanel';
 import { CbomComponentDetailPanel } from '../cbom/CbomComponentDetailPanel';
+import { ApplicationPqcTab } from '../cbom/ApplicationPqcTab';
 
 async function allBomComponents() {
   const rows: BomComponentSummaryItem[] = [];
@@ -147,7 +148,7 @@ function StatCard({ label, value, color, onClick }: { label: string; value: Reac
 
 // ── Tab bar ───────────────────────────────────────────────────────────────────
 
-type Tab = 'overview' | 'depends-on' | 'vulnerabilities' | 'findings';
+type Tab = 'overview' | 'depends-on' | 'vulnerabilities' | 'findings' | 'pqc';
 
 function TabBar({ active, tabs, onSelect }: {
   active: Tab;
@@ -637,6 +638,7 @@ export function ApplicationDetailPanel({
     { key: 'depends-on',      label: `Depends on (${appComponents.length || app.totalComponents})` },
     { key: 'vulnerabilities', label: `Vulnerabilities (${app.totalCveCount})` },
     { key: 'findings',        label: `Software findings (${app.findingCount})` },
+    { key: 'pqc',             label: 'PQC readiness' },
   ];
 
   const componentDetail = selectedComponent ? (selectedComponent.ecosystem?.toLowerCase() === 'crypto'
@@ -712,6 +714,7 @@ export function ApplicationDetailPanel({
       {activeTab === 'depends-on'      && <DependsOnTab key={dependencySeed.revision} app={app} initialFilter={dependencySeed.filter} initialBomType={dependencySeed.bomType} onSelectComponent={setSelectedComponent} />}
       {activeTab === 'vulnerabilities' && <VulnerabilitiesTab app={app} />}
       {activeTab === 'findings'        && <FindingsTab app={app} />}
+      {activeTab === 'pqc'             && <ApplicationPqcTab assetId={app.assetId} />}
     </div></>
   );
 }

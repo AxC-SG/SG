@@ -5,14 +5,12 @@ import com.prototype.vulnwatch.dto.CbomComponentResponse;
 import com.prototype.vulnwatch.dto.CbomPostureSummaryResponse;
 import com.prototype.vulnwatch.dto.CbomRiskFindingResponse;
 import com.prototype.vulnwatch.dto.CbomAssessmentResponse;
-import com.prototype.vulnwatch.dto.CbomDiffResponse;
 import com.prototype.vulnwatch.dto.CbomGraphResponse;
 import com.prototype.vulnwatch.dto.IngestionJobAcceptedResponse;
 import com.prototype.vulnwatch.service.IngestionJobService;
 import com.prototype.vulnwatch.service.RequestActorService;
 import com.prototype.vulnwatch.service.cbom.CbomAssessmentService;
 import com.prototype.vulnwatch.service.cbom.CbomAssessmentReportService;
-import com.prototype.vulnwatch.service.cbom.CbomDiffService;
 import com.prototype.vulnwatch.service.cbom.CbomGraphService;
 import com.prototype.vulnwatch.service.WorkspaceService;
 import com.prototype.vulnwatch.service.cbom.CbomReadService;
@@ -37,27 +35,21 @@ public class CbomController {
     private final CbomAssessmentService cbomAssessmentService;
     private final IngestionJobService ingestionJobService;
     private final RequestActorService requestActorService;
-    private final CbomDiffService cbomDiffService;
     private final CbomAssessmentReportService reportService;
     private final CbomGraphService graphService;
-    private com.prototype.vulnwatch.service.cbom.CbomAssessmentBackfillService backfillService;
     private com.prototype.vulnwatch.service.cbom.CbomVisibilityService visibility;
 
     @org.springframework.beans.factory.annotation.Autowired
     public void setVisibility(com.prototype.vulnwatch.service.cbom.CbomVisibilityService value){this.visibility=value;}
 
-    @org.springframework.beans.factory.annotation.Autowired
-    public void setBackfillService(com.prototype.vulnwatch.service.cbom.CbomAssessmentBackfillService value){this.backfillService=value;}
-
     public CbomController(WorkspaceService workspaceService, CbomReadService cbomReadService,
             CbomAssessmentService cbomAssessmentService,IngestionJobService ingestionJobService,RequestActorService requestActorService,
-            CbomDiffService cbomDiffService,CbomAssessmentReportService reportService,CbomGraphService graphService) {
+            CbomAssessmentReportService reportService,CbomGraphService graphService) {
         this.workspaceService = workspaceService;
         this.cbomReadService = cbomReadService;
         this.cbomAssessmentService=cbomAssessmentService;
         this.ingestionJobService=ingestionJobService;
         this.requestActorService=requestActorService;
-        this.cbomDiffService=cbomDiffService;
         this.reportService=reportService;
         this.graphService=graphService;
     }
@@ -76,24 +68,6 @@ public class CbomController {
         var actor=requestActorService.currentActor();
         return ingestionJobService.enqueueCbomAssessmentJob(workspaceService.getWorkspace(),bomId,actor==null?"api":actor.userId());
     }
-
-    @GetMapping("/assessment-backfill")
-    @PreAuthorize("hasAnyRole('SECURITY_ANALYST','TENANT_ADMIN')")
-    public com.prototype.vulnwatch.service.cbom.CbomAssessmentBackfillService.BackfillStatus backfillStatus(){
-        return backfillService.status(workspaceService.getWorkspace());
-    }
-
-    /** Enqueues assessment for active CBOM artifacts not yet assessed under the current rule package. Idempotent. */
-    @PostMapping("/assessment-backfill")
-    @PreAuthorize("hasRole('TENANT_ADMIN')")
-    public com.prototype.vulnwatch.service.cbom.CbomAssessmentBackfillService.BackfillStart startBackfill(@RequestParam(required=false) Integer limit){
-        var actor=requestActorService.currentActor();
-        return backfillService.start(workspaceService.getWorkspace(),actor==null?"api":actor.userId(),limit);
-    }
-
-    @GetMapping("/diff")
-    @PreAuthorize("hasAnyRole('SECURITY_ANALYST','INVENTORY_ADMIN','TENANT_ADMIN','CREATOR','OPERATOR')")
-    public CbomDiffResponse diff(@RequestParam UUID fromBomId,@RequestParam UUID toBomId){return cbomDiffService.diff(workspaceService.getWorkspace(),fromBomId,toBomId);}
 
     @GetMapping("/graph")
     @PreAuthorize("hasAnyRole('SECURITY_ANALYST','INVENTORY_ADMIN','TENANT_ADMIN','CREATOR','OPERATOR','READ_ONLY_AUDITOR')")

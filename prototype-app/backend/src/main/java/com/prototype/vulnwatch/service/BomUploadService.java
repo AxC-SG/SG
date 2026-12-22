@@ -81,7 +81,7 @@ public class BomUploadService {
                 }
                 return existing;
             }
-            quotas.assertCanCreateSbomIngestionJob(tenant, "bom-upload");
+            quotas.assertCanCreateBomIngestionJob(tenant, "bom-upload");
             boolean pending = Boolean.TRUE.equals(jdbc.queryForObject("""
                     select exists(select 1 from bom_upload_intents
                      where tenant_id=? and job_id is null and expires_at>now())

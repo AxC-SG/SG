@@ -77,6 +77,9 @@ const AiFindingDetailPage = React.lazy(async () => ({
 const AiExposuresPage = React.lazy(async () => ({
   default: (await import('./pages/AiExposuresPage')).AiExposuresPage
 }));
+const CbomPoliciesPage = React.lazy(async () => ({
+  default: (await import('./pages/CbomPoliciesPage')).CbomPoliciesPage
+}));
 const AiPoliciesPage = React.lazy(async () => ({
   default: (await import('./pages/AiPoliciesPage')).AiPoliciesPage
 }));
@@ -437,6 +440,12 @@ function FindingsRoute() {
   return <FindingsPage />;
 }
 
+
+function CbomPoliciesRoute() {
+  const actor = useActor();
+  if (!canRunSecurityWorkflow(actor)) return <Navigate to="/exposure" replace />;
+  return <CbomPoliciesPage />;
+}
 
 function AiSecurityRoute({ children }: { children: React.ReactNode }) {
   const actor = useActor();
@@ -938,7 +947,7 @@ function AppShell() {
       return ['vuln-repo', 'connect', 'platform', 'end-of-life', 'platform-policies'] satisfies AppTab[];
     }
     if (canManageTenant(actor)) {
-      const tabs: AppTab[] = ['exposure', 'findings', 'fix-intelligence', 'vuln-repo', 'campaigns', 'inventory', 'connect', 'admin', 'configurations'];
+      const tabs: AppTab[] = ['exposure', 'findings', 'fix-intelligence', 'vuln-repo', 'campaigns', 'inventory', 'cbom-policies', 'connect', 'admin', 'configurations'];
       if (aiSecurityEnabled) tabs.splice(2, 0, 'policies');
       return tabs;
     }
@@ -946,6 +955,7 @@ function AppShell() {
     if (canRunSecurityWorkflow(actor) || canViewReadOnly(actor)) {
       tabs.push('findings', 'fix-intelligence', 'vuln-repo', 'campaigns', 'inventory');
       if (aiSecurityEnabled) tabs.push('policies');
+      if (canRunSecurityWorkflow(actor)) tabs.push('cbom-policies');
     }
     if (canAccessPlatformConsole(actor)) {
       tabs.push('operations');
@@ -1082,7 +1092,7 @@ function AppShell() {
     }
   };
 
-  const tenantScopedTabs = new Set<AppTab>(['exposure', 'findings', 'fix-intelligence', 'policies', 'inventory', 'admin', 'configurations']);
+  const tenantScopedTabs = new Set<AppTab>(['exposure', 'findings', 'fix-intelligence', 'policies', 'cbom-policies', 'inventory', 'admin', 'configurations']);
   if (actor && isPlatformScope && tenantScopedTabs.has(activeTab)) {
     return <Navigate to={pathForPlatformView('tenants')} replace state={{ platformMessage: 'Select a tenant to continue.' }} />;
   }
@@ -1160,6 +1170,7 @@ function AppShell() {
         ] },
         { key: 'governance', items: [
           ...(has('policies') ? [navItem('policies', 'Policies', pathForTab('policies'), ShieldCheck)] : []),
+          ...(has('cbom-policies') ? [navItem('cbom-policies', 'CBOM & PQC Policies', pathForTab('cbom-policies'), ShieldCheck)] : []),
           ...(has('operations') ? [navItem('operations', 'Operational Dashboard', pathForTab('operations'), Activity)] : []),
         ] },
       ] },
@@ -1331,6 +1342,7 @@ function AppShell() {
               <Route path="/findings" element={<FindingsRoute />} />
               <Route path="/fix-intelligence/details/:fixId" element={<FixDetailPage />} />
               <Route path="/fix-intelligence/:view?" element={<FixIntelligenceRoute />} />
+              <Route path="/cbom-policies" element={<CbomPoliciesRoute />} />
               <Route path="/policies" element={<AiSecurityRoute><AiPoliciesPage /></AiSecurityRoute>} />
               <Route path="/policies/:policyId" element={<AiSecurityRoute><AiPolicyDetailRoute /></AiSecurityRoute>} />
               <Route path="/platform/ai-policies/:policyId" element={<PlatformAiPolicyDetailRoute />} />

@@ -1,0 +1,308 @@
+package com.prototype.vulnwatch.service.cbom;
+
+import com.prototype.vulnwatch.domain.Tenant;
+import com.prototype.vulnwatch.util.VersionUtil;
+import java.net.URI;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Pattern;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * The cryptographic library catalog (plan B5): which version of each common library first supports
+ * ML-KEM, ML-DSA, SLH-DSA and hybrid TLS key exchange. The catalog is platform reference data
+ * ({@code platform.crypto_library_catalog}) and never holds tenant data; a tenant's in-house forks are
+ * described by its own overrides ({@code crypto_library_overrides}).
+ */
+@Service
+public class CryptoLibraryCatalogService {
+
+    public enum VersionScheme { SEMVER, NONE }
+
+    /** Per library: the application's PQC position with that library. */
+    public enum LibraryStatus { OK, UPGRADE_NEEDED, UNKNOWN }
+
+    /** A tenant's statement about a library the catalog lacks or describes wrongly for its fork. */
+    public enum OverrideStatus { PQC_READY, UPGRADE_NEEDED, NOT_CRYPTO }
+
+    public record Entry(String libraryKey, String displayName, String purlType, String purlName, String cpeVendor,
+                        String cpeProduct, VersionScheme versionScheme, String mlKemMinVersion, String mlDsaMinVersion,
+                        String slhDsaMinVersion, String hybridTlsMinVersion, boolean pqcSupported, String sourceUrl,
+                        LocalDate reviewedAt, int catalogVersion, String note) {
+
+        /** The first version that can protect key establishment: ML-KEM, else hybrid TLS. */
+        public String readyVersion() {
+            return mlKemMinVersion != null ? mlKemMinVersion : hybridTlsMinVersion;
+        }
+    }
+
+    /**
+     * A tenant's verdict on a package. The optional minimum versions describe the tenant's own build: with a
+     * PQC_READY status and a key-establishment version (ML-KEM, else hybrid TLS) the package is PQC-ready only from there.
+     */
+    public record Override(String purlName, OverrideStatus status, String note, String updatedBy, java.time.Instant updatedAt,
+                           String mlKemMinVersion, String mlDsaMinVersion, String slhDsaMinVersion, String hybridTlsMinVersion) {
+
+        public Override(String purlName, OverrideStatus status, String note, String updatedBy, java.time.Instant updatedAt) {
+            this(purlName, status, note, updatedBy, updatedAt, null, null, null, null);
+        }
+
+        String readyVersion() {
+            return mlKemMinVersion != null ? mlKemMinVersion : hybridTlsMinVersion;
+        }
+    }
+
+    public record Assessment(String library, String version, LibraryStatus status, String reason, String readyVersion,
+                             String libraryKey) { }
+
+    /** A package URL split into its type and lowercased namespace/name, without version or qualifiers. */
+    public record Purl(String type, String name, String version) {
+        public static Optional<Purl> parse(String purl) {
+            if (purl == null || !purl.regionMatches(true, 0, "pkg:", 0, 4)) return Optional.empty();
+            String body = purl.substring(4);
+            int cut = indexOfAny(body, '?', '#');
+            if (cut >= 0) body = body.substring(0, cut);
+            int slash = body.indexOf('/');
+            if (slash <= 0 || slash == body.length() - 1) return Optional.empty();
+            String type = body.substring(0, slash).toLowerCase(Locale.ROOT);
+            String rest = body.substring(slash + 1);
+            String version = null;
+            int at = rest.lastIndexOf('@');
+            if (at > 0) {
+                version = java.net.URLDecoder.decode(rest.substring(at + 1), java.nio.charset.StandardCharsets.UTF_8);
+                rest = rest.substring(0, at);
+            }
+            String name = java.net.URLDecoder.decode(rest, java.nio.charset.StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
+            return Optional.of(new Purl(type, name, version == null || version.isBlank() ? null : version));
+        }
+
+        private static int indexOfAny(String value, char a, char b) {
+            int first = value.indexOf(a), second = value.indexOf(b);
+            if (first < 0) return second;
+            return second < 0 ? first : Math.min(first, second);
+        }
+    }
+
+    private static final Pattern KEY = Pattern.compile("[a-z0-9][a-z0-9-]{1,62}");
+    private final JdbcTemplate jdbc;
+
+    public CryptoLibraryCatalogService(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public List<Entry> catalog() {
+        return jdbc.query("""
+                select library_key, display_name, purl_type, purl_name, cpe_vendor, cpe_product, version_scheme,
+                       ml_kem_min_version, ml_dsa_min_version, slh_dsa_min_version, hybrid_tls_min_version,
+                       pqc_supported, source_url, reviewed_at, catalog_version, note
+                  from platform.crypto_library_catalog order by display_name
+                """, (rs, row) -> new Entry(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                rs.getString(5), rs.getString(6), VersionScheme.valueOf(rs.getString(7)), rs.getString(8), rs.getString(9),
+                rs.getString(10), rs.getString(11), rs.getBoolean(12), rs.getString(13),
+                rs.getDate(14).toLocalDate(), rs.getInt(15), rs.getString(16)));
+    }
+
+    /** Replaces the whole catalog (platform owner). Each changed entry's catalog version increases by one. */
+    @Transactional
+    public List<Entry> replace(List<Entry> entries) {
+        validate(entries);
+        Map<String, Entry> current = new HashMap<>();
+        for (Entry entry : catalog()) current.put(entry.libraryKey(), entry);
+        jdbc.update("delete from platform.crypto_library_catalog");
+        for (Entry entry : entries) {
+            Entry before = current.get(entry.libraryKey());
+            int version = before == null ? 1 : sameContent(before, entry) ? before.catalogVersion() : before.catalogVersion() + 1;
+            jdbc.update("""
+                    insert into platform.crypto_library_catalog (library_key, display_name, purl_type, purl_name, cpe_vendor,
+                        cpe_product, version_scheme, ml_kem_min_version, ml_dsa_min_version, slh_dsa_min_version,
+                        hybrid_tls_min_version, pqc_supported, source_url, reviewed_at, catalog_version, note, updated_at)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now())
+                    """, entry.libraryKey(), entry.displayName().trim(), lower(entry.purlType()), lower(entry.purlName()),
+                    lower(entry.cpeVendor()), lower(entry.cpeProduct()), entry.versionScheme().name(), blank(entry.mlKemMinVersion()),
+                    blank(entry.mlDsaMinVersion()), blank(entry.slhDsaMinVersion()), blank(entry.hybridTlsMinVersion()),
+                    entry.pqcSupported(), entry.sourceUrl().trim(), java.sql.Date.valueOf(entry.reviewedAt()), version,
+                    blank(entry.note()));
+        }
+        return catalog();
+    }
+
+    static void validate(List<Entry> entries) {
+        List<String> problems = new ArrayList<>();
+        Set<String> keys = new HashSet<>();
+        Set<String> purls = new HashSet<>();
+        for (Entry entry : entries) {
+            String key = entry.libraryKey();
+            if (key == null || !KEY.matcher(key).matches()) {
+                problems.add("Library key '" + key + "' must be 2-63 lowercase letters, digits or dashes.");
+                continue;
+            }
+            if (!keys.add(key)) problems.add("Library key " + key + " appears twice.");
+            if (entry.displayName() == null || entry.displayName().isBlank()) problems.add(key + ": a display name is required.");
+            if (entry.versionScheme() == null) problems.add(key + ": a version scheme is required.");
+            if ((entry.purlType() == null) != (entry.purlName() == null)) problems.add(key + ": give both the purl type and name.");
+            if (entry.purlType() != null && !purls.add(lower(entry.purlType()) + "/" + lower(entry.purlName()))) {
+                problems.add(key + ": package " + entry.purlType() + "/" + entry.purlName() + " is already listed.");
+            }
+            if (entry.purlType() == null && entry.cpeProduct() == null) problems.add(key + ": give a purl or a CPE product to match on.");
+            boolean anyVersion = entry.mlKemMinVersion() != null || entry.mlDsaMinVersion() != null
+                    || entry.slhDsaMinVersion() != null || entry.hybridTlsMinVersion() != null;
+            if (!entry.pqcSupported() && anyVersion) problems.add(key + ": a library without PQC support lists no minimum versions.");
+            if (!https(entry.sourceUrl())) problems.add(key + ": the source must be an https URL.");
+            if (entry.reviewedAt() == null || entry.reviewedAt().isAfter(LocalDate.now().plusDays(1))) {
+                problems.add(key + ": the review date is required and cannot be in the future.");
+            }
+        }
+        if (!problems.isEmpty()) throw new IllegalArgumentException(String.join(" ", problems));
+    }
+
+    public List<Override> overrides(Tenant tenant) {
+        return jdbc.query("""
+                select purl_name, status, note, updated_by, updated_at, ml_kem_min_version, ml_dsa_min_version,
+                       slh_dsa_min_version, hybrid_tls_min_version
+                  from crypto_library_overrides where tenant_id = ? order by purl_name
+                """, (rs, row) -> new Override(rs.getString(1), OverrideStatus.valueOf(rs.getString(2)), rs.getString(3),
+                rs.getString(4), rs.getTimestamp(5).toInstant(), rs.getString(6), rs.getString(7), rs.getString(8),
+                rs.getString(9)), tenant.getId());
+    }
+
+    /** Replaces the tenant's overrides. The purl name is the package's namespace/name, lowercased. */
+    @Transactional
+    public List<Override> replaceOverrides(Tenant tenant, List<Override> overrides, String actor) {
+        Set<String> seen = new HashSet<>();
+        for (Override override : overrides) {
+            String name = lower(override.purlName());
+            if (name == null || name.length() > 200) throw new IllegalArgumentException("Each override names a package (at most 200 characters).");
+            if (override.status() == null) throw new IllegalArgumentException("Override " + name + " needs a status.");
+            if (override.note() != null && override.note().length() > 500) throw new IllegalArgumentException("Notes are at most 500 characters.");
+            if (!seen.add(name)) throw new IllegalArgumentException("Package " + name + " is overridden twice.");
+            for (String version : new String[] {override.mlKemMinVersion(), override.mlDsaMinVersion(), override.slhDsaMinVersion(),
+                    override.hybridTlsMinVersion()}) {
+                if (blank(version) == null) continue;
+                if (override.status() != OverrideStatus.PQC_READY) {
+                    throw new IllegalArgumentException("Override " + name + ": minimum versions apply only to a PQC-ready status.");
+                }
+                if (version.trim().length() > 64) throw new IllegalArgumentException("Override " + name + ": a version is at most 64 characters.");
+            }
+        }
+        jdbc.update("delete from crypto_library_overrides where tenant_id = ?", tenant.getId());
+        for (Override override : overrides) {
+            jdbc.update("""
+                    insert into crypto_library_overrides (tenant_id, purl_name, status, note, updated_by, updated_at,
+                        ml_kem_min_version, ml_dsa_min_version, slh_dsa_min_version, hybrid_tls_min_version)
+                    values (?, ?, ?, ?, ?, now(), ?, ?, ?, ?)
+                    """, tenant.getId(), lower(override.purlName()), override.status().name(), blank(override.note()), actor,
+                    blank(override.mlKemMinVersion()), blank(override.mlDsaMinVersion()), blank(override.slhDsaMinVersion()),
+                    blank(override.hybridTlsMinVersion()));
+        }
+        return overrides(tenant);
+    }
+
+    /**
+     * The PQC position of one library version against the catalog and the tenant's overrides. Returns
+     * empty when the package is not a known cryptographic library (and no override names it).
+     */
+    public static Optional<Assessment> assess(String purl, String fallbackName, String version, List<Entry> catalog,
+                                              List<Override> overrides) {
+        Optional<Purl> parsed = Purl.parse(purl);
+        String name = parsed.map(Purl::name).orElse(lower(fallbackName));
+        String resolvedVersion = version != null ? version : parsed.map(Purl::version).orElse(null);
+        if (name == null) return Optional.empty();
+        for (Override override : overrides) {
+            if (!override.purlName().equals(name)) continue;
+            return switch (override.status()) {
+                case NOT_CRYPTO -> Optional.empty();
+                case PQC_READY -> Optional.of(assessReadyOverride(name, resolvedVersion, override));
+                case UPGRADE_NEEDED -> Optional.of(new Assessment(name, resolvedVersion, LibraryStatus.UPGRADE_NEEDED,
+                        "Marked as needing an upgrade by your workspace" + note(override), null, null));
+            };
+        }
+        Optional<Entry> match = catalog.stream().filter(entry -> parsed.isPresent()
+                ? parsed.get().type().equals(entry.purlType()) && name.equals(entry.purlName())
+                : entry.cpeProduct() != null && name.equals(entry.cpeProduct())).findFirst();
+        if (match.isEmpty()) return Optional.empty();
+        Entry entry = match.get();
+        if (!entry.pqcSupported()) {
+            return Optional.of(new Assessment(entry.displayName(), resolvedVersion, LibraryStatus.UPGRADE_NEEDED,
+                    entry.displayName() + " has no post-quantum algorithms; replace it for key establishment and signatures.",
+                    null, entry.libraryKey()));
+        }
+        String ready = entry.readyVersion();
+        if (entry.versionScheme() == VersionScheme.NONE || ready == null) {
+            return Optional.of(new Assessment(entry.displayName(), resolvedVersion, LibraryStatus.UNKNOWN,
+                    entry.displayName() + " is not versioned; confirm the build includes ML-KEM.", ready, entry.libraryKey()));
+        }
+        if (resolvedVersion == null) {
+            return Optional.of(new Assessment(entry.displayName(), null, LibraryStatus.UNKNOWN,
+                    "The version is not recorded; " + entry.displayName() + " supports ML-KEM from " + ready + ".",
+                    ready, entry.libraryKey()));
+        }
+        if (VersionUtil.compare(resolvedVersion, ready) >= 0) {
+            return Optional.of(new Assessment(entry.displayName(), resolvedVersion, LibraryStatus.OK,
+                    entry.displayName() + " " + resolvedVersion + " supports ML-KEM.", ready, entry.libraryKey()));
+        }
+        return Optional.of(new Assessment(entry.displayName(), resolvedVersion, LibraryStatus.UPGRADE_NEEDED,
+                "Upgrade " + entry.displayName() + " from " + resolvedVersion + " to " + ready + " or later for ML-KEM.",
+                ready, entry.libraryKey()));
+    }
+
+    /** A PQC-ready override is plain, or PQC-ready only from the tenant's own minimum version. */
+    private static Assessment assessReadyOverride(String name, String version, Override override) {
+        String ready = override.readyVersion();
+        if (ready == null) {
+            return new Assessment(name, version, LibraryStatus.OK, "Marked PQC-ready by your workspace" + note(override), null, null);
+        }
+        if (version == null) {
+            return new Assessment(name, null, LibraryStatus.UNKNOWN,
+                    "The version is not recorded; your workspace marks " + name + " PQC-ready from " + ready + ".", ready, null);
+        }
+        if (VersionUtil.compare(version, ready) >= 0) {
+            return new Assessment(name, version, LibraryStatus.OK,
+                    "Your workspace marks " + name + " " + version + " PQC-ready (from " + ready + ").", ready, null);
+        }
+        return new Assessment(name, version, LibraryStatus.UPGRADE_NEEDED,
+                "Upgrade " + name + " from " + version + " to " + ready + " or later; your workspace marks it PQC-ready from there.",
+                ready, null);
+    }
+
+    private static boolean sameContent(Entry a, Entry b) {
+        return java.util.Objects.equals(a.displayName(), b.displayName()) && java.util.Objects.equals(a.purlType(), lower(b.purlType()))
+                && java.util.Objects.equals(a.purlName(), lower(b.purlName())) && java.util.Objects.equals(a.cpeVendor(), lower(b.cpeVendor()))
+                && java.util.Objects.equals(a.cpeProduct(), lower(b.cpeProduct())) && a.versionScheme() == b.versionScheme()
+                && java.util.Objects.equals(a.mlKemMinVersion(), blank(b.mlKemMinVersion()))
+                && java.util.Objects.equals(a.mlDsaMinVersion(), blank(b.mlDsaMinVersion()))
+                && java.util.Objects.equals(a.slhDsaMinVersion(), blank(b.slhDsaMinVersion()))
+                && java.util.Objects.equals(a.hybridTlsMinVersion(), blank(b.hybridTlsMinVersion()))
+                && a.pqcSupported() == b.pqcSupported() && java.util.Objects.equals(a.sourceUrl(), b.sourceUrl())
+                && java.util.Objects.equals(a.reviewedAt(), b.reviewedAt()) && java.util.Objects.equals(a.note(), blank(b.note()));
+    }
+
+    private static String note(Override override) {
+        return override.note() == null ? "." : ": " + override.note();
+    }
+
+    private static boolean https(String url) {
+        try {
+            URI uri = URI.create(url == null ? "" : url.trim());
+            return "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private static String lower(String value) {
+        return value == null || value.isBlank() ? null : value.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static String blank(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+}

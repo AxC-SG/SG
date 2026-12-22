@@ -13,6 +13,8 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -62,7 +64,7 @@ public class CbomComponent {
 
     @Enumerated(EnumType.STRING)
     @Column(name = "asset_type", nullable = false, length = 60)
-    private CbomAssetType assetType = CbomAssetType.UNKNOWN;
+    private CbomAssetType assetType;
 
     @Column(name = "component_type")
     private String componentType;
@@ -76,7 +78,64 @@ public class CbomComponent {
     private Integer keySize;
 
     private String curve;
+    private String mode;
     private String padding;
+    private String oid;
+
+    @JdbcTypeCode(SqlTypes.ARRAY)
+    @Column(name = "crypto_functions", columnDefinition = "text[]")
+    private String[] cryptoFunctions = new String[0];
+
+    @Column(name = "classical_security_level")
+    private Integer classicalSecurityLevel;
+
+    @Column(name = "nist_quantum_security_level")
+    private Integer nistQuantumSecurityLevel;
+
+    @Column(name = "algorithm_family")
+    private String algorithmFamily;
+
+    @Column(name = "certificate_format")
+    private String certificateFormat;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "cipher_suites", columnDefinition = "jsonb")
+    private String cipherSuites;
+
+    @Column(name = "library_purl")
+    private String libraryPurl;
+
+    @Column(name = "library_version")
+    private String libraryVersion;
+
+    @Column(name = "execution_environment")
+    private String executionEnvironment;
+
+    @Column(name = "implementation_platform")
+    private String implementationPlatform;
+
+    @JdbcTypeCode(SqlTypes.ARRAY)
+    @Column(name = "certification_levels", columnDefinition = "text[]")
+    private String[] certificationLevels = new String[0];
+
+    /** The identifier a key, secret or token declares for itself (relatedCryptoMaterialProperties.id). */
+    @Column(name = "material_id")
+    private String materialId;
+
+    @Column(name = "serial_number")
+    private String serialNumber;
+
+    /** The referenced algorithm component (certificate signature algorithm or key-material algorithm). */
+    @ManyToOne
+    @JoinColumn(name = "algorithm_ref_id")
+    private CbomComponent algorithmRef;
+
+    /** Derived by the classifier (B2). Null until the classifier has run. */
+    @Column(name = "crypto_function_class", length = 32)
+    private String cryptoFunctionClass;
+
+    @Column(name = "quantum_class", length = 32)
+    private String quantumClass;
 
     @Column(name = "protocol_version")
     private String protocolVersion;
@@ -101,15 +160,6 @@ public class CbomComponent {
 
     private String issuer;
     private String subject;
-
-    @Column(name = "serial_number")
-    private String serialNumber;
-
-    @Column(name = "signature_algorithm")
-    private String signatureAlgorithm;
-
-    @Column(name = "key_usage")
-    private String keyUsage;
 
     @Column(name = "risk_score")
     private BigDecimal riskScore;
@@ -155,8 +205,44 @@ public class CbomComponent {
     public void setKeySize(Integer keySize) { this.keySize = keySize; }
     public String getCurve() { return curve; }
     public void setCurve(String curve) { this.curve = curve; }
+    public String getMode() { return mode; }
+    public void setMode(String mode) { this.mode = mode; }
     public String getPadding() { return padding; }
     public void setPadding(String padding) { this.padding = padding; }
+    public String getExecutionEnvironment() { return executionEnvironment; }
+    public void setExecutionEnvironment(String executionEnvironment) { this.executionEnvironment = executionEnvironment; }
+    public String getImplementationPlatform() { return implementationPlatform; }
+    public void setImplementationPlatform(String implementationPlatform) { this.implementationPlatform = implementationPlatform; }
+    public String[] getCertificationLevels() { return certificationLevels.clone(); }
+    public void setCertificationLevels(String[] levels) { this.certificationLevels = levels == null ? new String[0] : levels.clone(); }
+    public String getMaterialId() { return materialId; }
+    public void setMaterialId(String materialId) { this.materialId = materialId; }
+    public String getSerialNumber() { return serialNumber; }
+    public void setSerialNumber(String serialNumber) { this.serialNumber = serialNumber; }
+    public String getOid() { return oid; }
+    public void setOid(String oid) { this.oid = oid; }
+    public String[] getCryptoFunctions() { return cryptoFunctions.clone(); }
+    public void setCryptoFunctions(String[] cryptoFunctions) { this.cryptoFunctions = cryptoFunctions == null ? new String[0] : cryptoFunctions.clone(); }
+    public Integer getClassicalSecurityLevel() { return classicalSecurityLevel; }
+    public void setClassicalSecurityLevel(Integer value) { this.classicalSecurityLevel = value; }
+    public Integer getNistQuantumSecurityLevel() { return nistQuantumSecurityLevel; }
+    public void setNistQuantumSecurityLevel(Integer value) { this.nistQuantumSecurityLevel = value; }
+    public String getAlgorithmFamily() { return algorithmFamily; }
+    public void setAlgorithmFamily(String algorithmFamily) { this.algorithmFamily = algorithmFamily; }
+    public String getCertificateFormat() { return certificateFormat; }
+    public void setCertificateFormat(String certificateFormat) { this.certificateFormat = certificateFormat; }
+    public String getCipherSuites() { return cipherSuites; }
+    public void setCipherSuites(String cipherSuites) { this.cipherSuites = cipherSuites; }
+    public String getLibraryPurl() { return libraryPurl; }
+    public void setLibraryPurl(String libraryPurl) { this.libraryPurl = libraryPurl; }
+    public String getLibraryVersion() { return libraryVersion; }
+    public void setLibraryVersion(String libraryVersion) { this.libraryVersion = libraryVersion; }
+    public CbomComponent getAlgorithmRef() { return algorithmRef; }
+    public void setAlgorithmRef(CbomComponent algorithmRef) { this.algorithmRef = algorithmRef; }
+    public String getCryptoFunctionClass() { return cryptoFunctionClass; }
+    public void setCryptoFunctionClass(String value) { this.cryptoFunctionClass = value; }
+    public String getQuantumClass() { return quantumClass; }
+    public void setQuantumClass(String value) { this.quantumClass = value; }
     public String getProtocolVersion() { return protocolVersion; }
     public void setProtocolVersion(String protocolVersion) { this.protocolVersion = protocolVersion; }
     public String getState() { return state; }
@@ -179,12 +265,6 @@ public class CbomComponent {
     public void setIssuer(String issuer) { this.issuer = issuer; }
     public String getSubject() { return subject; }
     public void setSubject(String subject) { this.subject = subject; }
-    public String getSerialNumber() { return serialNumber; }
-    public void setSerialNumber(String serialNumber) { this.serialNumber = serialNumber; }
-    public String getSignatureAlgorithm() { return signatureAlgorithm; }
-    public void setSignatureAlgorithm(String signatureAlgorithm) { this.signatureAlgorithm = signatureAlgorithm; }
-    public String getKeyUsage() { return keyUsage; }
-    public void setKeyUsage(String keyUsage) { this.keyUsage = keyUsage; }
     public BigDecimal getRiskScore() { return riskScore; }
     public void setRiskScore(BigDecimal riskScore) { this.riskScore = riskScore; }
     public boolean isActive() { return active; }

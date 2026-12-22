@@ -12,6 +12,7 @@ import React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { ExceptionType, Finding } from '../features/findings/types';
+import { CryptoMigrationBlock } from '../features/cbom/CryptoMigrationBlock';
 import { pathForCbomComponent, pathForVulnRepoView, pathForInventoryHostAsset, pathForInventoryApplication, pathForInventoryViewWithSearch, type VulnerabilityIntelRouteView } from '../app/routes';
 import { ApiError, apiRequest, api } from '../api/client';
 import { AsyncSection } from '../components/AsyncSection';
@@ -1088,7 +1089,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
 
           {/* ── RIGHT: CVE + Remediation ──────────────────────────────── */}
           <div className="fd3-col fd3-col-right">
-            {isCryptoFinding ? (
+            {isCryptoFinding ? (<>
               <Panel title="Crypto finding">
                 <div className="fd3-kv-table">
                   <KVRow label="Type"><span className="status-badge status-badge--cbom">Crypto</span></KVRow>
@@ -1119,6 +1120,12 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                   {currentFinding.verificationEvidence && <KVRow label="Verification evidence">{currentFinding.verificationEvidence}</KVRow>}
                 </div>
               </Panel>
+              {typeof evidencePayload.cbomFindingId === 'string' && (
+                <Panel title="Migration">
+                  <CryptoMigrationBlock cbomFindingId={evidencePayload.cbomFindingId} findingId={currentFinding.id} />
+                </Panel>
+              )}
+              </>
             ) : (<>
             {currentFinding.malicious ? (
               <MaliciousPackagePanel finding={currentFinding} canAttest={canMutateFinding} onClosed={setCurrentFinding}

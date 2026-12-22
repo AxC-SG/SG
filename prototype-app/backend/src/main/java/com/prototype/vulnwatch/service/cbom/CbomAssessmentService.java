@@ -57,14 +57,14 @@ public class CbomAssessmentService {
         for(int index=0;index<items.size();index++){
             CbomComponent component=items.get(index);
             String base="/cryptoProperties/"+index;
-            if(component.getAssetType()==null||component.getAssetType()==CbomAssetType.UNKNOWN)
+            if(component.getAssetType()==null)
                 validation.add(issue(tenant,run,"CBOM_ASSET_TYPE_UNKNOWN","WARNING",base+"/assetType","Cryptographic asset type is missing or unsupported."));
             expected++; present+=claim(tenant,run,claims,component,base+"/name",component.getName(),"Component identity is declared.");
-            switch(component.getAssetType()==null?CbomAssetType.UNKNOWN:component.getAssetType()){
+            if(component.getAssetType()!=null) switch(component.getAssetType()){
                 case ALGORITHM,PROTOCOL -> {expected++;present+=claim(tenant,run,claims,component,base+"/primitive",component.getPrimitive(),"Cryptographic primitive is declared.");}
                 case CERTIFICATE -> {expected++;present+=claim(tenant,run,claims,component,base+"/notAfter",component.getNotAfter(),"Certificate expiry is declared.");}
                 case RELATED_CRYPTO_MATERIAL -> {expected++;present+=claim(tenant,run,claims,component,base+"/usedIn",component.getUsedIn(),"Material usage is declared.");}
-                case UNKNOWN -> { }
+                case LIBRARY -> { }
             }
         }
         if(items.isEmpty()) validation.add(issue(tenant,run,"CBOM_EMPTY","ERROR","/cryptoProperties","No cryptographic assets were available for assessment."));

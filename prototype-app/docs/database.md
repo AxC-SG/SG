@@ -1458,14 +1458,14 @@ Tables below were added after the sections above were written and are documented
 
 **`cbom_components`** (tenant schema) — Cryptographic components from CBOM documents per asset: algorithm/primitive, key size, curve, protocol, certificate fields, risk score, active flag, stable `component_fingerprint`.
 
-- Columns: `id` uuid*, `tenant_id` uuid*, `asset_id` uuid, `source_bom_id` uuid*, `bom_ref` text, `component_fingerprint` text*, `name` text*, `description` text, `asset_type` varchar(60)*, `component_type` text, `primitive` text, `parameter_set_identifier` text, `key_size` integer, `curve` text, `padding` text, `protocol_version` text, `state` text, `format` text, `storage_location` text, `transmission` text, `sensitivity` text, `used_in` text, `not_before` date, `not_after` date, `issuer` text, `subject` text, `serial_number` text, `signature_algorithm` text, `key_usage` text, `risk_score` numeric(4,2), `active` boolean* = true, `created_at` timestamptz*, `updated_at` timestamptz*
+- Columns: `id` uuid*, `tenant_id` uuid*, `asset_id` uuid, `source_bom_id` uuid*, `bom_ref` text, `component_fingerprint` text*, `name` text*, `description` text, `asset_type` varchar(60)*, `component_type` text, `primitive` text, `parameter_set_identifier` text, `key_size` integer, `curve` text, `padding` text, `protocol_version` text, `state` text, `format` text, `storage_location` text, `transmission` text, `sensitivity` text, `used_in` text, `not_before` date, `not_after` date, `issuer` text, `subject` text, `risk_score` numeric(4,2), `active` boolean* = true, `created_at` timestamptz*, `updated_at` timestamptz*, and from tenant V110 `oid` text, `mode` text, `crypto_functions` text[]* = '{}', `classical_security_level` integer, `nist_quantum_security_level` integer, `algorithm_family` text, `certificate_format` text, `cipher_suites` jsonb, `library_purl` text, `library_version` text, `algorithm_ref_id` uuid (→ `cbom_components.id`, ON DELETE SET NULL), `crypto_function_class` varchar(32) (`KEY_ESTABLISHMENT`, `SIGNATURE`, `ENCRYPTION`, `HASH_MAC`, `OTHER`), `quantum_class` varchar(32) (`CLASSICALLY_WEAK`, `QUANTUM_VULNERABLE`, `HYBRID`, `PQC`, `QUANTUM_SAFE_SYMMETRIC`, `UNKNOWN`). V110 dropped `serial_number`, `key_usage` and `signature_algorithm`; `asset_type` is `ALGORITHM`, `CERTIFICATE`, `PROTOCOL`, `RELATED_CRYPTO_MATERIAL` or `LIBRARY`
 - PK: `id`
 - Unique: `tenant_id, source_bom_id, component_fingerprint`
 - FK: `asset_id` → `assets.id`, `source_bom_id` → `bom_ingestion_records.id`, `tenant_id` → `tenants.id`
 
 **`cbom_risk_findings`** (tenant schema) — Rule-driven crypto risk findings per CBOM component (`rule_id`/`rule_version`, `finding_fingerprint`, risk class, severity, evidence, status, first/last seen, withdrawal).
 
-- Columns: `id` uuid*, `tenant_id` uuid*, `cbom_component_id` uuid*, `rule_id` varchar(100)*, `rule_version` varchar(20)* = '1', `finding_fingerprint` text*, `risk_class` varchar(80)*, `severity` varchar(20)*, `title` text*, `detail` text, `evidence` jsonb, `recommendation` text, `status` varchar(20)* = 'OPEN', `first_seen_at` timestamptz*, `last_seen_at` timestamptz*, `resolved_at` timestamptz, `created_at` timestamptz*, `evidence_state` varchar(24)*, `withdrawn_at` timestamptz
+- Columns: `id` uuid*, `tenant_id` uuid*, `cbom_component_id` uuid*, `rule_id` varchar(100)*, `rule_version` varchar(20)* = '1', `finding_fingerprint` text*, `risk_class` varchar(80)*, `severity` varchar(20)*, `title` text*, `detail` text, `evidence` jsonb, `recommendation` text, `status` varchar(20)* = 'OPEN', `first_seen_at` timestamptz*, `last_seen_at` timestamptz*, `resolved_at` timestamptz, `created_at` timestamptz*, `evidence_state` varchar(24)*, `withdrawn_at` timestamptz, and from tenant V111 `due_date` date, `profile_id` varchar(64), `recommended_replacement` varchar(300) (stamped by `CbomDeadlineService` from the tenant's PQC profile)
 - PK: `id`
 - Unique: `tenant_id, cbom_component_id, finding_fingerprint`
 - FK: `cbom_component_id` → `cbom_components.id`, `tenant_id` → `tenants.id`
@@ -1476,6 +1476,40 @@ Tables below were added after the sections above were written and are documented
 - PK: `id`
 - Unique: `tenant_id, asset_id`
 - FK: `asset_id` → `assets.id`, `last_source_bom_id` → `bom_ingestion_records.id`, `tenant_id` → `tenants.id`
+
+### CBOM PQC readiness (platform V52, tenant V111–V112)
+
+**`platform.pqc_policy_profiles`** (platform schema) — PQC policy profiles: NIST IR 8547, CNSA 2.0 and a custom profile. Read by every tenant, written by migrations only.
+
+- Columns: `profile_id` text*, `name` text*, `profile_version` integer*, `citation_url` text, `description` text, `deadlines` jsonb* (per function `deprecateAfter`/`disallowAfter`), `minimum_classical_bits` integer* (1024–16384), `hndl_secrecy_years` integer*, `custom` boolean* = false
+- PK: `profile_id`
+
+**`platform.crypto_library_catalog`** (platform schema) — First release of each common cryptographic library with ML-KEM, ML-DSA, SLH-DSA and hybrid TLS. Edited by platform owners (`/api/platform/crypto-library-catalog`); never holds tenant data.
+
+- Columns: `library_key` text*, `display_name` text*, `purl_type` text, `purl_name` text, `cpe_vendor` text, `cpe_product` text, `version_scheme` varchar(16)* (`SEMVER`, `NONE`), `ml_kem_min_version` text, `ml_dsa_min_version` text, `slh_dsa_min_version` text, `hybrid_tls_min_version` text, `pqc_supported` boolean*, `source_url` text* (https), `reviewed_at` date*, `catalog_version` integer* = 1, `note` text, `updated_at` timestamptz*
+- PK: `library_key`; checks: purl type and name together, a purl name or CPE product, no minimum versions when unsupported
+
+**`cbom_policy_selection`** (tenant schema, V111) — The tenant's PQC profile, tighten-only overrides and maximum evidence age. No FK to the platform profile; the selection is validated in code.
+
+- Columns: `tenant_id` uuid*, `profile_id` text*, `profile_version` integer*, `overrides` jsonb* = '{}', `max_evidence_age_days` integer* = 90 (7–730), `updated_by` varchar(255), `updated_at` timestamptz*
+- PK: `tenant_id`; FORCE RLS, `tenant_isolation`
+
+**`crypto_library_overrides`** (tenant schema, V111) — Tenant statements about in-house libraries and forks.
+
+- Columns: `tenant_id` uuid*, `purl_name` varchar(200)* (lowercase), `status` varchar(20)* (`PQC_READY`, `UPGRADE_NEEDED`, `NOT_CRYPTO`), `note` varchar(500), `updated_by` varchar(255), `updated_at` timestamptz*
+- PK: `tenant_id, purl_name`; FORCE RLS, `tenant_isolation`
+
+**`cbom_application_readiness`** (tenant schema, V112) — One PQC readiness row per application, written only by `CbomApplicationReadinessService`.
+
+- Columns: `tenant_id` uuid*, `asset_id` uuid* (→ `assets.id`, ON DELETE CASCADE), `state` varchar(24)* (`NO_CRYPTO_EVIDENCE`, `QUANTUM_VULNERABLE`, `IN_TRANSITION`, `PQC_READY`), `no_evidence_reason` varchar(40) (`NO_CBOM`, `CRYPTO_LIBRARIES_WITHOUT_CBOM`), `function_counts` jsonb* (function class → quantum class → count), `vulnerable_key_establishment` integer*, `vulnerable_signature` integer*, `weak_algorithms` integer*, `hndl_exposed` boolean*, `confidence`/`completeness`/`coverage` smallint* (0–100), `freshness_days` integer, `next_deadline` date, `blocker_count` integer*, `blockers` jsonb*, `library_status` varchar(16)* (`OK`, `UPGRADE_NEEDED`, `UNKNOWN`, `NONE`), `libraries` jsonb*, `source_bom_ids` uuid[]*, `newest_cbom_at` timestamptz, `profile_id` varchar(64), `profile_version` integer, `computed_at` timestamptz*
+- PK: `tenant_id, asset_id`; indexes on state, next deadline, HNDL (partial) and `computed_at`; FORCE RLS, `tenant_isolation`
+
+**`cbom_readiness_snapshots`** (tenant schema, V112) — Daily readiness counts per department and state for the trend, replaced each day by `CbomReadinessReconcileJob`.
+
+- Columns: `tenant_id` uuid*, `snapshot_date` date*, `department` text* = '', `state` varchar(24)*, `applications` integer*, `hndl_exposed` integer* = 0
+- PK: `tenant_id, snapshot_date, department, state`; FORCE RLS, `tenant_isolation`
+
+V112 also adds `assets.data_secrecy_years` smallint (0–100), the years the data an application protects must stay secret.
 
 ### AI Security connectors and artifact integrity
 
@@ -1852,7 +1886,7 @@ There are **two independent Flyway migration lines**, never applied by the same 
 
 Platform V35–V44 and tenant V97–V103 keep the numbers main first applied them under. The BOM/findings integration's migrations follow as platform V45–V51 (feed recovery, candidate evidence, full source fields) and tenant V104–V109 (BOM evaluation jobs, application component findings, finding automation). A December 16 merge had renumbered the applied ones; databases migrated with that numbering must be rebuilt.
 
-Current latest: platform `V51__preserve_full_intelligence_source_fields.sql` and tenant `V109__finding_automation_incidents.sql`, each following its own immutable V1 baseline. The next platform migration is V52 and the next tenant migration is V110. Tenant request compatibility is V109–V109. Startup/readiness also require the retained platform work structures, the V6 waiting-state constraint, the schedule-occurrence index and the reviewed-intelligence structures; this structural check does not certify deployed migration history or rollback compatibility.
+Current latest: platform `V52__crypto_library_catalog_and_pqc_profiles.sql` and tenant `V112__cbom_application_readiness.sql`, each following its own immutable V1 baseline. The next platform migration is V53 and the next tenant migration is V113. Tenant request compatibility is V112–V112. Startup/readiness also require the retained platform work structures, the V6 waiting-state constraint, the schedule-occurrence index and the reviewed-intelligence structures; this structural check does not certify deployed migration history or rollback compatibility.
 
 **Rollout mechanics** (`TenantSchemaMigrationService.migrateAll()`, mirrored by `ProductionBootstrapCli` for the standalone production bootstrap path):
 1. Hold a Postgres advisory lock (`scout-tenant-schema-migrator` / `scout-production-bootstrap`, 30s timeout) so only one migration run proceeds at a time.

@@ -22,6 +22,7 @@ public class BomIngestExceptionHandler {
         payload.put("timestamp", Instant.now());
         payload.put("code", ex.code());
         payload.put("error", ex.getMessage());
+        if (!ex.issues().isEmpty()) payload.put("issues", ex.issues());
         return ResponseEntity.status(ex.status()).body(payload);
     }
 }

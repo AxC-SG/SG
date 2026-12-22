@@ -47,7 +47,7 @@ class CbomRuleRolloutReconcilerTest {
     @Mock CbomRuleConfigurationRepository configs;
     @Mock CbomRuleLifecycleStore lifecycle;
     @Mock CbomRuleRolloutLeaseStore leases;
-    @Mock CbomAssessmentBackfillService backfill;
+    @Mock CbomReassessmentEnqueuer reassessment;
     @Mock BomIngestionRecordRepository boms;
     @Mock TenantService tenants;
     @Mock TenantSchemaExecutionService schemas;
@@ -62,7 +62,7 @@ class CbomRuleRolloutReconcilerTest {
     void setUp() {
         registry = new CbomRulePackageRegistry(new ObjectMapper(), new DefaultResourceLoader(), "classpath:cbom-rules-test/index.json", "");
         CbomRulePackageService packages = new CbomRulePackageService(configs, registry);
-        reconciler = new CbomRuleRolloutReconciler(registry, packages, configs, lifecycle, leases, backfill, boms, tenants,
+        reconciler = new CbomRuleRolloutReconciler(registry, packages, configs, lifecycle, leases, reassessment, boms, tenants,
                 schemas, transactions, audit, new ObjectMapper());
         reconciler.setClock(Clock.fixed(NOW, ZoneOffset.UTC));
         lenient().when(configs.findById(any())).thenAnswer(inv -> Optional.ofNullable(stored.get(inv.<UUID>getArgument(0))));
@@ -127,7 +127,7 @@ class CbomRuleRolloutReconcilerTest {
         when(leases.acquire(eq("test-pack@1.3.0"), anyString(), eq("CANARY"), anyLong()))
                 .thenReturn(Optional.of(new CbomRuleRolloutLeaseStore.Lease("test-pack@1.3.0", "CANARY", null, null)));
         when(leases.commitCursor(anyString(), anyString(), any(), anyInt(), anyLong())).thenReturn(true);
-        when(backfill.start(any(), anyString(), any())).thenReturn(new CbomAssessmentBackfillService.BackfillStart(0, null));
+        when(reassessment.enqueue(any(), anyString(), anyInt())).thenReturn(0);
 
         var summary = reconciler.rollout();
 
@@ -147,7 +147,7 @@ class CbomRuleRolloutReconcilerTest {
         when(tenants.listActiveTenants()).thenReturn(List.of(only));
         when(leases.acquire(anyString(), anyString(), anyString(), anyLong()))
                 .thenReturn(Optional.of(new CbomRuleRolloutLeaseStore.Lease("test-pack@1.3.0", "CANARY", null, null)));
-        when(backfill.start(only, "cbom-rule-rollout", 3)).thenReturn(new CbomAssessmentBackfillService.BackfillStart(3, null));
+        when(reassessment.enqueue(only, "cbom-rule-rollout", 3)).thenReturn(3);
 
         var summary = reconciler.rollout();
 
@@ -163,7 +163,7 @@ class CbomRuleRolloutReconcilerTest {
         when(leases.acquire(anyString(), anyString(), anyString(), anyLong()))
                 .thenReturn(Optional.of(new CbomRuleRolloutLeaseStore.Lease("test-pack@1.3.0", "CANARY", null, null)));
         when(leases.commitCursor(anyString(), anyString(), any(), anyInt(), anyLong())).thenReturn(false);
-        when(backfill.start(any(), anyString(), any())).thenReturn(new CbomAssessmentBackfillService.BackfillStart(0, null));
+        when(reassessment.enqueue(any(), anyString(), anyInt())).thenReturn(0);
 
         assertThat(reconciler.rollout().tenantsVisited()).isEqualTo(1);
         verify(leases, never()).completePass(anyString(), anyString());
@@ -178,60 +178,6 @@ class CbomRuleRolloutReconcilerTest {
         when(leases.acquire(anyString(), anyString(), anyString(), anyLong()))
                 .thenReturn(Optional.of(new CbomRuleRolloutLeaseStore.Lease("test-pack@1.3.0", "CANARY", null, "CANARY")));
         assertThat(reconciler.rollout().tenantsVisited()).isZero();
-    }
-
-    @Test
-    void pinnedLifecycleNotifiesRequiresUpgradeThenForcesCompatibleUpgrade() {
-        UUID id = UUID.randomUUID();
-        CbomRuleConfiguration pinned = config(id, "PINNED", "1.0.0");
-        pinned.setParametersJson("{\"x\":4}");
-        stored.put(id, pinned);
-        reconciler.setForcedUpgradeGraceDays(30);
-
-        // 1.0.0 deprecated 2026-01-01 and retired 2026-04-15: the first sweep gives the final notice.
-        assertThat(reconciler.applyLifecycle(tenant(id), NOW)).isEqualTo("UPGRADE_REQUIRED");
-        assertThat(pinned.getPinState()).isEqualTo("UPGRADE_REQUIRED");
-        assertThat(reconciler.applyLifecycle(tenant(id), NOW.plusSeconds(86_400))).isEqualTo("NONE");
-
-        assertThat(reconciler.applyLifecycle(tenant(id), NOW.plusSeconds(31L * 86_400))).isEqualTo("FORCED_UPGRADE");
-        assertThat(pinned.getPinnedVersion()).isEqualTo("1.2.0");
-        assertThat(pinned.getPinState()).isEqualTo("CURRENT");
-        assertThat(pinned.getParametersJson()).isEqualTo("{\"x\":4}");
-        verify(lifecycle).recordHistory(eq(id), eq("test-pack"), eq("FORCED_UPGRADE"), eq("1.0.0"), eq("1.2.0"), eq("PINNED"),
-                eq(CbomRuleRolloutReconciler.SYSTEM_ACTOR), anyString(), anyString(), anyString());
-        verify(audit).record(eq("cbom.rules.forced_upgrade"), eq("tenant"), eq(id.toString()), anyString());
-    }
-
-    @Test
-    void forcedUpgradeFailsClosedWithoutResettingParametersWhenNothingIsCompatible() {
-        UUID id = UUID.randomUUID();
-        CbomRuleConfiguration pinned = config(id, "PINNED", "1.0.0");
-        pinned.setParametersJson("{\"x\":11}");
-        pinned.setPinState("UPGRADE_REQUIRED");
-        pinned.setUpgradeRequiredAt(NOW.minusSeconds(60L * 86_400));
-        stored.put(id, pinned);
-
-        assertThat(reconciler.applyLifecycle(tenant(id), NOW)).isEqualTo("UNSUPPORTED");
-        assertThat(pinned.getPinState()).isEqualTo("UNSUPPORTED");
-        assertThat(pinned.getPinnedVersion()).isEqualTo("1.0.0");
-        assertThat(pinned.getParametersJson()).isEqualTo("{\"x\":11}");
-        CbomRulePackageService packages = new CbomRulePackageService(configs, registry);
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> packages.resolve(pinned, NOW))
-                .isInstanceOf(CbomRulePackageService.UnsupportedRulePackageException.class);
-        assertThat(reconciler.applyLifecycle(tenant(id), NOW)).isEqualTo("NONE");
-    }
-
-    @Test
-    void deprecatedButNotRetiredPinGetsOneNotice() {
-        var deprecating = registry("").find("test-pack", "1.0.0").orElseThrow();
-        UUID id = UUID.randomUUID();
-        stored.put(id, config(id, "PINNED", deprecating.version()));
-        Instant beforeRetirement = Instant.parse("2026-02-01T00:00:00Z");
-        assertThat(reconciler.applyLifecycle(tenant(id), beforeRetirement)).isEqualTo("DEPRECATION_NOTICE");
-        assertThat(stored.get(id).getPinState()).isEqualTo("DEPRECATED");
-        assertThat(reconciler.applyLifecycle(tenant(id), beforeRetirement.plusSeconds(3600))).isEqualTo("NONE");
-        verify(lifecycle).recordHistory(eq(id), eq("test-pack"), eq("DEPRECATION_NOTICE"), eq("1.0.0"), isNull(), eq("PINNED"),
-                anyString(), anyString(), isNull(), isNull());
     }
 
     @Test
