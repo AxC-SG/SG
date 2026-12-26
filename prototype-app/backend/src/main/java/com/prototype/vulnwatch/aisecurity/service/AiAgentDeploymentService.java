@@ -60,6 +60,7 @@ public class AiAgentDeploymentService {
                        and s.resource_family = case a.native_kind
                            when 'AWS_BEDROCK_AGENT' then 'BEDROCK_AGENT_ROUTES'
                            when 'AWS_AGENTCORE_RUNTIME' then 'AWS_AGENTCORE_RUNTIMES'
+                           when 'AWS_AGENTCORE_HARNESS' then 'AWS_AGENTCORE_HARNESSES'
                            when 'AZURE_FOUNDRY_AGENTS' then 'AZURE_FOUNDRY_AGENT_ROUTES'
                            when 'AZURE_CLASSIC_FOUNDRY_AGENTS' then 'AZURE_CLASSIC_FOUNDRY_AGENT_ROUTES'
                            when 'MICROSOFT_COPILOT' then 'COPILOT_STUDIO' end
@@ -153,11 +154,13 @@ public class AiAgentDeploymentService {
     /** Connector/family setup actions remain informational and do not enter policy coverage gaps. */
     public void reconcileScope(com.prototype.vulnwatch.domain.Tenant tenant,
                                com.prototype.vulnwatch.aisecurity.model.AiSecurityContracts.ObservationEnvelopeV1 envelope) {
-        if (!Set.of("BEDROCK_AGENT_ROUTES", "AWS_AGENTCORE_RUNTIMES", "AZURE_FOUNDRY_AGENT_ROUTES", "COPILOT_STUDIO")
+        if (!Set.of("BEDROCK_AGENT_ROUTES", "AWS_AGENTCORE_RUNTIMES", "AWS_AGENTCORE_HARNESSES",
+                "AZURE_FOUNDRY_AGENT_ROUTES", "COPILOT_STUDIO")
                 .contains(envelope.resourceFamily())) return;
         String kind = switch (envelope.resourceFamily()) {
             case "BEDROCK_AGENT_ROUTES" -> "AWS_BEDROCK_AGENT";
             case "AWS_AGENTCORE_RUNTIMES" -> "AWS_AGENTCORE_RUNTIME";
+            case "AWS_AGENTCORE_HARNESSES" -> "AWS_AGENTCORE_HARNESS";
             case "COPILOT_STUDIO" -> "MICROSOFT_COPILOT";
             default -> "AZURE_FOUNDRY_AGENTS";
         };
@@ -230,7 +233,7 @@ public class AiAgentDeploymentService {
                 && Set.of("HAS_COMPONENT", "HAS_DEPLOYMENT", "HAS_ENDPOINT").contains(e.type()))
                 .map(Edge::target).distinct().sorted().filter(id -> {
                     Resource r = resources.get(id);
-                    return r != null && Set.of("AWS_BEDROCK_AGENT_ALIAS", "AWS_AGENTCORE_RUNTIME_ENDPOINT",
+                    return r != null && Set.of("AWS_BEDROCK_AGENT_ALIAS", "AWS_AGENTCORE_RUNTIME_ENDPOINT", "AWS_AGENTCORE_HARNESS_ENDPOINT",
                             "AZURE_FOUNDRY_AGENT_ROUTES", "AZURE_FOUNDRY_AGENT_ENDPOINT", "AZURE_CLASSIC_FOUNDRY_AGENT_DEPLOYMENT").contains(r.nativeKind());
                 }).toList();
         // A complete routing scope must have observed the agent identity (Bedrock emits versions instead).
@@ -271,7 +274,7 @@ public class AiAgentDeploymentService {
         if (!gaps.isEmpty()) return unverified(gaps.size() == 1 ? gaps.iterator().next() : Reason.INCOMPLETE_SCOPE, scope, ttl, routes);
         Reason reason = serving ? Reason.VERIFIED_SERVING_ROUTE : switch (agent.nativeKind()) {
             case "AWS_BEDROCK_AGENT" -> Reason.NO_ALIAS_ROUTE;
-            case "AWS_AGENTCORE_RUNTIME" -> Reason.NO_SERVING_ENDPOINT;
+            case "AWS_AGENTCORE_RUNTIME", "AWS_AGENTCORE_HARNESS" -> Reason.NO_SERVING_ENDPOINT;
             default -> routes.stream().map(id -> resources.get(id).attributes().path("status").asText()).distinct().count() > 1
                     || routes.stream().anyMatch(id -> resources.get(id).attributes().path("status").asText().equals("NO_SERVING_ROUTE"))
                     ? Reason.NO_SERVING_ROUTE : routes.stream().anyMatch(id -> resources.get(id).attributes().path("status").asText().equals("NO_ACTIVE_DEPLOYMENT"))

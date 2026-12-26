@@ -15,13 +15,11 @@ import com.prototype.vulnwatch.aisecurity.service.AiSecuritySyncRunFacade;
 import com.prototype.vulnwatch.aisecurity.service.AiGridBudgetService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridCapabilityService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridProviderCallCounter;
-import com.prototype.vulnwatch.aisecurity.service.AiGridRelationshipSemantics;
 import com.prototype.vulnwatch.aisecurity.service.AiGridRunMetricsService;
 import com.prototype.vulnwatch.aisecurity.service.AiSecurityDigestService;
 import com.prototype.vulnwatch.domain.SyncRun;
 import com.prototype.vulnwatch.domain.Tenant;
 import java.net.URLDecoder;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
@@ -81,18 +79,6 @@ import software.amazon.awssdk.services.bedrockagent.model.ListKnowledgeBasesRequ
 import software.amazon.awssdk.services.bedrockagent.model.ListFlowsRequest;
 import software.amazon.awssdk.services.bedrockagent.model.ListPromptsRequest;
 import software.amazon.awssdk.services.bedrockagentcorecontrol.BedrockAgentCoreControlClient;
-import software.amazon.awssdk.services.bedrockagentcorecontrol.model.GetGatewayRequest;
-import software.amazon.awssdk.services.bedrockagentcorecontrol.model.GetGatewayResponse;
-import software.amazon.awssdk.services.bedrockagentcorecontrol.model.GetGatewayTargetRequest;
-import software.amazon.awssdk.services.bedrockagentcorecontrol.model.GetAgentRuntimeRequest;
-import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListAgentRuntimeEndpointsRequest;
-import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListAgentRuntimeVersionsRequest;
-import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListAgentRuntimesRequest;
-import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListBrowsersRequest;
-import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListCodeInterpretersRequest;
-import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListGatewayTargetsRequest;
-import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListGatewaysRequest;
-import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListMemoriesRequest;
 import software.amazon.awssdk.services.iam.IamClient;
 import software.amazon.awssdk.services.iam.model.GetPolicyRequest;
 import software.amazon.awssdk.services.iam.model.GetPolicyVersionRequest;
@@ -101,8 +87,6 @@ import software.amazon.awssdk.services.iam.model.GetRoleRequest;
 import software.amazon.awssdk.services.iam.model.ListAttachedRolePoliciesRequest;
 import software.amazon.awssdk.services.iam.model.ListRolePoliciesRequest;
 import software.amazon.awssdk.services.lambda.LambdaClient;
-import software.amazon.awssdk.services.lambda.model.GetFunctionUrlConfigRequest;
-import software.amazon.awssdk.services.lambda.model.ResourceNotFoundException;
 import software.amazon.awssdk.services.macie2.Macie2Client;
 import software.amazon.awssdk.services.opensearchserverless.OpenSearchServerlessClient;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -137,7 +121,7 @@ public class AwsBedrockDiscoveryService {
             "BEDROCK_DEPLOYABLE_MODELS", "BEDROCK_INFERENCE_PROFILES", "BEDROCK_MODEL_CUSTOMIZATION_JOBS",
             "BEDROCK_PROMPTS", "BEDROCK_FLOWS", "IAM_GLOBAL", "LAMBDA_URLS",
             "BEDROCK_KNOWLEDGE_BASES", "BEDROCK_DATA_SOURCES", "BEDROCK_DATA_STORES",
-            "AWS_AGENTCORE_GATEWAYS", "AWS_AGENTCORE_GATEWAY_TARGETS", "AWS_AGENTCORE_RUNTIMES",
+            "AWS_AGENTCORE_GATEWAYS", "AWS_AGENTCORE_GATEWAY_TARGETS", "AWS_AGENTCORE_RUNTIMES", "AWS_AGENTCORE_HARNESSES",
             "AWS_AGENTCORE_BROWSERS", "AWS_AGENTCORE_CODE_INTERPRETERS", "AWS_AGENTCORE_MEMORIES",
             "S3_EXPOSURE", "S3_ENCRYPTION", "AWS_VECTOR_STORES", "AWS_VECTOR_STORE_ACCESS", "AWS_MACIE_PII", "BEDROCK_GUARDRAILS", "BEDROCK_INVOCATION_LOGGING",
             "SAGEMAKER_DOMAINS", "SAGEMAKER_SPACES", "SAGEMAKER_MODELS", "SAGEMAKER_MODEL_REGISTRY", "SAGEMAKER_ENDPOINTS",
@@ -291,11 +275,13 @@ public class AwsBedrockDiscoveryService {
                 tenant, config, credentials, region, true, scopes);
         collectAgentRoutes(config, credentials, region, scopes);
         scopes.add(complete("BEDROCK_AGENT_DEFINITIONS", List.of(), List.of()));
-        collectLambdaUrls(config, credentials, region, agents, securityCorrelationVersions, scopes);
+        try (AwsLambdaUrlReader lambdaUrls = lambdaUrlReader(credentials, config.accountId())) {
+            // Gateways first: when only they use Lambda functions, their reads decide whether the permission is missing.
+            RuntimeException deniedUrl = collectAgentCore(tenant, config, credentials, region, lambdaUrls, scopes);
+            collectLambdaUrls(credentials, region, agents, securityCorrelationVersions, lambdaUrls, deniedUrl, scopes);
+        }
         collectKnowledgeBases(config, credentials, region, agents, securityCorrelationVersions, scopes);
         collectVectorStores(config, credentials, region, scopes);
-        collectAgentCoreGateways(config, credentials, region, scopes);
-        collectAgentCoreUtilities(config, credentials, region, scopes);
         collectGuardrails(config, credentials, region, agents, scopes);
         collectInvocationLogging(config, credentials, region, scopes);
         collectDeployableBedrockResources(config, credentials, region, scopes);
@@ -975,7 +961,7 @@ public class AwsBedrockDiscoveryService {
                         Map.of("confidence", "DIRECT", "sourceApi", "GetAgentActionGroup")));
                 if (hasText(lambdaArn)) {
                     artifacts.add(new ArtifactObservation(lambdaArn, "SUPPORTING_RESOURCE", "AWS_LAMBDA_FUNCTION",
-                            functionName(lambdaArn), Map.of("lambdaArn", lambdaArn)));
+                            AwsLambdaUrlReader.functionName(lambdaArn), Map.of("lambdaArn", lambdaArn)));
                     relationships.add(new RelationshipObservation(toolId, lambdaArn, "IMPLEMENTED_BY",
                             Map.of("confidence", "DIRECT", "evidence", Map.of(
                                     "sourceApi", "GetAgentActionGroup",
@@ -1145,45 +1131,59 @@ public class AwsBedrockDiscoveryService {
         });
     }
 
+    private AwsLambdaUrlReader lambdaUrlReader(AwsCredentialsProvider credentials, String accountId) {
+        return new AwsLambdaUrlReader(regionName -> LambdaClient.builder()
+                .region(Region.of(regionName)).credentialsProvider(credentials)
+                .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build(), accountId);
+    }
+
+    /** Functions that Bedrock agents' action groups call. Functions behind a gateway travel with the gateway's targets. */
     private void collectLambdaUrls(
-            ConnectorSecret config,
             AwsCredentialsProvider credentials,
             Region region,
             AgentContext agents,
             Map<String, List<String>> securityCorrelationVersions,
+            AwsLambdaUrlReader lambdaUrls,
+            RuntimeException deniedGatewayFunction,
             List<ScopePayload> scopes
     ) {
-        List<ArtifactObservation> artifacts = new ArrayList<>();
+        List<String> permissions = List.of("bedrock:ListAgentActionGroups", "bedrock:GetAgentActionGroup",
+                "lambda:GetFunctionUrlConfig");
         try (BedrockAgentClient bedrock = BedrockAgentClient.builder()
                 .region(region).credentialsProvider(credentials)
-                .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build();
-             LambdaClient lambda = LambdaClient.builder()
-                     .region(region).credentialsProvider(credentials)
-                     .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build()) {
+                .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build()) {
+            Set<String> functions = new java.util.LinkedHashSet<>();
             for (AgentFact agent : agents.facts().values()) {
-                List<String> lambdaArns = new ArrayList<>();
                 for (String version : securityCorrelationVersions.getOrDefault(agent.id(), List.of())) {
-                    lambdaArns.addAll(actionGroupLambdas(bedrock, agent.id(), version));
-                }
-                for (String lambdaArn : lambdaArns) {
-                    String authType;
-                    try {
-                        authType = lambda.getFunctionUrlConfig(GetFunctionUrlConfigRequest.builder()
-                                .functionName(functionName(lambdaArn)).build()).authTypeAsString();
-                    } catch (ResourceNotFoundException ex) {
-                        authType = "ABSENT";
-                    }
-                    artifacts.add(new ArtifactObservation(
-                            lambdaArn, "SUPPORTING_RESOURCE", "AWS_LAMBDA_FUNCTION", functionName(lambdaArn),
-                            Map.of("functionUrlAuthType", authType, "lambdaArn", lambdaArn)));
+                    functions.addAll(actionGroupLambdas(bedrock, agent.id(), version));
                 }
             }
-            scopes.add(complete("LAMBDA_URLS", artifacts, List.of()));
+            scopes.add(lambdaUrlScope(functions, lambdaUrls, deniedGatewayFunction, permissions));
         } catch (Exception ex) {
-            scopes.add(failed("LAMBDA_URLS", ex, List.of(
-                    "bedrock:ListAgentActionGroups", "bedrock:GetAgentActionGroup",
-                    "lambda:GetFunctionUrlConfig")));
+            scopes.add(failed("LAMBDA_URLS", ex, permissions));
         }
+    }
+
+    /** One unreadable function leaves only its own login unknown; when none can be read the scope says why. */
+    ScopePayload lambdaUrlScope(Set<String> functions, AwsLambdaUrlReader lambdaUrls,
+                                RuntimeException deniedGatewayFunction, List<String> permissions) {
+        List<ArtifactObservation> artifacts = new ArrayList<>();
+        List<RuntimeException> failures = new ArrayList<>();
+        for (String lambdaArn : functions) {
+            AwsLambdaUrlReader.Result url = lambdaUrls.read(lambdaArn);
+            if (url.failure() != null) failures.add(url.failure());
+            artifacts.add(new ArtifactObservation(lambdaArn, "SUPPORTING_RESOURCE", "AWS_LAMBDA_FUNCTION",
+                    AwsLambdaUrlReader.functionName(lambdaArn), url.attributes(lambdaArn)));
+        }
+        if (functions.isEmpty() && deniedGatewayFunction != null) return failed("LAMBDA_URLS", deniedGatewayFunction, permissions);
+        if (!failures.isEmpty() && failures.size() == functions.size()) return failed("LAMBDA_URLS", failures.get(0), permissions);
+        return new ScopePayload("LAMBDA_URLS", false, ScopeStatus.COMPLETE, artifacts, List.of(), failures.isEmpty()
+                ? List.of() : List.of(lambdaDiagnostic(failures.size())));
+    }
+
+    private static Diagnostic lambdaDiagnostic(int count) {
+        return new Diagnostic("LAMBDA_URL_EVIDENCE_PARTIAL", "The URL login of " + count + " Lambda function(s) could not be read",
+                false, List.of("lambda:GetFunctionUrlConfig"), "LAMBDA_URLS");
     }
 
     private void collectKnowledgeBases(
@@ -1367,256 +1367,136 @@ public class AwsBedrockDiscoveryService {
         }
     }
 
-    /** AgentCore control-plane inventory. It deliberately does not contact gateway or target endpoints. */
-    private void collectAgentCoreGateways(
-            ConnectorSecret config, AwsCredentialsProvider credentials, Region region, List<ScopePayload> scopes
-    ) {
-        List<ArtifactObservation> gateways = new ArrayList<>();
-        List<ArtifactObservation> targets = new ArrayList<>();
-        List<ArtifactObservation> servers = new ArrayList<>();
-        List<RelationshipObservation> targetRelationships = new ArrayList<>();
-        try (BedrockAgentCoreControlClient client = BedrockAgentCoreControlClient.builder()
-                .region(region).credentialsProvider(credentials)
-                .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build()) {
-            String gatewayToken = null;
-            do {
-                var page = client.listGateways(ListGatewaysRequest.builder().nextToken(gatewayToken).build());
-                for (var summary : page.items()) {
-                    var gateway = client.getGateway(GetGatewayRequest.builder().gatewayIdentifier(summary.gatewayId()).build());
-                    String gatewayId = gateway.gatewayArn() == null ? arn(config, region, "gateway/" + summary.gatewayId()) : gateway.gatewayArn();
-                    Map<String, Object> attributes = new LinkedHashMap<>();
-                    attributes.put("status", gateway.statusAsString());
-                    attributes.put("protocol", gateway.protocolTypeAsString());
-                    attributes.put("inboundAuthType", gateway.authorizerTypeAsString());
-                    attributes.put("policyEngineMode", gatewayPolicyMode(gateway));
-                    attributes.put("endpointHost", httpsAuthority(gateway.gatewayUrl()));
-                    gateways.add(new ArtifactObservation(gatewayId, "MCP_GATEWAY", "AWS_AGENTCORE_GATEWAY",
-                            gateway.name() == null ? summary.gatewayId() : gateway.name(), attributes));
-                    String targetToken = null;
-                    do {
-                        var targetPage = client.listGatewayTargets(ListGatewayTargetsRequest.builder()
-                                .gatewayIdentifier(summary.gatewayId()).nextToken(targetToken).build());
-                        for (var targetSummary : targetPage.items()) {
-                            var target = client.getGatewayTarget(GetGatewayTargetRequest.builder()
-                                    .gatewayIdentifier(summary.gatewayId()).targetId(targetSummary.targetId()).build());
-                            String targetId = gatewayId + "/target/" + target.targetId();
-                            String subtype = target.targetConfiguration() == null || target.targetConfiguration().type() == null
-                                    ? "UNKNOWN" : target.targetConfiguration().type().toString();
-                            Map<String, Object> targetAttributes = new LinkedHashMap<>();
-                            targetAttributes.put("status", target.statusAsString());
-                            targetAttributes.put("configurationSubtype", subtype);
-                            targetAttributes.put("lastSynchronizedAt", target.lastSynchronizedAt() == null
-                                    ? null : target.lastSynchronizedAt().toString());
-                            targetAttributes.put("outboundAuthType", target.hasCredentialProviderConfigurations()
-                                    ? target.credentialProviderConfigurations().stream().findFirst()
-                                    .map(value -> value.credentialProviderTypeAsString()).orElse("UNKNOWN") : "NONE");
-                            targets.add(new ArtifactObservation(targetId, "MCP_TARGET", "AWS_AGENTCORE_GATEWAY_TARGET",
-                                    target.name() == null ? target.targetId() : target.name(), targetAttributes));
-                            targetRelationships.add(new RelationshipObservation(gatewayId, targetId, "CONTAINS_MCP_TARGET", Map.of(
-                                    "confidence", "DIRECT", "evidence", Map.of("sourceApi", "AgentCore GetGatewayTarget", "field", "gatewayArn"))));
-                            String endpoint = target.targetConfiguration() == null || target.targetConfiguration().mcp() == null
-                                    || target.targetConfiguration().mcp().mcpServer() == null ? null
-                                    : httpsAuthority(target.targetConfiguration().mcp().mcpServer().endpoint());
-                            if (endpoint != null) {
-                                String serverId = targetId + "/mcp-server/" + sha256(endpoint).substring(0, 24);
-                                servers.add(new ArtifactObservation(serverId, "MCP_SERVER", "AWS_AGENTCORE_MCP_SERVER", endpoint,
-                                        Map.of("endpointHost", endpoint, "endpointExposure", "EXTERNAL_ENDPOINT")));
-                                targetRelationships.add(new RelationshipObservation(targetId, serverId, "ROUTES_TO", Map.of(
-                                        "confidence", "DIRECT", "evidence", Map.of("sourceApi", "AgentCore GetGatewayTarget", "field", "targetConfiguration.mcp.mcpServer.endpoint"))));
-                            }
-                        }
-                        targetToken = targetPage.nextToken();
-                    } while (hasText(targetToken));
-                }
-                gatewayToken = page.nextToken();
-            } while (hasText(gatewayToken));
-            scopes.add(complete("AWS_AGENTCORE_GATEWAYS", gateways, List.of()));
-            scopes.add(complete("AWS_AGENTCORE_GATEWAY_TARGETS", concat(targets, servers), targetRelationships));
-        } catch (Exception ex) {
-            scopes.add(failed("AWS_AGENTCORE_GATEWAYS", ex, List.of("bedrock-agentcore:ListGateways", "bedrock-agentcore:GetGateway")));
-            scopes.add(failed("AWS_AGENTCORE_GATEWAY_TARGETS", ex, List.of("bedrock-agentcore:ListGatewayTargets", "bedrock-agentcore:GetGatewayTarget")));
-        }
-    }
+    private static final List<String> GATEWAY_ACTIONS = List.of(
+            "bedrock-agentcore:ListGateways", "bedrock-agentcore:GetGateway");
+    private static final List<String> TARGET_ACTIONS = List.of(
+            "bedrock-agentcore:ListGatewayTargets", "bedrock-agentcore:GetGatewayTarget");
+    private static final List<String> HARNESS_ACTIONS = List.of(
+            "bedrock-agentcore:ListHarnesses", "bedrock-agentcore:GetHarness",
+            "bedrock-agentcore:ListHarnessVersions", "bedrock-agentcore:ListHarnessEndpoints");
+    private static final List<String> RUNTIME_ACTIONS = List.of(
+            "bedrock-agentcore:ListAgentRuntimes", "bedrock-agentcore:GetAgentRuntime",
+            "bedrock-agentcore:ListAgentRuntimeVersions", "bedrock-agentcore:ListAgentRuntimeEndpoints");
 
-    /** NONE means no policy engine is attached; an attached engine with no mode is UNKNOWN. */
-    static String gatewayPolicyMode(GetGatewayResponse gateway) {
-        if (gateway.policyEngineConfiguration() == null) return "NONE";
-        String mode = gateway.policyEngineConfiguration().modeAsString();
-        return mode == null || mode.isBlank() ? "UNKNOWN" : mode;
-    }
-
-    /** Inventory AgentCore managed runtimes and built-in tools without inferring ownership edges. */
-    private void collectAgentCoreUtilities(
-            ConnectorSecret config, AwsCredentialsProvider credentials, Region region,
-            List<ScopePayload> scopes) {
-        List<RoleReference> roleReferences = new ArrayList<>();
-        List<ArtifactObservation> artifacts = new ArrayList<>();
-        List<RelationshipObservation> relationships = new ArrayList<>();
+    /**
+     * AgentCore control-plane inventory. Returns the refusal when no gateway function's URL could be read.
+     */
+    private RuntimeException collectAgentCore(Tenant tenant, ConnectorSecret config, AwsCredentialsProvider credentials,
+                                              Region region, AwsLambdaUrlReader lambdaUrls, List<ScopePayload> scopes) {
         try (BedrockAgentCoreControlClient client = BedrockAgentCoreControlClient.builder()
                 .region(region).credentialsProvider(credentials)
                 .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build();
+             BedrockClient bedrock = BedrockClient.builder().region(region).credentialsProvider(credentials)
+                     .overrideConfiguration(c -> c.addExecutionInterceptor(providerCallInterceptor)).build();
              IamClient iam = iamClient(credentials)) {
-            String token = null;
-            do {
-                var page = client.listAgentRuntimes(ListAgentRuntimesRequest.builder().nextToken(token).build());
-                for (var runtime : page.agentRuntimes()) {
-                    boolean stableRuntimeArn = hasText(runtime.agentRuntimeArn());
-                    String runtimeId = stableRuntimeArn
-                            ? runtime.agentRuntimeArn() : arn(config, region, "runtime/" + runtime.agentRuntimeId());
-                    int relationshipStart = relationships.size();
-                    var detail = client.getAgentRuntime(GetAgentRuntimeRequest.builder()
-                            .agentRuntimeId(runtime.agentRuntimeId()).build());
-                    if (hasText(detail.roleArn())) {
-                        roleReferences.add(new RoleReference(runtimeId, detail.roleArn(), "ASSUMES_ROLE",
-                                "GetAgentRuntime", "roleArn"));
-                    }
-                    if (detail.workloadIdentityDetails() != null
-                            && hasText(detail.workloadIdentityDetails().workloadIdentityArn())) {
-                        String identityArn = detail.workloadIdentityDetails().workloadIdentityArn();
-                        artifacts.add(new ArtifactObservation(identityArn, "SUPPORTING_RESOURCE",
-                                "AWS_AGENTCORE_WORKLOAD_IDENTITY", identityArn,
-                                Map.of("providerNativeId", identityArn)));
-                        relationships.add(direct(runtimeId, identityArn, "USES_EXECUTION_ROLE",
-                                "GetAgentRuntime", "workloadIdentityDetails.workloadIdentityArn"));
-                    }
-                    String versionToken = null;
-                    do {
-                        var versions = client.listAgentRuntimeVersions(ListAgentRuntimeVersionsRequest.builder()
-                                .agentRuntimeId(runtime.agentRuntimeId()).nextToken(versionToken).build());
-                        for (var version : versions.agentRuntimes()) {
-                            String versionId = runtimeId + "/version/" + version.agentRuntimeVersion();
-                            artifacts.add(new ArtifactObservation(versionId, "AI_COMPONENT",
-                                    "AWS_AGENTCORE_RUNTIME_VERSION", safeValue(version.agentRuntimeName()), Map.of(
-                                    "providerNativeId", safeValue(version.agentRuntimeId()),
-                                    "version", safeValue(version.agentRuntimeVersion()),
-                                    "status", safeValue(version.statusAsString()), "deployedArtifact", true)));
-                            relationships.add(new RelationshipObservation(versionId, runtimeId, "VERSION_OF",
-                                    Map.of("confidence", "DIRECT", "sourceApi", "ListAgentRuntimeVersions")));
-                        }
-                        versionToken = versions.nextToken();
-                    } while (hasText(versionToken));
-                    String endpointToken = null;
-                    do {
-                        var endpoints = client.listAgentRuntimeEndpoints(ListAgentRuntimeEndpointsRequest.builder()
-                                .agentRuntimeId(runtime.agentRuntimeId()).nextToken(endpointToken).build());
-                        for (var endpoint : endpoints.runtimeEndpoints()) {
-                            String endpointId = hasText(endpoint.agentRuntimeEndpointArn())
-                                    ? endpoint.agentRuntimeEndpointArn() : runtimeId + "/endpoint/" + endpoint.id();
-                            artifacts.add(new ArtifactObservation(endpointId, "AI_COMPONENT",
-                                    "AWS_AGENTCORE_RUNTIME_ENDPOINT", safeValue(endpoint.name()), Map.of(
-                                    "providerNativeId", safeValue(endpoint.id()),
-                                    "liveVersion", safeValue(endpoint.liveVersion()),
-                                    "targetVersion", safeValue(endpoint.targetVersion()),
-                                    "status", safeValue(endpoint.statusAsString()),
-                                    "deployedArtifact", true)));
-                            relationships.add(direct(runtimeId, endpointId, "HAS_DEPLOYMENT",
-                                    "ListAgentRuntimeEndpoints", "agentRuntimeArn"));
-                            if (hasText(endpoint.liveVersion())) {
-                                relationships.add(direct(endpointId,
-                                        runtimeId + "/version/" + endpoint.liveVersion(), "SERVES_VERSION",
-                                        "ListAgentRuntimeEndpoints", "liveVersion"));
-                            }
-                        }
-                        endpointToken = endpoints.nextToken();
-                    } while (hasText(endpointToken));
-                    boolean stableMembership = hasText(detail.roleArn()) || relationships.subList(relationshipStart, relationships.size()).stream()
-                            .anyMatch(edge -> runtimeId.equals(edge.sourceProviderResourceId())
-                                    && AiGridRelationshipSemantics.SYSTEM_MEMBERSHIP_RELATIONSHIPS
-                                    .contains(edge.relationshipType()));
-                    artifacts.add(new ArtifactObservation(runtimeId, "AI_COMPONENT", "AWS_AGENTCORE_RUNTIME",
-                            safeValue(runtime.agentRuntimeName()), Map.of(
-                                    "providerNativeId", safeValue(runtime.agentRuntimeId()),
-                                    "version", safeValue(runtime.agentRuntimeVersion()),
-                                    "status", safeValue(runtime.statusAsString()),
-                                    "deployedArtifact", true,
-                                    "stableRuntimeArnObserved", stableRuntimeArn,
-                                    "authoritativeWorkloadBoundaryObserved", true,
-                                    "stableMembershipObserved", stableMembership,
-                                    "agentCoreRootQualified", stableRuntimeArn && stableMembership)));
-                }
-                token = page.nextToken();
-            } while (hasText(token));
-            scopes.add(completeWithRoles("AWS_AGENTCORE_RUNTIMES", artifacts, relationships,
-                    iam, config.accountId(), roleReferences));
-
-            collectAgentCoreToolScope("AWS_AGENTCORE_BROWSERS", "bedrock-agentcore:ListBrowsers",
-                    () -> listAgentCoreBrowsers(client), scopes);
-            collectAgentCoreToolScope("AWS_AGENTCORE_CODE_INTERPRETERS", "bedrock-agentcore:ListCodeInterpreters",
-                    () -> listAgentCoreCodeInterpreters(client), scopes);
-            collectAgentCoreToolScope("AWS_AGENTCORE_MEMORIES", "bedrock-agentcore:ListMemories",
-                    () -> listAgentCoreMemories(client), scopes);
-        } catch (Exception ex) {
-            scopes.add(failed("AWS_AGENTCORE_RUNTIMES", ex, List.of(
-                    "bedrock-agentcore:ListAgentRuntimes", "bedrock-agentcore:GetAgentRuntime",
-                    "bedrock-agentcore:ListAgentRuntimeVersions", "bedrock-agentcore:ListAgentRuntimeEndpoints")));
-            scopes.add(failed("AWS_AGENTCORE_BROWSERS", ex, List.of("bedrock-agentcore:ListBrowsers")));
-            scopes.add(failed("AWS_AGENTCORE_CODE_INTERPRETERS", ex, List.of("bedrock-agentcore:ListCodeInterpreters")));
-            scopes.add(failed("AWS_AGENTCORE_MEMORIES", ex, List.of("bedrock-agentcore:ListMemories")));
+            return collectAgentCore(tenant, new AwsAgentCoreReader(client, config.accountId(), region.id()), bedrock, iam,
+                    config.accountId(), region.id(), lambdaUrls, scopes);
         }
     }
 
-    private void collectAgentCoreToolScope(String family, String permission,
-                                          java.util.function.Supplier<List<ArtifactObservation>> collector,
-                                          List<ScopePayload> scopes) {
-        try { scopes.add(complete(family, collector.get(), List.of())); }
-        catch (Exception ex) { scopes.add(failed(family, ex, List.of(permission))); }
+    /** Each family is read on its own, so one failure never hides the others. */
+    RuntimeException collectAgentCore(Tenant tenant, AwsAgentCoreReader reader, BedrockClient bedrock, IamClient iam,
+                                      String accountId, String region, AwsLambdaUrlReader lambdaUrls,
+                                      List<ScopePayload> scopes) {
+        List<RuntimeException> deniedUrls = new ArrayList<>();
+        try {
+            AwsAgentCoreReader.Gateways gateways = reader.gateways(lambdaUrls);
+            scopes.add(agentCoreScope("AWS_AGENTCORE_GATEWAYS", gateways.gateways(), GATEWAY_ACTIONS, iam, accountId));
+            scopes.add(agentCoreScope("AWS_AGENTCORE_GATEWAY_TARGETS", gateways.targets(), TARGET_ACTIONS, iam, accountId));
+            long functions = gateways.targets().artifacts().stream()
+                    .filter(artifact -> "AWS_LAMBDA_FUNCTION".equals(artifact.nativeKind()))
+                    .map(ArtifactObservation::providerResourceId).distinct().count();
+            if (functions > 0 && gateways.targets().artifacts().stream()
+                    .noneMatch(artifact -> artifact.attributes().containsKey("functionUrlAuthType"))) {
+                deniedUrls.addAll(gateways.targets().unreadLambdas());
+            }
+        } catch (Exception ex) {
+            scopes.add(failed("AWS_AGENTCORE_GATEWAYS", ex, GATEWAY_ACTIONS));
+            scopes.add(failed("AWS_AGENTCORE_GATEWAY_TARGETS", ex, TARGET_ACTIONS));
+        }
+        Set<String> harnessRuntimes = Set.of();
+        boolean ownershipUnknown = false;
+        ScopePayload harnessScope;
+        try {
+            AwsAgentCoreReader.Harnesses harnesses = reader.harnesses(
+                    text -> digestService.digest(tenant, "AWS_AGENTCORE_HARNESS_SYSTEM_PROMPT", text));
+            harnessRuntimes = harnesses.runtimeArns();
+            ownershipUnknown = harnesses.reading().interrupted();
+            harnessModels(harnesses.reading(), bedrock, region);
+            harnessScope = agentCoreScope("AWS_AGENTCORE_HARNESSES", harnesses.reading(), HARNESS_ACTIONS, iam, accountId);
+        } catch (Exception ex) {
+            harnessScope = failed("AWS_AGENTCORE_HARNESSES", ex, HARNESS_ACTIONS);
+        }
+        try {
+            ScopePayload runtimes = agentCoreScope("AWS_AGENTCORE_RUNTIMES", reader.runtimes(harnessRuntimes),
+                    RUNTIME_ACTIONS, iam, accountId);
+            // While AWS is not answering, a harness's runtime cannot be told from an agent, so nothing is concluded.
+            scopes.add(ownershipUnknown && runtimes.status() == ScopeStatus.COMPLETE
+                    ? new ScopePayload(runtimes.family(), false, ScopeStatus.PARTIAL, List.of(), List.of(),
+                            List.of(new Diagnostic("HARNESS_OWNERSHIP_UNKNOWN",
+                                    "AWS did not return every harness, so runtimes were left as last seen", true,
+                                    List.of(), "AWS_AGENTCORE_RUNTIMES"))) : runtimes);
+        } catch (Exception ex) {
+            scopes.add(failed("AWS_AGENTCORE_RUNTIMES", ex, RUNTIME_ACTIONS));
+        }
+        collectFamily(scopes, "AWS_AGENTCORE_BROWSERS", List.of("bedrock-agentcore:ListBrowsers"), () ->
+                agentCoreScope("AWS_AGENTCORE_BROWSERS", reader.browsers(), List.of("bedrock-agentcore:ListBrowsers"), iam, accountId));
+        collectFamily(scopes, "AWS_AGENTCORE_CODE_INTERPRETERS", List.of("bedrock-agentcore:ListCodeInterpreters"), () ->
+                agentCoreScope("AWS_AGENTCORE_CODE_INTERPRETERS", reader.codeInterpreters(),
+                        List.of("bedrock-agentcore:ListCodeInterpreters"), iam, accountId));
+        collectFamily(scopes, "AWS_AGENTCORE_MEMORIES", List.of("bedrock-agentcore:ListMemories"), () ->
+                agentCoreScope("AWS_AGENTCORE_MEMORIES", reader.memories(), List.of("bedrock-agentcore:ListMemories"), iam, accountId));
+        // After the runtimes, gateways, tools and memories its links point to.
+        scopes.add(harnessScope);
+        return deniedUrls.isEmpty() ? null : deniedUrls.get(0);
     }
 
-    private List<ArtifactObservation> listAgentCoreBrowsers(BedrockAgentCoreControlClient client) {
-        List<ArtifactObservation> artifacts = new ArrayList<>();
-        String token = null;
-        do {
-            var page = client.listBrowsers(ListBrowsersRequest.builder().nextToken(token).build());
-            for (var item : page.browserSummaries()) artifacts.add(new ArtifactObservation(item.browserArn(),
-                    "AI_TOOL", "AWS_AGENTCORE_BROWSER", safeValue(item.name()), Map.of(
-                    "status", safeValue(item.statusAsString()), "browserId", safeValue(item.browserId()))));
-            token = page.nextToken();
-        } while (hasText(token));
-        return artifacts;
+    private void harnessModels(AwsAgentCoreReader.Reading harnesses, BedrockClient bedrock, String region) {
+        Map<String, GetFoundationModelResponse> cache = new HashMap<>();
+        for (AwsAgentCoreReader.ModelReference use : harnesses.models()) {
+            String modelId = use.modelId();
+            String modelResourceId = modelId.startsWith("arn:") ? modelId : "bedrock:model:" + region + ":" + modelId;
+            harnesses.artifacts().add(foundationModelArtifact(bedrock, cache, modelResourceId, modelId, modelId, "referencedByAgent"));
+            harnesses.relationships().add(direct(use.agentArn(), modelResourceId, "USES_MODEL", "GetHarness",
+                    "model.bedrockModelConfig.modelId"));
+        }
     }
 
-    private List<ArtifactObservation> listAgentCoreCodeInterpreters(BedrockAgentCoreControlClient client) {
-        List<ArtifactObservation> artifacts = new ArrayList<>();
-        String token = null;
-        do {
-            var page = client.listCodeInterpreters(ListCodeInterpretersRequest.builder().nextToken(token).build());
-            for (var item : page.codeInterpreterSummaries()) artifacts.add(new ArtifactObservation(item.codeInterpreterArn(),
-                    "AI_TOOL", "AWS_AGENTCORE_CODE_INTERPRETER", safeValue(item.name()), Map.of(
-                    "status", safeValue(item.statusAsString()), "codeInterpreterId", safeValue(item.codeInterpreterId()))));
-            token = page.nextToken();
-        } while (hasText(token));
-        return artifacts;
-    }
-
-    private List<ArtifactObservation> listAgentCoreMemories(BedrockAgentCoreControlClient client) {
-        List<ArtifactObservation> artifacts = new ArrayList<>();
-        String token = null;
-        do {
-            var page = client.listMemories(ListMemoriesRequest.builder().nextToken(token).build());
-            for (var item : page.memories()) artifacts.add(new ArtifactObservation(item.arn(),
-                    "AI_COMPONENT", "AWS_AGENTCORE_MEMORY", item.id(), Map.of(
-                    "status", safeValue(item.statusAsString()), "memoryId", safeValue(item.id()))));
-            token = page.nextToken();
-        } while (hasText(token));
-        return artifacts;
+    /**
+     * COMPLETE only when everything was read, because a complete scope retires whatever it no longer lists. A role that
+     * could not be read leaves only itself unknown.
+     */
+    private ScopePayload agentCoreScope(String family, AwsAgentCoreReader.Reading reading, List<String> permissions,
+                                        IamClient iam, String accountId) {
+        if (reading.artifacts().isEmpty() && !reading.failures().isEmpty()) {
+            return failed(family, reading.failures().get(0).cause(), permissions);
+        }
+        RoleEvidence roles = roleEvidence(iam, accountId, reading.roleReferences(), true);
+        List<Diagnostic> diagnostics = new ArrayList<>();
+        List<String> denied = reading.deniedActions();
+        if (!denied.isEmpty()) {
+            diagnostics.add(new Diagnostic("ACCESS_DENIED", safeMessage("ACCESS_DENIED"), false, denied, family));
+        }
+        reading.failures().stream().filter(failure -> !denied.contains(failure.action()))
+                .collect(java.util.stream.Collectors.groupingBy(failure -> diagnosticCode(failure.cause()),
+                        LinkedHashMap::new, java.util.stream.Collectors.counting()))
+                .forEach((code, count) -> diagnostics.add(new Diagnostic(code,
+                        count + " read(s) of individual resources failed; the rest of this scope was read",
+                        !"ACCESS_DENIED".equals(code), List.of(), family)));
+        if (!reading.unreadLambdas().isEmpty()) diagnostics.add(lambdaDiagnostic(reading.unreadLambdas().size()));
+        diagnostics.addAll(roles.diagnostics());
+        List<RelationshipObservation> relationships = new ArrayList<>(reading.relationships());
+        relationships.addAll(roles.relationships());
+        return new ScopePayload(family, false,
+                reading.failures().isEmpty() ? ScopeStatus.COMPLETE
+                        : denied.isEmpty() ? ScopeStatus.PARTIAL : ScopeStatus.UNAUTHORIZED,
+                concat(reading.artifacts(), roles.artifacts()), relationships, List.copyOf(diagnostics));
     }
 
     private List<ArtifactObservation> concat(List<ArtifactObservation> first, List<ArtifactObservation> second) {
         List<ArtifactObservation> all = new ArrayList<>(first);
         all.addAll(second);
         return all;
-    }
-
-    /** Returns only a normalized HTTPS authority; malicious URLs are inert and never fetched. */
-    static String httpsAuthority(String value) {
-        if (value == null || value.isBlank() || value.length() > 2_048) return null;
-        try {
-            URI uri = URI.create(value.trim());
-            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) return null;
-            return uri.getHost().toLowerCase(Locale.ROOT) + (uri.getPort() < 0 ? "" : ":" + uri.getPort());
-        } catch (IllegalArgumentException ignored) {
-            return null;
-        }
     }
 
     private void collectGuardrails(
@@ -2106,7 +1986,7 @@ public class AwsBedrockDiscoveryService {
     }
 
     /** Relationship evidence is metadata-only: an API name and the allowlisted reference field. */
-    private RelationshipObservation direct(
+    static RelationshipObservation direct(
             String source, String target, String type, String sourceApi, String field) {
         return new RelationshipObservation(source, target, type, Map.of(
                 "confidence", "DIRECT",
@@ -2115,10 +1995,6 @@ public class AwsBedrockDiscoveryService {
 
     private String arn(ConnectorSecret config, Region region, String resource) {
         return "arn:aws:bedrock:" + region.id() + ":" + config.accountId() + ":" + resource;
-    }
-
-    private String functionName(String arn) {
-        return arn.substring(arn.lastIndexOf(':') + 1);
     }
 
     private String roleName(String arn) {

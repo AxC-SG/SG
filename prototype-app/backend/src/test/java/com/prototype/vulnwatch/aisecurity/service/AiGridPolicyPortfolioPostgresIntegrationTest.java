@@ -124,7 +124,7 @@ class AiGridPolicyPortfolioPostgresIntegrationTest {
         try (Statement statement = connection.createStatement(); ResultSet rs = statement.executeQuery("""
                 select p.policy_id,p.version,m->>'framework',m->>'frameworkVersion',m->>'controlId'
                   from platform.ai_grid_policy_versions p
-                  join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id
+                  join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id and d.pinned_version=p.version
                   cross join lateral jsonb_array_elements(p.framework_mappings_json) m
                  where p.release_family in ('AGCF_PHASE_1','AGCF_PHASE_2') and d.available=true
                    and d.rollout_stage='GENERAL_AVAILABILITY'

@@ -698,7 +698,7 @@ public class AiSecurityApiService {
                         exists (select 1 from ai_security_relationships d where d.source_artifact_id=:agentId
                             and d.target_artifact_id=v.id and d.relationship_type='ACTIVE_VERSION' and d.active)
                         or (v.active and v.native_kind='AWS_BEDROCK_AGENT_VERSION' and v.attributes_json->>'version'='DRAFT')
-                        or (v.active and v.native_kind='AWS_AGENTCORE_RUNTIME_VERSION' and v.attributes_json->>'version'=
+                        or (v.active and v.native_kind in ('AWS_AGENTCORE_RUNTIME_VERSION','AWS_AGENTCORE_HARNESS_VERSION') and v.attributes_json->>'version'=
                             (select attributes_json->>'version' from ai_security_artifacts where id=:agentId)) definition_version,
                         exists (select 1 from ai_grid_relationship_snapshots r
                             join ai_grid_relationship_snapshots parent on parent.run_id=r.run_id

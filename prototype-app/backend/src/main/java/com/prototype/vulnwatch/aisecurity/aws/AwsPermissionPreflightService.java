@@ -27,6 +27,7 @@ import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListAgentRu
 import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListBrowsersRequest;
 import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListCodeInterpretersRequest;
 import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListGatewaysRequest;
+import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListHarnessesRequest;
 import software.amazon.awssdk.services.bedrockagentcorecontrol.model.ListMemoriesRequest;
 import software.amazon.awssdk.services.iam.IamClient;
 import software.amazon.awssdk.services.iam.model.ListRolesRequest;
@@ -145,6 +146,7 @@ public class AwsPermissionPreflightService {
                 case "BEDROCK_MODELS" -> probeBedrockModels(credentials, region);
                 case "AGENTCORE_GATEWAYS" -> probeAgentCore(credentials, region, probe);
                 case "AGENTCORE_RUNTIMES" -> probeAgentCore(credentials, region, probe);
+                case "AGENTCORE_HARNESSES" -> probeAgentCore(credentials, region, probe);
                 case "AGENTCORE_BROWSERS" -> probeAgentCore(credentials, region, probe);
                 case "AGENTCORE_CODE_INTERPRETERS" -> probeAgentCore(credentials, region, probe);
                 case "AGENTCORE_MEMORIES" -> probeAgentCore(credentials, region, probe);
@@ -201,6 +203,7 @@ public class AwsPermissionPreflightService {
             return switch (probe) {
                 case "AGENTCORE_GATEWAYS" -> client.listGateways(ListGatewaysRequest.builder().maxResults(1).build()).items().isEmpty();
                 case "AGENTCORE_RUNTIMES" -> client.listAgentRuntimes(ListAgentRuntimesRequest.builder().maxResults(1).build()).agentRuntimes().isEmpty();
+                case "AGENTCORE_HARNESSES" -> client.listHarnesses(ListHarnessesRequest.builder().maxResults(1).build()).harnesses().isEmpty();
                 case "AGENTCORE_BROWSERS" -> client.listBrowsers(ListBrowsersRequest.builder().maxResults(1).build()).browserSummaries().isEmpty();
                 case "AGENTCORE_CODE_INTERPRETERS" -> client.listCodeInterpreters(ListCodeInterpretersRequest.builder().maxResults(1).build()).codeInterpreterSummaries().isEmpty();
                 case "AGENTCORE_MEMORIES" -> client.listMemories(ListMemoriesRequest.builder().maxResults(1).build()).memories().isEmpty();

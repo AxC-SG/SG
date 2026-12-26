@@ -677,7 +677,7 @@ function aiGraph(rootId, depth) {
   return { nodes: [...seen].map((id) => aiById.get(id).artifact), edges: AI_EDGES.filter((edge) => seen.has(edge.sourceArtifactId) && seen.has(edge.targetArtifactId)), truncated: false };
 }
 
-const AGENT_KINDS = ['AWS_BEDROCK_AGENT', 'AWS_AGENTCORE_RUNTIME', 'AZURE_FOUNDRY_AGENTS', 'AZURE_CLASSIC_FOUNDRY_AGENTS', 'MICROSOFT_COPILOT'];
+const AGENT_KINDS = ['AWS_BEDROCK_AGENT', 'AWS_AGENTCORE_HARNESS', 'AWS_AGENTCORE_RUNTIME', 'AZURE_FOUNDRY_AGENTS', 'AZURE_CLASSIC_FOUNDRY_AGENTS', 'MICROSOFT_COPILOT'];
 function narrowAiSummaries(params) {
   const list = (key) => (params.get(key) ?? '').split(',').filter(Boolean);
   const search = (params.get('search') ?? '').toLowerCase();

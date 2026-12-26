@@ -130,7 +130,7 @@ public class AiArtifactGroupService {
         Map<String, List<Object[]>> byKey = new TreeMap<>();
         jdbc.query("""
                 SELECT id, provider, coalesce(attributes_json ->> 'endpointHost', name),
-                       coalesce(attributes_json ->> 'configuredAuthType', (
+                       coalesce(attributes_json ->> 'configuredAuthType', attributes_json ->> 'outboundAuthType', (
                            SELECT t.attributes_json ->> 'outboundAuthType'
                              FROM ai_security_relationships r
                              JOIN ai_security_artifacts t ON t.id = r.source_artifact_id
@@ -215,7 +215,8 @@ public class AiArtifactGroupService {
                   FROM ai_security_artifacts
                  WHERE active AND (native_kind = 'AWS_BEDROCK_MODEL'
                        OR coalesce(attributes_json ->> 'modelName', '') <> ''
-                       OR (artifact_type = 'AI_AGENT' AND coalesce(attributes_json ->> 'foundationModel', '') <> ''))
+                       OR (artifact_type = 'AI_AGENT' AND coalesce(attributes_json ->> 'foundationModel', '') <> ''
+                           AND coalesce(attributes_json ->> 'modelProvider', 'BEDROCK') = 'BEDROCK'))
                  ORDER BY id
                 """, rs -> {
             boolean agent = "AI_AGENT".equals(rs.getString(9));

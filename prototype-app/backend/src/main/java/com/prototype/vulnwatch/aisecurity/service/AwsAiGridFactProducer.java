@@ -41,6 +41,8 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
         // Provider-neutral agent model (AGCF-AGT-004); Azure reports the Foundry model deployment name.
         if ("AI_AGENT".equals(input.artifactType())) {
             AiGridFactProducerSupport.copy(input, "foundationModel", "agent.model_configured", facts);
+            // A harness reports any tool that runs code, its built-in shell included (AGCF-AGT-007).
+            AiGridFactProducerSupport.copy(input, "codeExecutionEnabled", "agent.code_interpreter_enabled_configured", facts);
         }
         AiGridFactProducerSupport.copy(input, "lambdaArn", "compute.lambda_target_arn_configured", facts);
         String[][] iamPatterns = {
@@ -86,7 +88,8 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
                     com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.textNode("NOT_APPLICABLE"),
                     "nativeKind"));
         }
-        if ("AWS_AGENTCORE_MCP_SERVER".equals(input.nativeKind())
+        if (("AWS_AGENTCORE_MCP_SERVER".equals(input.nativeKind())
+                || "AWS_AGENTCORE_HARNESS_MCP_SERVER".equals(input.nativeKind()))
                 && !input.attributes().hasNonNull("configurationSubtype")) {
             facts.add(AiGridFactProducerSupport.known("mcp.target_subtype_configured",
                     com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.textNode("NOT_APPLICABLE"),
@@ -187,7 +190,7 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
         String type = value.asText("").trim();
         if (type.isEmpty() || "UNKNOWN".equalsIgnoreCase(type)) {
             facts.add(AiGridFactProducerSupport.unknown("mcp.outbound_auth_configured", "outboundAuthType"));
-        } else if ("NONE".equals(type) || List.of("GATEWAY_IAM_ROLE", "OAUTH", "API_KEY").contains(type)) {
+        } else if ("NONE".equals(type) || List.of("GATEWAY_IAM_ROLE", "AWS_IAM", "OAUTH", "API_KEY").contains(type)) {
             facts.add(AiGridFactProducerSupport.known("mcp.outbound_auth_configured",
                     com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.booleanNode(!"NONE".equals(type)),
                     "outboundAuthType"));

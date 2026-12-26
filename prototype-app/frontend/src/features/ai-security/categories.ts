@@ -10,8 +10,8 @@ export type AiArtifactCategory = {
  * Azure. Deliberately small and explicit — only kinds with a genuine functional equivalent
  * on the other provider are combined here. Everything else stays as its own native-kind row. */
 export const AI_ARTIFACT_CATEGORIES: AiArtifactCategory[] = [
-  { key: 'AGENTS', label: 'Agents', nativeKinds: ['AWS_BEDROCK_AGENT', 'AWS_AGENTCORE_RUNTIME', 'AZURE_FOUNDRY_AGENTS', 'AZURE_CLASSIC_FOUNDRY_AGENTS', 'MICROSOFT_COPILOT'] },
-  { key: 'PROMPTS', label: 'Prompts', nativeKinds: ['AWS_BEDROCK_PROMPT', 'AZURE_FOUNDRY_PROMPT', 'AZURE_CLASSIC_FOUNDRY_PROMPT', 'MICROSOFT_COPILOT_PROMPT'] },
+  { key: 'AGENTS', label: 'Agents', nativeKinds: ['AWS_BEDROCK_AGENT', 'AWS_AGENTCORE_HARNESS', 'AWS_AGENTCORE_RUNTIME', 'AZURE_FOUNDRY_AGENTS', 'AZURE_CLASSIC_FOUNDRY_AGENTS', 'MICROSOFT_COPILOT'] },
+  { key: 'PROMPTS', label: 'Prompts', nativeKinds: ['AWS_BEDROCK_PROMPT', 'AWS_AGENTCORE_HARNESS_PROMPT', 'AZURE_FOUNDRY_PROMPT', 'AZURE_CLASSIC_FOUNDRY_PROMPT', 'MICROSOFT_COPILOT_PROMPT'] },
   { key: 'TOOLS', label: 'Tools', nativeKinds: ['AZURE_FOUNDRY_AGENT_TOOLS', 'AZURE_CLASSIC_FOUNDRY_AGENT_TOOLS', 'MICROSOFT_COPILOT_TOOL'] },
   { key: 'COMPONENTS', label: 'Components', nativeKinds: ['MICROSOFT_COPILOT_COMPONENT'] },
   { key: 'MODELS', label: 'Models', nativeKinds: ['AWS_BEDROCK_MODEL', 'AZURE_FOUNDRY_DEPLOYMENTS', 'AZURE_ML_MODELS'] },
@@ -37,7 +37,7 @@ export function combinedNativeKindFilterValue(nativeKinds: string[]): string {
   return nativeKinds.join(',');
 }
 
-export const AI_AGENT_VERSION_KINDS = ['AWS_BEDROCK_AGENT_VERSION', 'AWS_AGENTCORE_RUNTIME_VERSION',
+export const AI_AGENT_VERSION_KINDS = ['AWS_BEDROCK_AGENT_VERSION', 'AWS_AGENTCORE_RUNTIME_VERSION', 'AWS_AGENTCORE_HARNESS_VERSION',
   'AZURE_FOUNDRY_AGENT_VERSION', 'AZURE_FOUNDRY_AGENT_VERSIONS', 'AZURE_CLASSIC_FOUNDRY_AGENT_VERSIONS', 'MICROSOFT_COPILOT_VERSION'];
 
 export function isAgentVersionKind(kind: string): boolean {

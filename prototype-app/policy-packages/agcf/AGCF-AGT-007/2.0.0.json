@@ -1,0 +1,83 @@
+{
+  "policyId": "AGCF-AGT-007",
+  "version": "2.0.0",
+  "name": "AI agent can run code",
+  "description": "The agent can run code it writes: a Foundry agent has the code interpreter turned on, or an AgentCore harness may use a code interpreter or its built-in shell. A harness has the shell unless its allowed tools leave it out. Covers Foundry agents and AgentCore harnesses.",
+  "securityIntent": "Allow AI agents to run code only where it is needed.",
+  "remediationIntent": "Turn off the code interpreter unless the agent needs it; for a harness, list only the tools it needs in allowedTools so the shell is left out. Limit what the agent can reach. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-AGT-007",
+  "provider": "MULTI_CLOUD",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "agent.code_interpreter_enabled_configured",
+        "eq": true
+      },
+      "capabilitiesByNativeKind": {
+        "AZURE_FOUNDRY_AGENTS": [
+          "FOUNDRY_AGENTS_TOOLS"
+        ],
+        "AWS_AGENTCORE_HARNESS": [
+          "AGENTCORE_HARNESSES"
+        ]
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "PREVIEW",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "AI_AGENT"
+  ],
+  "nativeKinds": [
+    "AZURE_FOUNDRY_AGENTS",
+    "AWS_AGENTCORE_HARNESS"
+  ],
+  "requiredCapabilities": [
+    "AGENTCORE_HARNESSES",
+    "FOUNDRY_AGENTS_TOOLS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "agent.code_interpreter_enabled_configured",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM03",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM10",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-AGT-007/2.0.0.json",
+  "trueMeans": "The agent can run code.",
+  "falseMeans": "The agent has no tool that runs code."
+}

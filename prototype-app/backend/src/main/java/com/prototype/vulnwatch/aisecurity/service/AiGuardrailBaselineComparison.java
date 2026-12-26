@@ -13,13 +13,13 @@ public final class AiGuardrailBaselineComparison {
 
     public static String snapshot(String provider, String kind, Map<String, Object> attributes, boolean complete) {
         if (provider == null || kind == null || attributes == null || !Set.of("AWS", "AZURE").contains(provider)) return null;
-        if ("AWS".equals(provider) && !Set.of("AWS_BEDROCK_AGENT", "AWS_BEDROCK_GUARDRAIL").contains(kind)) return null;
+        if ("AWS".equals(provider) && !Set.of("AWS_BEDROCK_AGENT", "AWS_AGENTCORE_HARNESS", "AWS_BEDROCK_GUARDRAIL").contains(kind)) return null;
         if ("AZURE".equals(provider) && !Set.of("AZURE_FOUNDRY_DEPLOYMENTS", "AZURE_RAI_POLICIES").contains(kind)) return null;
         JsonNode source = MAPPER.valueToTree(attributes);
         ObjectNode result = MAPPER.createObjectNode();
         result.put("schemaVersion", 1).put("provider", provider).put("nativeKind", kind).put("complete", complete);
         String[] fields;
-        if ("AWS_BEDROCK_AGENT".equals(kind) && source.has("guardrailAttached")) {
+        if (Set.of("AWS_BEDROCK_AGENT", "AWS_AGENTCORE_HARNESS").contains(kind) && source.has("guardrailAttached")) {
             fields = new String[]{"guardrailAttached", "guardrailId", "guardrailVersion"};
         } else if ("AWS_BEDROCK_GUARDRAIL".equals(kind) && source.has("contentFilterCount")) {
             fields = new String[]{"version", "contentFilters", "deniedTopics", "piiEntities", "contextualGroundingFilters"};
