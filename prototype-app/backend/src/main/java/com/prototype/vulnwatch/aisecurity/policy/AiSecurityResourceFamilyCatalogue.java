@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class AiSecurityResourceFamilyCatalogue {
 
-    public static final String VERSION = "1.7";
+    public static final String VERSION = "1.8";
 
     private static final Map<String, ScopeSemantics> FAMILIES = Map.ofEntries(
             Map.entry("BEDROCK_AGENTS", ScopeSemantics.REGIONAL),
@@ -21,6 +21,7 @@ public class AiSecurityResourceFamilyCatalogue {
             Map.entry("AWS_AGENTCORE_GATEWAYS", ScopeSemantics.REGIONAL),
             Map.entry("AWS_AGENTCORE_GATEWAY_TARGETS", ScopeSemantics.REGIONAL),
             Map.entry("AWS_AGENTCORE_RUNTIMES", ScopeSemantics.REGIONAL),
+            Map.entry("AWS_AGENTCORE_HARNESSES", ScopeSemantics.REGIONAL),
             Map.entry("AWS_AGENTCORE_BROWSERS", ScopeSemantics.REGIONAL),
             Map.entry("AWS_AGENTCORE_CODE_INTERPRETERS", ScopeSemantics.REGIONAL),
             Map.entry("AWS_AGENTCORE_MEMORIES", ScopeSemantics.REGIONAL),

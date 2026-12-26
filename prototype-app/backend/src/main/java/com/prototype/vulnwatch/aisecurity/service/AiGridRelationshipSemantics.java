@@ -164,6 +164,9 @@ public final class AiGridRelationshipSemantics {
         values.put("AWS_AGENTCORE_RUNTIME_VERSION", AttachmentContract.REQUIRED);
         values.put("AWS_AGENTCORE_RUNTIME_ENDPOINT", AttachmentContract.REQUIRED);
         values.put("AWS_AGENTCORE_WORKLOAD_IDENTITY", AttachmentContract.REQUIRED);
+        values.put("AWS_AGENTCORE_HARNESS_VERSION", AttachmentContract.REQUIRED);
+        values.put("AWS_AGENTCORE_HARNESS_ENDPOINT", AttachmentContract.REQUIRED);
+        values.put("AWS_AGENTCORE_HARNESS_MCP_SERVER", AttachmentContract.REQUIRED);
 
         for (String required : Set.of(
                 "AWS_BEDROCK_AGENT_VERSION", "AWS_BEDROCK_AGENT_ALIAS", "AWS_BEDROCK_ACTION_GROUP",

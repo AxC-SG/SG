@@ -4,6 +4,7 @@ import { categoryForNativeKind, combinedNativeKindFilterValue, stripProviderPref
 describe('categoryForNativeKind', () => {
   it('maps AWS and Azure agent kinds to the same Agents category', () => {
     expect(categoryForNativeKind('AWS_BEDROCK_AGENT')?.key).toBe('AGENTS');
+    expect(categoryForNativeKind('AWS_AGENTCORE_HARNESS')?.key).toBe('AGENTS');
     expect(categoryForNativeKind('AWS_AGENTCORE_RUNTIME')?.key).toBe('AGENTS');
     expect(categoryForNativeKind('AZURE_BOT_SERVICES')).toBeUndefined();
   });
@@ -41,7 +42,7 @@ describe('combinedNativeKindFilterValue', () => {
 
 describe('legacy agent version links', () => {
   it('preserves only provider and subscription for every version kind', () => {
-    for (const kind of ['AWS_BEDROCK_AGENT_VERSION', 'AWS_AGENTCORE_RUNTIME_VERSION', 'AZURE_FOUNDRY_AGENT_VERSIONS', 'MICROSOFT_COPILOT_VERSION']) {
+    for (const kind of ['AWS_BEDROCK_AGENT_VERSION', 'AWS_AGENTCORE_RUNTIME_VERSION', 'AWS_AGENTCORE_HARNESS_VERSION', 'AZURE_FOUNDRY_AGENT_VERSIONS', 'MICROSOFT_COPILOT_VERSION']) {
       expect(isAgentVersionKind(kind)).toBe(true);
       expect(legacyAgentRosterRedirect(`?nativeKind=${kind}&provider=AWS&subscription=acct&severity=HIGH&page=4&artifactType=AI_COMPONENT&view=others`))
         .toBe('/inventory/ai/agents?provider=AWS&subscription=acct');

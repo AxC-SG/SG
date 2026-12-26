@@ -25,6 +25,8 @@
         "bedrock-agentcore:ListGateways", "bedrock-agentcore:GetGateway",
         "bedrock-agentcore:ListGatewayTargets", "bedrock-agentcore:GetGatewayTarget",
         "bedrock-agentcore:ListAgentRuntimes", "bedrock-agentcore:GetAgentRuntime",
+        "bedrock-agentcore:ListHarnesses", "bedrock-agentcore:GetHarness",
+        "bedrock-agentcore:ListHarnessVersions", "bedrock-agentcore:ListHarnessEndpoints",
         "bedrock-agentcore:ListAgentRuntimeVersions", "bedrock-agentcore:ListAgentRuntimeEndpoints",
         "bedrock-agentcore:ListBrowsers", "bedrock-agentcore:ListCodeInterpreters",
         "bedrock-agentcore:ListMemories"
