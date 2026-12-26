@@ -173,12 +173,12 @@ class AwsSageMakerCollectionTest {
 
     @Test
     void gatewayPolicyModeKeepsNoneApartFromUnknown() {
-        assertEquals("NONE", AwsBedrockDiscoveryService.gatewayPolicyMode(GetGatewayResponse.builder().build()));
-        assertEquals("ENFORCE", AwsBedrockDiscoveryService.gatewayPolicyMode(GetGatewayResponse.builder()
+        assertEquals("NONE", AwsAgentCoreReader.gatewayPolicyMode(GetGatewayResponse.builder().build()));
+        assertEquals("ENFORCE", AwsAgentCoreReader.gatewayPolicyMode(GetGatewayResponse.builder()
                 .policyEngineConfiguration(c -> c.mode("ENFORCE")).build()));
-        assertEquals("LOG_ONLY", AwsBedrockDiscoveryService.gatewayPolicyMode(GetGatewayResponse.builder()
+        assertEquals("LOG_ONLY", AwsAgentCoreReader.gatewayPolicyMode(GetGatewayResponse.builder()
                 .policyEngineConfiguration(c -> c.mode("LOG_ONLY")).build()));
-        assertEquals("UNKNOWN", AwsBedrockDiscoveryService.gatewayPolicyMode(GetGatewayResponse.builder()
+        assertEquals("UNKNOWN", AwsAgentCoreReader.gatewayPolicyMode(GetGatewayResponse.builder()
                 .policyEngineConfiguration(c -> c.arn("a")).build()));
         assertEquals(Map.of("policyEngineMode", "ENFORCE"), new AiSecurityMetadataSanitizer()
                 .sanitize("AWS", "AWS_AGENTCORE_GATEWAY", Map.of("policyEngineMode", "ENFORCE")).attributes());
