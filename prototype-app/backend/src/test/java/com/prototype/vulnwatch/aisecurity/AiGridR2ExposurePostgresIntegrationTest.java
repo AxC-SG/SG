@@ -554,6 +554,40 @@ class AiGridR2ExposurePostgresIntegrationTest {
         });
     }
 
+    @Test
+    void acceptedMembersSurviveLaterRelationshipChangesWithTheirOwnReviewer() {
+        Tenant tenant = provisionTenant("accepted-member");
+        tenantExecution.run(tenant, () -> {
+            UUID agent = UUID.randomUUID(); UUID kb = UUID.randomUUID();
+            UUID first = UUID.randomUUID(); UUID second = UUID.randomUUID();
+            seedArtifact(tenant, agent, "AI_AGENT", "AWS_BEDROCK_AGENT", "agent");
+            seedArtifact(tenant, kb, "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE", "kb");
+            seedArtifact(tenant, first, "SUPPORTING_RESOURCE", "AWS_S3_BUCKET", "first");
+            seedArtifact(tenant, second, "SUPPORTING_RESOURCE", "AWS_S3_BUCKET", "second");
+            List<UUID> artifacts = List.of(agent, kb, first, second);
+            correlateEpoch(tenant, artifacts, List.of());
+            UUID systemId = jdbc.queryForObject("select id from ai_grid_systems", Map.of(), UUID.class);
+            systems.reviseMembership(tenant, systemId, first, "ACCEPT", "first-analyst", "Confirmed", null, List.of());
+            systems.reviseMembership(tenant, systemId, second, "ACCEPT", "second-analyst", "Confirmed", null, List.of());
+
+            correlateEpoch(tenant, artifacts, List.of(new Relationship(agent, kb, "USES_KNOWLEDGE_BASE")));
+
+            Map<UUID, String> reviewers = new java.util.HashMap<>();
+            jdbc.query("""
+                    select m.artifact_id,m.decided_by,m.decided_at from ai_grid_systems s
+                      join ai_grid_system_revisions r on r.system_id=s.id and r.revision=s.current_revision
+                      join ai_grid_system_memberships m on m.system_revision_id=r.id
+                    """, Map.of(), rs -> {
+                reviewers.put(rs.getObject(1, UUID.class), rs.getString(2));
+                assertEquals(rs.getString(2) == null, rs.getTimestamp(3) == null);
+            });
+            Map<UUID, String> expected = new java.util.HashMap<>(Map.of(first, "first-analyst", second, "second-analyst"));
+            expected.put(agent, null);
+            expected.put(kb, null);
+            assertEquals(expected, reviewers);
+        });
+    }
+
     private Tenant provisionTenant(String name) {
         Tenant tenant = tenants.createTenant("R2 " + name + " " + UUID.randomUUID(),
                 "r2-" + name + "-" + UUID.randomUUID(), "pilot", null);
