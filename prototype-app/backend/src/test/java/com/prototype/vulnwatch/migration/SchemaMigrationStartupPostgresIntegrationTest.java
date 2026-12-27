@@ -49,8 +49,8 @@ class SchemaMigrationStartupPostgresIntegrationTest {
 
         assertEquals(0, failed);
         assertEquals(1, latest);
-        // Platform V43 adds S3_ENCRYPTION and AWS_VECTOR_STORE_ACCESS.
-        assertEquals(63, jdbcTemplate.queryForObject(
+        // Platform V43 adds S3_ENCRYPTION and AWS_VECTOR_STORE_ACCESS; V53 adds AWS_AGENTCORE_HARNESSES.
+        assertEquals(64, jdbcTemplate.queryForObject(
                 "select count(*) from platform.ai_grid_resource_family_definitions where lifecycle = 'ACTIVE'", Integer.class));
         assertEquals(40, jdbcTemplate.queryForObject(
                 "select count(*) from platform.ai_grid_relationship_definitions where lifecycle = 'ACTIVE'", Integer.class));

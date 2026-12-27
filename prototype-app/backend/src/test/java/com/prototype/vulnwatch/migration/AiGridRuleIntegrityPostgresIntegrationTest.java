@@ -231,7 +231,7 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
         String decisionsBefore = text("select count(*) from platform.ai_grid_policy_release_decisions");
         String digestsBefore = text("select string_agg(package_digest, ',' order by policy_id) from platform.ai_grid_policy_versions"
                 + " where policy_id in (" + retextedIds + ")");
-        flyway("latest").migrate();
+        flyway("44").migrate();
         assertEquals(untouchedVersions, text(versionsKey), "Only the 20 paused rules change");
         assertEquals(settingsBefore, text(settingsKey), "No distribution setting changes");
         assertEquals(decisionsBefore, text("select count(*) from platform.ai_grid_policy_release_decisions"), "No approval is written");
@@ -241,6 +241,32 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
         assertEquals("0", text("select count(*) from platform.ai_grid_policy_versions v join platform.ai_grid_control_objectives o"
                 + " using (control_objective_id) where v.policy_id in (" + retextedIds + ")"
                 + " and (o.security_intent like 'Prevent the risk condition%' or v.lifecycle <> 'VALIDATED')"));
+
+        // Platform V53 adds a preview version of seven rules for AgentCore. No existing version, setting or approval changes.
+        String agentCore = "(('AGCF-AGT-001','2.0.0'),('AGCF-AGT-002','2.0.0'),('AGCF-AGT-003','2.1.0'),('AGCF-AGT-004','2.1.0'),"
+                + "('AGCF-AGT-007','2.0.0'),('AGCF-MCP-002','2.1.0'),('AGCF-SVC-001','2.1.0'))";
+        String existingKey = "select md5(string_agg(to_jsonb(v)::text, '' order by policy_id, version)) from platform.ai_grid_policy_versions v"
+                + " where (policy_id, version) not in " + agentCore;
+        String existingVersions = text(existingKey);
+        flyway("latest").migrate();
+        assertEquals(existingVersions, text(existingKey), "Existing versions never change");
+        assertEquals(settingsBefore, text(settingsKey), "No distribution setting changes");
+        assertEquals(decisionsBefore, text("select count(*) from platform.ai_grid_policy_release_decisions"), "No approval is written");
+        assertEquals("7", text("select count(*) from platform.ai_grid_policy_versions where (policy_id, version) in " + agentCore
+                + " and lifecycle='VALIDATED' and governance_status='DRAFT' and published_at is null"));
+        try (Connection connection = connect(); Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery("select policy_id, version, package_digest, native_kinds_json::text, framework_mappings_json::text"
+                     + " from platform.ai_grid_policy_versions where (policy_id, version) in " + agentCore)) {
+            while (rows.next()) {
+                byte[] file = Files.readAllBytes(Path.of("../policy-packages/agcf/" + rows.getString(1) + "/" + rows.getString(2) + ".json"));
+                assertEquals(java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(file)),
+                        rows.getString(3), rows.getString(1) + " package digest");
+                assertEquals(mapper.readTree(file).path("nativeKinds"), json(rows.getString(4)), rows.getString(1));
+                assertEquals(mapper.readTree(file).path("frameworkMappings"), json(rows.getString(5)), rows.getString(1));
+            }
+        }
+        Map<String, String> unwiredAgentCore = unwiredRules(false);
+        assertTrue(unwiredAgentCore.isEmpty(), () -> "Rule versions that can never be evaluated after V53: " + unwiredAgentCore);
     }
 
     @Test

@@ -9,13 +9,13 @@ class AwsAgentCoreGatewaySanitizationTest {
 
     @Test
     void retainsOnlyHttpsAuthorityForAConfiguredEndpoint() {
-        assertEquals("mcp.example.com:8443", AwsBedrockDiscoveryService.httpsAuthority(
+        assertEquals("mcp.example.com:8443", AwsAgentCoreReader.httpsAuthority(
                 "https://MCP.example.com:8443/private/path?token=do-not-store#fragment"));
     }
 
     @Test
     void rejectsCredentialBearingAndNonHttpsEndpoints() {
-        assertNull(AwsBedrockDiscoveryService.httpsAuthority("http://mcp.example.com"));
-        assertNull(AwsBedrockDiscoveryService.httpsAuthority("https://user:secret@mcp.example.com"));
+        assertNull(AwsAgentCoreReader.httpsAuthority("http://mcp.example.com"));
+        assertNull(AwsAgentCoreReader.httpsAuthority("https://user:secret@mcp.example.com"));
     }
 }
