@@ -23,6 +23,7 @@ import com.prototype.vulnwatch.support.PostgresIntegrationTest;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -445,6 +446,82 @@ class AiGridR2ExposurePostgresIntegrationTest {
         });
     }
     @Test
+    void fanOutLimitNeitherClosesNorDowngradesAnExposureItCutOff() {
+        Tenant tenant = provisionTenant("fan-out");
+        tenantExecution.run(tenant, () -> {
+            UUID agent = UUID.randomUUID();
+            UUID exposed = lastSortedId();
+            seedArtifact(tenant, agent, "AI_AGENT", "AWS_BEDROCK_AGENT", "agent");
+            seedArtifact(tenant, exposed, "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE", "exposed");
+            Relationship exposedEdge = new Relationship(agent, exposed, "USES_KNOWLEDGE_BASE");
+            addValidatingFacts(tenant, agent, exposed, Instant.now().plus(1, ChronoUnit.HOURS));
+            correlateEpoch(tenant, List.of(agent, exposed), List.of(exposedEdge));
+            UUID finding = jdbc.queryForObject("select id from findings where finding_kind='AI_EXPOSURE'", Map.of(), UUID.class);
+            Instant due = deadline(finding);
+            assertNotNull(due);
+
+            List<UUID> artifacts = new ArrayList<>(List.of(agent, exposed));
+            List<Relationship> edges = new ArrayList<>();
+            for (int index = 0; index < 100; index++) {
+                UUID filler = earlySortedId(index);
+                seedArtifact(tenant, filler, "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE", "kb-" + index);
+                artifacts.add(filler);
+                edges.add(new Relationship(agent, filler, "USES_KNOWLEDGE_BASE"));
+            }
+            List<Relationship> withExposed = new ArrayList<>(edges);
+            withExposed.add(exposedEdge);
+            UUID crowdedRun = correlateEpoch(tenant, artifacts, withExposed);
+            assertExposure("VALIDATED_EXPOSURE", "OPEN");
+            assertEquals(due, deadline(finding), "a limit must not pause the finding's SLA");
+            assertEquals(1, exposures.verifyReplay(tenant, crowdedRun).validated());
+
+            jdbc.update("update ai_grid_host_context_facts set valid_until=now()-interval '1 second'", Map.of());
+            correlateEpoch(tenant, artifacts, withExposed);
+            assertExposure("EXPOSURE_HYPOTHESIS", "OPEN");
+
+            correlateEpoch(tenant, artifacts, edges);
+            assertExposure("CLOSED", "CLOSED");
+        });
+    }
+
+    @Test
+    void pathLimitNeitherClosesNorDowngradesAnExposureItCutOff() {
+        Tenant tenant = provisionTenant("path-limit");
+        tenantExecution.run(tenant, () -> {
+            UUID agent = UUID.randomUUID();
+            UUID lastHop = lastSortedId();
+            UUID exposed = UUID.randomUUID();
+            seedArtifact(tenant, agent, "AI_AGENT", "AWS_BEDROCK_AGENT", "agent");
+            seedArtifact(tenant, lastHop, "SUPPORTING_RESOURCE", "AWS_LAMBDA_FUNCTION", "last-hop");
+            seedArtifact(tenant, exposed, "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE", "exposed");
+            List<UUID> artifacts = new ArrayList<>(List.of(agent, lastHop, exposed));
+            List<Relationship> edges = new ArrayList<>(List.of(new Relationship(agent, lastHop, "USES_DATA_SOURCE"),
+                    new Relationship(lastHop, exposed, "USES_KNOWLEDGE_BASE")));
+            addValidatingFacts(tenant, agent, exposed, Instant.now().plus(1, ChronoUnit.HOURS));
+            correlateEpoch(tenant, artifacts, edges);
+            assertExposure("VALIDATED_EXPOSURE", "OPEN");
+
+            // 100 one-hop paths plus 99 x 100 two-hop paths reach the 10,000 limit before the last hop is expanded.
+            List<UUID> knowledgeBases = new ArrayList<>();
+            for (int index = 0; index < 100; index++) {
+                UUID kb = earlySortedId(1000 + index);
+                seedArtifact(tenant, kb, "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE", "kb-" + index);
+                knowledgeBases.add(kb);
+            }
+            artifacts.addAll(knowledgeBases);
+            for (int index = 0; index < 99; index++) {
+                UUID hop = earlySortedId(index);
+                seedArtifact(tenant, hop, "SUPPORTING_RESOURCE", "AWS_LAMBDA_FUNCTION", "hop-" + index);
+                artifacts.add(hop);
+                edges.add(new Relationship(agent, hop, "USES_DATA_SOURCE"));
+                for (UUID kb : knowledgeBases) edges.add(new Relationship(hop, kb, "USES_KNOWLEDGE_BASE"));
+            }
+            correlateEpoch(tenant, artifacts, edges);
+            assertExposure("VALIDATED_EXPOSURE", "OPEN");
+        });
+    }
+
+    @Test
     void evidenceForOneSystemLeavesOtherSystemsExposuresUntouched() {
         Tenant tenant = provisionTenant("partial");
         tenantExecution.run(tenant, () -> {
@@ -491,6 +568,15 @@ class AiGridR2ExposurePostgresIntegrationTest {
         systems.deriveForCurrentEpoch(tenant, epoch, run);
         exposures.correlateCurrentEpoch(tenant, epoch, run);
         return run;
+    }
+
+    /** The traversal keeps the first edges by target id, so these ids decide which edge a limit drops. */
+    private static UUID earlySortedId(int index) { return UUID.fromString(String.format("00000000-0000-4000-8000-%012d", index)); }
+    private static UUID lastSortedId() { return UUID.fromString("ffffffff-ffff-4fff-bfff-ffffffffffff"); }
+
+    private void assertExposure(String state, String status) {
+        assertEquals(Map.of("state", state, "status", status),
+                jdbc.queryForMap("select state,status from ai_grid_exposure_paths", Map.of()));
     }
 
     private String stateFor(UUID rootCause) {

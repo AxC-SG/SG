@@ -133,8 +133,15 @@ public class AiGridExposureService {
         int traversed = 0;
         for (SystemContext system : systems) {
             for (Template template : templates) {
-                List<Path> paths = boundedPaths(system.rootArtifactId(), graph, artifacts, template);
+                Traversal traversal = boundedPaths(system.rootArtifactId(), graph, artifacts, template);
+                List<Path> paths = traversal.paths();
                 traversed += paths.size();
+                if (traversal.limitReached()) {
+                    // The limit may have dropped a path already reported as an exposure: check that path directly,
+                    // so only real changes to its edges or evidence can downgrade or close it.
+                    paths = new ArrayList<>(paths);
+                    paths.addAll(reportedPaths(system, template, graph, artifacts, verifyOnly ? epochId : null));
+                }
                 for (Path path : paths) {
                     Candidate candidate = evaluate(tenant, runId, asOf, system, template, path, facts, artifacts, factRules);
                     if (candidate != null) candidates.putIfAbsent(candidate.fingerprint(), candidate);
@@ -465,22 +472,25 @@ public class AiGridExposureService {
                 rs.getObject(2, UUID.class), rs.getInt(3), rs.getObject(4, UUID.class)));
     }
 
-    private List<Path> boundedPaths(UUID root, Map<UUID, List<Edge>> graph, Map<UUID, Artifact> artifacts, Template template) {
+    private Traversal boundedPaths(UUID root, Map<UUID, List<Edge>> graph, Map<UUID, Artifact> artifacts, Template template) {
         List<Path> result = new ArrayList<>();
+        boolean limitReached = false;
         ArrayDeque<Path> queue = new ArrayDeque<>();
         queue.add(new Path(List.of(root), List.of()));
         while (!queue.isEmpty()) {
             Path path = queue.removeFirst();
             if (!path.edges().isEmpty()) result.add(path);
-            if (result.size() >= HARD_MAX_PATHS) break;
+            if (result.size() >= HARD_MAX_PATHS) {
+                limitReached = true;
+                break;
+            }
             if (path.edges().size() >= template.maxDepth()) continue;
             UUID source = path.nodes().get(path.nodes().size() - 1);
-            List<Edge> edges = graph.getOrDefault(source, List.of()).stream()
-                    .filter(edge -> template.edgeTypes().contains(edge.type()))
-                    .filter(edge -> artifacts.containsKey(edge.target()))
-                    .filter(edge -> template.nodeTypes().contains(artifacts.get(edge.target()).type()))
-                    .sorted(Comparator.comparing(Edge::type).thenComparing(edge -> edge.target().toString()))
-                    .limit(template.maxFanOut()).toList();
+            List<Edge> edges = allowedEdges(source, graph, artifacts, template);
+            if (edges.size() > template.maxFanOut()) {
+                limitReached = true;
+                edges = edges.subList(0, template.maxFanOut());
+            }
             for (Edge edge : edges) {
                 if (path.nodes().contains(edge.target())) continue;
                 List<UUID> nodes = new ArrayList<>(path.nodes()); nodes.add(edge.target());
@@ -488,7 +498,58 @@ public class AiGridExposureService {
                 queue.addLast(new Path(List.copyOf(nodes), List.copyOf(nextEdges)));
             }
         }
-        return result;
+        return new Traversal(result, limitReached);
+    }
+
+    private List<Edge> allowedEdges(UUID source, Map<UUID, List<Edge>> graph, Map<UUID, Artifact> artifacts,
+                                    Template template) {
+        return graph.getOrDefault(source, List.of()).stream()
+                .filter(edge -> allowed(edge, artifacts, template))
+                .sorted(Comparator.comparing(Edge::type).thenComparing(edge -> edge.target().toString()))
+                .toList();
+    }
+
+    private boolean allowed(Edge edge, Map<UUID, Artifact> artifacts, Template template) {
+        return template.edgeTypes().contains(edge.type()) && artifacts.containsKey(edge.target())
+                && template.nodeTypes().contains(artifacts.get(edge.target()).type());
+    }
+
+    /**
+     * Paths of this system's open exposures that still exist in the current graph. A replay passes the epoch it
+     * verifies and gets the paths observed in that epoch instead of the ones open now.
+     */
+    private List<Path> reportedPaths(SystemContext system, Template template, Map<UUID, List<Edge>> graph,
+                                     Map<UUID, Artifact> artifacts, UUID replayEpochId) {
+        List<String> stored = jdbc.query("""
+                select distinct o.path_json::text from ai_grid_exposure_paths p
+                  join ai_grid_exposure_observations o on o.exposure_path_id=p.id and o.state<>'ABSENT'
+                 where p.correlation_id=:correlationId and o.entry_artifact_id=:entry
+                """ + (replayEpochId == null ? " and p.status='OPEN'" : " and o.coverage_epoch_id=:epochId"),
+                new MapSqlParameterSource().addValue("correlationId", template.id())
+                        .addValue("entry", system.rootArtifactId()).addValue("epochId", replayEpochId),
+                (rs, n) -> rs.getString(1));
+        return stored.stream().map(json -> currentPath(tree(json), graph, artifacts, template))
+                .filter(java.util.Objects::nonNull).toList();
+    }
+
+    /** The stored path rebuilt from current edges, or null when an edge is gone or no longer allowed. */
+    private Path currentPath(JsonNode view, Map<UUID, List<Edge>> graph, Map<UUID, Artifact> artifacts,
+                             Template template) {
+        if (view.size() < 2 || view.size() - 1 > template.maxDepth()) return null;
+        List<UUID> nodes = new ArrayList<>();
+        List<Edge> edges = new ArrayList<>();
+        nodes.add(UUID.fromString(view.get(0).path("artifactId").asText()));
+        for (int i = 1; i < view.size(); i++) {
+            UUID target = UUID.fromString(view.get(i).path("artifactId").asText());
+            String type = view.get(i).path("incomingEdge").asText();
+            Edge edge = graph.getOrDefault(nodes.get(i - 1), List.of()).stream()
+                    .filter(e -> e.target().equals(target) && e.type().equals(type) && allowed(e, artifacts, template))
+                    .findFirst().orElse(null);
+            if (edge == null) return null;
+            nodes.add(target);
+            edges.add(edge);
+        }
+        return new Path(List.copyOf(nodes), List.copyOf(edges));
     }
 
     private Candidate evaluate(Tenant tenant, UUID runId, Instant asOf, SystemContext system, Template template,
@@ -996,6 +1057,7 @@ public class AiGridExposureService {
                         String confidenceMethod, String confidenceMethodVersion) {}
     private record FactRule(Set<String> evidenceClasses, long maxAgeSeconds) {}
     private record Path(List<UUID> nodes, List<Edge> edges) {}
+    private record Traversal(List<Path> paths, boolean limitReached) {}
     private record SystemContext(UUID id, UUID rootArtifactId, int revision, UUID revisionId) {}
     private record OpenExposure(UUID id, String fingerprint, UUID findingId) {}
     private record Execution(UUID epochId, Instant asOf, String versionsJson, String bindingsJson,
