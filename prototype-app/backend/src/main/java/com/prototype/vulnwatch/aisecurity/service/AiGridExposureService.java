@@ -741,23 +741,27 @@ public class AiGridExposureService {
     private int closeAbsentFromCompleteRun(Tenant tenant, UUID runId, UUID epochId, Instant asOf,
                                            Set<String> observed, boolean authoritative,
                                            List<SystemContext> onlySystems) {
-        // A partial re-evaluation says nothing about the exposures of systems it skipped.
+        // A partial re-evaluation covers every exposure of the systems it evaluated, whichever run found the root
+        // cause, and says nothing about the systems it skipped.
         if (onlySystems != null && onlySystems.isEmpty()) return 0;
-        Set<UUID> onlyEntries = onlySystems == null ? null : onlySystems.stream().map(SystemContext::rootArtifactId)
-                .collect(java.util.stream.Collectors.toSet());
-        List<OpenExposure> open = authoritative ? jdbc.query("""
+        MapSqlParameterSource scope = new MapSqlParameterSource().addValue("runId", runId);
+        String scopeFilter = "";
+        if (onlySystems != null) {
+            scope.addValue("entries", onlySystems.stream().map(SystemContext::rootArtifactId).toList());
+            scopeFilter = """
+                     and exists (select 1 from ai_grid_exposure_associations entry
+                         where entry.exposure_path_id=p.id and entry.association_role='ENTRY_POINT'
+                           and entry.artifact_id in (:entries))
+                    """;
+        } else if (!authoritative) {
+            scopeFilter = """
+                     and exists (select 1 from ai_security_artifact_sources s
+                         where s.run_id=:runId and s.artifact_id=p.root_cause_artifact_id)
+                    """;
+        }
+        List<OpenExposure> open = jdbc.query("""
                 select p.id,p.fingerprint,p.finding_id from ai_grid_exposure_paths p where p.status='OPEN'
-                """, (rs, n) -> new OpenExposure(rs.getObject(1, UUID.class), rs.getString(2),
-                rs.getObject(3, UUID.class))) : jdbc.query("""
-                select p.id,p.fingerprint,p.finding_id from ai_grid_exposure_paths p
-                 where p.status='OPEN' and exists (
-                     select 1 from ai_security_artifact_sources s
-                      where s.run_id=:runId and s.artifact_id=p.root_cause_artifact_id)
-                """ + (onlyEntries == null ? "" : """
-                   and exists (select 1 from ai_grid_exposure_associations entry
-                       where entry.exposure_path_id=p.id and entry.association_role='ENTRY_POINT'
-                         and entry.artifact_id in (:entries))
-                """), new MapSqlParameterSource().addValue("runId", runId).addValue("entries", onlyEntries), (rs, n) -> new OpenExposure(rs.getObject(1, UUID.class),
+                """ + scopeFilter, scope, (rs, n) -> new OpenExposure(rs.getObject(1, UUID.class),
                 rs.getString(2), rs.getObject(3, UUID.class)));
         int closed = 0;
         for (OpenExposure exposure : open) {

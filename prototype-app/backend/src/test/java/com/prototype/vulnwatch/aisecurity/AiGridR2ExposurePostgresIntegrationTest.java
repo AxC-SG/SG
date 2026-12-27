@@ -588,6 +588,38 @@ class AiGridR2ExposurePostgresIntegrationTest {
         });
     }
 
+    @Test
+    void newEvidenceDowngradesAnExposureWhoseRootCauseCameFromAnotherRun() {
+        Tenant tenant = provisionTenant("other-run");
+        tenantExecution.run(tenant, () -> {
+            UUID agent = UUID.randomUUID(); UUID kb = UUID.randomUUID();
+            seedArtifact(tenant, agent, "AI_AGENT", "AWS_BEDROCK_AGENT", "agent");
+            seedArtifact(tenant, kb, "KNOWLEDGE_BASE", "AZURE_AI_SEARCH", "kb");
+            UUID agentRun = UUID.randomUUID(); UUID dataRun = UUID.randomUUID(); Instant observed = Instant.now();
+            seedManifest(tenant, agentRun, agent, observed, "other-run-agent");
+            seedManifest(tenant, dataRun, kb, observed, "other-run-kb");
+            jdbc.update("update ai_grid_snapshot_manifests set scope_key='AWS:agents' where run_id=:id", Map.of("id", agentRun));
+            jdbc.update("update ai_grid_snapshot_manifests set scope_key='AZURE:data' where run_id=:id", Map.of("id", dataRun));
+            upsertSource(tenant, agentRun, agent, observed);
+            upsertSource(tenant, dataRun, kb, observed);
+            seedCompleteScope(tenant, agentRun, "AWS", "AWS:agents", observed);
+            seedCompleteScope(tenant, dataRun, "AZURE", "AZURE:data", observed);
+            seedRelationship(tenant, agentRun, agent, kb, "USES_KNOWLEDGE_BASE", observed);
+            Instant validUntil = observed.plus(1, ChronoUnit.HOURS);
+            addValidatingFacts(tenant, agent, kb, validUntil);
+            UUID epoch = coverage.refreshCurrent(tenant, dataRun);
+            systems.deriveForCurrentEpoch(tenant, epoch, dataRun);
+            exposures.correlateCurrentEpoch(tenant, epoch, dataRun);
+            assertEquals("VALIDATED_EXPOSURE", stateFor(agent));
+
+            Instant now = Instant.now();
+            api.ingestTrustedEvidence(tenant, "SCOUT_REACHABILITY_GRAPH", List.of(new AiGridApiService.TrustedEvidenceItem(
+                    agent, new TrustedFactInput("network.internet_reachability_verified",
+                    objectMapper.valueToTree(false), "KNOWN", "evidence://not-reachable", now, now, validUntil, 0.99))));
+            assertEquals("EXPOSURE_HYPOTHESIS", stateFor(agent));
+        });
+    }
+
     private Tenant provisionTenant(String name) {
         Tenant tenant = tenants.createTenant("R2 " + name + " " + UUID.randomUUID(),
                 "r2-" + name + "-" + UUID.randomUUID(), "pilot", null);
