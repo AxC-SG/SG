@@ -60,7 +60,8 @@ public class AiGridExposureService {
         Map<UUID, List<Edge>> graph = graph(runId, asOf);
         Map<UUID, Map<String, Fact>> facts = facts(runId, asOf);
         List<SystemContext> systems = systems(runId);
-        return correlate(tenant, runId, null, asOf, templates, artifacts, graph, facts, systems, false, null, false);
+        return correlate(tenant, runId, null, asOf, templates, artifacts, graph, facts, systems,
+                false, false, null, false);
     }
 
     /** Correlates the authoritative union of all latest complete discovery scope heads. */
@@ -85,7 +86,7 @@ public class AiGridExposureService {
         if (affectedOnly) systems = affectedSystems(systems, changedArtifactIds);
         String materialDigest = recordExecution(tenant, epochId, triggerRunId, asOf, templates, artifacts, graph, systems);
         return correlate(tenant, triggerRunId, epochId, asOf, templates, artifacts, graph, facts, systems,
-                !affectedOnly, materialDigest, false);
+                !affectedOnly, affectedOnly, materialDigest, false);
     }
 
     private List<SystemContext> affectedSystems(List<SystemContext> systems, Set<UUID> changedArtifactIds) {
@@ -118,14 +119,14 @@ public class AiGridExposureService {
         List<SystemContext> systems = systemsByRevisionIds(uuidList(execution.systemRevisionIdsJson()));
         List<Template> templates = templatesByVersions(execution.versionsJson());
         return correlate(tenant, triggerRunId, execution.epochId(), execution.asOf(), templates, artifacts, graph,
-                facts, systems, false, execution.materialDigest(), true);
+                facts, systems, false, false, execution.materialDigest(), true);
     }
 
     private CorrelationResult correlate(Tenant tenant, UUID runId, UUID epochId, Instant asOf,
                                         List<Template> templates, Map<UUID, Artifact> artifacts,
                                         Map<UUID, List<Edge>> graph, Map<UUID, Map<String, Fact>> facts,
-                                        List<SystemContext> systems, boolean authoritative, String materialDigest,
-                                        boolean verifyOnly) {
+                                        List<SystemContext> systems, boolean authoritative, boolean affectedOnly,
+                                        String materialDigest, boolean verifyOnly) {
         long started = System.nanoTime();
         Map<String, FactRule> factRules = validatingRules();
         Map<String, Candidate> candidates = new LinkedHashMap<>();
@@ -191,7 +192,8 @@ public class AiGridExposureService {
             if (findingId==null) findingId=findingService.findForRoot(tenant,candidate.template().id(),candidate.rootCause());
             if (findingId!=null) findingService.attachPath(tenant,findingId,candidate.finding(persistedPaths.get(candidate.fingerprint())));
         }
-        int closed=closeAbsentFromCompleteRun(tenant,runId,epochId,asOf,observed,authoritative);
+        int closed=closeAbsentFromCompleteRun(tenant,runId,epochId,asOf,observed,authoritative,
+                affectedOnly ? systems : null);
         findingService.reconcileAggregate(tenant,runId);
         findingService.refreshProjection(tenant);
         recordOutbox(tenant, runId, epochId, candidates.size(), traversed);
@@ -676,7 +678,12 @@ public class AiGridExposureService {
     }
 
     private int closeAbsentFromCompleteRun(Tenant tenant, UUID runId, UUID epochId, Instant asOf,
-                                           Set<String> observed, boolean authoritative) {
+                                           Set<String> observed, boolean authoritative,
+                                           List<SystemContext> onlySystems) {
+        // A partial re-evaluation says nothing about the exposures of systems it skipped.
+        if (onlySystems != null && onlySystems.isEmpty()) return 0;
+        Set<UUID> onlyEntries = onlySystems == null ? null : onlySystems.stream().map(SystemContext::rootArtifactId)
+                .collect(java.util.stream.Collectors.toSet());
         List<OpenExposure> open = authoritative ? jdbc.query("""
                 select p.id,p.fingerprint,p.finding_id from ai_grid_exposure_paths p where p.status='OPEN'
                 """, (rs, n) -> new OpenExposure(rs.getObject(1, UUID.class), rs.getString(2),
@@ -685,7 +692,11 @@ public class AiGridExposureService {
                  where p.status='OPEN' and exists (
                      select 1 from ai_security_artifact_sources s
                       where s.run_id=:runId and s.artifact_id=p.root_cause_artifact_id)
-                """, Map.of("runId", runId), (rs, n) -> new OpenExposure(rs.getObject(1, UUID.class),
+                """ + (onlyEntries == null ? "" : """
+                   and exists (select 1 from ai_grid_exposure_associations entry
+                       where entry.exposure_path_id=p.id and entry.association_role='ENTRY_POINT'
+                         and entry.artifact_id in (:entries))
+                """), new MapSqlParameterSource().addValue("runId", runId).addValue("entries", onlyEntries), (rs, n) -> new OpenExposure(rs.getObject(1, UUID.class),
                 rs.getString(2), rs.getObject(3, UUID.class)));
         int closed = 0;
         for (OpenExposure exposure : open) {
