@@ -17,7 +17,7 @@ The frontend presentation migration introduced no schema migration or new persis
 - **Database name (local):** `vulnwatch`
 - **JDBC URL default:** `jdbc:postgresql://localhost:5432/vulnwatch`
 - **Migration directories:** `backend/src/main/resources/db/migration/postgres_reset/` (platform/`public` schema) and `backend/src/main/resources/db/migration/tenant/` (per-tenant schema, applied by the tenant schema control plane, not by the application's own startup Flyway run)
-- **Flyway baselines:** `postgres_reset/V1__platform_schema.sql` and `tenant/V1__tenant_schema.sql`; current packaged heads are platform V57 (`V57__simple_ai_policy_flow.sql`) and tenant V118 (`V118__tenant_ai_policy_switch.sql`). Main's AgentCore V53 is unchanged; new crypto catalog reference migrations follow at V54–V56.
+- **Flyway baselines:** `postgres_reset/V1__platform_schema.sql` and `tenant/V1__tenant_schema.sql`; current packaged heads are platform V57 (`V57__simple_ai_policy_flow.sql`) and tenant V119 (`V119__crypto_library_override_evidence.sql`). Main's AgentCore V53 is unchanged; new crypto catalog reference migrations follow at V54–V56.
 - **Replay rule:** V1 baselines bootstrap fresh databases only; all applied files are immutable and no baseline or later migration may be replayed manually against existing state
 - **`ddl-auto`:** `none` (Flyway owns all DDL; Hibernate never creates or alters tables)
 
@@ -1501,6 +1501,8 @@ Tables below were added after the sections above were written and are documented
 **`crypto_library_overrides`** (tenant schema, V111) — Tenant statements about in-house libraries and forks.
 
 - Columns: `tenant_id` uuid*, `purl_name` varchar(200)* (lowercase), `status` varchar(20)* (`PQC_READY`, `UPGRADE_NEEDED`, `NOT_CRYPTO`), `note` varchar(500), `updated_by` varchar(255), `updated_at` timestamptz*
+- V114 adds `ml_kem_min_version`, `ml_dsa_min_version`, `slh_dsa_min_version`, `hybrid_tls_min_version` varchar(64)
+- V119 adds the evidence behind a `PQC_READY` status: `evidence_url` varchar(500), `evidence_scope` varchar(500) (algorithms, parameter sets and operations), `evidence_reviewed_at` date, `evidence_condition` varchar(500), `evidence_condition_status` varchar(20) (`MET`, `NOT_MET`, `UNKNOWN`, `NOT_APPLICABLE`). Existing rows keep null: they are statements without evidence, so readiness no longer counts them.
 - PK: `tenant_id, purl_name`; FORCE RLS, `tenant_isolation`
 
 **`cbom_application_readiness`** (tenant schema, V112) — One PQC readiness row per application, written only by `CbomApplicationReadinessService`.
@@ -1745,7 +1747,7 @@ There are **two independent Flyway migration lines**, never applied by the same 
 
 Platform V35–V44 and tenant V97–V103 keep the numbers main first applied them under. The BOM/findings integration's migrations follow as platform V45–V51 (feed recovery, candidate evidence, full source fields) and tenant V104–V109 (BOM evaluation jobs, application component findings, finding automation). A December 16 merge had renumbered the applied ones; databases migrated with that numbering must be rebuilt.
 
-Current latest: platform `V57__simple_ai_policy_flow.sql` and tenant `V118__tenant_ai_policy_switch.sql`, each following its own immutable V1 baseline. The next platform migration is V58 and the next tenant migration is V119. Tenant request compatibility is V118–V118. Startup/readiness also require the retained platform work structures, the V6 waiting-state constraint, the schedule-occurrence index and the reviewed-intelligence structures; this structural check does not certify deployed migration history or rollback compatibility.
+Current latest: platform `V57__simple_ai_policy_flow.sql` and tenant `V119__crypto_library_override_evidence.sql`, each following its own immutable V1 baseline. The next platform migration is V58 and the next tenant migration is V120. Tenant request compatibility is V119–V119. Startup/readiness also require the retained platform work structures, the V6 waiting-state constraint, the schedule-occurrence index and the reviewed-intelligence structures; this structural check does not certify deployed migration history or rollback compatibility.
 
 **Rollout mechanics** (`TenantSchemaMigrationService.migrateAll()`, mirrored by `ProductionBootstrapCli` for the standalone production bootstrap path):
 1. Hold a Postgres advisory lock (`scout-tenant-schema-migrator` / `scout-production-bootstrap`, 30s timeout) so only one migration run proceeds at a time.

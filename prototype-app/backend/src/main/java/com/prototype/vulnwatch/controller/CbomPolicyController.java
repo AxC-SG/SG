@@ -71,7 +71,8 @@ public class CbomPolicyController {
                                            List<CryptoLibraryCatalogService.Override> overrides) { }
 
     public record LibraryOverrideBody(String purlName, CryptoLibraryCatalogService.OverrideStatus status, String note,
-                                      String mlKemMinVersion, String mlDsaMinVersion, String slhDsaMinVersion, String hybridTlsMinVersion) { }
+                                      String mlKemMinVersion, String mlDsaMinVersion, String slhDsaMinVersion, String hybridTlsMinVersion,
+                                      CryptoLibraryCatalogService.OverrideEvidence evidence) { }
 
     private final WorkspaceService workspace;
     private final RequestActorService actors;
@@ -120,7 +121,7 @@ public class CbomPolicyController {
         Tenant tenant = workspace.getWorkspace();
         List<CryptoLibraryCatalogService.Override> overrides = (request == null ? List.<LibraryOverrideBody>of() : request).stream()
                 .map(body -> new CryptoLibraryCatalogService.Override(body.purlName(), body.status(), body.note(), null, null,
-                        body.mlKemMinVersion(), body.mlDsaMinVersion(), body.slhDsaMinVersion(), body.hybridTlsMinVersion()))
+                        body.mlKemMinVersion(), body.mlDsaMinVersion(), body.slhDsaMinVersion(), body.hybridTlsMinVersion(), body.evidence()))
                 .toList();
         policy.replaceLibraryOverrides(tenant, overrides, actors.currentActor().userId());
         return new LibraryOverridesResponse(libraries.catalog(), libraries.overrides(tenant));

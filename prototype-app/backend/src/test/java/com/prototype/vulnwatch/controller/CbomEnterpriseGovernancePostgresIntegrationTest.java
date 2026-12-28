@@ -211,11 +211,24 @@ class CbomEnterpriseGovernancePostgresIntegrationTest {
 
         JsonNode overrides = json(mockMvc.perform(put("/api/bom/cbom/library-overrides").header("Authorization", "Bearer " + admin)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("[{\"purlName\":\"Org.Example/Crypto-Fork\",\"status\":\"PQC_READY\",\"note\":\"ML-KEM backport\",\"mlKemMinVersion\":\"2.1\",\"mlDsaMinVersion\":\" 2.3 \"}]"))
+                .content("[{\"purlName\":\"Org.Example/Crypto-Fork\",\"status\":\"PQC_READY\",\"note\":\"ML-KEM backport\",\"mlKemMinVersion\":\"2.1\",\"mlDsaMinVersion\":\" 2.3 \",\"evidence\":{"
+                        + "\"sourceUrl\":\"https://example.test/fork\",\"scope\":\"ML-KEM-768 key exchange\",\"reviewedAt\":\"2026-12-20\","
+                        + "\"condition\":null,\"conditionStatus\":\"NOT_APPLICABLE\"}}]"))
                 .andExpect(status().isOk()).andReturn());
         assertEquals("org.example/crypto-fork", overrides.path("overrides").get(0).path("purlName").asText());
         assertEquals("2.1", overrides.path("overrides").get(0).path("mlKemMinVersion").asText());
         assertEquals("2.3", overrides.path("overrides").get(0).path("mlDsaMinVersion").asText());
+        JsonNode evidence = overrides.path("overrides").get(0).path("evidence");
+        assertEquals("https://example.test/fork", evidence.path("sourceUrl").asText());
+        assertEquals("ML-KEM-768 key exchange", evidence.path("scope").asText());
+        assertEquals("2026-12-20", evidence.path("reviewedAt").asText());
+        assertEquals("NOT_APPLICABLE", evidence.path("conditionStatus").asText());
+        for (String refused : new String[] {
+                "{\"purlName\":\"x/y\",\"status\":\"PQC_READY\",\"evidence\":{\"sourceUrl\":\"http://example.test\"}}",
+                "{\"purlName\":\"x/y\",\"status\":\"NOT_CRYPTO\",\"evidence\":{\"scope\":\"ML-KEM\"}}"}) {
+            mockMvc.perform(put("/api/bom/cbom/library-overrides").header("Authorization", "Bearer " + admin)
+                    .contentType(MediaType.APPLICATION_JSON).content("[" + refused + "]")).andExpect(status().isBadRequest());
+        }
         mockMvc.perform(put("/api/bom/cbom/library-overrides").header("Authorization", "Bearer " + admin)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("[{\"purlName\":\"x/y\",\"status\":\"NOT_CRYPTO\",\"mlKemMinVersion\":\"1.0\"}]"))

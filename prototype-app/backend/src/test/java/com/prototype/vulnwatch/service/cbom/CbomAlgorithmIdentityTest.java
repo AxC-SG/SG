@@ -52,7 +52,7 @@ class CbomAlgorithmIdentityTest {
             "FFDH,         FFDH",
             "ML-KEM,       ML-KEM",
             "ML-DSA,       ML-DSA",
-            "LMS,          Stateful hash-based signature",
+            "LMS,          LMS",
             "ChaCha20,     ChaCha20",
             "SHA-3,        SHA-3",
             "RC4,          RC4",
@@ -116,6 +116,44 @@ class CbomAlgorithmIdentityTest {
         assertThat(TABLE.resolve(c).orElseThrow().family()).isEqualTo("ML-KEM");
         assertThat(TABLE.resolveName("PSK")).isEmpty();
         assertThat(TABLE.resolveName(null)).isEmpty();
+    }
+
+    /** Names other tools write that the 2.1.0 table did not know, or read as something else. */
+    @ParameterizedTest(name = "{0} (family {1}, curve {2}) -> {3}")
+    @CsvSource(nullValues = "-", value = {
+            "MLKEM768-X25519,            HPKE, -,       HYBRID",
+            "X-Wing,                     HPKE, -,       HYBRID",
+            "mlkem768x25519-sha256,      -,    -,       HYBRID",
+            "mlkem768nistp256-sha256,    -,    -,       HYBRID",
+            "mlkem1024nistp384-sha384,   -,    -,       HYBRID",
+            "SecP384r1MLKEM1024,         -,    -,       HYBRID",
+            "ssh-ed25519,                -,    -,       QUANTUM_VULNERABLE",
+            "ecdsa-sha2-nistp256,        -,    -,       QUANTUM_VULNERABLE",
+            "ssh-rsa,                    -,    -,       QUANTUM_VULNERABLE",
+            "HashML-DSA-65-with-SHA512,  -,    -,       PQC",
+            "HashML-DSA-87-with-SHA512,  ML-DSA, -,     PQC",
+            "LMS_SHA256_M32_H10,         -,    -,       PQC",
+            "XMSS-SHA2_10_256,           -,    -,       PQC",
+            "Kyber768,                   -,    -,       PQC",
+            "rsa-sha2-512,               -,    -,       QUANTUM_VULNERABLE",
+            // A bare curve says neither signature nor key exchange.
+            "EC-secp256r1,               -,    -,       UNKNOWN",
+            "NTRU,                       -,    -,       UNKNOWN",
+    })
+    void classifiesNamesOtherToolsWrite(String name, String family, String curve, CbomQuantumClass expected) {
+        CbomComponent c = algorithm(name);
+        c.setAlgorithmFamily(family);
+        c.setCurve(curve);
+        var result = CbomQuantumClassifier.classifyOwn(c, TABLE);
+        assertThat(result.quantumClass()).as(result.toString()).isEqualTo(expected);
+        assertThat(result.conflicting()).isFalse();
+    }
+
+    @Test
+    void aBareCurveWithAStatedUseIsQuantumVulnerable() {
+        CbomComponent c = algorithm("EC-secp256r1");
+        c.setCryptoFunctions(new String[] {"sign"});
+        assertThat(CbomQuantumClassifier.classifyOwn(c, TABLE).quantumClass()).isEqualTo(CbomQuantumClass.QUANTUM_VULNERABLE);
     }
 
     @Test

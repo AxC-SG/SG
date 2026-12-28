@@ -81,6 +81,7 @@ export function PolicyProfilePanel() {
           <>
             <p className="panel-caption" style={{ marginTop: 0 }}>
               The profile sets the migration deadline on every quantum-vulnerable finding. Overrides can only make it stricter.
+              It also decides which post-quantum algorithms count as ready{selected.custom ? '; a custom profile uses the NIST list' : ''}.
             </p>
             <label className="form-field">
               <span>Profile</span>

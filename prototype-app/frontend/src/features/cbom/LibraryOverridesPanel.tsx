@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import React from 'react';
-import { api, type CryptoLibraryCatalogEntry, type CryptoLibraryOverrideStatus } from '../../api/client';
+import { api, type CryptoLibraryCatalogEntry, type CryptoLibraryConditionStatus, type CryptoLibraryOverrideEvidence, type CryptoLibraryOverrideStatus } from '../../api/client';
 import { AsyncSection } from '../../components/AsyncSection';
 import { useActor } from '../auth/context';
 import { hasRole } from '../auth/roles';
@@ -9,6 +9,7 @@ import { formatDate, OVERRIDE_LABELS } from './labels';
 type Row = {
   purlName: string; status: CryptoLibraryOverrideStatus; note: string;
   mlKemMinVersion: string; mlDsaMinVersion: string; slhDsaMinVersion: string; hybridTlsMinVersion: string;
+  sourceUrl: string; scope: string; reviewedAt: string; condition: string; conditionStatus: CryptoLibraryConditionStatus | '';
 };
 
 const VERSION_FIELDS = [
@@ -18,8 +19,13 @@ const VERSION_FIELDS = [
   { key: 'hybridTlsMinVersion', label: 'Hybrid TLS from' },
 ] as const;
 
+const CONDITION_LABELS: Record<CryptoLibraryConditionStatus, string> = {
+  NOT_APPLICABLE: 'No condition', MET: 'Condition met', NOT_MET: 'Condition not met', UNKNOWN: 'Not checked',
+};
+
 const EMPTY_ROW: Row = {
   purlName: '', status: 'PQC_READY', note: '', mlKemMinVersion: '', mlDsaMinVersion: '', slhDsaMinVersion: '', hybridTlsMinVersion: '',
+  sourceUrl: '', scope: '', reviewedAt: '', condition: '', conditionStatus: '',
 };
 
 /** The package name an override uses for a catalog library: the purl namespace/name, else the CPE product. */
@@ -29,6 +35,28 @@ function catalogPackage(entry: CryptoLibraryCatalogEntry): string {
 
 function versionOrNull(row: Row, key: typeof VERSION_FIELDS[number]['key']): string | null {
   return row[key].trim() || null;
+}
+
+/** What the row says about its evidence; null when it says nothing or the status needs none. */
+function evidenceOf(row: Row): CryptoLibraryOverrideEvidence | null {
+  if (row.status !== 'PQC_READY') return null;
+  const evidence = {
+    sourceUrl: row.sourceUrl.trim() || null, scope: row.scope.trim() || null, reviewedAt: row.reviewedAt || null,
+    condition: row.condition.trim() || null, conditionStatus: row.conditionStatus || null,
+  };
+  return Object.values(evidence).some((value) => value !== null) ? evidence : null;
+}
+
+/** What a PQC-ready row still misses before readiness counts it. The backend applies the same rule. */
+function missingEvidence(row: Row): string[] {
+  const missing: string[] = [];
+  if (!row.mlKemMinVersion.trim() && !row.hybridTlsMinVersion.trim()) missing.push('a first ML-KEM or hybrid TLS version');
+  if (!/^https:\/\/\S/i.test(row.sourceUrl.trim())) missing.push('an https source');
+  if (!row.scope.trim()) missing.push('the algorithms and operations');
+  if (!row.reviewedAt) missing.push('a review date');
+  if (row.conditionStatus === 'MET' && !row.condition.trim()) missing.push('the build condition that is met');
+  else if (row.conditionStatus !== 'MET' && row.conditionStatus !== 'NOT_APPLICABLE') missing.push('a build condition that is met, or "No condition"');
+  return missing;
 }
 
 function support(entry: CryptoLibraryCatalogEntry, version: string | null): string {
@@ -50,6 +78,8 @@ export function LibraryOverridesPanel() {
     purlName: override.purlName, status: override.status, note: override.note ?? '',
     mlKemMinVersion: override.mlKemMinVersion ?? '', mlDsaMinVersion: override.mlDsaMinVersion ?? '',
     slhDsaMinVersion: override.slhDsaMinVersion ?? '', hybridTlsMinVersion: override.hybridTlsMinVersion ?? '',
+    sourceUrl: override.evidence?.sourceUrl ?? '', scope: override.evidence?.scope ?? '', reviewedAt: override.evidence?.reviewedAt ?? '',
+    condition: override.evidence?.condition ?? '', conditionStatus: override.evidence?.conditionStatus ?? '',
   }));
   const rows = edited ?? saved ?? null;
   const [busy, setBusy] = React.useState(false);
@@ -80,6 +110,7 @@ export function LibraryOverridesPanel() {
           purlName: row.purlName.trim(), status: row.status, note: row.note.trim() || null,
           mlKemMinVersion: versionOrNull(row, 'mlKemMinVersion'), mlDsaMinVersion: versionOrNull(row, 'mlDsaMinVersion'),
           slhDsaMinVersion: versionOrNull(row, 'slhDsaMinVersion'), hybridTlsMinVersion: versionOrNull(row, 'hybridTlsMinVersion'),
+          evidence: evidenceOf(row),
         })));
       setMessage({ tone: 'success', text: 'Library overrides saved. Readiness uses them from the next recompute.' });
       setRows(null);
@@ -126,6 +157,7 @@ export function LibraryOverridesPanel() {
             <h4 style={{ marginBottom: 4 }}>Your overrides</h4>
             <p className="panel-caption" style={{ marginTop: 0 }}>
               For in-house forks, or a catalog library you ship differently (use Override in the table above). The package is the purl namespace and name, for example <code>org.example/crypto-fork</code>. With minimum versions, the library counts as PQC-ready only from the key-establishment version (ML-KEM, else hybrid TLS).
+              A PQC-ready override counts towards readiness only with its evidence: where the claim comes from, what it covers, when you checked it and any build condition.
             </p>
             {rows && rows.length === 0 && <p className="panel-caption">No overrides.</p>}
             <datalist id="cbom-library-packages">
@@ -161,6 +193,47 @@ export function LibraryOverridesPanel() {
                         </label>
                       ))}
                     </div>
+                  )}
+                  {row.status === 'PQC_READY' && (
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <label style={{ display: 'grid', gap: 2, flex: '2 1 220px' }}>
+                        <span className="panel-caption">Source (https link)</span>
+                        <input type="url" aria-label={`Override ${index + 1} source`} value={row.sourceUrl} maxLength={500} disabled={!isTenantAdmin || busy}
+                          onChange={(event) => update(index, { sourceUrl: event.target.value })} placeholder="https://" />
+                      </label>
+                      <label style={{ display: 'grid', gap: 2, flex: '2 1 220px' }}>
+                        <span className="panel-caption">Algorithms and operations</span>
+                        <input aria-label={`Override ${index + 1} algorithms and operations`} value={row.scope} maxLength={500} disabled={!isTenantAdmin || busy}
+                          onChange={(event) => update(index, { scope: event.target.value })} placeholder="ML-KEM-768 key exchange" />
+                      </label>
+                      <label style={{ display: 'grid', gap: 2, flex: '1 1 140px' }}>
+                        <span className="panel-caption">Reviewed on</span>
+                        <input type="date" aria-label={`Override ${index + 1} review date`} value={row.reviewedAt} disabled={!isTenantAdmin || busy}
+                          onChange={(event) => update(index, { reviewedAt: event.target.value })} />
+                      </label>
+                      <label style={{ display: 'grid', gap: 2, flex: '1 1 160px' }}>
+                        <span className="panel-caption">Build condition</span>
+                        <select aria-label={`Override ${index + 1} condition status`} value={row.conditionStatus} disabled={!isTenantAdmin || busy}
+                          onChange={(event) => update(index, { conditionStatus: event.target.value as Row['conditionStatus'] })}>
+                          <option value="">Not stated</option>
+                          {(Object.keys(CONDITION_LABELS) as CryptoLibraryConditionStatus[]).map((status) => (
+                            <option key={status} value={status}>{CONDITION_LABELS[status]}</option>
+                          ))}
+                        </select>
+                      </label>
+                      {row.conditionStatus !== '' && row.conditionStatus !== 'NOT_APPLICABLE' && (
+                        <label style={{ display: 'grid', gap: 2, flex: '2 1 220px' }}>
+                          <span className="panel-caption">Which condition</span>
+                          <input aria-label={`Override ${index + 1} condition`} value={row.condition} maxLength={500} disabled={!isTenantAdmin || busy}
+                            onChange={(event) => update(index, { condition: event.target.value })} placeholder="built with the oqs provider" />
+                        </label>
+                      )}
+                    </div>
+                  )}
+                  {row.status === 'PQC_READY' && missingEvidence(row).length > 0 && (
+                    <p className="panel-caption" style={{ margin: 0 }}>
+                      <strong>Marked by you; not independently verified.</strong> Readiness does not count it yet. Missing: {missingEvidence(row).join(', ')}.
+                    </p>
                   )}
                   {match && (
                     <p className="panel-caption" style={{ margin: 0 }}>

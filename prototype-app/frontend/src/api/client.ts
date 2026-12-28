@@ -369,9 +369,16 @@ export type CryptoLibraryCatalogEntry = {
   catalogVersion: number; note: string | null; assessmentScope?: 'PUBLIC_KEY_PROVIDER' | 'CONTEXT_REQUIRED';
 };
 export type CryptoLibraryOverrideStatus = 'PQC_READY' | 'UPGRADE_NEEDED' | 'NOT_CRYPTO';
+export type CryptoLibraryConditionStatus = 'MET' | 'NOT_MET' | 'UNKNOWN' | 'NOT_APPLICABLE';
+/** What backs a PQC-ready override. Readiness counts the override only when every part is there. */
+export type CryptoLibraryOverrideEvidence = {
+  sourceUrl: string | null; scope: string | null; reviewedAt: string | null;
+  condition: string | null; conditionStatus: CryptoLibraryConditionStatus | null;
+};
 export type CryptoLibraryOverride = {
   purlName: string; status: CryptoLibraryOverrideStatus; note: string | null; updatedBy?: string | null; updatedAt?: string | null;
   mlKemMinVersion?: string | null; mlDsaMinVersion?: string | null; slhDsaMinVersion?: string | null; hybridTlsMinVersion?: string | null;
+  evidence?: CryptoLibraryOverrideEvidence | null;
 };
 export type CryptoLibraryOverrides = { catalog: CryptoLibraryCatalogEntry[]; overrides: CryptoLibraryOverride[] };
 
@@ -2958,7 +2965,7 @@ export const api = {
     request<CbomApplicationDetail>(`/bom/cbom/applications/${encodeURIComponent(assetId)}/data-secrecy`,
       { method: 'PUT', body: JSON.stringify({ dataSecrecyYears }) }),
   getCryptoLibraryOverrides: () => request<CryptoLibraryOverrides>('/bom/cbom/library-overrides'),
-  putCryptoLibraryOverrides: (payload: Array<Pick<CryptoLibraryOverride, 'purlName' | 'status' | 'note' | 'mlKemMinVersion' | 'mlDsaMinVersion' | 'slhDsaMinVersion' | 'hybridTlsMinVersion'>>) =>
+  putCryptoLibraryOverrides: (payload: Array<Pick<CryptoLibraryOverride, 'purlName' | 'status' | 'note' | 'mlKemMinVersion' | 'mlDsaMinVersion' | 'slhDsaMinVersion' | 'hybridTlsMinVersion' | 'evidence'>>) =>
     request<CryptoLibraryOverrides>('/bom/cbom/library-overrides', { method: 'PUT', body: JSON.stringify(payload) }),
   getCryptoLibraryCatalog: () => request<CryptoLibraryCatalogEntry[]>('/crypto-library-catalog'),
   getCbomRuleConfiguration: () =>

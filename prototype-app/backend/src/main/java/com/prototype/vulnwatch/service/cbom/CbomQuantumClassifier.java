@@ -41,7 +41,12 @@ public final class CbomQuantumClassifier {
         static Result unknown(CbomCryptoFunctionClass function, String reason) {
             return new Result(CbomQuantumClass.UNKNOWN, function, null, reason, false, List.of());
         }
+
+        /** The declared fields contradict each other: nothing was remediated, the evidence became ambiguous. */
+        public boolean conflicting() { return reason != null && reason.startsWith(CONFLICT_REASON); }
     }
+
+    static final String CONFLICT_REASON = "The declared fields contradict each other: ";
 
     /** Hard floors for {@code CLASSICALLY_WEAK}. */
     public static final int FACTORING_FLOOR_BITS = 2048;
@@ -110,6 +115,11 @@ public final class CbomQuantumClassifier {
         CbomCryptoFunctionClass declared = declaredFunction(c);
         Optional<CbomAlgorithmIdentity.Identity> resolved = table.resolve(c);
         if (resolved.isEmpty()) {
+            Optional<String> conflict = table.conflict(c);
+            if (conflict.isPresent()) {
+                return new Result(CbomQuantumClass.UNKNOWN, declared == null ? CbomCryptoFunctionClass.OTHER : declared, null,
+                        CONFLICT_REASON + conflict.get(), false, List.of());
+            }
             return Result.unknown(declared == null ? CbomCryptoFunctionClass.OTHER : declared,
                     "The identity table does not recognise this algorithm (OID, algorithmFamily or name)");
         }
@@ -117,6 +127,10 @@ public final class CbomQuantumClassifier {
         CbomCryptoFunctionClass function = declared == null ? identity.defaultFunction() : declared;
         String family = identity.family();
         CbomQuantumClass base = identity.baseClass();
+        if (base == CbomQuantumClass.QUANTUM_VULNERABLE && function == CbomCryptoFunctionClass.OTHER
+                && identity.defaultFunction() == CbomCryptoFunctionClass.OTHER) {
+            return Result.unknown(function, "The CBOM names an elliptic curve but does not say whether it is used for key exchange or signatures");
+        }
         CbomAlgorithmIdentity.SizeRule rule = identity.entry().sizeRule();
         if (base == CbomQuantumClass.QUANTUM_VULNERABLE && rule == CbomAlgorithmIdentity.SizeRule.FACTORING
                 && identity.keySize() != null && identity.keySize() < FACTORING_FLOOR_BITS) {
@@ -232,6 +246,16 @@ public final class CbomQuantumClassifier {
     }
 
     private record KeyExchange(String name, CbomQuantumClass quantumClass, CbomAlgorithmIdentity.Identity identity) { }
+
+    /** The key-exchange token of each cipher suite that names one ({@code ECDHE} in {@code TLS_ECDHE_RSA_WITH_...}). */
+    static List<String> suiteKeyExchanges(String json) {
+        List<String> exchanges = new ArrayList<>();
+        for (String suite : cipherSuiteNames(json)) {
+            List<String> tokens = List.of(suite.toUpperCase(Locale.ROOT).split("_"));
+            if (tokens.indexOf("WITH") > 1) exchanges.add(tokens.get(1));
+        }
+        return exchanges;
+    }
 
     static List<String> cipherSuiteNames(String json) {
         List<String> names = new ArrayList<>();

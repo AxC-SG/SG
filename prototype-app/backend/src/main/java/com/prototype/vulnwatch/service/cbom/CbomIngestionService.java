@@ -249,7 +249,7 @@ public class CbomIngestionService {
             component.touch();
             CbomDeadlineService.stamp(evaluation.findings(), evaluation.classification().function(), profile);
             reconcileFindings(tenant, component, evaluation.findings(),
-                    stored.getOrDefault(component.getId(), List.of()), writes);
+                    stored.getOrDefault(component.getId(), List.of()), writes, evaluation.classification().conflicting());
             touched.add(component.getId());
             findings += evaluation.findings().size();
         }
@@ -420,7 +420,7 @@ public class CbomIngestionService {
     }
 
     private void reconcileFindings(Tenant tenant, CbomComponent component, List<CbomRiskFinding> evaluated,
-            List<CbomRiskFinding> stored, List<CbomRiskFinding> writes) {
+            List<CbomRiskFinding> stored, List<CbomRiskFinding> writes, boolean conflicting) {
         java.util.Map<String, CbomRiskFinding> byFingerprint = new java.util.HashMap<>();
         for (CbomRiskFinding finding : stored) byFingerprint.put(finding.getFindingFingerprint(), finding);
         Set<String> currentFingerprints = new HashSet<>();
@@ -453,6 +453,8 @@ public class CbomIngestionService {
             writes.add(persisted);
         }
 
+        // Evidence that contradicts itself does not show that a risk was fixed, so its open findings stay open.
+        if (conflicting) return;
         for (CbomRiskFinding existing : stored) {
             if (!currentFingerprints.contains(existing.getFindingFingerprint())
                     && existing.getStatus() == CbomFindingStatus.OPEN) {

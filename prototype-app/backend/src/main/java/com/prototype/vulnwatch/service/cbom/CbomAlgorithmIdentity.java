@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -23,6 +24,11 @@ import java.util.regex.Pattern;
  * spells both a post-quantum and a classical public-key algorithm ({@code x25519_mlkem512},
  * {@code mldsa44_ed25519}) is a hybrid, whichever half comes first. Nothing
  * else is guessed: an algorithm the table does not know has no identity.
+ *
+ * <p>A table released for evaluator 2.1 or later also cross-checks the declared fields. A specific name refines a
+ * general family (an HPKE component named {@code X25519MLKEM768} is that hybrid), and fields that contradict each
+ * other leave the algorithm without an identity; {@link #conflict} says which ones. Older packages keep their
+ * original behaviour, so a tenant pinned to one is classified as before.
  */
 public final class CbomAlgorithmIdentity {
 
@@ -32,8 +38,17 @@ public final class CbomAlgorithmIdentity {
     /** One row of the package's identity table. */
     public record Entry(String family, CbomQuantumClass quantumClass, CbomCryptoFunctionClass function,
             SizeRule sizeRule, Integer defaultSize, List<String> algorithmFamilies, List<String> oids,
-            List<String> names, Map<String, Integer> oidSizes) {
+            List<String> names, Map<String, Integer> oidSizes, List<String> refines,
+            Map<String, List<String>> parameterSets) {
+        public Entry(String family, CbomQuantumClass quantumClass, CbomCryptoFunctionClass function, SizeRule sizeRule,
+                Integer defaultSize, List<String> algorithmFamilies, List<String> oids, List<String> names,
+                Map<String, Integer> oidSizes) {
+            this(family, quantumClass, function, sizeRule, defaultSize, algorithmFamilies, oids, names, oidSizes, List.of(), Map.of());
+        }
+
         public Entry {
+            refines = List.copyOf(refines);
+            parameterSets = Map.copyOf(parameterSets);
             algorithmFamilies = List.copyOf(algorithmFamilies);
             oids = List.copyOf(oids);
             names = List.copyOf(names);
@@ -43,10 +58,11 @@ public final class CbomAlgorithmIdentity {
 
     /**
      * A resolved identity. {@code keySize} is the declared size, else the size the OID or name
-     * implies; {@code curve} is the declared curve, else a curve the name names.
+     * implies; {@code curve} is the declared curve, else a curve the name names. {@code variant} is the table's
+     * canonical parameter set (ML-KEM-768), or null when the component states none the table knows.
      */
     public record Identity(Entry entry, String matchedBy, String matchedValue, Integer keySize,
-            String parameterSet, String curve) {
+            String parameterSet, String curve, String variant) {
         public String family() { return entry.family(); }
         public CbomQuantumClass baseClass() { return entry.quantumClass(); }
         public CbomCryptoFunctionClass defaultFunction() { return entry.function(); }
@@ -70,12 +86,24 @@ public final class CbomAlgorithmIdentity {
     /** BIKE is not in the table, so alone it stays unknown; it is code-based like HQC, which types its hybrids. */
     private static final Map<String, String> UNLISTED_PQC = Map.of("bike", "hqc");
 
+    /** Families that name a construction rather than an algorithm: the component name says which algorithm it runs. */
+    private static final Set<String> GENERIC_FAMILIES = Set.of("hpke");
+    /** Short enough to appear inside unrelated names (ECDH-SS), so it only matches as a whole word. */
+    private static final Set<String> WHOLE_WORD_ONLY = Set.of("hss");
+    private static final int MIN_PREFIX_ALIAS = 6;
+
+    private final boolean crossChecked;
     private final List<Entry> entries;
     private final Map<String, Entry> byOid = new HashMap<>();
     private final Map<String, Entry> byFamily = new HashMap<>();
     private final Map<String, Entry> byName = new HashMap<>();
 
     public CbomAlgorithmIdentity(List<Entry> entries) {
+        this(entries, false);
+    }
+
+    public CbomAlgorithmIdentity(List<Entry> entries, boolean crossChecked) {
+        this.crossChecked = crossChecked;
         this.entries = List.copyOf(entries);
         for (Entry entry : this.entries) {
             for (String oid : entry.oids()) put(byOid, oid.trim(), entry, "OID");
@@ -102,6 +130,11 @@ public final class CbomAlgorithmIdentity {
 
     /** Identity of an algorithm component from its own declared fields. */
     public Optional<Identity> resolve(CbomComponent c) {
+        if (crossChecked) {
+            if (conflict(c).isPresent()) return Optional.empty();
+            Optional<Identity> refined = refinedByName(c);
+            if (refined.isPresent()) return refined;
+        }
         String oid = c.getOid() == null ? null : c.getOid().trim();
         if (oid != null && byOid.containsKey(oid)) {
             Entry entry = byOid.get(oid);
@@ -116,6 +149,113 @@ public final class CbomAlgorithmIdentity {
         Optional<Identity> byName = resolveName(c.getName(), c);
         if (byName.isPresent()) return byName;
         return resolveName(c.getParameterSetIdentifier(), c);
+    }
+
+    /** One declared field and what it says the algorithm is. */
+    private record Claim(String field, String value, Entry entry, String variant) {
+        String text() { return field + " " + value + " (" + (variant != null ? variant : entry.family()) + ")"; }
+    }
+
+    /** The declared fields that contradict each other, with both values; empty when they agree. */
+    public Optional<String> conflict(CbomComponent c) {
+        if (!crossChecked) return Optional.empty();
+        List<Claim> claims = claims(c);
+        for (int i = 0; i < claims.size(); i++) {
+            for (int j = i + 1; j < claims.size(); j++) {
+                if (contradicts(claims.get(i), claims.get(j))) {
+                    return Optional.of(claims.get(i).text() + " contradicts " + claims.get(j).text());
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    private List<Claim> claims(CbomComponent c) {
+        List<Claim> claims = new ArrayList<>();
+        String oid = c.getOid() == null ? null : c.getOid().trim();
+        if (oid != null && byOid.containsKey(oid)) claims.add(new Claim("OID", oid, byOid.get(oid), variant(byOid.get(oid), oid)));
+        Entry family = byFamily.get(normalise(c.getAlgorithmFamily()));
+        if (family != null) claims.add(new Claim("algorithm family", c.getAlgorithmFamily(), family, null));
+        resolveName(c.getName()).ifPresent(named -> claims.add(new Claim("name", c.getName(), named.entry(), named.variant())));
+        // A parameter set only means something for the algorithm the other fields name.
+        if (!claims.isEmpty() && c.getParameterSetIdentifier() != null) {
+            Entry entry = claims.get(claims.size() - 1).entry();
+            String declared = variant(entry, c.getParameterSetIdentifier());
+            if (declared != null) claims.add(new Claim("parameter set", c.getParameterSetIdentifier(), entry, declared));
+        }
+        return claims;
+    }
+
+    private static boolean contradicts(Claim a, Claim b) {
+        if (a.entry().family().equals(b.entry().family())) {
+            return a.variant() != null && b.variant() != null && !a.variant().equals(b.variant());
+        }
+        if (refines(b, a) || refines(a, b)) return false;
+        Kind left = kind(a.entry()), right = kind(b.entry());
+        if (left == null || right == null) return false;
+        // Two classical public-key labels (ecPublicKey with ECDH) are a question of use, not of quantum safety.
+        return left != right || left == Kind.POST_QUANTUM;
+    }
+
+    private enum Kind { POST_QUANTUM, CLASSICAL_PUBLIC_KEY, CIPHER }
+
+    /** Hashes, MACs and key derivation are parts of many algorithm names, so they contradict nothing. */
+    private static Kind kind(Entry entry) {
+        if (entry.quantumClass() == CbomQuantumClass.PQC || entry.quantumClass() == CbomQuantumClass.HYBRID) return Kind.POST_QUANTUM;
+        if (entry.quantumClass() == CbomQuantumClass.QUANTUM_VULNERABLE) return Kind.CLASSICAL_PUBLIC_KEY;
+        if (entry.function() == CbomCryptoFunctionClass.SIGNATURE || entry.function() == CbomCryptoFunctionClass.KEY_ESTABLISHMENT) {
+            return Kind.CLASSICAL_PUBLIC_KEY;
+        }
+        return entry.function() == CbomCryptoFunctionClass.ENCRYPTION ? Kind.CIPHER : null;
+    }
+
+    /** True when {@code specific} is a more exact statement of the algorithm {@code general} names. */
+    private static boolean refines(Claim specific, Claim general) {
+        if (specific.entry().refines().contains(general.entry().family())) return true;
+        if (!"algorithm family".equals(general.field()) || !"name".equals(specific.field())) return false;
+        boolean sameUse = (specific.entry().function() == CbomCryptoFunctionClass.SIGNATURE)
+                == (general.entry().function() == CbomCryptoFunctionClass.SIGNATURE);
+        if (GENERIC_FAMILIES.contains(normalise(general.value()))) return sameUse;
+        if (specific.entry().quantumClass() != CbomQuantumClass.HYBRID || !sameUse) return false;
+        return general.entry().quantumClass() == CbomQuantumClass.QUANTUM_VULNERABLE
+                || specific.entry().family().equals(CbomPqcEligibility.HYBRID_PREFIX + general.entry().family());
+    }
+
+    /** The name's identity when it says more than the declared OID or family does. */
+    private Optional<Identity> refinedByName(CbomComponent c) {
+        List<Claim> claims = claims(c);
+        Claim name = claims.stream().filter(claim -> "name".equals(claim.field())).findFirst().orElse(null);
+        if (name == null) return Optional.empty();
+        boolean refines = false;
+        for (Claim other : claims) {
+            if (other == name || other.entry() == name.entry() || "parameter set".equals(other.field())) continue;
+            if (!refines(name, other)) return Optional.empty();
+            refines = true;
+        }
+        return refines ? resolveName(c.getName(), c) : Optional.empty();
+    }
+
+    /** The canonical parameter set a value names: an alias exactly, or a longer name that starts with one. */
+    private static String variant(Entry entry, String value) {
+        if (value == null || entry.parameterSets().isEmpty()) return null;
+        String collapsed = normalise(value);
+        String best = null;
+        int length = 0;
+        for (Map.Entry<String, List<String>> set : entry.parameterSets().entrySet()) {
+            for (String alias : set.getValue()) {
+                if (alias.equals(value.trim())) return set.getKey();
+                String key = normalise(alias);
+                if (key.equals(collapsed)) return set.getKey();
+                boolean prefix = entry.quantumClass() != CbomQuantumClass.HYBRID && key.length() >= MIN_PREFIX_ALIAS
+                        && !Character.isDigit(key.charAt(0)) && collapsed.startsWith(key)
+                        && !Character.isDigit(collapsed.charAt(key.length()));
+                if (prefix && key.length() > length) {
+                    best = set.getKey();
+                    length = key.length();
+                }
+            }
+        }
+        return best;
     }
 
     /** Identity of a bare algorithm name, such as a cipher-suite token or a key-exchange group. */
@@ -153,7 +293,7 @@ public final class CbomAlgorithmIdentity {
             String pqcName = "";
             for (Map.Entry<String, Entry> candidate : byName.entrySet()) {
                 if (candidate.getValue().quantumClass() == CbomQuantumClass.PQC && candidate.getKey().length() > pqcName.length()
-                        && collapsed.contains(candidate.getKey())) {
+                        && !WHOLE_WORD_ONLY.contains(candidate.getKey()) && collapsed.contains(candidate.getKey())) {
                     pqcName = candidate.getKey();
                     pqc = candidate.getValue();
                 }
@@ -172,11 +312,13 @@ public final class CbomAlgorithmIdentity {
     }
 
     /** The declared key size, else the size the name states for algorithms whose strength depends on it. */
-    private static Integer declaredSize(CbomComponent c, String lowerName, Entry entry) {
+    private Integer declaredSize(CbomComponent c, String lowerName, Entry entry) {
         if (c != null && c.getKeySize() != null && c.getKeySize() > 0) return c.getKeySize();
         if (entry.sizeRule() == null || entry.sizeRule() == SizeRule.CURVE) return null;
         // Digest sizes in a name (sha256WithRSAEncryption, HMAC-SHA384) are not key sizes.
-        String stripped = lowerName.replaceAll("(sha3|sha|shake|ripemd|blake2[bs]?)[-_]?\\d*", " ");
+        // Older packages keep reading rsa-sha2-512 as they did, so a pinned tenant's results do not move.
+        String stripped = lowerName.replaceAll(crossChecked ? "(sha[23]|sha|shake|ripemd|blake2[bs]?)[-_]?\\d*"
+                : "(sha3|sha|shake|ripemd|blake2[bs]?)[-_]?\\d*", " ");
         Matcher matcher = (entry.sizeRule() == SizeRule.SYMMETRIC ? SYMMETRIC_SIZE_IN_NAME : FACTORING_SIZE_IN_NAME).matcher(stripped);
         return matcher.find() ? Integer.valueOf(matcher.group(1)) : null;
     }
@@ -187,8 +329,11 @@ public final class CbomAlgorithmIdentity {
         String parameterSet = c == null ? null : c.getParameterSetIdentifier();
         String curve = c != null && c.getCurve() != null && !c.getCurve().isBlank() ? c.getCurve()
                 : name != null && entry.sizeRule() == SizeRule.CURVE && curveBits(name) != null ? name : null;
+        String variant = variant(entry, matchedValue);
+        if (variant == null && c != null) variant = variant(entry, c.getName());
+        if (variant == null) variant = variant(entry, parameterSet);
         return new Identity(entry, matchedBy, matchedValue, entry.sizeRule() == SizeRule.CURVE ? null : resolvedSize,
-                parameterSet, curve);
+                parameterSet, curve, variant);
     }
 
     /** Field size of a named curve in bits (P-256 → 256, secp384r1 → 384, X25519 → 255), or null. */

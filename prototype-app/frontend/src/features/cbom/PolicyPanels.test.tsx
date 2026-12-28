@@ -108,9 +108,9 @@ describe('LibraryOverridesPanel', () => {
 
     await waitFor(() => expect(put).toHaveBeenCalledWith([
       { purlName: 'org.example/fork', status: 'PQC_READY', note: 'patched', mlKemMinVersion: null, mlDsaMinVersion: null,
-        slhDsaMinVersion: null, hybridTlsMinVersion: null },
+        slhDsaMinVersion: null, hybridTlsMinVersion: null, evidence: null },
       { purlName: 'Org.Example/Legacy', status: 'UPGRADE_NEEDED', note: null, mlKemMinVersion: null, mlDsaMinVersion: null,
-        slhDsaMinVersion: null, hybridTlsMinVersion: null },
+        slhDsaMinVersion: null, hybridTlsMinVersion: null, evidence: null },
     ]));
   });
 
@@ -131,8 +131,32 @@ describe('LibraryOverridesPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save overrides' }));
     await waitFor(() => expect(put).toHaveBeenCalledWith([
       { purlName: 'openssl', status: 'PQC_READY', note: null, mlKemMinVersion: '3.6.0', mlDsaMinVersion: null,
-        slhDsaMinVersion: '3.5.0', hybridTlsMinVersion: '3.5.0' },
+        slhDsaMinVersion: '3.5.0', hybridTlsMinVersion: '3.5.0', evidence: null },
     ]));
+  });
+
+  it('labels a PQC-ready override without evidence and saves the evidence once it is complete', async () => {
+    vi.spyOn(api, 'getCryptoLibraryOverrides').mockResolvedValue(OVERRIDES);
+    const put = vi.spyOn(api, 'putCryptoLibraryOverrides').mockResolvedValue(OVERRIDES);
+    renderAs(ADMIN, <LibraryOverridesPanel />);
+    const warning = await screen.findByText('Marked by you; not independently verified.');
+    expect(warning.parentElement).toHaveTextContent('Missing: a first ML-KEM or hybrid TLS version, an https source');
+
+    fireEvent.change(screen.getByLabelText('Override 1 ML-KEM from'), { target: { value: '2.1' } });
+    fireEvent.change(screen.getByLabelText('Override 1 source'), { target: { value: 'https://example.org/fork' } });
+    fireEvent.change(screen.getByLabelText('Override 1 algorithms and operations'), { target: { value: 'ML-KEM-768 key exchange' } });
+    fireEvent.change(screen.getByLabelText('Override 1 review date'), { target: { value: '2026-12-20' } });
+    fireEvent.change(screen.getByLabelText('Override 1 condition status'), { target: { value: 'NOT_MET' } });
+    expect(screen.getByText('Marked by you; not independently verified.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Override 1 condition status'), { target: { value: 'MET' } });
+    expect(screen.getByText('Marked by you; not independently verified.').parentElement).toHaveTextContent('Missing: the build condition that is met.');
+    fireEvent.change(screen.getByLabelText('Override 1 condition'), { target: { value: 'built with liboqs' } });
+    expect(screen.queryByText('Marked by you; not independently verified.')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save overrides' }));
+    await waitFor(() => expect(put).toHaveBeenCalledWith([expect.objectContaining({ purlName: 'org.example/fork', mlKemMinVersion: '2.1',
+      evidence: { sourceUrl: 'https://example.org/fork', scope: 'ML-KEM-768 key exchange', reviewedAt: '2026-12-20',
+        condition: 'built with liboqs', conditionStatus: 'MET' } })]));
   });
 
   it('hides version fields unless the override is PQC-ready, and has no Override buttons for non-admins', async () => {
