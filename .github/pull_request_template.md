@@ -18,8 +18,7 @@ If this is an agent-driven fix, link the originating bug record. -->
 
 ## Repro / Manual Test
 
-<!-- Steps to reproduce the original problem and verify the fix.
-For UI changes: include a before/after screenshot or recording. -->
+<!-- Steps to reproduce the original problem and verify the fix. -->
 
 ## Test added or changed
 
