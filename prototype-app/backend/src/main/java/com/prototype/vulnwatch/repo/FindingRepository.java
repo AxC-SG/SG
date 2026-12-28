@@ -52,6 +52,19 @@ public interface FindingRepository extends JpaRepository<Finding, UUID>, JpaSpec
     Optional<Finding> findByTenant_IdAndDisplayId(UUID tenantId, String displayId);
 
     Optional<Finding> findByTenant_IdAndFingerprint(UUID tenantId, String fingerprint);
+
+    @Query("""
+            select f from Finding f
+             where f.tenant = :tenant and f.policyId in :policyIds and f.status in :statuses
+               and f.findingKind in ('AI_POSTURE', 'AI_EXPOSURE')
+             order by f.id
+            """)
+    List<Finding> findAiFindingsOfPolicies(@Param("tenant") Tenant tenant,
+            @Param("policyIds") java.util.Collection<String> policyIds,
+            @Param("statuses") java.util.Collection<com.prototype.vulnwatch.domain.FindingStatus> statuses);
+
+    List<Finding> findByTenantAndSuppressedByPolicyIdOrderById(Tenant tenant, String suppressedByPolicyId);
+
     @Query("""
             select f
             from Finding f

@@ -965,19 +965,10 @@ import type {
   AiRuntimeTelemetryReadiness,
   AiGridPolicyAssessmentStateSummary,
   AiGridPolicy,
-  AiGridPolicyDistribution,
-  AiGridShippingStatus,
-  AiGridPolicyRollout,
-  AiGridPlatformPolicyDetail,
-  AiGridPolicyReleaseReadiness,
-  AiGridPhase1CertificationReadiness,
-  AiGridPhase1CorpusBootstrap,
-  AiGridPhase1CorpusReadiness,
-  AiGridPhase1CorpusCertification,
-  AiGridPhase1PreviewCertificationProfile,
-  AiGridPhase1PreviewStatus,
-  AiGridPolicySelection,
-  AiGridBulkPolicySelectionResult,
+  AiGridCatalogPolicy,
+  AiGridCatalogPolicyDetail,
+  AiGridCatalogPolicyVersion,
+  AiGridPolicySwitchResult,
   AiOwnershipEnvelope,
   AiGridRunMetrics,
   AiGridPolicyExecutionResult,
@@ -2133,72 +2124,26 @@ export const api = {
   getLatestAiGridAssessmentStates: () =>
     request<AiGridPolicyAssessmentStateSummary[]>('/ai-assessment-states/latest'),
   listAiGridPolicies: () => request<AiGridPolicy[]>('/ai-policies'),
-  listPlatformAiGridPolicies: async (filters?: { releaseFamily?: string; lifecycle?: string }) => {
-    const params = new URLSearchParams();
-    if (filters?.releaseFamily) params.set('releaseFamily', filters.releaseFamily);
-    if (filters?.lifecycle) params.set('lifecycle', filters.lifecycle);
-    const query = params.size > 0 ? `?${params.toString()}` : '';
-    const response = await request<AiGridPolicyDistribution[]>(`/platform/ai-grid/policies${query}`);
+  listPlatformAiGridPolicies: async () => {
+    const response = await request<unknown>('/platform/ai-grid/policies');
     if (!Array.isArray(response)) {
       throw new Error('The governed policy catalog returned an invalid response.');
     }
-    return response;
+    return response as AiGridCatalogPolicy[];
   },
-  getPlatformAiGridPolicyDetail: (policyId: string, version: string) => request<AiGridPlatformPolicyDetail>(
+  listPlatformAiGridPolicyVersions: (policyId: string) => request<AiGridCatalogPolicyVersion[]>(
+    `/platform/ai-grid/policies/${encodeURIComponent(policyId)}/versions`,
+  ),
+  getPlatformAiGridPolicyDetail: (policyId: string, version: string) => request<AiGridCatalogPolicyDetail>(
     `/platform/ai-grid/policies/${encodeURIComponent(policyId)}/versions/${encodeURIComponent(version)}`,
   ),
-  updatePlatformAiGridPolicyDistribution: (
-    policyId: string,
-    payload: Pick<AiGridPolicyDistribution, 'available' | 'defaultSelection' | 'rolloutStage' | 'pinnedVersion'> & { canaryTenantIds: string[] },
-  ) => request<AiGridPolicyDistribution>(`/platform/ai-grid/policies/${encodeURIComponent(policyId)}/distribution`, {
-    method: 'PUT',
-    body: JSON.stringify(payload),
-  }),
-  getPlatformAiGridShippingStatus: () => request<AiGridShippingStatus>('/platform/ai-grid/policies/shipping-status'),
-  listPlatformAiGridPolicyRollouts: () => request<AiGridPolicyRollout[]>('/platform/ai-grid/policy-rollouts'),
-  retryPlatformAiGridPolicyRollout: (rolloutId: string) => request<void>(
-    `/platform/ai-grid/policy-rollouts/${encodeURIComponent(rolloutId)}/retry`, { method: 'POST' },
+  setPlatformAiGridPolicyPaused: (policyId: string, paused: boolean) => request<AiGridCatalogPolicy>(
+    `/platform/ai-grid/policies/${encodeURIComponent(policyId)}/${paused ? 'pause' : 'resume'}`, { method: 'POST' },
   ),
-  getPlatformAiGridPolicyReleaseReadiness: (policyId: string) => request<AiGridPolicyReleaseReadiness>(
-    `/platform/ai-grid/validation/policies/${encodeURIComponent(policyId)}/release-readiness`,
-  ),
-  approvePlatformAiGridPolicy: (policyId: string, tenantTestNote?: string, version?: string) => request<{ approved: boolean; reason?: string }>(`/platform/ai-grid/validation/policies/${encodeURIComponent(policyId)}/approve`, { method: 'POST', body: JSON.stringify({ tenantTestNote: tenantTestNote ?? '', ...(version ? { version } : {}) }) }),
-  deployPlatformAiGridPolicyToDev: (policyId: string, targetTenantIds: string[], testNote: string) => request(`/platform/ai-grid/validation/policies/${encodeURIComponent(policyId)}/dev-deploy`, { method: 'POST', body: JSON.stringify({ targetTenantIds, testNote }) }),
-  publishPlatformAiGridPolicy: (policyId: string, targetTenantIds: string[], publishAll = false) => request(`/platform/ai-grid/validation/policies/${encodeURIComponent(policyId)}/publish`, { method: 'POST', body: JSON.stringify({ targetTenantIds, publishAll }) }),
-  deprecatePlatformAiGridPolicy: (policyId: string, reason: string, successorPolicyId?: string) => request(`/platform/ai-grid/validation/policies/${encodeURIComponent(policyId)}/deprecate`, { method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify({ reason, successorPolicyId }) }),
-  revokePlatformAiGridReleaseBinding: (bindingId: string, reason: string) => request<void>(`/platform/ai-grid/validation/release-bindings/${encodeURIComponent(bindingId)}/revoke`, { method: 'POST', body: JSON.stringify({ reason }) }),
-  getPlatformAiGridPhase1CertificationReadiness: () => request<AiGridPhase1CertificationReadiness>(
-    '/platform/ai-grid/validation/releases/phase-1/certification-readiness',
-  ),
-  getPlatformAiGridPhase1PreviewStatus: () => request<AiGridPhase1PreviewStatus>('/platform/ai-grid/releases/phase-1/preview'),
-  getPlatformAiGridPhase1PreviewProfile: () => request<AiGridPhase1PreviewCertificationProfile>('/platform/ai-grid/releases/phase-1/preview/profile'),
-  recordPlatformAiGridPhase1PreviewGate: (gateKey: string, payload: { status: 'PASSED' | 'FAILED'; evidenceReference: string; results?: Record<string, unknown> }) =>
-    request<AiGridPhase1PreviewStatus>(`/platform/ai-grid/releases/phase-1/preview/gates/${encodeURIComponent(gateKey)}`, { method: 'POST', body: JSON.stringify(payload) }),
-  promotePlatformAiGridPhase1Internal: (tenantId: string) =>
-    request<AiGridPhase1PreviewStatus>('/platform/ai-grid/releases/phase-1/preview/promote-internal', { method: 'POST', body: JSON.stringify({ tenantId }) }),
-  setPlatformAiGridPhase1PreviewCohort: (tenantIds: string[]) =>
-    request<AiGridPhase1PreviewStatus>('/platform/ai-grid/releases/phase-1/preview/cohort', { method: 'POST', body: JSON.stringify({ tenantIds }) }),
-  pausePlatformAiGridPhase1Preview: () => request<AiGridPhase1PreviewStatus>('/platform/ai-grid/releases/phase-1/preview/pause', { method: 'POST' }),
-  resumePlatformAiGridPhase1Preview: () => request<AiGridPhase1PreviewStatus>('/platform/ai-grid/releases/phase-1/preview/resume', { method: 'POST' }),
-  bootstrapPlatformAiGridPhase1CertificationCorpus: (payload: { engineeringOwner: string; securityReviewer: string; reviewDueAt: string }) =>
-    request<AiGridPhase1CorpusBootstrap>('/platform/ai-grid/validation/releases/phase-1/certification-corpus/bootstrap', {
-      method: 'POST', body: JSON.stringify(payload),
-    }),
-  getPlatformAiGridPhase1CorpusReadiness: () => request<AiGridPhase1CorpusReadiness>(
-    '/platform/ai-grid/validation/releases/phase-1/certification-corpus/readiness',
-  ),
-  certifyPlatformAiGridPhase1Corpus: () => request<AiGridPhase1CorpusCertification>(
-    '/platform/ai-grid/validation/releases/phase-1/certification-corpus/certify', { method: 'POST' },
-  ),
-  updateAiGridPolicySelection: (policyId: string, selection: AiGridPolicySelection, reason?: string) =>
-    request<AiGridPolicy[]>(`/ai-policies/${encodeURIComponent(policyId)}/selection`, {
+  setAiGridPolicyEnabled: (policyId: string, enabled: boolean, reason?: string) =>
+    request<AiGridPolicySwitchResult>(`/ai-policies/${encodeURIComponent(policyId)}/enabled`, {
       method: 'PUT',
-      body: JSON.stringify({ selection, reason }),
-    }),
-  enableAllDistributedAiGridPolicies: (reason: string) =>
-    request<AiGridBulkPolicySelectionResult>('/ai-policies/enable-all', {
-      method: 'POST',
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify({ enabled, reason }),
     }),
   getAiGridRunMetrics: (runId: string) => request<AiGridRunMetrics>(
     `/ai-assessment-runs/${encodeURIComponent(runId)}/metrics`,

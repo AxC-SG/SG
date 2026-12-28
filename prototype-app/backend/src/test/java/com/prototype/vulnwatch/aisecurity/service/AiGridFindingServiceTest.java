@@ -8,21 +8,15 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.Tenant;
-import com.prototype.vulnwatch.domain.Finding;
-import com.prototype.vulnwatch.domain.FindingCloseReason;
-import com.prototype.vulnwatch.domain.FindingStatus;
 import com.prototype.vulnwatch.repo.FindingRepository;
 import com.prototype.vulnwatch.service.FindingListProjectionService;
 import com.prototype.vulnwatch.service.FindingRiskService;
 import com.prototype.vulnwatch.service.FindingWorkflowService;
 import com.prototype.vulnwatch.service.RiskPolicyService;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
-import com.prototype.vulnwatch.service.FindingIdentity;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 class AiGridFindingServiceTest {
@@ -38,53 +32,21 @@ class AiGridFindingServiceTest {
     @BeforeEach void configureCreation(){org.springframework.test.util.ReflectionTestUtils.setField(service,"creation",creation);when(tenant.getId()).thenReturn(UUID.randomUUID());}
 
     @Test
-    void previewFailureDoesNotCreateAnOwnerFacingFinding() {
-        service.reconcile(tenant, result("PREVIEW", "FAIL"));
-
-        verifyNoInteractions(jdbc);
-        verify(creation).find(org.mockito.ArgumentMatchers.eq(tenant),org.mockito.ArgumentMatchers.any(FindingIdentity.class));
-        verifyNoInteractions(workflow);
-    }
-
-    @Test
-    void disabledPolicyAutoClosesAnExistingOwnerFacingFindingWithGovernanceReason() {
-        Finding finding = mock(Finding.class);
-        when(finding.getStatus()).thenReturn(FindingStatus.OPEN);
-        when(creation.find(org.mockito.ArgumentMatchers.eq(tenant),org.mockito.ArgumentMatchers.any(FindingIdentity.class))).thenReturn(Optional.of(finding));
-
+    void aPolicyThatIsOffNeverTouchesFindings() {
+        service.reconcile(tenant, result("DISABLED", "FAIL"));
         service.reconcile(tenant, result("DISABLED", "PASS"));
 
-        verifyNoInteractions(jdbc);
-        verify(workflow).autoCloseFinding(org.mockito.ArgumentMatchers.eq(finding),
-                org.mockito.ArgumentMatchers.eq(FindingCloseReason.AUTO_POLICY_NOT_OWNER_FACING),
-                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyMap(),
-                org.mockito.ArgumentMatchers.any());
-        verify(findings).save(finding);
+        verifyNoInteractions(jdbc, creation, workflow, findings);
     }
 
     @Test
     void projectionRefreshIsExplicitlyBatchedOutsideIndividualFindingReconciliation() {
-        service.reconcile(tenant, result("PREVIEW", "FAIL"));
+        service.reconcile(tenant, result("DISABLED", "FAIL"));
         verifyNoInteractions(projections);
 
         service.refreshProjectionAfterCommit(tenant);
 
         verify(projections).refreshTenant(tenant);
-    }
-
-    @Test
-    void policyDeprecationUsesThePlatformDeprecationCloseReason() {
-        Finding finding = mock(Finding.class);
-        when(findings.findOpenAiFindingsByTenantAndPolicy(tenant, "POLICY")).thenReturn(List.of(finding));
-
-        int closed = service.closeForPolicy(tenant, "POLICY", FindingCloseReason.AUTO_POLICY_PLATFORM_DEPRECATED);
-
-        org.junit.jupiter.api.Assertions.assertEquals(1, closed);
-        verify(workflow).autoCloseFinding(org.mockito.ArgumentMatchers.eq(finding),
-                org.mockito.ArgumentMatchers.eq(FindingCloseReason.AUTO_POLICY_PLATFORM_DEPRECATED),
-                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyMap(),
-                org.mockito.ArgumentMatchers.any());
-        verify(findings).saveAll(List.of(finding));
     }
 
     private AiGridFindingService.AssessmentResult result(String selection, String decision) {

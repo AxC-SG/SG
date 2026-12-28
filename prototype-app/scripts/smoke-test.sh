@@ -20,25 +20,25 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
         echo "Demo request smoke check passed"
       fi
       if [ -n "${AI_GRID_PLATFORM_API_KEY:-}" ]; then
-        manifest_path="$(dirname "$0")/../policy-packages/agcf/phase-1-manifest.json"
-        manifest_count="$(grep -c '"policyId"' "$manifest_path")"
+        catalog_path="$(dirname "$0")/../policy-packages/agcf/catalog.json"
+        catalog_count="$(grep -o '"policyId": *"[^"]*"' "$catalog_path" | sort -u | wc -l | tr -d ' ')"
         curl_args="-H X-API-Key:$AI_GRID_PLATFORM_API_KEY"
         if [ -n "${AI_GRID_PLATFORM_CREATOR_KEY:-}" ]; then
           curl_args="$curl_args -H X-Creator-Key:$AI_GRID_PLATFORM_CREATOR_KEY"
         fi
         # shellcheck disable=SC2086
         curl -fsS $curl_args \
-          "$BASE_URL/api/platform/ai-grid/policies?releaseFamily=AGCF_PHASE_1" \
-          >/tmp/vulnwatch-ai-grid-phase1-catalog.json
-        api_count="$(grep -o '"policyId":"AGCF-' /tmp/vulnwatch-ai-grid-phase1-catalog.json | wc -l | tr -d ' ')"
-        if [ "$manifest_count" -ne 62 ] || [ "$api_count" -ne "$manifest_count" ]; then
-          echo "AI Grid Phase 1 catalog mismatch: manifest=$manifest_count api=$api_count expected=62" >&2
+          "$BASE_URL/api/platform/ai-grid/policies" \
+          >/tmp/vulnwatch-ai-policy-catalog.json
+        api_count="$(grep -o '"policyId":"AGCF-' /tmp/vulnwatch-ai-policy-catalog.json | wc -l | tr -d ' ')"
+        if [ "$api_count" -ne "$catalog_count" ]; then
+          echo "AI policy catalog mismatch: catalog=$catalog_count api=$api_count" >&2
           exit 1
         fi
         for anchor in AGCF-AGT-003 AGCF-SVC-006 AGCF-XSP-001; do
-          grep -q "\"policyId\":\"$anchor\"" /tmp/vulnwatch-ai-grid-phase1-catalog.json
+          grep -q "\"policyId\":\"$anchor\"" /tmp/vulnwatch-ai-policy-catalog.json
         done
-        echo "AI Grid Phase 1 catalog smoke check passed ($api_count policies)"
+        echo "AI policy catalog smoke check passed ($api_count policies)"
       fi
       exit 0
     fi

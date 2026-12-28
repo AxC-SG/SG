@@ -18,7 +18,7 @@ import { PlatformAiPolicyStudio } from './PlatformAiPolicyStudio';
 const PLATFORM_TABS: Array<{ key: PlatformRouteView; label: string; helper: string }> = [
   { key: 'tenants', label: 'Tenants', helper: 'Lifecycle and workspace metadata' },
   { key: 'operations', label: 'Operations', helper: 'Tenant experience operations ownerspace and frustration signals' },
-  { key: 'ai-policies', label: 'Policies', helper: 'Catalog distribution, tenant defaults, and rollout control' },
+  { key: 'ai-policies', label: 'Policies', helper: 'Catalog versions, live status, and pausing' },
   { key: 'users', label: 'Users', helper: 'Provision and manage platform-owner identities' },
   { key: 'platform-audit', label: 'Platform Audit', helper: 'Review platform-user identity changes and setup history' },
   { key: 'demo-requests', label: 'Demo Requests', helper: 'Review customer requests and track workspace setup' },

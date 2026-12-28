@@ -46,7 +46,6 @@ function buildPolicy(overrides: Partial<AiSecurityPolicy> = {}): AiSecurityPolic
     requiredResourceFamilies: ['AZURE_BOT_SERVICES'],
     description: 'A bot service exposes a public messaging endpoint without network restrictions.',
     remediation: 'Restrict the endpoint to private networking or add authentication.',
-    available: true,
     enabled: true,
     openFindings: 1,
     lifetimeFindings: 1,
@@ -178,6 +177,25 @@ describe('AiAssetDetailPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Policies/ }));
     expect(await screen.findByText('Public bot endpoint exposed')).toBeInTheDocument();
     expect(screen.queryByText('Model-only policy')).not.toBeInTheDocument();
+  });
+
+  it('asks an admin to confirm before turning a covering policy off', async () => {
+    vi.spyOn(api, 'getAiSecurityArtifact').mockResolvedValue(buildArtifact());
+    vi.spyOn(api, 'listAiGridPolicyDetails').mockResolvedValue([buildPolicy()]);
+    vi.spyOn(api, 'listAiSecurityFindings').mockResolvedValue({ items: [], page: 0, size: 200, total: 0 });
+    vi.spyOn(api, 'getAiSecurityGraph').mockResolvedValue({ nodes: [], edges: [], truncated: false });
+    const update = vi.spyOn(api, 'setAiGridPolicyEnabled').mockResolvedValue({ policyId: 'AZURE_BOT_PUBLIC_ENDPOINT', enabled: false, affectedFindings: 0 });
+    renderWithProviders(
+      <ActorContextState.Provider value={{ creator: false, principal: 'a', userId: 'u', tenantId: 't', tenantName: 'T', roles: ['ROLE_TENANT_ADMIN'] }}>
+        <AiAssetDetailPage artifactId="artifact-1" />
+      </ActorContextState.Provider>,
+    );
+    await screen.findByText('claims-triage-agent45800');
+    fireEvent.click(screen.getByRole('button', { name: /^Policies/ }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Public bot endpoint exposed enabled' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn off' }));
+    expect(await screen.findByText('Public bot endpoint exposed is off.')).toBeInTheDocument();
+    expect(update).toHaveBeenCalledWith('AZURE_BOT_PUBLIC_ENDPOINT', false);
   });
 
   it('shows only findings scoped to this artifact in the Findings tab', async () => {

@@ -214,6 +214,10 @@ public class Finding {
     @Column(name = "suppressed_by_rule_name")
     private String suppressedByRuleName;
 
+    /** Set only while the finding is deferred because this AI policy is off or paused. */
+    @Column(name = "suppressed_by_policy_id", length = 128)
+    private String suppressedByPolicyId;
+
     /** Ticket identifier in the originating system (e.g. INC0010005, or a Jira key like SEC-42) */
     @Column(name = "incident_id", length = 64)
     private String incidentId;
@@ -649,6 +653,9 @@ public class Finding {
 
     public String getSuppressedByRuleName() { return suppressedByRuleName; }
     public void setSuppressedByRuleName(String suppressedByRuleName) { this.suppressedByRuleName = suppressedByRuleName; }
+
+    public String getSuppressedByPolicyId() { return suppressedByPolicyId; }
+    public void setSuppressedByPolicyId(String suppressedByPolicyId) { this.suppressedByPolicyId = suppressedByPolicyId; }
 
 
     public String getIncidentId() {

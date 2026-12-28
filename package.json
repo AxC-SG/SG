@@ -1,6 +1,6 @@
 {
   "scripts": {
-    "build:ai-grid-phase1": "node prototype-app/scripts/compile-ai-grid-phase1.mjs --write && node prototype-app/scripts/validate-ai-grid-phase1-permissions.mjs --write",
-    "validate:ai-grid-phase1": "node prototype-app/scripts/compile-ai-grid-phase1.mjs && node prototype-app/scripts/validate-ai-grid-phase1-permissions.mjs"
+    "build:ai-policies": "node prototype-app/scripts/compile-ai-policy-catalog.mjs --write && node prototype-app/scripts/validate-ai-grid-phase1-permissions.mjs --write",
+    "validate:ai-policies": "node prototype-app/scripts/compile-ai-policy-catalog.mjs && node prototype-app/scripts/validate-ai-grid-phase1-permissions.mjs"
   }
 }

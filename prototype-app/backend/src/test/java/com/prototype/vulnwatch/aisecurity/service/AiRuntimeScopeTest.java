@@ -43,17 +43,8 @@ class AiRuntimeScopeTest {
                 new ObjectMapper().valueToTree(true),"KNOWN",null,null,null,null,1.0);
         gone(() -> service.ingestTrusted(new Tenant(),UUID.randomUUID(),"SCOUT_AWS_ACTIVITY",input));
     }
-    @Test void runtimePackagesCannotBeApprovedOrPublishedByPlatformOwners() {
-        var governance = new AiGridValidationGovernanceService(null,null,new ObjectMapper(),null,null);
-        gone(() -> governance.approvePolicy("AGCF-RT-005","test"));
-        gone(() -> governance.deployToDevTenants("AGCF-RT-005",List.of(),"test","test"));
-        gone(() -> governance.publishApprovedPolicy("AGCF-RT-005",null,"test"));
-    }
-    @Test void tenantAndPlatformPolicyActivationCannotOverrideTheReleaseScope() {
-        var api = new AiGridApiService(null,null,null,null,null,null,null,null,null,null,null,null,null);
-        gone(() -> api.updateSelection(new Tenant(),"AGCF-RT-005","ENABLED","test","test"));
-        var catalog = new AiGridPolicyCatalogService(null,new ObjectMapper(),null,null);
-        gone(() -> catalog.updateDistribution("AGCF-RT-005",
-                new AiGridPolicyCatalogService.DistributionCommand(true,"ENABLED","GENERAL_AVAILABILITY",List.of(),"1.0.0"),"test"));
+    @Test void tenantPolicyActivationCannotOverrideTheReleaseScope() {
+        var policySwitch = org.mockito.Mockito.mock(AiGridPolicySwitchService.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        gone(() -> policySwitch.setEnabled(new Tenant(),"AGCF-RT-005",true,"test","test"));
     }
 }

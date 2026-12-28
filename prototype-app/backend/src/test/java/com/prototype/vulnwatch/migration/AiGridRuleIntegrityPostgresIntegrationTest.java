@@ -2,11 +2,11 @@ package com.prototype.vulnwatch.migration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.prototype.vulnwatch.aisecurity.service.AiGridDemoPolicyAutoPublishService;
 import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -30,10 +30,6 @@ import java.util.stream.Stream;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
-import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Every AI Grid rule offered to tenants needs a resource type that a collector creates, a fact that some
@@ -248,7 +244,7 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
         String existingKey = "select md5(string_agg(to_jsonb(v)::text, '' order by policy_id, version)) from platform.ai_grid_policy_versions v"
                 + " where (policy_id, version) not in " + agentCore;
         String existingVersions = text(existingKey);
-        flyway("latest").migrate();
+        flyway("56").migrate();
         assertEquals(existingVersions, text(existingKey), "Existing versions never change");
         assertEquals(settingsBefore, text(settingsKey), "No distribution setting changes");
         assertEquals(decisionsBefore, text("select count(*) from platform.ai_grid_policy_release_decisions"), "No approval is written");
@@ -267,22 +263,24 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
         }
         Map<String, String> unwiredAgentCore = unwiredRules(false);
         assertTrue(unwiredAgentCore.isEmpty(), () -> "Rule versions that can never be evaluated after V53: " + unwiredAgentCore);
-    }
 
-    @Test
-    void demoPublishingLeavesWithdrawnRulesHidden() throws Exception {
-        database = LocalPostgresTestDatabase.provision("ai_grid_rule_integrity_demo");
+        // Platform V57 replaces approval, preview and rollout with one live version per policy. The rules that ran for
+        // tenants keep running at the same version; the ones that raised nothing start paused.
+        Set<String> ran = policies("select policy_id||'@'||pinned_version from platform.ai_grid_policy_distribution"
+                + " where available and default_selection not in ('DISABLED','PREVIEW') and rollout_stage not in ('PAUSED','RETIRED')");
+        String contentKey = "select md5(string_agg(concat_ws('|', policy_id, version, package_digest, severity, evaluation_definition_json::text,"
+                + " required_facts_json::text, framework_mappings_json::text), ',' order by policy_id, version)) from platform.ai_grid_policy_versions";
+        String content = text(contentKey);
         flyway("latest").migrate();
-        DriverManagerDataSource source = new DriverManagerDataSource(
-                database.url(), database.username(), database.password());
-        String count = "select count(*) from platform.ai_grid_policy_distribution where not available";
-        assertEquals("28", text(count));
-
-        new AiGridDemoPolicyAutoPublishService(new NamedParameterJdbcTemplate(source),
-                new TransactionTemplate(new DataSourceTransactionManager(source)), true).autoPublishBundledPolicies();
-
-        assertEquals("28", text(count));
-        assertTrue(unwiredRules().isEmpty());
+        assertEquals(content, text(contentKey), "No version changes");
+        assertEquals(ran, policies("select policy_id||'@'||version from platform.ai_grid_policy_versions v"
+                + " join platform.ai_grid_policy_distribution d using (policy_id) where not d.paused and v.lifecycle='PUBLISHED'"));
+        assertEquals("0", text("select count(*) from platform.ai_grid_policy_versions where catalog_status<>'DRAFT'"),
+                "Nothing is released by a migration");
+        assertThrows(java.sql.SQLException.class, () -> text("update platform.ai_grid_policy_versions set severity='LOW'"
+                + " where policy_id='AGCF-AGT-001' returning policy_id"), "A stored version never changes");
+        assertThrows(java.sql.SQLException.class, () -> text("update platform.ai_grid_policy_versions set lifecycle='PUBLISHED'"
+                + " where policy_id='AGCF-AGT-001' and version='2.0.0' returning policy_id"), "One live version per policy");
     }
 
     private Map<String, String> unwiredRules() throws Exception {
@@ -344,7 +342,7 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
         // which platforms V41 and V42 delete.
         assertEquals(Set.of("AGCF-AWS-008", "AGCF-AWS-013", "AGCF-AWS-021",
                 "AGCF-AWS-022", "AGCF-AWS-034", "AGCF-AWS-035", "AGCF-AWS-037"), mistypedAwsRules(true));
-        flyway("latest").migrate();
+        flyway("56").migrate();
         assertEquals(Set.of(), mistypedAwsRules(true));
         assertEquals(Set.of(), mistypedAwsRules(false), "Paused rules must name the right type too");
         assertEquals(Set.of(), availableRulesWithoutPackage(), "Every available rule's pinned version has a package file");
@@ -395,7 +393,7 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
     /** The rules in the packaged catalog, which keep their package files. */
     private static Set<String> catalogRules() throws IOException {
         Set<String> result = new TreeSet<>();
-        new ObjectMapper().readTree(Files.readString(Path.of("../policy-packages/agcf/phase-1-manifest.json")))
+        new ObjectMapper().readTree(Files.readString(Path.of("../policy-packages/agcf/catalog.json")))
                 .path("policies").forEach(policy -> result.add(policy.path("policyId").asText()));
         return result;
     }
@@ -415,10 +413,13 @@ class AiGridRuleIntegrityPostgresIntegrationTest {
     }
 
     private Set<String> availableRules() throws Exception {
+        return policies("select policy_id from platform.ai_grid_policy_distribution where available");
+    }
+
+    private Set<String> policies(String sql) throws Exception {
         Set<String> result = new TreeSet<>();
         try (Connection connection = connect(); Statement statement = connection.createStatement();
-             ResultSet rows = statement.executeQuery(
-                     "select policy_id from platform.ai_grid_policy_distribution where available")) {
+             ResultSet rows = statement.executeQuery(sql)) {
             while (rows.next()) result.add(rows.getString(1));
         }
         return result;

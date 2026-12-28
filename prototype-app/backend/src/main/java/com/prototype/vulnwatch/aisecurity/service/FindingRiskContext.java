@@ -208,12 +208,12 @@ public class FindingRiskContext {
     private List<ExposurePath> ownPaths(UUID findingId) {
         return jdbc.query("""
                 select p.id, p.severity from ai_grid_exposure_paths p
-                 where p.state = 'VALIDATED_EXPOSURE' and p.status = 'OPEN'
+                 where p.state = 'VALIDATED_EXPOSURE' and p.status = 'OPEN' and p.correlation_id not in %s
                    and (p.finding_id = :id or exists (
                         select 1 from finding_subjects fs where fs.finding_id = :id
                            and fs.subject_type = 'EXPOSURE_PATH' and fs.subject_id = p.id))
                  order by p.id
-                """, Map.of("id", findingId), (rs, n) -> new ExposurePath(rs.getObject(1, UUID.class), rs.getString(2)));
+                """.formatted(AiGridPolicyResolution.inactiveCorrelations()), Map.of("id", findingId), (rs, n) -> new ExposurePath(rs.getObject(1, UUID.class), rs.getString(2)));
     }
 
     private Set<UUID> pathArtifacts(List<UUID> pathIds) {
@@ -230,12 +230,12 @@ public class FindingRiskContext {
         if (artifacts.isEmpty()) return List.of();
         return jdbc.query("""
                 select distinct p.id, p.severity from ai_grid_exposure_paths p
-                 where p.state = 'VALIDATED_EXPOSURE' and p.status = 'OPEN'
+                 where p.state = 'VALIDATED_EXPOSURE' and p.status = 'OPEN' and p.correlation_id not in %s
                    and (p.root_cause_artifact_id in (:ids) or exists (
                         select 1 from ai_grid_exposure_associations x
                          where x.exposure_path_id = p.id and x.artifact_id in (:ids)))
                  order by p.id
-                """, Map.of("ids", artifacts), (rs, n) -> new ExposurePath(rs.getObject(1, UUID.class), rs.getString(2)));
+                """.formatted(AiGridPolicyResolution.inactiveCorrelations()), Map.of("ids", artifacts), (rs, n) -> new ExposurePath(rs.getObject(1, UUID.class), rs.getString(2)));
     }
 
     /** Artifacts of LINKED AI-BOM resources the CVE finding is ACTIVE-linked to; unverified or ambiguous give none. */

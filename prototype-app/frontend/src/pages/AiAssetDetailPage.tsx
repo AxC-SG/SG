@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import React from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { categoryForNativeKind } from '../features/ai-security/categories';
@@ -8,6 +8,7 @@ import { AsyncSection } from '../components/AsyncSection';
 import { pathForInventoryAiAsset, pathForInventoryView, pathForPolicyDetail } from '../app/routes';
 import { AiBaselineSection } from '../features/ai-security/AiBaselineSection';
 import { AiDependencyGraph } from '../features/ai-security/AiDependencyGraph';
+import { usePolicySwitch } from '../features/ai-security/usePolicySwitch';
 import { useActor } from '../features/auth/context';
 import { hasRole } from '../features/auth/roles';
 import { formatLabel, severityClassName } from '../features/cve-workbench/formatting';
@@ -117,11 +118,7 @@ export function AiAssetDetailPage({ artifactId }: AiAssetDetailPageProps) {
     queryFn: () => api.getAiAssetPosture(artifactId),
     enabled: tab === 'overview',
   });
-  const policyMutation = useMutation({
-    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
-      api.updateAiGridPolicySelection(id, enabled ? 'ENABLED' : 'DISABLED'),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['ai-security-policies'] }),
-  });
+  const policySwitch = usePolicySwitch();
 
   const artifact = artifactQuery.data ?? null;
   // The owner is the resolved team, assigned through the ownership subject; there are no free-text owner fields.
@@ -404,6 +401,8 @@ export function AiAssetDetailPage({ artifactId }: AiAssetDetailPageProps) {
             </>
           )}
 
+          {tab === 'policies' && policySwitch.notice}
+          {policySwitch.dialog}
           {tab === 'policies' && (
             <AsyncSection
               state={policiesQuery.isPending ? 'pending'
@@ -457,9 +456,9 @@ export function AiAssetDetailPage({ artifactId }: AiAssetDetailPageProps) {
                               <input
                                 type="checkbox"
                                 checked={policy.enabled}
-                                disabled={!canManagePolicies || (policyMutation.isPending && policyMutation.variables?.id === policy.id)}
-                                onChange={(event) => policyMutation.mutate({ id: policy.id, enabled: event.target.checked })}
-                                aria-label={policy.enabled ? 'Enabled' : 'Disabled'}
+                                disabled={!canManagePolicies || policySwitch.pendingId === policy.id}
+                                onChange={(event) => policySwitch.request({ id: policy.id, name: policy.name, openFindings: policy.openFindings }, event.target.checked)}
+                                aria-label={`${policy.name} enabled`}
                               />
                             </label>
                           </td>

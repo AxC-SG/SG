@@ -7,7 +7,6 @@ import com.prototype.vulnwatch.aisecurity.service.AiExposureIntelligenceService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridApiService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridCoverageService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridOwnerAssignmentService;
-import com.prototype.vulnwatch.aisecurity.service.AiGridR2CertificationService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridReconciliationService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridRunMetricsService;
 import com.prototype.vulnwatch.aisecurity.service.AiSecurityApiService;
@@ -58,7 +57,6 @@ class AiOwnershipReadPostgresIntegrationTest {
     @Autowired private AiExposureIntelligenceService intelligence;
     @Autowired private AiGridCoverageService coverage;
     @Autowired private AiGridReconciliationService reconciliation;
-    @Autowired private AiGridR2CertificationService certification;
     @Autowired private AiGridRunMetricsService metrics;
     @Autowired private AiGridApiService gridApi;
     @Autowired private AiSubjectAdapter aiSubjects;
@@ -154,17 +152,6 @@ class AiOwnershipReadPostgresIntegrationTest {
         metrics.refreshUtilityMetrics(tenant, run, List.of());
         assertThat(jdbc.queryForObject("SELECT first_owner_routed_finding_at FROM ai_grid_run_metrics WHERE run_id = ?",
                 java.sql.Timestamp.class, run)).as("canonical owner counted").isNotNull();
-
-        // R2 OWNER_AND_SLA_ROUTING gate: accepted HIGH exposure with a due date over an OWNED affected artifact.
-        UUID exposureFinding = finding(owned);
-        jdbc.update("UPDATE findings SET due_at = now() + interval '7 days' WHERE id = ?", exposureFinding);
-        UUID exposure = exposure(owned, exposureFinding);
-        UUID system = seedSystem(owned);
-        jdbc.update("INSERT INTO ai_grid_exposure_associations (id, exposure_path_id, system_id, artifact_id, association_role)"
-                + " VALUES (?, ?, ?, ?, 'AFFECTED_SYSTEM')", UUID.randomUUID(), exposure, system, owned);
-        jdbc.update("INSERT INTO ai_grid_exposure_dispositions (id, exposure_path_id, disposition, reason, actor)"
-                + " VALUES (?, ?, 'ACCEPTED', 'accepted', 'analyst')", UUID.randomUUID(), exposure);
-        assertThat(gate()).contains("1/1");
     }
 
     @Test
@@ -222,10 +209,6 @@ class AiOwnershipReadPostgresIntegrationTest {
     }
 
     // ---------------------------------------------------------------------------------------------------------
-
-    private String gate() {
-        return certification.readiness().gates().stream().filter(g -> "OWNER_AND_SLA_ROUTING".equals(g.code())).findFirst().orElseThrow().rationale();
-    }
 
     private List<UUID> summaryIds(UUID team, String status) {
         return artifactApi.artifactSummaries(tenant, null, null, null, null, null, null, null, null, null, team, status, 0, 50).items()

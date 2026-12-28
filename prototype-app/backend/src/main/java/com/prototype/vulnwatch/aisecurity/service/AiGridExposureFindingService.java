@@ -64,7 +64,8 @@ public class AiGridExposureFindingService {
     }
 
     void reconcileAggregate(Tenant tenant, UUID runId) {
-        List<UUID> ids=jdbc.query("select distinct finding_id from ai_grid_exposure_paths where finding_id is not null order by finding_id",
+        List<UUID> ids=jdbc.query("select distinct finding_id from ai_grid_exposure_paths where finding_id is not null "
+                + "and correlation_id not in " + AiGridPolicyResolution.inactiveCorrelations() + " order by finding_id",
                 (rs,row) -> rs.getObject(1,UUID.class));
         for (UUID id:ids) {
             List<UUID> open=jdbc.query("select id from ai_grid_exposure_paths where finding_id=:id and status='OPEN' "

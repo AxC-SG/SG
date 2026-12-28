@@ -5,6 +5,7 @@ import com.prototype.vulnwatch.aisecurity.service.AiGridCapabilityService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridHealthCheckService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridOwnerAssignmentService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridPolicyPortfolioService;
+import com.prototype.vulnwatch.aisecurity.service.AiGridPolicySwitchService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridManifestApprovalService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridRuntimeTelemetryReadinessService;
 import com.prototype.vulnwatch.aisecurity.service.AiExposureIntelligenceService;
@@ -44,6 +45,7 @@ public class AiGridController {
     private final ObjectProvider<AiGridCapabilityService> capabilities;
     private final ObjectProvider<AiSecurityApiService> policyCompatibility;
     private final AiGridPolicyPortfolioService policyPortfolio;
+    private final AiGridPolicySwitchService policySwitch;
     private final ObjectProvider<AiGridManifestApprovalService> manifestApprovals;
     private final ObjectProvider<AiGridRuntimeTelemetryReadinessService> runtimeTelemetryReadiness;
     private final ObjectProvider<AiGridOwnerAssignmentService> ownerAssignments;
@@ -55,6 +57,7 @@ public class AiGridController {
                             ObjectProvider<AiGridCapabilityService> capabilities,
                             ObjectProvider<AiSecurityApiService> policyCompatibility,
                             AiGridPolicyPortfolioService policyPortfolio,
+                            AiGridPolicySwitchService policySwitch,
                             ObjectProvider<AiGridManifestApprovalService> manifestApprovals,
                             ObjectProvider<AiGridRuntimeTelemetryReadinessService> runtimeTelemetryReadiness,
                             ObjectProvider<AiGridOwnerAssignmentService> ownerAssignments,
@@ -67,6 +70,7 @@ public class AiGridController {
         this.capabilities = capabilities;
         this.policyCompatibility = policyCompatibility;
         this.policyPortfolio = policyPortfolio;
+        this.policySwitch = policySwitch;
         this.manifestApprovals = manifestApprovals;
         this.runtimeTelemetryReadiness = runtimeTelemetryReadiness;
         this.ownerAssignments = ownerAssignments;
@@ -251,20 +255,20 @@ public class AiGridController {
     public List<AiGridApiService.PolicyView> policyVersions(@PathVariable String id) {
         return api.policyVersions(tenant(), id);
     }
-    @PutMapping("/ai-policies/{id}/selection")
+    /** Turning a policy off defers its open findings; turning it on restores exactly those. */
+    @PutMapping("/ai-policies/{id}/enabled")
     @PreAuthorize("hasAnyRole('PLATFORM_OWNER','TENANT_ADMIN')")
-    public List<AiGridApiService.PolicyView> selection(@PathVariable String id, @RequestBody SelectionRequest request) {
-        Tenant tenant = tenant();
-        api.updateSelection(tenant, id, request.selection(), actors.currentActor().userId(), request.reason());
-        return api.policies(tenant);
+    @SensitiveTenantAction("ai_grid.policy.switched")
+    public AiGridPolicySwitchService.SwitchResult switchPolicy(@PathVariable String id, @RequestBody SwitchRequest request) {
+        if (request.enabled() == null) throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.BAD_REQUEST, "enabled is required");
+        return policySwitch.setEnabled(tenant(), id, request.enabled(), request.reason(), actors.currentActor().userId());
     }
     @PostMapping("/ai-policies/enable-all")
     @PreAuthorize("hasAnyRole('PLATFORM_OWNER','TENANT_ADMIN')")
     @SensitiveTenantAction("ai_grid.policies.bulk_enabled")
-    public AiGridApiService.BulkPolicySelectionResult enableAllPolicies(
-            @RequestBody BulkSelectionRequest request) {
-        return api.enableAllDistributedPolicies(
-                tenant(), actors.currentActor().userId(), request.reason());
+    public AiGridPolicySwitchService.EnableAllResult enableAllPolicies(@RequestBody EnableAllRequest request) {
+        return policySwitch.enableAll(tenant(), request.reason(), actors.currentActor().userId());
     }
     @GetMapping("/ai-policies/{id}/configuration")
     public PolicyConfigurationResponse configuration(@PathVariable String id) {
@@ -323,8 +327,8 @@ public class AiGridController {
         access.assertEntitled(tenant);
         return tenant;
     }
-    public record SelectionRequest(String selection, String reason) {}
-    public record BulkSelectionRequest(String reason) {}
+    public record SwitchRequest(Boolean enabled, String reason) {}
+    public record EnableAllRequest(String reason) {}
     public record ExecutePoliciesRequest(Set<String> policyIds) {}
     public record ScopeUpdateRequest(String mode, String conditionLogic, List<PolicyScopeConditionResponse> conditions) {}
     public record ExceptionRequest(UUID artifactId, String override, String reason) {}

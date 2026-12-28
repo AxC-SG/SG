@@ -2,7 +2,6 @@ package com.prototype.vulnwatch.aisecurity.service;
 
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.service.TenantSchemaExecutionService;
-import com.prototype.vulnwatch.service.AuditEventService;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -27,7 +26,6 @@ public class AiGridApiService {
     private final AiGridExposureService exposures;
     private final AiGridSystemService systemService;
     private final AiGridHostContextService hostContext;
-    private final AuditEventService audit;
 
     private org.springframework.beans.factory.ObjectProvider<AiGridAssessmentWorker> assessmentWorker;
     @org.springframework.beans.factory.annotation.Autowired
@@ -47,8 +45,7 @@ public class AiGridApiService {
                             AiGridOwnershipService ownership, AiGridRunMetricsService metrics,
                             AiGridCoverageService coverage, AiGridReconciliationService reconciliation,
                             AiGridReadinessService readiness, AiGridExposureService exposures,
-                            AiGridSystemService systemService, AiGridHostContextService hostContext,
-                            AuditEventService audit) {
+                            AiGridSystemService systemService, AiGridHostContextService hostContext) {
         this.jdbc = jdbc;
         this.tenantExecution = tenantExecution;
         this.transactions = transactions;
@@ -61,7 +58,6 @@ public class AiGridApiService {
         this.exposures = exposures;
         this.systemService = systemService;
         this.hostContext = hostContext;
-        this.audit = audit;
     }
 
     public void preflight(Tenant tenant, String policyId, Map<String, Object> proposedParameters) {
@@ -224,7 +220,7 @@ public class AiGridApiService {
                               and (jsonb_array_length(p.native_kinds_json) = 0
                                    or jsonb_exists(p.native_kinds_json, a.native_kind)))
                      order by p.policy_id
-                    """.formatted(AiGridPolicyResolution.versions(":tenantId")), Map.of("tenantId", tenant.getId().toString()),
+                    """.formatted(AiGridPolicyResolution.live()),
                     (rs, n) -> new PolicyKey(rs.getString(1), rs.getString(2))));
             List<PolicyAssessmentStateSummary> result = new java.util.ArrayList<>();
             counts.forEach((key, value) -> {
@@ -298,9 +294,8 @@ public class AiGridApiService {
 
     public List<PolicyView> policies(Tenant tenant) {
         return tenantExecution.run(tenant, () -> jdbc.query("""
-                select distinct on (p.policy_id)
-                       p.policy_id, p.version, p.name, p.severity, p.lifecycle, p.workflow_class,
-                       case when s.configuration_source='TENANT_OVERRIDE' then s.selection else coalesce(d.default_selection,p.default_selection) end selection,
+                select p.policy_id, p.version, p.name, p.severity, p.lifecycle, p.workflow_class,
+                       coalesce(s.selection,'ENABLED') selection,
                        p.control_objective_id, p.provider, p.evaluation_mode,
                        p.artifact_types_json::text artifact_types_json,
                        p.native_kinds_json::text native_kinds_json,
@@ -311,9 +306,8 @@ public class AiGridApiService {
                        platform.ai_grid_registered_framework_mappings(p.framework_mappings_json)::text framework_mappings_json,
                        coalesce(readiness.readiness, 'NOT_EVALUATED') readiness,
                        assessment_totals.failed_artifacts,
-                       assessment_totals.total_artifacts
+                       assessment_totals.total_artifacts, finding_totals.open_findings
                   from %s p
-                  join platform.ai_grid_policy_distribution d on d.policy_id = p.policy_id
                   left join ai_grid_policy_selections s on s.policy_id = p.policy_id
                   left join lateral (
                       select r.readiness from ai_grid_policy_readiness r
@@ -336,26 +330,26 @@ public class AiGridApiService {
                               order by max(a_latest.evaluated_at) desc, a_latest.run_id desc limit 1
                          )
                   ) assessment_totals on true
-                 where p.evaluation_mode not like 'RUNTIME_%%' and p.policy_id not like 'AGCF-RT-%%'
-                   and p.release_family in ('AGCF_PHASE_1', 'AGCF_PHASE_2')
-                   and p.lifecycle in ('VALIDATED', 'APPROVED', 'PUBLISHED', 'CANARY')
-                   and platform.ai_grid_policy_visible_to_tenant(
-                           d.available, d.rollout_stage, d.canary_tenant_ids_json, cast(:tenantId as uuid))
-                 order by p.policy_id, p.published_at desc, p.version desc
-                """.formatted(AiGridPolicyResolution.versions(":tenantId")), Map.of("tenantId", tenant.getId().toString()), (rs, n) -> new PolicyView(rs.getString("policy_id"), rs.getString("version"),
+                  left join lateral (
+                      select count(*) open_findings from findings f
+                       where f.finding_kind in ('AI_POSTURE','AI_EXPOSURE') and f.status='OPEN'
+                         and f.policy_id in (p.policy_id, p.evaluation_definition_json#>>'{correlationPath,correlationId}')
+                  ) finding_totals on true
+                 order by p.policy_id
+                """.formatted(AiGridPolicyResolution.live()), (rs, n) -> new PolicyView(rs.getString("policy_id"), rs.getString("version"),
                 rs.getString("name"), rs.getString("severity"), rs.getString("lifecycle"),
                 rs.getString("workflow_class"), rs.getString("selection"), rs.getString("control_objective_id"),
                 rs.getString("provider"), rs.getString("evaluation_mode"), rs.getString("artifact_types_json"),
                 rs.getString("native_kinds_json"), rs.getString("required_resource_families_json"), rs.getString("base_evidence_tiers_json"),
                 rs.getString("conditional_capabilities_json"), rs.getString("required_capabilities_json"),
                 rs.getString("framework_mappings_json"), rs.getString("readiness"),
-                rs.getLong("failed_artifacts"), rs.getLong("total_artifacts"))));
+                rs.getLong("failed_artifacts"), rs.getLong("total_artifacts"), rs.getLong("open_findings"))));
     }
 
     public List<PolicyView> policyVersions(Tenant tenant, String policyId) {
         return tenantExecution.run(tenant, () -> jdbc.query("""
                 select p.policy_id, p.version, p.name, p.severity, p.lifecycle, p.workflow_class,
-                       case when s.configuration_source='TENANT_OVERRIDE' then s.selection else coalesce(d.default_selection,p.default_selection) end selection,
+                       coalesce(s.selection,'ENABLED') selection,
                        p.control_objective_id, p.provider, p.evaluation_mode,
                        p.artifact_types_json::text artifact_types_json,
                        p.native_kinds_json::text native_kinds_json,
@@ -365,12 +359,10 @@ public class AiGridApiService {
                        p.required_capabilities_json::text required_capabilities_json,
                        platform.ai_grid_registered_framework_mappings(p.framework_mappings_json)::text framework_mappings_json
                   from platform.ai_grid_policy_versions p
-                  left join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id
                   left join ai_grid_policy_selections s on s.policy_id = p.policy_id
-                 where p.policy_id = :policyId and p.evaluation_mode not like 'RUNTIME_%%' and p.policy_id not like 'AGCF-RT-%%'
-                   and p.release_family = 'AGCF_PHASE_1'
-                   and p.lifecycle in ('PUBLISHED', 'CANARY', 'RETIRED')
-                 order by p.published_at desc nulls last, p.version desc
+                 where p.policy_id = :policyId and p.evaluation_mode not like 'RUNTIME_%' and p.policy_id not like 'AGCF-RT-%'
+                   and p.published_at is not null
+                 order by string_to_array(p.version,'.')::int[] desc
                 """, Map.of("policyId", policyId), (rs, n) -> new PolicyView(rs.getString("policy_id"),
                 rs.getString("version"), rs.getString("name"), rs.getString("severity"),
                 rs.getString("lifecycle"), rs.getString("workflow_class"), rs.getString("selection"),
@@ -378,148 +370,7 @@ public class AiGridApiService {
                 rs.getString("artifact_types_json"), rs.getString("native_kinds_json"), rs.getString("required_resource_families_json"),
                 rs.getString("base_evidence_tiers_json"), rs.getString("conditional_capabilities_json"),
                 rs.getString("required_capabilities_json"), rs.getString("framework_mappings_json"),
-                "NOT_EVALUATED", 0L, 0L)));
-    }
-
-    public void updateSelection(Tenant tenant, String policyId, String selection, String actor, String reason) {
-        if (AiRuntimeScope.runtimePolicy(policyId, null)) AiRuntimeScope.requireInScope();
-        if (!List.of("REQUIRED", "ENABLED", "PREVIEW", "DISABLED").contains(selection))
-            throw new IllegalArgumentException("Invalid AI policy selection");
-        preflight(tenant, policyId, null);
-        tenantExecution.run(tenant, () -> transactions.executeWithoutResult(status -> {
-            assessments.lockTenant(tenant);
-            List<String> defaults = jdbc.query("""
-                    select d.default_selection from platform.ai_grid_policy_distribution d
-                     where d.policy_id = :id
-                       and platform.ai_grid_policy_visible_to_tenant(
-                               d.available, d.rollout_stage, d.canary_tenant_ids_json, cast(:tenantId as uuid))
-                       and exists (select 1 from platform.ai_grid_policy_versions p
-                                    where p.policy_id=d.policy_id
-                                      and p.lifecycle in ('VALIDATED','APPROVED','CANARY','PUBLISHED'))
-                    """, Map.of("id", policyId, "tenantId", tenant.getId().toString()), (rs, n) -> rs.getString(1));
-            if (defaults.isEmpty()) {
-                throw new org.springframework.web.server.ResponseStatusException(
-                        org.springframework.http.HttpStatus.NOT_FOUND, "Distributed AI policy not found");
-            }
-            if ("REQUIRED".equals(defaults.get(0)) && !"REQUIRED".equals(selection)) {
-                throw new org.springframework.web.server.ResponseStatusException(
-                        org.springframework.http.HttpStatus.FORBIDDEN, "Required AI policies cannot be disabled or downgraded");
-            }
-            List<String> current = jdbc.query("select selection from ai_grid_policy_selections where policy_id = :id",
-                    Map.of("id", policyId), (rs, n) -> rs.getString(1));
-            jdbc.update("""
-                    insert into ai_grid_policy_selections
-                        (policy_id, tenant_id, selection, updated_by, reason, configuration_source, tenant_configured_at)
-                    values (:policyId, :tenantId, :selection, :actor, :reason, 'TENANT_OVERRIDE', now())
-                    on conflict (policy_id) do update set selection = excluded.selection,
-                        updated_by = excluded.updated_by, reason = excluded.reason, updated_at = now(),
-                        configuration_source = 'TENANT_OVERRIDE', tenant_configured_at = now()
-                    """, new MapSqlParameterSource().addValue("policyId", policyId).addValue("tenantId", tenant.getId())
-                    .addValue("selection", selection).addValue("actor", actor).addValue("reason", reason));
-            jdbc.update("""
-                    insert into ai_grid_policy_selection_history
-                        (id, tenant_id, policy_id, previous_selection, selection, actor, reason)
-                    values (:id, :tenantId, :policyId, :previous, :selection, :actor, :reason)
-                    """, new MapSqlParameterSource().addValue("id", UUID.randomUUID()).addValue("tenantId", tenant.getId())
-                    .addValue("policyId", policyId).addValue("previous", current.isEmpty() ? null : current.get(0))
-                    .addValue("selection", selection).addValue("actor", actor).addValue("reason", reason));
-            AiGridCoverageService.CurrentState currentCoverage = coverage.currentState();
-            if ("DISABLED".equals(selection) || "PREVIEW".equals(selection)) {
-                // Withdrawal does not require fresh evidence or a working unrelated policy.
-                assessments.withdrawPolicy(tenant,policyId);
-            }
-            UUID reassessmentRun=currentCoverage==null ? jdbc.query("select run_id from ai_security_snapshot_scopes where status='COMPLETE' order by completed_at desc nulls last,run_id desc limit 1",
-                    rs -> rs.next() ? rs.getObject(1,UUID.class) : null) : currentCoverage.triggerRunId();
-            if (reassessmentRun!=null) assessmentWorker.getObject().enqueue(tenant,reassessmentRun,Set.of(policyId));
-        }));
-    }
-
-    /**
-     * Enables every policy package currently distributed to the tenant. Platform-required
-     * policies remain REQUIRED; every other visible AGCF policy becomes ENABLED.
-     */
-    public BulkPolicySelectionResult enableAllDistributedPolicies(
-            Tenant tenant,
-            String actor,
-            String reason
-    ) {
-        return tenantExecution.run(tenant, () -> transactions.execute(status -> {
-            assessments.lockTenant(tenant);
-            List<DistributedPolicyBaseline> policies = jdbc.query("""
-                    select d.policy_id, p.version, d.default_selection
-                  from platform.ai_grid_policy_distribution d
-                  join %s p on p.policy_id=d.policy_id
-                     where platform.ai_grid_policy_visible_to_tenant(
-                               d.available, d.rollout_stage, d.canary_tenant_ids_json,
-                               cast(:tenantId as uuid))
-                     order by d.policy_id
-                    """.formatted(AiGridPolicyResolution.versions(":tenantId")), Map.of("tenantId", tenant.getId().toString()), (rs, row) ->
-                    new DistributedPolicyBaseline(
-                            rs.getString("policy_id"),
-                            rs.getString("version"),
-                            rs.getString("default_selection")));
-
-            for (DistributedPolicyBaseline policy : policies) assessments.preflight(tenant,policy.policyId(),null);
-            int changed = 0;
-            int required = 0;
-            for (DistributedPolicyBaseline policy : policies) {
-                String selection = "REQUIRED".equals(policy.platformDefault()) ? "REQUIRED" : "ENABLED";
-                if ("REQUIRED".equals(selection)) required++;
-                List<String> current = jdbc.query(
-                        "select selection from ai_grid_policy_selections where policy_id = :id and configuration_source='TENANT_OVERRIDE'",
-                        Map.of("id", policy.policyId()), (rs, row) -> rs.getString(1));
-                String previous = current.isEmpty() ? null : current.get(0);
-                String effectivePrevious = previous == null ? policy.platformDefault() : previous;
-                if (!selection.equals(effectivePrevious)) {
-                    jdbc.update("""
-                        insert into ai_grid_policy_selections
-                            (policy_id, tenant_id, selection, updated_by, reason,
-                             platform_policy_version, platform_default_selection,
-                             configuration_source, tenant_configured_at)
-                        values (:policyId, :tenantId, :selection, :actor, :reason,
-                                :version, :platformDefault, 'TENANT_OVERRIDE', now())
-                        on conflict (policy_id) do update set
-                            selection = excluded.selection,
-                            updated_by = excluded.updated_by,
-                            reason = excluded.reason,
-                            updated_at = now(),
-                            platform_policy_version = excluded.platform_policy_version,
-                            platform_default_selection = excluded.platform_default_selection,
-                            configuration_source = 'TENANT_OVERRIDE',
-                            tenant_configured_at = now()
-                        """, new MapSqlParameterSource()
-                        .addValue("policyId", policy.policyId())
-                        .addValue("tenantId", tenant.getId())
-                        .addValue("selection", selection)
-                        .addValue("actor", actor)
-                        .addValue("reason", reason)
-                        .addValue("version", policy.version())
-                        .addValue("platformDefault", policy.platformDefault()));
-                    changed++;
-                    jdbc.update("""
-                            insert into ai_grid_policy_selection_history
-                                (id, tenant_id, policy_id, previous_selection, selection, actor, reason)
-                            values (:id, :tenantId, :policyId, :previous, :selection, :actor, :reason)
-                            """, new MapSqlParameterSource()
-                            .addValue("id", UUID.randomUUID())
-                            .addValue("tenantId", tenant.getId())
-                            .addValue("policyId", policy.policyId())
-                            .addValue("previous", previous)
-                            .addValue("selection", selection)
-                            .addValue("actor", actor)
-                            .addValue("reason", reason));
-                }
-            }
-            AiGridCoverageService.CurrentState currentCoverage = coverage.currentState();
-
-            audit.record("ai_grid.policies.bulk_enabled", "tenant", tenant.getId().toString(),
-                    "{\"distributedPolicies\":" + policies.size() + ",\"changedPolicies\":" + changed + "}");
-            UUID latestRun = jdbc.query("select run_id from ai_security_snapshot_scopes where status='COMPLETE' order by completed_at desc nulls last,run_id desc limit 1",
-                    rs -> rs.next() ? rs.getObject(1,UUID.class) : null);
-            if (latestRun != null) assessmentWorker.getObject().enqueue(tenant,latestRun,
-                    policies.stream().map(DistributedPolicyBaseline::policyId).collect(java.util.stream.Collectors.toSet()));
-            return new BulkPolicySelectionResult(policies.size(), changed, policies.size() - required, required);
-        }));
+                "NOT_EVALUATED", 0L, 0L, 0L)));
     }
 
     public List<SystemLineage> systemLineage(Tenant tenant, UUID systemId) {
@@ -638,8 +489,9 @@ public class AiGridApiService {
                   from ai_grid_exposure_paths p left join ai_grid_exposure_associations a on a.exposure_path_id=p.id
                  where (cast(:cursorTime as timestamptz) is null
                     or (p.last_observed_at,p.id)<(cast(:cursorTime as timestamptz),cast(:cursorId as uuid)))
+                   and p.correlation_id not in %s
                  group by p.id order by p.last_observed_at desc,p.id desc limit :limit
-                """, cursorParameters(position, limit),
+                """.formatted(AiGridPolicyResolution.inactiveCorrelations()), cursorParameters(position, limit),
                     (rs, n) -> new ExposureSummary(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                 rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7), rs.getDouble(8),
                 rs.getObject(9, UUID.class), rs.getTimestamp(10).toInstant(), rs.getTimestamp(11).toInstant(),
@@ -781,8 +633,6 @@ public class AiGridApiService {
     public record PolicyExecutionResult(UUID runId, int requestedPolicies, int evaluatedPolicies,
                                         String collectionStatus, String assessmentStatus, int assessedSubjects,
                                         int failedPolicies, List<AiGridAssessmentService.PolicyFailure> failureSummaries) {}
-    public record BulkPolicySelectionResult(int distributedPolicies, int changedPolicies,
-                                            int enabledPolicies, int requiredPolicies) {}
     public record PolicyAssessmentStateSummary(String policyId, String policyVersion, long pass,
                                                long fail, long unknown, long notAssessed,
                                                boolean noMatchingResource) {}
@@ -792,7 +642,7 @@ public class AiGridApiService {
                              String artifactTypesJson, String nativeKindsJson, String requiredResourceFamiliesJson,
                              String baseEvidenceTiersJson, String conditionalCapabilitiesJson,
                              String requiredCapabilitiesJson, String frameworkMappingsJson,
-                             String readiness, long failedArtifacts, long totalArtifacts) {}
+                             String readiness, long failedArtifacts, long totalArtifacts, long openFindings) {}
     public record SystemLineage(UUID eventId, String eventType, UUID runId, String rationale,
                                 String actor, Instant createdAt, String participantRole) {}
     public record GraphEdge(UUID id, UUID sourceArtifactId, UUID targetArtifactId, String relationshipType,
@@ -813,5 +663,4 @@ public class AiGridApiService {
     public record ExposureDetail(ExposureSummary exposure, List<ExposureObservation> observations,
                                  List<ExposureAssociation> associations) {}
     private record Cursor(Instant time, UUID id) {}
-    private record DistributedPolicyBaseline(String policyId, String version, String platformDefault) {}
 }

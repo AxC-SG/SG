@@ -1256,8 +1256,7 @@
 :where(html[data-ui='2']) .policy-shipping-state--blocked { border-color: color-mix(in srgb, var(--dp-critical) 55%, var(--dp-border)); background: color-mix(in srgb, var(--dp-critical) 10%, var(--dp-surface)); }
 
 :where(html[data-ui='2']) .policy-shipping-summary { margin: 0; }
-:where(html[data-ui='2']) .policy-catalog-panel,
-:where(html[data-ui='2']) .policy-rollout-panel { display: grid; gap: 16px; }
+:where(html[data-ui='2']) .policy-catalog-panel { display: grid; gap: 16px; }
 :where(html[data-ui='2']) .policy-catalog-header { align-items: start; }
 :where(html[data-ui='2']) .policy-results-count { flex: 0 0 auto; color: var(--dp-text-2); font-size: 0.82rem; font-weight: 700; white-space: nowrap; }
 
