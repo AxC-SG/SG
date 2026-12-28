@@ -44,6 +44,7 @@ function buildPolicy(overrides: Partial<AiGridPolicy> = {}): AiGridPolicy {
     readiness: 'READY',
     failedArtifacts: 1,
     totalArtifacts: 3,
+    openFindings: 1,
     ...overrides,
   };
 }
@@ -108,7 +109,7 @@ describe('AiPoliciesPage', () => {
     vi.spyOn(api, 'getAiGridPolicyDetail').mockResolvedValue({
       id: 'AGCF-AWS-001', version: '1.0.0', name: 'Public knowledge-base S3 source', severity: 'CRITICAL',
       artifactTypes: [], requiredResourceFamilies: [], description: 'Block public access and restrict the bucket policy.',
-      remediation: 'Block public access and restrict the bucket policy.', available: true, enabled: true,
+      remediation: 'Block public access and restrict the bucket policy.', enabled: true,
       lifecycle: 'PUBLISHED',
       openFindings: 0, lifetimeFindings: 0, lastEvaluatedAt: null, decisionCoverage: 1, decisionCoverageThreshold: 1,
       decisionCoverageStatus: 'PASS', evaluatedArtifacts: 1, noDecisionCount: 0,
@@ -135,7 +136,7 @@ describe('AiPoliciesPage', () => {
     vi.spyOn(api, 'getAiGridPolicyDetail').mockResolvedValue({
       id: 'AGCF-AWS-013', version: '1.0.0', name: 'Sensitive-data agent lacks PII guardrail', severity: 'CRITICAL',
       artifactTypes: [], requiredResourceFamilies: [], description: 'Require a PII guardrail.',
-      remediation: 'Attach a PII guardrail.', available: true, enabled: true,
+      remediation: 'Attach a PII guardrail.', enabled: true,
       lifecycle: 'PUBLISHED',
       openFindings: 0, lifetimeFindings: 0, lastEvaluatedAt: null, decisionCoverage: 1, decisionCoverageThreshold: 1,
       decisionCoverageStatus: 'PASS', evaluatedArtifacts: 1, noDecisionCount: 0,
@@ -226,20 +227,46 @@ describe('AiPoliciesPage', () => {
     expect(screen.getByRole('link', { name: 'Public knowledge-base S3 source' })).toBeInTheDocument();
   });
 
-  it('reports a rejected enable/disable instead of failing silently', async () => {
-    vi.spyOn(api, 'listAiGridPolicies').mockResolvedValue([buildPolicy()]);
-    vi.spyOn(api, 'updateAiGridPolicySelection').mockRejectedValue(new Error('denied'));
-    renderWithProviders(
+  function renderAsAdmin() {
+    return renderWithProviders(
       <ActorContextState.Provider value={{ creator: false, principal: 'a', userId: 'u', tenantId: 't', tenantName: 'T', roles: ['ROLE_TENANT_ADMIN'] }}>
         <AiPoliciesPage />
       </ActorContextState.Provider>,
       { route: '/policies' },
     );
+  }
+
+  it('confirms turning a policy off with the number of findings it defers', async () => {
+    vi.spyOn(api, 'listAiGridPolicies').mockResolvedValue([buildPolicy({ openFindings: 3 })]);
+    const update = vi.spyOn(api, 'setAiGridPolicyEnabled').mockResolvedValue({ policyId: 'AGCF-AWS-001', enabled: false, affectedFindings: 3 });
+    renderAsAdmin();
 
     const toggle = await screen.findByRole('checkbox', { name: 'Public knowledge-base S3 source enabled' });
-    await waitFor(() => expect(toggle).toBeEnabled());
     fireEvent.click(toggle);
-    expect(await screen.findByText('The policy could not be disabled. Its previous state is unchanged.')).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog', { name: 'Turn this policy off?' });
+    expect(within(dialog).getByText(/Its 3 open findings will be deferred/)).toBeInTheDocument();
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(update).not.toHaveBeenCalled();
+
+    fireEvent.click(toggle);
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn off' }));
+    expect(await screen.findByText(/is off\. 3 findings were deferred\./)).toBeInTheDocument();
+    expect(update).toHaveBeenCalledWith('AGCF-AWS-001', false);
+  });
+
+  it('turns a policy on without asking and reports a rejected change', async () => {
+    vi.spyOn(api, 'listAiGridPolicies').mockResolvedValue([buildPolicy({ selection: 'DISABLED', openFindings: 0 })]);
+    const update = vi.spyOn(api, 'setAiGridPolicyEnabled').mockRejectedValue(new Error('denied'));
+    renderAsAdmin();
+
+    const toggle = await screen.findByRole('checkbox', { name: 'Public knowledge-base S3 source enabled' });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(await screen.findByText('The policy could not be turned on. Its previous state is unchanged.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(update).toHaveBeenCalledWith('AGCF-AWS-001', true);
   });
 
   it('filters rows by severity pill and by search text', async () => {

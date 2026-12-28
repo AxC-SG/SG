@@ -17,7 +17,7 @@ const iso = (offsetDays) => new Date(BASE + offsetDays * day).toISOString();
 export const FIXTURE_TENANT_ID = '00000000-0000-0000-0000-000000000001';
 export const PRIMARY_POLICY_ID = 'policy.aws.2';
 export const PRIMARY_PLATFORM_POLICY_ID = 'aws.bedrock.agent-tool-scope';
-export const APPROVED_PLATFORM_POLICY_ID = 'azure.foundry.content-filter-blocking';
+export const SECOND_PLATFORM_POLICY_ID = 'azure.foundry.content-filter-blocking';
 export const ACTIVE_TENANT_ID = '00000000-0000-0000-0000-0000000000a1';
 export const SUSPENDED_TENANT_ID = '00000000-0000-0000-0000-0000000000a5';
 export const TAKEN_SLUG = 'taken-slug';
@@ -57,14 +57,14 @@ const mapping = (framework, controlId, mappingType = 'DIRECT') => ({ framework, 
 // Extra tenant policies beyond the five AI Findings policies:
 // [policyId, name, severity, provider, selection, readiness, failed, total, artifactTypes, families, conditional, mappings]
 const EXTRA_POLICIES = [
-  ['policy.multi_cloud.6', 'Agent identity is explicitly configured', 'MEDIUM', 'MULTI_CLOUD', 'REQUIRED', 'READY', 0, 14, ['AI_AGENT'], [], [], [mapping('OWASP_AGENTIC_TOP_10', 'ASI03')]],
+  ['policy.multi_cloud.6', 'Agent identity is explicitly configured', 'MEDIUM', 'MULTI_CLOUD', 'ENABLED', 'READY', 0, 14, ['AI_AGENT'], [], [], [mapping('OWASP_AGENTIC_TOP_10', 'ASI03')]],
   ['policy.azure.7', 'Diagnostic logging is enabled for AI accounts', 'LOW', 'AZURE', 'DISABLED', 'BLOCKED', 0, 0, [], ['AZURE_DIAGNOSTIC_SETTINGS'], ['DIAGNOSTIC_SETTINGS'], [mapping('OWASP_LLM_TOP_10', 'LLM10', 'SUPPORTING')]],
-  ['policy.aws.8', 'Knowledge base data sources restrict cross-account reads', 'HIGH', 'AWS', 'PREVIEW', 'NO_RESOURCES', 0, 0, ['KNOWLEDGE_BASE'], [], [], [mapping('OWASP_LLM_TOP_10', 'LLM02', 'PARTIAL')]],
+  ['policy.aws.8', 'Knowledge base data sources restrict cross-account reads', 'HIGH', 'AWS', 'ENABLED', 'NO_RESOURCES', 0, 0, ['KNOWLEDGE_BASE'], [], [], [mapping('OWASP_LLM_TOP_10', 'LLM02', 'PARTIAL')]],
 ];
 
 const FINDING_POLICY_META = {
   1: ['ENABLED', 'READY', 3, 18, ['AI_GUARDRAIL'], [mapping('OWASP_LLM_TOP_10', 'LLM01')]],
-  2: ['REQUIRED', 'PARTIAL', 4, 11, ['AI_MODEL', 'AI_AGENT'], [mapping('OWASP_LLM_TOP_10', 'LLM02'), mapping('OWASP_AGENTIC_TOP_10', 'ASI03', 'PARTIAL')]],
+  2: ['ENABLED', 'PARTIAL', 4, 11, ['AI_MODEL', 'AI_AGENT'], [mapping('OWASP_LLM_TOP_10', 'LLM02'), mapping('OWASP_AGENTIC_TOP_10', 'ASI03', 'PARTIAL')]],
   3: ['ENABLED', 'READY', 1, 9, ['AI_AGENT', 'KNOWLEDGE_BASE'], [mapping('OWASP_AGENTIC_TOP_10', 'ASI02'), mapping('OWASP_LLM_TOP_10', 'LLM06')]],
   4: ['DISABLED', 'NOT_EVALUATED', 0, 0, ['AI_AGENT'], [mapping('OWASP_AGENTIC_TOP_10', 'ASI03')]],
   5: ['ENABLED', 'READY', 0, 6, ['OTHER_AI_ARTIFACT'], [mapping('OWASP_LLM_TOP_10', 'LLM10', 'SUPPORTING')]],
@@ -81,6 +81,8 @@ const tenantPolicies = [
     { policyId, name, severity, provider, selection, readiness, failedArtifacts, totalArtifacts, artifactTypes, families, conditional, mappings })),
 ];
 
+const openFindings = (policy) => (aiFindings.some((finding) => finding.policyId === policy.policyId) ? 1 : 0);
+
 const gridPolicy = (policy, selection = policy.selection) => ({
   policyId: policy.policyId, version: '1.0.0', name: policy.name, severity: policy.severity, lifecycle: 'PUBLISHED', workflowClass: 'POSTURE',
   selection, controlObjectiveId: `objective.${policy.policyId}`, provider: policy.provider, evaluationMode: 'STATIC_FACTS',
@@ -88,6 +90,7 @@ const gridPolicy = (policy, selection = policy.selection) => ({
   requiredResourceFamiliesJson: JSON.stringify(policy.families), baseEvidenceTiersJson: '["CONFIGURATION"]',
   conditionalCapabilitiesJson: JSON.stringify(policy.conditional), requiredCapabilitiesJson: '[]', frameworkMappingsJson: JSON.stringify(policy.mappings),
   readiness: policy.readiness, failedArtifacts: policy.failedArtifacts, totalArtifacts: policy.totalArtifacts,
+  openFindings: openFindings(policy),
 });
 
 const policyDetail = (policy, selection) => ({
@@ -95,17 +98,14 @@ const policyDetail = (policy, selection) => ({
   requiredResourceFamilies: policy.families, description: `${policy.name} (fixture policy). Evaluated from static provider configuration facts.`,
   remediation: 'Restrict access to approved principals and re-run the assessment.',
   controlMappings: Object.fromEntries(policy.mappings.map((item) => [item.controlId, item.framework])),
-  available: true, enabled: selection !== 'DISABLED', openFindings: aiFindings.some((finding) => finding.policyId === policy.policyId) ? 1 : 0, lifetimeFindings: 3,
+  enabled: selection !== 'DISABLED', openFindings: openFindings(policy), lifetimeFindings: 3,
   lastEvaluatedAt: iso(0), decisionCoverage: policy.readiness === 'READY' ? 0.96 : 0.62, decisionCoverageThreshold: 0.9,
   decisionCoverageStatus: policy.readiness === 'READY' ? 'PASS' : 'FAIL', evaluatedArtifacts: policy.totalArtifacts, noDecisionCount: 1, lifecycle: 'PUBLISHED',
-  inactiveReason: selection === 'DISABLED' ? 'TENANT_DISABLED' : null, platformDefaultSelection: 'ENABLED',
-  configurationSource: selection === policy.selection ? 'PLATFORM_DEFAULT' : 'TENANT_OVERRIDE', platformOwner: 'Platform Security', governanceStatus: 'APPROVED', tenantConfigurable: true,
 });
 
-const policyConfiguration = (policy, selection) => ({
+const policyConfiguration = (policy) => ({
   assessmentStatus: 'COMPLETE', assessedSubjects: policy.totalArtifacts, failedPolicies: 0,
-  governance: { platformPolicyVersion: '1.0.0', platformLifecycle: 'PUBLISHED', platformOwner: 'Platform Security', governanceStatus: 'APPROVED', tenantConfigurable: true,
-    platformDefaultSelection: 'ENABLED', configurationSource: selection === policy.selection ? 'PLATFORM_DEFAULT' : 'TENANT_OVERRIDE', tenantConfigurationUpdatedAt: iso(-4) },
+  governance: { platformPolicyVersion: '1.0.0', platformLifecycle: 'PUBLISHED', platformOwner: 'Platform Security', tenantConfigurationUpdatedAt: iso(-4) },
   scope: { mode: 'MATCH_RULES', conditionLogic: 'AND', conditions: [{ field: 'ARTIFACT_TYPE', operator: 'EQUALS', value: 'AI_AGENT' }, { field: 'PROVIDER', operator: 'EQUALS', value: policy.provider }],
     updatedBy: 'fixture.admin@example.test', updatedAt: iso(-4) },
   exceptions: [{ artifactId: 'artifact-sandbox', artifactName: 'sandbox-evaluation-agent', override: 'EXCLUDED', reason: 'Isolated sandbox without customer data.', createdBy: 'fixture.admin@example.test', createdAt: iso(-9) }],
@@ -127,8 +127,8 @@ const coverageFor = (frameworkKey, version) => {
       const coverageStatus = COVERAGE_STATUS[(index + (frameworkKey === 'OWASP_LLM_TOP_10' ? 0 : 1)) % COVERAGE_STATUS.length];
       return {
         controlId: control.controlId, name: control.name, coverageStatus, mappedPolicies: mapped.length, distributedPolicies: mapped.length,
-        selectedPolicies: mapped.filter((policy) => policy.selection !== 'DISABLED').length, previewPolicies: mapped.filter((policy) => policy.selection === 'PREVIEW').length,
-        previewDecisionReadyPolicies: 0, effectivePolicies: coverageStatus === 'EFFECTIVE' ? mapped.length : 0, applicableCount: mapped.reduce((sum, policy) => sum + policy.totalArtifacts, 0),
+        selectedPolicies: mapped.filter((policy) => policy.selection !== 'DISABLED').length,
+        effectivePolicies: coverageStatus === 'EFFECTIVE' ? mapped.length : 0, applicableCount: mapped.reduce((sum, policy) => sum + policy.totalArtifacts, 0),
         decisionReadyCount: coverageStatus === 'EFFECTIVE' ? mapped.reduce((sum, policy) => sum + policy.totalArtifacts, 0) : 0,
         blockers: coverageStatus === 'PARTIAL' ? ['capability:DIAGNOSTIC_SETTINGS:MISSING'] : coverageStatus === 'NOT_ASSESSED' ? ['NO_COVERAGE_EPOCH'] : coverageStatus === 'NOT_COVERED' ? ['POLICY_NOT_DISTRIBUTED'] : [],
         mappings: mapped.map((policy) => ({ policyId: policy.policyId, policyVersion: '1.0.0', mappingType: 'DIRECT', rationale: 'Fixture mapping.', selection: policy.selection, readiness: policy.readiness, distributed: true })),
@@ -143,45 +143,41 @@ const assessmentStates = tenantPolicies.filter((policy) => policy.totalArtifacts
   fail: policy.failedArtifacts, unknown: policy.readiness === 'PARTIAL' ? 2 : 0, notAssessed: 0,
 }));
 
-// ── Platform policy distribution ────────────────────────────────────────────
-// [policyId, name, severity, provider, lifecycle, rolloutStage, defaultSelection, available, mappings, artifactTypes]
+// ── Platform policy catalog ─────────────────────────────────────────────────
+// [policyId, name, severity, provider, lifecycle, catalogStatus, paused, mappings, artifactTypes]
 const PLATFORM_POLICY_ROWS = [
-  [PRIMARY_PLATFORM_POLICY_ID, 'Unrestricted agent tool permissions', 'CRITICAL', 'AWS', 'VALIDATED', 'DEV', 'ENABLED', true, [mapping('OWASP_AGENTIC_TOP_10', 'ASI02'), mapping('OWASP_LLM_TOP_10', 'LLM06', 'PARTIAL')], ['AI_AGENT', 'MCP_TARGET']],
-  [APPROVED_PLATFORM_POLICY_ID, 'Content filters run in blocking mode', 'HIGH', 'AZURE', 'APPROVED', 'CANARY', 'REQUIRED', true, [mapping('OWASP_LLM_TOP_10', 'LLM01')], ['AI_GUARDRAIL']],
-  ['multi.agent-identity-configured', 'Agent identity is explicitly configured', 'MEDIUM', 'MULTI_CLOUD', 'PUBLISHED', 'GENERAL_AVAILABILITY', 'REQUIRED', true, [mapping('OWASP_AGENTIC_TOP_10', 'ASI03')], ['AI_AGENT']],
-  ['aws.bedrock.model-endpoint-public', 'Model endpoint allows public access', 'CRITICAL', 'AWS', 'PUBLISHED', 'GENERAL_AVAILABILITY', 'ENABLED', true, [mapping('OWASP_LLM_TOP_10', 'LLM02')], ['AI_MODEL']],
-  ['azure.ml.diagnostic-logging', 'Diagnostic logging is enabled for AI accounts', 'LOW', 'AZURE', 'PUBLISHED', 'PAUSED', 'PREVIEW', true, [mapping('OWASP_LLM_TOP_10', 'LLM10', 'INFORMATIVE')], ['OTHER_AI_ARTIFACT']],
-  ['aws.kb.cross-account-read', 'Knowledge base data sources restrict cross-account reads', 'HIGH', 'AWS', 'DEPRECATED', 'RETIRED', 'DISABLED', false, [mapping('OWASP_LLM_TOP_10', 'LLM02', 'PARTIAL')], ['KNOWLEDGE_BASE']],
+  [PRIMARY_PLATFORM_POLICY_ID, 'Unrestricted agent tool permissions', 'CRITICAL', 'AWS', 'PUBLISHED', 'RELEASED', false, [mapping('OWASP_AGENTIC_TOP_10', 'ASI02'), mapping('OWASP_LLM_TOP_10', 'LLM06', 'PARTIAL')], ['AI_AGENT', 'MCP_TARGET']],
+  [SECOND_PLATFORM_POLICY_ID, 'Content filters run in blocking mode', 'HIGH', 'AZURE', 'PUBLISHED', 'RELEASED', true, [mapping('OWASP_LLM_TOP_10', 'LLM01')], ['AI_GUARDRAIL']],
+  ['multi.agent-identity-configured', 'Agent identity is explicitly configured', 'MEDIUM', 'MULTI_CLOUD', 'PUBLISHED', 'RELEASED', false, [mapping('OWASP_AGENTIC_TOP_10', 'ASI03')], ['AI_AGENT']],
+  ['aws.bedrock.model-endpoint-public', 'Model endpoint allows public access', 'CRITICAL', 'AWS', 'PUBLISHED', 'RELEASED', false, [mapping('OWASP_LLM_TOP_10', 'LLM02')], ['AI_MODEL']],
+  ['azure.ml.diagnostic-logging', 'Diagnostic logging is enabled for AI accounts', 'LOW', 'AZURE', 'DRAFT', 'DRAFT', false, [mapping('OWASP_LLM_TOP_10', 'LLM10', 'SUPPORTING')], ['OTHER_AI_ARTIFACT']],
+  ['aws.kb.cross-account-read', 'Knowledge base data sources restrict cross-account reads', 'HIGH', 'AWS', 'RETIRED', 'RETIRED', false, [mapping('OWASP_LLM_TOP_10', 'LLM02', 'PARTIAL')], ['KNOWLEDGE_BASE']],
 ];
 
-const DIGEST = (index) => `sha256:${'4f1c9a7e2b3d5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8'.slice(index, 64)}${'0'.repeat(index)}`;
+const DIGEST = (index) => `${'4f1c9a7e2b3d5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8'.slice(index, 64)}${'0'.repeat(index)}`;
 
-const platformPolicies = PLATFORM_POLICY_ROWS.map(([policyId, name, severity, provider, lifecycle, rolloutStage, defaultSelection, available, mappings, artifactTypes], index) => ({
-  policyId, available, defaultSelection, rolloutStage, canaryTenantIdsJson: rolloutStage === 'CANARY' ? JSON.stringify([ACTIVE_TENANT_ID]) : '[]', pinnedVersion: null,
-  updatedBy: 'fixture.owner@example.test', updatedAt: iso(-index - 1), version: `1.${index}.0`, name, severity, lifecycle, controlObjectiveId: `objective.${policyId}`,
-  provider, evaluationMode: 'STATIC_FACTS', artifactTypesJson: JSON.stringify(artifactTypes), nativeKindsJson: JSON.stringify(provider === 'AZURE' ? ['FOUNDRY_RAI_POLICY'] : ['BEDROCK_AGENT']),
-  baseEvidenceTiersJson: '["CONFIGURATION"]', conditionalCapabilitiesJson: '[]', frameworkMappingsJson: JSON.stringify(mappings), releaseFamily: 'phase-1', releaseWave: index < 2 ? 'wave-2' : 'wave-1',
-  approvedPackageDigest: ['APPROVED', 'PUBLISHED'].includes(lifecycle) ? DIGEST(index) : null, releaseDecisionId: ['APPROVED', 'PUBLISHED'].includes(lifecycle) ? `decision-${index + 1}` : null,
-  inactiveReason: lifecycle === 'DEPRECATED' ? 'PLATFORM_DEPRECATED' : null,
+const platformPolicies = PLATFORM_POLICY_ROWS.map(([policyId, name, severity, provider, lifecycle, catalogStatus, paused, frameworkMappings, artifactTypes], index) => ({
+  policyId, version: `1.${index}.0`, name, description: `${name}. Identifies configurations that fail this control from static provider facts (fixture).`,
+  severity, lifecycle, catalogStatus, paused, provider, evaluationMode: 'ARTIFACT_FACTS', controlObjectiveId: `objective.${policyId}`, workflowClass: 'POSTURE_FINDING',
+  publishedAt: lifecycle === 'PUBLISHED' ? iso(-5) : null, artifactTypes, nativeKinds: provider === 'AZURE' ? ['FOUNDRY_RAI_POLICY'] : ['BEDROCK_AGENT'], frameworkMappings,
+  updatedBy: 'fixture.owner@example.test', updatedAt: iso(-index - 1), versionCount: index === 0 ? 1 : 2,
 }));
 
-const platformPolicyDetail = (policy) => ({
-  policyId: policy.policyId, version: policy.version, name: policy.name, severity: policy.severity, lifecycle: policy.lifecycle, workflowClass: 'POSTURE',
-  description: `${policy.name}. Identifies configurations that fail this control from static provider facts (fixture).`, defaultSelection: policy.defaultSelection,
-  controlObjectiveId: policy.controlObjectiveId, objectiveName: policy.name, securityIntent: `Prevent ${policy.name.toLowerCase()} from exposing tenant AI workloads.`,
-  remediationIntent: 'Constrain the configuration to the approved scope, then re-run the tenant assessment.', provider: policy.provider, evaluationMode: 'STATIC_FACTS',
-  evaluationDefinition: { all: [{ fact: 'toolScope', operator: 'NOT_EQUALS', value: '*' }] }, baseEvidenceTiers: ['CONFIGURATION'], conditionalCapabilities: [], requiredCapabilities: [],
-  requiredRelationships: [], requiredResourceFamilies: [], nativeKinds: JSON.parse(policy.nativeKindsJson), requiredFacts: ['toolScope'], frameworkMappings: JSON.parse(policy.frameworkMappingsJson),
-  certificationParameterProfile: null, packageDigest: DIGEST(1), packageSourceRef: `catalog/phase-1/${policy.policyId}@${policy.version}`, releaseFamily: 'phase-1', releaseWave: policy.releaseWave,
-  governanceOwner: 'Platform Security', governanceStatus: policy.lifecycle === 'VALIDATED' ? 'AWAITING_APPROVAL' : 'APPROVED', tenantConfigurable: policy.lifecycle !== 'DEPRECATED',
-  governanceNotes: null, approvedBy: policy.approvedPackageDigest ? 'fixture.owner@example.test' : null, approvedAt: policy.approvedPackageDigest ? iso(-6) : null,
-  publishedAt: policy.lifecycle === 'PUBLISHED' ? iso(-5) : null, evaluationSubject: 'ARTIFACT', relationshipTypes: [], applicabilityNotes: null,
-});
+const platformPolicyVersions = (policy) => [
+  { version: policy.version, lifecycle: policy.lifecycle, catalogStatus: policy.catalogStatus, publishedAt: policy.publishedAt, createdAt: iso(-6), releaseNotes: 'Also covers hosted agents.', packageDigest: DIGEST(1) },
+  { version: '1.0.0', lifecycle: 'SUPERSEDED', catalogStatus: 'RELEASED', publishedAt: iso(-40), createdAt: iso(-41), releaseNotes: null, packageDigest: DIGEST(2) },
+].slice(0, policy.versionCount);
 
-const rollouts = [
-  { id: 'rollout-1', releaseId: 'release-phase-1-w2', releaseType: 'CANARY', policyId: APPROVED_PLATFORM_POLICY_ID, previousVersion: '1.0.0', newVersion: '1.1.0', packageDigest: DIGEST(1), approvedDigest: DIGEST(1), releaseDecisionId: 'decision-2', status: 'FAILED', createdAt: iso(-1), completedAt: null },
-  { id: 'rollout-2', releaseId: 'release-phase-1-w1', releaseType: 'GENERAL_AVAILABILITY', policyId: 'multi.agent-identity-configured', previousVersion: null, newVersion: '1.2.0', packageDigest: DIGEST(2), approvedDigest: DIGEST(2), releaseDecisionId: 'decision-3', status: 'COMPLETED', createdAt: iso(-5), completedAt: iso(-5) },
-];
+const platformPolicyDetail = (policy, version) => ({
+  policyId: policy.policyId, version, name: policy.name, severity: policy.severity, lifecycle: policy.lifecycle, catalogStatus: policy.catalogStatus,
+  workflowClass: policy.workflowClass, description: policy.description, controlObjectiveId: policy.controlObjectiveId, controlObjectiveName: policy.name,
+  securityIntent: `Prevent ${policy.name.toLowerCase()} from exposing tenant AI workloads.`, remediationIntent: 'Constrain the configuration to the approved scope.',
+  remediation: 'Constrain the configuration to the approved scope, then run discovery again.', provider: policy.provider, evaluationMode: policy.evaluationMode,
+  evaluationDefinition: { artifactFacts: { predicate: { fact: 'toolScope', eq: '*' } } }, baseEvidenceTiers: ['CONFIGURATION'], conditionalCapabilities: [], requiredCapabilities: [],
+  requiredRelationships: [], nativeKinds: policy.nativeKinds, requiredFacts: ['toolScope'], parameterDefinitions: [], frameworkMappings: policy.frameworkMappings,
+  packageDigest: DIGEST(1), packageSourceRef: `policy-packages/agcf/${policy.policyId}/${version}.json`, governanceOwner: 'Platform Security',
+  publishedAt: policy.publishedAt, applicabilityNotes: null,
+});
 
 // ── Tenants, platform users, audit, demo requests ───────────────────────────
 // [id, name, slug, status, planCode, demoOwnerEmail, demoExpiresOffset, demoDataStatus, createdOffset]
@@ -323,9 +319,9 @@ export function governanceFixtureFor(rawUrl, method = 'GET', body = null) {
   if (path.startsWith('/ai-policies/') && !tenantPolicy) return notFound;
   if (tenantPolicy) {
     const rest = path.split('/').slice(3).join('/');
-    if (rest === 'selection' && method === 'PUT') return ok(tenantPolicies.map((policy) => gridPolicy(policy, policy === tenantPolicy ? json.selection : policy.selection)));
+    if (rest === 'enabled' && method === 'PUT') return ok({ policyId: tenantPolicy.policyId, enabled: json.enabled, affectedFindings: json.enabled ? 0 : openFindings(tenantPolicy) });
     if (rest === '') return ok(policyDetail(tenantPolicy, tenantPolicy.selection));
-    if (['configuration', 'scope', 'parameters'].includes(rest) || rest.startsWith('exceptions')) return ok(policyConfiguration(tenantPolicy, tenantPolicy.selection));
+    if (['configuration', 'scope', 'parameters'].includes(rest) || rest.startsWith('exceptions')) return ok(policyConfiguration(tenantPolicy));
     if (rest === 'assist/explain') return ok({ summary: 'Fixture explanation: this policy checks static configuration facts only.', generatedAt: iso(0) });
     return notFound;
   }
@@ -340,26 +336,14 @@ export function governanceFixtureFor(rawUrl, method = 'GET', body = null) {
   }
   if (path.startsWith('/ai-assessments/')) return ok({ assessmentStatus: 'COMPLETE', assessedSubjects: 24, failedPolicies: 0 });
 
-  // Platform policy distribution
-  if (path === '/platform/ai-grid/policies') {
-    const lifecycle = params.get('lifecycle');
-    return ok(platformPolicies.filter((policy) => !lifecycle || policy.lifecycle === lifecycle));
-  }
-  if (path === '/platform/ai-grid/policies/shipping-status') {
-    return ok({ expectedPolicies: 6, installedPolicies: 6, publishedPolicies: 3, distributedPolicies: 5, digestMatchedPolicies: 5, rolloutPendingTenants: 1, blockers: ['aws.kb.cross-account-read: digest mismatch against approved package'] });
-  }
-  const versionMatch = path.match(/^\/platform\/ai-grid\/policies\/([^/]+)\/versions\/([^/]+)$/);
-  if (versionMatch) {
-    const policy = platformPolicies.find((candidate) => candidate.policyId === decodeURIComponent(versionMatch[1]));
-    return policy ? ok(platformPolicyDetail(policy)) : notFound;
-  }
-  if (path === '/platform/ai-grid/policy-rollouts') return ok(rollouts);
-  if (/^\/platform\/ai-grid\/policy-rollouts\/[^/]+\/retry$/.test(path) && method === 'POST') return noContent;
-  const validation = path.match(/^\/platform\/ai-grid\/validation\/policies\/([^/]+)\/(approve|dev-deploy|publish|deprecate|release-readiness)$/);
-  if (validation) {
-    if (validation[2] === 'approve') return ok({ approved: true });
-    if (validation[2] === 'release-readiness') return ok({ ready: true, blockers: [] });
-    return ok({ accepted: true });
+  // Platform policy catalog
+  if (path === '/platform/ai-grid/policies') return ok(platformPolicies);
+  const catalogMatch = path.match(/^\/platform\/ai-grid\/policies\/([^/]+)\/(versions|pause|resume)(?:\/([^/]+))?$/);
+  if (catalogMatch) {
+    const policy = platformPolicies.find((candidate) => candidate.policyId === decodeURIComponent(catalogMatch[1]));
+    if (!policy) return notFound;
+    if (catalogMatch[2] !== 'versions') return method === 'POST' ? ok({ ...policy, paused: catalogMatch[2] === 'pause' }) : notFound;
+    return ok(catalogMatch[3] ? platformPolicyDetail(policy, decodeURIComponent(catalogMatch[3])) : platformPolicyVersions(policy));
   }
 
   // Tenants and tenant lifecycle

@@ -24,16 +24,15 @@ public class AiGridCoverageService {
                  where m.run_id = :runId
                  order by m.artifact_id, m.observed_at desc, m.id
             ), policies as (
-                select distinct on (p.policy_id) p.policy_id, p.version, p.resolved_default_selection default_selection,
+                select p.policy_id, p.version,
                        case when jsonb_typeof(p.artifact_types_json)='array' then p.artifact_types_json else '["__INVALID_POLICY_CONTRACT__"]'::jsonb end artifact_types_json,
                        case when jsonb_typeof(p.native_kinds_json)='array' then p.native_kinds_json else '["__INVALID_POLICY_CONTRACT__"]'::jsonb end native_kinds_json,
                        p.framework_mappings_json,p.provider
                   from %s p
-                 order by p.policy_id, p.published_at desc nulls last, p.version desc
             ), expected as (
                 select a.artifact_id, a.artifact_type, a.native_kind, p.policy_id, p.version,
                        p.framework_mappings_json,
-                       case when s.configuration_source='TENANT_OVERRIDE' then s.selection else p.default_selection end selection
+                       coalesce(s.selection,'ENABLED') selection
                   from artifacts a
                   cross join policies p
                   left join ai_grid_policy_selections s on s.policy_id = p.policy_id
@@ -42,7 +41,7 @@ public class AiGridCoverageService {
                    and (jsonb_array_length(p.native_kinds_json) = 0
                         or jsonb_exists(p.native_kinds_json, a.native_kind))
             )
-            """.formatted(AiGridPolicyResolution.currentVersions());
+            """.formatted(AiGridPolicyResolution.live());
 
     private final NamedParameterJdbcTemplate jdbc;
     private final TenantSchemaExecutionService tenantExecution;
@@ -122,17 +121,16 @@ public class AiGridCoverageService {
                      assessment_id, applicability, evidence_readiness, decision,
                      missing_evidence_json, input_facts_json)
                 with policies as (
-                    select distinct on (p.policy_id) p.policy_id, p.version, p.resolved_default_selection default_selection,
+                    select p.policy_id, p.version,
                            case when jsonb_typeof(p.artifact_types_json)='array' then p.artifact_types_json else '["__INVALID_POLICY_CONTRACT__"]'::jsonb end artifact_types_json,
                        case when jsonb_typeof(p.native_kinds_json)='array' then p.native_kinds_json else '["__INVALID_POLICY_CONTRACT__"]'::jsonb end native_kinds_json,
                        p.framework_mappings_json,p.provider
                       from %s p
-                     order by p.policy_id, p.published_at desc nulls last, p.version desc
                 )
                 select :tenantId, :epochId, :triggerRunId, a.artifact_id, a.source_run_id,
                        a.snapshot_manifest_id, a.provider, a.account_id, a.region, a.resource_family,
                        a.artifact_type, a.native_kind, a.technology_id, a.environment, a.owner_name,
-                       p.policy_id, p.version, case when s.configuration_source='TENANT_OVERRIDE' then s.selection else p.default_selection end,
+                       p.policy_id, p.version, coalesce(s.selection,'ENABLED'),
                        p.framework_mappings_json, x.id, x.applicability,
                        case when failure.id is not null then 'COLLECTION_ERROR' else x.evidence_readiness end,
                        case when failure.id is not null then 'ERROR' else x.decision end,
@@ -145,7 +143,7 @@ public class AiGridCoverageService {
                     on x.run_id = a.source_run_id and x.policy_id = p.policy_id
                    and x.policy_version = p.version and x.subject_type = 'ARTIFACT'
                    and x.subject_id = a.artifact_id and x.snapshot_manifest_id=a.snapshot_manifest_id
-                   and x.selection=case when s.configuration_source='TENANT_OVERRIDE' then s.selection else p.default_selection end
+                   and s.selection is distinct from 'DISABLED'
                    and x.evaluation_as_of>=greatest(coalesce(s.tenant_configured_at,'-infinity'::timestamptz),
                        coalesce((select updated_at from ai_grid_policy_scopes where policy_id=p.policy_id),'-infinity'::timestamptz),
                        coalesce((select updated_at from ai_grid_policy_parameters where policy_id=p.policy_id),'-infinity'::timestamptz),
@@ -156,7 +154,7 @@ public class AiGridCoverageService {
                    and (p.provider='MULTI_CLOUD' or p.provider=a.provider)
                    and (jsonb_array_length(p.native_kinds_json) = 0
                         or jsonb_exists(p.native_kinds_json, a.native_kind))
-                """.formatted(AiGridPolicyResolution.versions(":tenantId")), parameters);
+                """.formatted(AiGridPolicyResolution.live()), parameters);
         jdbc.update("""
                 insert into ai_grid_current_coverage_state
                     (tenant_id, epoch_id, trigger_run_id, scope_head_count, artifact_count, candidate_count)
@@ -181,26 +179,24 @@ public class AiGridCoverageService {
             return jdbc.queryForObject("""
                     select count(*) expected_assessments,
                            count(assessment_id) recorded_assessments,
-                           count(*) filter (where assessment_id is null) missing_assessments,
+                           count(*) filter (where assessment_id is null and selection='ENABLED') missing_assessments,
                            count(*) filter (where applicability = 'APPLICABLE') applicable_published,
-                           count(*) filter (where selection = 'REQUIRED') required,
                            count(*) filter (where selection = 'ENABLED') tenant_enabled,
-                           count(*) filter (where selection = 'PREVIEW') preview,
                            count(*) filter (where selection = 'DISABLED') tenant_disabled,
                            count(*) filter (where evidence_readiness = 'READY') evidence_ready,
                            count(*) filter (where decision = 'PASS') evaluated_pass,
                            count(*) filter (where decision = 'FAIL') evaluated_fail,
                            count(distinct artifact_id) filter (where decision = 'FAIL') artifacts_failing,
                            count(*) filter (where decision in ('PASS','FAIL')
-                                                and selection in ('REQUIRED','ENABLED')) owner_facing_decisions,
-                           count(*) filter (where selection in ('REQUIRED','ENABLED')
+                                                and selection = 'ENABLED') owner_facing_decisions,
+                           count(*) filter (where selection = 'ENABLED'
                                                 and applicability is distinct from 'NOT_APPLICABLE') owner_facing_expected,
                            count(*) filter (where decision = 'NO_DECISION') no_decision,
                            count(*) filter (where applicability = 'NOT_APPLICABLE') not_applicable,
                            count(*) filter (where evidence_readiness = 'STALE') stale,
                            count(*) filter (where evidence_readiness = 'UNSUPPORTED') unsupported,
                            count(*) filter (where applicability = 'APPLICABLE'
-                                                and selection in ('PREVIEW','DISABLED')) applicable_not_enabled,
+                                                and selection = 'DISABLED') applicable_not_enabled,
                            count(distinct policy_id) policies_with_resources
                       from ai_grid_current_expected_candidates where epoch_id = :epochId
                     """, Map.of("epochId", state.epochId()), (rs, n) -> coverage(state, rs));
@@ -239,7 +235,7 @@ public class AiGridCoverageService {
                     )
                     select dimension, value, count(*) expected,
                            count(assessment_id) recorded,
-                           count(*) filter (where assessment_id is null) missing,
+                           count(*) filter (where assessment_id is null and selection='ENABLED') missing,
                            count(*) filter (where decision = 'PASS') pass,
                            count(*) filter (where decision = 'FAIL') fail,
                            count(*) filter (where decision = 'NO_DECISION') no_decision
@@ -329,15 +325,15 @@ public class AiGridCoverageService {
         long ownerExpected = rs.getLong("owner_facing_expected");
         long decisions = rs.getLong("evaluated_pass") + rs.getLong("evaluated_fail");
         Long published = jdbc.queryForObject("""
-                select count(distinct policy_id) from platform.ai_grid_policy_versions where lifecycle = 'PUBLISHED'
-                """, Map.of(), Long.class);
+                select count(*) from %s p
+                """.formatted(AiGridPolicyResolution.live()), Map.of(), Long.class);
         long publishedPolicies = published == null ? 0 : published;
         long policiesWithResources = rs.getLong("policies_with_resources");
         return new Coverage(state.triggerRunId(), state.epochId(), state.scopeHeadCount(), state.artifactCount(),
                 publishedPolicies, policiesWithResources, Math.max(0, publishedPolicies - policiesWithResources), expected,
                 rs.getLong("recorded_assessments"), rs.getLong("missing_assessments"),
-                rs.getLong("applicable_published"), rs.getLong("required"), rs.getLong("tenant_enabled"),
-                rs.getLong("preview"), rs.getLong("tenant_disabled"), rs.getLong("evidence_ready"),
+                rs.getLong("applicable_published"), rs.getLong("tenant_enabled"),
+                rs.getLong("tenant_disabled"), rs.getLong("evidence_ready"),
                 rs.getLong("evaluated_pass"), rs.getLong("evaluated_fail"), rs.getLong("no_decision"),
                 rs.getLong("not_applicable"), rs.getLong("stale"), rs.getLong("unsupported"),
                 rs.getLong("applicable_not_enabled"), percentage(decisions, expected),
@@ -353,13 +349,13 @@ public class AiGridCoverageService {
     public record Coverage(UUID runId, UUID coverageEpochId, long authoritativeScopeHeads, long currentArtifacts,
                            long publishedPolicies, long policiesWithResources, long noResourcePolicies,
                            long expectedAssessments, long recordedAssessments, long missingAssessments,
-                           long applicablePublished, long required, long tenantEnabled, long preview,
+                           long applicablePublished, long tenantEnabled,
                            long tenantDisabled, long evidenceReady, long evaluatedPass, long evaluatedFail,
                            long noDecision, long notApplicable, long stale, long unsupported,
                            long applicableNotEnabled, double decisionReachabilityPercent,
                            double ownerFacingDecisionReachabilityPercent, long artifactsFailing) {
         static Coverage empty() {
-            return new Coverage(null, null, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            return new Coverage(null, null, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         }
     }
     public record CoverageItem(UUID runId, UUID artifactId, String artifactType, String nativeKind,

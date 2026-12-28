@@ -18,7 +18,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { newContext, waitForPageReady } from './browser.mjs';
 import { actor, failOnUnexpectedApi, routeFixtures } from './fixtures.mjs';
-import { APPROVED_PLATFORM_POLICY_ID, PRIMARY_POLICY_ID, platformActor } from './governance-fixtures.mjs';
+import { SECOND_PLATFORM_POLICY_ID, PRIMARY_POLICY_ID, platformActor } from './governance-fixtures.mjs';
 import { PRIMARY_CVE } from './cve-fixtures.mjs';
 import { PRIMARY_AI_ASSET_ID, PRIMARY_DECLARED_RESOURCE_ID, PRIMARY_HOST_ID, PRIMARY_SOFTWARE_IDENTITY_ID } from './inventory-fixtures.mjs';
 import { PRIMARY_CAMPAIGN_ID } from './experience-fixtures.mjs';
@@ -66,7 +66,7 @@ const tenantRoutes = [
 const opsRoutes = ['/operations/pipeline', '/operations/platform-health'];
 const platformRoutes = [
   '/platform/tenants', '/platform/users', '/platform/platform-audit', '/platform/demo-requests', '/platform/operations',
-  '/platform/vuln-intel', '/platform/eol', '/platform/ai-policies', `/platform/ai-policies/${APPROVED_PLATFORM_POLICY_ID}`,
+  '/platform/vuln-intel', '/platform/eol', '/platform/ai-policies', `/platform/ai-policies/${SECOND_PLATFORM_POLICY_ID}`,
   '/authorized-workspaces', '/vuln-repo', '/vuln-repo/vulnerabilities',
 ];
 const publicRoutes = ['/login', '/tenant-invite#token=fixture-invite-token', '/invite#token=fixture-invite-token', '/setup'];

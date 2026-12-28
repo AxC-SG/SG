@@ -33,14 +33,6 @@ class FreshBaselineBootstrapPostgresIntegrationTest {
         assertEquals(1, historyCount("1"));
         org.junit.jupiter.api.Assertions.assertTrue(queryForInt(DATABASE, "select count(*) from platform.ai_grid_policy_versions") > 0);
         assertEquals(1, queryForInt(DATABASE, "select count(*) from information_schema.schemata where schema_name='tenant_default'"));
-        assertEquals(6, queryForInt(DATABASE, """
-                select count(*) from platform.ai_grid_release_manifest_items
-                 where release_id='R2' and subject_type='CORRELATION' and subject_version='2.0.0'
-                """));
-        assertEquals(0, queryForInt(DATABASE, """
-                select count(*) from platform.ai_grid_release_manifest_items
-                 where release_id='R2' and subject_type='CORRELATION' and subject_version='1.0.0'
-                """));
         assertEquals(1, queryForInt(DATABASE, "select count(*) from platform.ai_grid_policy_versions where policy_id='AGCF-AGT-009'"));
         assertEquals(1, queryForInt(DATABASE, "select count(*) from platform.ai_grid_capability_definitions where capability_id='COPILOT_STUDIO_METADATA'"));
         assertEquals(0, queryForInt(DATABASE, """

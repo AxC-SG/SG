@@ -53,13 +53,13 @@ public class AiGridReadinessService {
     private void compute(Tenant tenant, UUID runId, UUID epochId,
                          List<AiGridCoverageService.CoverageItem> candidates) {
         List<PolicySpec> policies = jdbc.query("""
-                select distinct on (p.policy_id) p.policy_id, p.version,
-                       case when s.configuration_source='TENANT_OVERRIDE' then s.selection else p.resolved_default_selection end selection,
+                select p.policy_id, p.version,
+                       coalesce(s.selection,'ENABLED') selection,
                        p.required_facts_json::text
                   from %s p
                   left join ai_grid_policy_selections s on s.policy_id = p.policy_id
-                 order by p.policy_id, p.published_at desc, p.version desc
-                """.formatted(AiGridPolicyResolution.currentVersions()), (rs, n) -> new PolicySpec(rs.getString("policy_id"), rs.getString("version"),
+                 order by p.policy_id
+                """.formatted(AiGridPolicyResolution.live()), (rs, n) -> new PolicySpec(rs.getString("policy_id"), rs.getString("version"),
                 rs.getString("selection"), rs.getString("required_facts_json")));
         Map<UUID, AssessmentState> assessments = new HashMap<>();
         candidates.stream().filter(AiGridCoverageService.CoverageItem::assessmentPresent).forEach(candidate ->
@@ -161,8 +161,7 @@ public class AiGridReadinessService {
                            required_facts_json::text, available_facts_json::text,
                            missing_evidence_json::text, computed_at
                       from ai_grid_policy_readiness where coverage_epoch_id = :epochId and policy_id not like 'AGCF-RT-%'
-                     order by case selection when 'REQUIRED' then 1 when 'ENABLED' then 2
-                              when 'PREVIEW' then 3 else 4 end, policy_id
+                     order by selection desc, policy_id
                     """, Map.of("epochId", state.epochId()), (rs, n) -> new PolicyReadinessView(
                     rs.getObject("run_id", UUID.class), rs.getString("policy_id"),
                     rs.getString("policy_version"), rs.getString("selection"), rs.getString("readiness"),

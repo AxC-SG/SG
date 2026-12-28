@@ -27,7 +27,7 @@ public class AiGridDiscoveryRefreshService {
     public void requestStaleEvidence(Tenant tenant) {
         List<String> providers=jdbc.query("""
                 select distinct provider from ai_grid_current_expected_candidates
-                 where evidence_readiness='STALE' and selection in ('ENABLED','REQUIRED') order by provider
+                 where evidence_readiness='STALE' and selection='ENABLED' order by provider
                 """,(rs,row) -> rs.getString(1));
         for (String provider:providers) {
             try {

@@ -214,8 +214,9 @@ public class AiGridExposureService {
                 select distinct on (correlation_id) correlation_id,version,name,severity,max_path_depth,max_fan_out,
                        allowed_node_types_json::text,allowed_edge_types_json::text
                   from platform.ai_grid_correlation_versions where lifecycle='PUBLISHED'
+                   and correlation_id not in %s
                  order by correlation_id,published_at desc,version desc
-                """, (rs, n) -> new Template(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                """.formatted(AiGridPolicyResolution.inactiveCorrelations()), (rs, n) -> new Template(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
                 Math.min(HARD_MAX_DEPTH, rs.getInt(5)), Math.min(HARD_MAX_FAN_OUT, rs.getInt(6)),
                 stringSet(rs.getString(7)), stringSet(rs.getString(8))));
     }
@@ -761,7 +762,8 @@ public class AiGridExposureService {
         }
         List<OpenExposure> open = jdbc.query("""
                 select p.id,p.fingerprint,p.finding_id from ai_grid_exposure_paths p where p.status='OPEN'
-                """ + scopeFilter, scope, (rs, n) -> new OpenExposure(rs.getObject(1, UUID.class),
+                   and p.correlation_id not in %s
+                """.formatted(AiGridPolicyResolution.inactiveCorrelations()) + scopeFilter, scope, (rs, n) -> new OpenExposure(rs.getObject(1, UUID.class),
                 rs.getString(2), rs.getObject(3, UUID.class)));
         int closed = 0;
         for (OpenExposure exposure : open) {

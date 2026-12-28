@@ -41,9 +41,7 @@ export type AiGridCoverage = {
   authoritativeScopeHeads: number;
   currentArtifacts: number;
   applicablePublished: number;
-  required: number;
   tenantEnabled: number;
-  preview: number;
   tenantDisabled: number;
   evidenceReady: number;
   evaluatedPass: number;
@@ -85,12 +83,10 @@ export type AiGridCoverageDimension = {
 export type AiFrameworkControlCoverage = {
   controlId: string;
   name: string;
-  coverageStatus: 'EFFECTIVE' | 'PARTIAL' | 'PREVIEW' | 'NOT_ASSESSED' | 'BREADTH_ONLY' | 'NOT_COVERED';
+  coverageStatus: 'EFFECTIVE' | 'PARTIAL' | 'NOT_ASSESSED' | 'BREADTH_ONLY' | 'NOT_COVERED';
   mappedPolicies: number;
   distributedPolicies: number;
   selectedPolicies: number;
-  previewPolicies: number;
-  previewDecisionReadyPolicies: number;
   effectivePolicies: number;
   applicableCount: number;
   decisionReadyCount: number;
@@ -169,7 +165,10 @@ export type AiRuntimeTelemetryReadiness = {
   }>;
 };
 
-export type AiGridPolicySelection = 'REQUIRED' | 'ENABLED' | 'PREVIEW' | 'DISABLED';
+export type AiGridPolicyLifecycle = 'DRAFT' | 'PUBLISHED' | 'SUPERSEDED' | 'RETIRED';
+
+/** A live policy is on for every tenant unless the tenant turned it off. */
+export type AiGridPolicySelection = 'ENABLED' | 'DISABLED';
 
 export type AiGridPolicyAssessmentStateSummary = {
   policyId: string;
@@ -181,11 +180,10 @@ export type AiGridPolicyAssessmentStateSummary = {
   noMatchingResource?: boolean;
 };
 
-export type AiGridBulkPolicySelectionResult = {
-  distributedPolicies: number;
-  changedPolicies: number;
-  enabledPolicies: number;
-  requiredPolicies: number;
+export type AiGridPolicySwitchResult = {
+  policyId: string;
+  enabled: boolean;
+  affectedFindings: number;
 };
 
 export type AiGridPolicy = {
@@ -193,7 +191,7 @@ export type AiGridPolicy = {
   version: string;
   name: string;
   severity: string;
-  lifecycle: 'DRAFT' | 'VALIDATED' | 'APPROVED' | 'CANARY' | 'PUBLISHED' | 'DEPRECATED' | 'RETIRED';
+  lifecycle: AiGridPolicyLifecycle;
   workflowClass: string;
   selection: AiGridPolicySelection;
   controlObjectiveId: string;
@@ -210,203 +208,74 @@ export type AiGridPolicy = {
   readiness: 'READY' | 'PARTIAL' | 'BLOCKED' | 'NO_RESOURCES' | 'NOT_APPLICABLE' | 'NOT_EVALUATED';
   failedArtifacts: number;
   totalArtifacts: number;
+  openFindings: number;
 };
 
-export type AiGridPolicyDistribution = {
-  policyId: string;
-  available: boolean;
-  defaultSelection: AiGridPolicySelection;
-  rolloutStage: 'GENERAL_AVAILABILITY' | 'CANARY' | 'DEV' | 'PAUSED' | 'RETIRED';
-  canaryTenantIdsJson: string;
-  pinnedVersion: string | null;
-  updatedBy: string;
-  updatedAt: string;
-  version: string;
-  name: string;
-  severity: string;
-  lifecycle: 'DRAFT' | 'VALIDATED' | 'APPROVED' | 'CANARY' | 'PUBLISHED' | 'DEPRECATED' | 'RETIRED';
-  controlObjectiveId?: string;
-  provider?: 'AWS' | 'AZURE' | 'MULTI_CLOUD' | string;
-  evaluationMode?: string;
-  artifactTypesJson?: string;
-  nativeKindsJson?: string;
-  baseEvidenceTiersJson?: string;
-  conditionalCapabilitiesJson?: string;
-  frameworkMappingsJson?: string;
-  releaseFamily?: string | null;
-  releaseWave?: string | null;
-  approvedPackageDigest?: string | null;
-  releaseDecisionId?: string | null;
-  /** True when the shown version has an approval made through the release gates (answer-key run recorded). */
-  reviewedApproval?: boolean;
-  inactiveReason?: 'PLATFORM_DEPRECATED' | 'TENANT_DISABLED' | null;
-};
+export type AiGridCatalogStatus = 'DRAFT' | 'RELEASED' | 'RETIRED';
 
-export type AiGridShippingStatus = {
-  expectedPolicies: number;
-  installedPolicies: number;
-  publishedPolicies: number;
-  distributedPolicies: number;
-  digestMatchedPolicies: number;
-  rolloutPendingTenants: number;
-  blockers: string[];
-};
-
-export type AiGridPolicyRollout = {
-  id: string;
-  releaseId: string;
-  releaseType: string;
-  policyId: string;
-  previousVersion: string | null;
-  newVersion: string;
-  packageDigest: string;
-  approvedDigest: string | null;
-  releaseDecisionId: string | null;
-  status: string;
-  createdAt: string;
-  completedAt: string | null;
-};
-
-export type AiGridPlatformPolicyDetail = {
+/** One policy of the platform catalog: its live version, or its newest version when none is live. */
+export type AiGridCatalogPolicy = {
   policyId: string;
   version: string;
   name: string;
   description: string;
   severity: string;
-  lifecycle: 'DRAFT' | 'VALIDATED' | 'APPROVED' | 'CANARY' | 'PUBLISHED' | 'DEPRECATED' | 'RETIRED';
-  workflowClass: string;
-  defaultSelection: AiGridPolicySelection;
+  lifecycle: AiGridPolicyLifecycle;
+  catalogStatus: AiGridCatalogStatus;
+  paused: boolean;
+  provider: string;
+  evaluationMode: string;
   controlObjectiveId: string;
-  objectiveName: string | null;
+  workflowClass: string;
+  publishedAt: string | null;
+  artifactTypes: string[];
+  nativeKinds: string[];
+  frameworkMappings: unknown[];
+  updatedBy: string | null;
+  updatedAt: string | null;
+  versionCount: number;
+};
+
+export type AiGridCatalogPolicyVersion = {
+  version: string;
+  lifecycle: AiGridPolicyLifecycle;
+  catalogStatus: AiGridCatalogStatus;
+  publishedAt: string | null;
+  createdAt: string;
+  releaseNotes: string | null;
+  packageDigest: string;
+};
+
+export type AiGridCatalogPolicyDetail = {
+  policyId: string;
+  version: string;
+  name: string;
+  description: string;
+  severity: string;
+  lifecycle: AiGridPolicyLifecycle;
+  catalogStatus: AiGridCatalogStatus;
+  workflowClass: string;
+  controlObjectiveId: string;
+  controlObjectiveName: string | null;
   securityIntent: string | null;
   remediationIntent: string | null;
+  remediation: string | null;
   provider: string;
   evaluationMode: string;
   evaluationDefinition: unknown;
   baseEvidenceTiers: unknown;
-  conditionalCapabilities: unknown;
   requiredCapabilities: unknown;
+  conditionalCapabilities: unknown;
   requiredRelationships: unknown;
-  requiredResourceFamilies: unknown;
   nativeKinds: unknown;
   requiredFacts: unknown;
+  parameterDefinitions: unknown;
   frameworkMappings: unknown;
-  certificationParameterProfile: unknown;
   packageDigest: string;
   packageSourceRef: string;
-  releaseFamily: string;
-  releaseWave: string;
   governanceOwner: string | null;
-  governanceStatus: string;
-  tenantConfigurable: boolean;
-  governanceNotes: string | null;
-  approvedBy: string | null;
-  approvedAt: string | null;
   publishedAt: string | null;
-  evaluationSubject?: string;
-  relationshipTypes?: unknown;
-  applicabilityNotes?: string | null;
-};
-
-export type AiGridPolicyReleaseReadiness = {
-  policyId: string;
-  version: string;
-  lifecycle: string;
-  severity: string;
-  catalogDigest: string;
-  ready: boolean;
-  blockers: string[];
-  answerKeyRunId: string | null;
-  precisionReviewId: string | null;
-  latestDecision: string | null;
-  latestDecisionReason: string | null;
-  latestDecisionAt: string | null;
-  latestApprovedDigest: string | null;
-  latestApprovalId: string | null;
-  latestApprovalRevoked: boolean;
-};
-
-export type AiGridPhase1PolicyCertification = {
-  policyId: string;
-  version: string;
-  catalogDigest: string;
-  answerKeyReady: boolean;
-  precisionReady: boolean;
-  releaseReady: boolean;
-  blockers: string[];
-};
-
-export type AiGridPhase1CertificationReadiness = {
-  totalPolicies: number;
-  answerKeyReadyPolicies: number;
-  precisionReadyPolicies: number;
-  releaseReadyPolicies: number;
-  pendingPolicies: number;
-  policies: AiGridPhase1PolicyCertification[];
-};
-
-export type AiGridPhase1CorpusBootstrap = {
-  sourceManifestDigest: string;
-  policyCount: number;
-  environmentsCreated: number;
-  casesCreated: number;
-};
-
-export type AiGridPhase1CorpusEnvironment = {
-  policyId: string;
-  policyVersion: string;
-  environmentId: string | null;
-  lifecycle: string | null;
-  caseCount: number;
-  certificationBlockers: string[];
-};
-
-export type AiGridPhase1CorpusReadiness = {
-  sourceManifestDigest: string;
-  totalPolicies: number;
-  certifiedEnvironments: number;
-  draftEnvironments: number;
-  missingEnvironments: number;
-  blockedEnvironments: number;
-  environments: AiGridPhase1CorpusEnvironment[];
-};
-
-export type AiGridPhase1CorpusCertification = {
-  sourceManifestDigest: string;
-  totalPolicies: number;
-  environmentsCertified: number;
-  environmentsAlreadyCertified: number;
-  blockedEnvironments: string[];
-};
-
-export type AiGridPhase1PreviewGate = {
-  gateKey: string;
-  status: 'PENDING' | 'PASSED' | 'FAILED' | string;
-  evidenceReference: string | null;
-  resultsJson: string;
-  recordedBy: string | null;
-  recordedAt: string | null;
-};
-
-export type AiGridPhase1PreviewStatus = {
-  manifestDigest: string;
-  totalPolicies: number;
-  providerCounts: Record<string, number>;
-  defaultSelectionCounts: Record<string, number>;
-  state: string;
-  internalTenantId: string | null;
-  approvedCohort: string[];
-  gates: AiGridPhase1PreviewGate[];
-  blockers: string[];
-};
-
-export type AiGridPhase1PreviewCertificationProfile = {
-  sourceManifestDigest: string;
-  profileDigest: string;
-  posturePolicies: number;
-  correlationPolicies: number;
-  caseCount: number;
-  scenarioCounts: Record<string, number>;
+  applicabilityNotes: string | null;
 };
 
 export type AiGridRunMetrics = {
@@ -641,7 +510,6 @@ export type AiSecurityPolicy = {
   requiredResourceFamilies: string[];
   description: string;
   remediation: string;
-  available: boolean;
   enabled: boolean;
   openFindings: number;
   lifetimeFindings: number;
@@ -651,13 +519,8 @@ export type AiSecurityPolicy = {
   decisionCoverageStatus: 'PASS' | 'FAIL' | 'NO_DATA';
   evaluatedArtifacts: number;
   noDecisionCount: number;
-  lifecycle: 'DRAFT' | 'VALIDATED' | 'APPROVED' | 'CANARY' | 'PUBLISHED' | 'DEPRECATED' | 'RETIRED';
-  inactiveReason?: 'PLATFORM_DEPRECATED' | 'TENANT_DISABLED' | null;
-  platformDefaultSelection?: AiGridPolicySelection;
-  configurationSource?: 'PLATFORM_DEFAULT' | 'TENANT_OVERRIDE' | string;
+  lifecycle: AiGridPolicyLifecycle;
   platformOwner?: string | null;
-  governanceStatus?: string;
-  tenantConfigurable?: boolean;
 };
 
 export type PolicyScopeMode = 'ALL' | 'MATCH_RULES' | 'CUSTOM_LIST';
@@ -706,10 +569,6 @@ export type PolicyConfiguration = AiAssessmentProcessing & {
     platformPolicyVersion: string | null;
     platformLifecycle: string | null;
     platformOwner: string | null;
-    governanceStatus: string | null;
-    tenantConfigurable: boolean;
-    platformDefaultSelection: AiGridPolicySelection | null;
-    configurationSource: 'PLATFORM_DEFAULT' | 'TENANT_OVERRIDE' | string;
     tenantConfigurationUpdatedAt: string | null;
   };
   scope: PolicyScope;

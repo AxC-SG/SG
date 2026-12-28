@@ -87,6 +87,12 @@ public class AiSecurityApiService {
                    order by s.id) system_ids
             """;
 
+    private static final String CATALOG_POLICY = """
+            select p.policy_id,p.version,p.name,p.severity,p.artifact_types_json::text,
+                   p.required_resource_families_json::text,p.description,p.remediation
+              from %s p
+            """;
+
     private final NamedParameterJdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
     private final TenantSchemaExecutionService tenantExecution;
@@ -97,7 +103,6 @@ public class AiSecurityApiService {
     private final AiSecuritySyncRunFacade syncRunFacade;
     private final AuditEventService auditEventService;
     private final AiSecurityMetadataSanitizer metadataSanitizer;
-    private final AiGridTenantPolicyDefaultsService policyDefaults;
     private final AiAgentExecutionRelationshipProjectionService runtimeRelationships;
 
     public AiSecurityApiService(
@@ -111,7 +116,6 @@ public class AiSecurityApiService {
             AiSecuritySyncRunFacade syncRunFacade,
             AuditEventService auditEventService,
             AiSecurityMetadataSanitizer metadataSanitizer,
-            AiGridTenantPolicyDefaultsService policyDefaults,
             AiAgentExecutionRelationshipProjectionService runtimeRelationships
     ) {
         this.jdbc = jdbc;
@@ -124,7 +128,6 @@ public class AiSecurityApiService {
         this.syncRunFacade = syncRunFacade;
         this.auditEventService = auditEventService;
         this.metadataSanitizer = metadataSanitizer;
-        this.policyDefaults = policyDefaults;
         this.runtimeRelationships = runtimeRelationships;
     }
 
@@ -1110,40 +1113,17 @@ public class AiSecurityApiService {
     }
 
     public List<PolicyResponse> policies(Tenant tenant) {
-        policyDefaults.ensureDefaults(tenant);
-        return tenantExecution.run(tenant, () -> catalogPolicies(tenant).stream()
+        return tenantExecution.run(tenant, () -> catalogPolicies().stream()
                 .map(this::policy)
                 .toList());
     }
 
     public PolicyResponse policy(Tenant tenant, String policyId) {
-        policyDefaults.ensureDefaults(tenant);
-        return tenantExecution.run(tenant, () -> catalogPolicies(tenant).stream()
+        return tenantExecution.run(tenant, () -> catalogPolicies().stream()
                 .filter(definition -> definition.id().equals(policyId))
                 .map(this::policy)
                 .findFirst()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "AI Security policy not found")));
-    }
-
-    public PolicyResponse updatePolicy(Tenant tenant, String policyId, boolean enabled, String actor) {
-        PolicyDefinition definition = catalogPolicies(tenant).stream().filter(policy -> policy.id().equals(policyId))
-                .findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "AI Security policy not found"));
-        if (!policy(definition).available()) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "AI Security policy not found");
-        }
-        aiGridApi.updateSelection(
-                tenant,
-                policyId,
-                enabled ? "ENABLED" : "DISABLED",
-                actor,
-                "Updated through the AI Security policy compatibility API");
-        if (!enabled) {
-            canonicalFindings.closeForPolicy(tenant, policyId,
-                    com.prototype.vulnwatch.domain.FindingCloseReason.AUTO_POLICY_TENANT_DISABLED);
-        }
-        auditEventService.record("ai_security.policy.updated", "ai_security_policy",
-                policyId, "{\"enabled\":" + enabled + "}");
-        return policy(definition);
     }
 
     private static final Set<String> VALID_SCOPE_MODES = Set.of(
@@ -1158,7 +1138,6 @@ public class AiSecurityApiService {
             AiSecurityPolicyScopeMatcher.OVERRIDE_INCLUDED, AiSecurityPolicyScopeMatcher.OVERRIDE_EXCLUDED);
     public PolicyConfigurationResponse policyConfiguration(Tenant tenant, String policyId) {
         PolicyDefinition definition = requirePolicy(tenant, policyId);
-        policyDefaults.ensureDefaults(tenant);
         return tenantExecution.run(tenant, () -> buildConfiguration(definition));
     }
 
@@ -1166,7 +1145,6 @@ public class AiSecurityApiService {
             Tenant tenant, String policyId, String rawMode, String rawConditionLogic,
             List<PolicyScopeConditionResponse> rawConditions, String actor) {
         PolicyDefinition definition = requirePolicy(tenant, policyId);
-        ensureTenantConfigurable(policyId);
         String mode = rawMode == null ? null : rawMode.toUpperCase(Locale.ROOT);
         if (!VALID_SCOPE_MODES.contains(mode)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported scope mode");
@@ -1210,7 +1188,6 @@ public class AiSecurityApiService {
     public PolicyConfigurationResponse addPolicyException(
             Tenant tenant, String policyId, UUID artifactId, String rawOverride, String reason, String actor) {
         PolicyDefinition definition = requirePolicy(tenant, policyId);
-        ensureTenantConfigurable(policyId);
         if (artifactId == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An artifact is required");
         }
@@ -1247,7 +1224,6 @@ public class AiSecurityApiService {
             Tenant tenant, String policyId, String conditionLogic,
             List<PolicyScopeConditionResponse> conditions, String rawOverride, String reason, String actor) {
         PolicyDefinition definition = requirePolicy(tenant, policyId);
-        ensureTenantConfigurable(policyId);
         String override = rawOverride == null ? null : rawOverride.toUpperCase(Locale.ROOT);
         if (!VALID_OVERRIDES.contains(override)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported exception override");
@@ -1303,7 +1279,6 @@ public class AiSecurityApiService {
     public PolicyConfigurationResponse removePolicyException(
             Tenant tenant, String policyId, UUID artifactId, String actor) {
         PolicyDefinition definition = requirePolicy(tenant, policyId);
-        ensureTenantConfigurable(policyId);
         reevaluationService.preflight(tenant, policyId, null);
         return tenantExecution.run(tenant, () -> transactionTemplate.execute(status -> {
             jdbc.query("select pg_advisory_xact_lock(hashtextextended(cast(:tenantId as text),0))", Map.of("tenantId",tenant.getId()), rs -> null);
@@ -1403,63 +1378,27 @@ public class AiSecurityApiService {
     }
 
     private PolicyDefinition requirePolicy(Tenant tenant, String policyId) {
-        return catalogDefinition(tenant, policyId)
+        return catalogDefinition(policyId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "AI Security policy not found"));
     }
 
-    private void ensureTenantConfigurable(String policyId) {
-        Boolean configurable = jdbc.query("""
-                select p.tenant_configurable
-                  from platform.ai_grid_policy_versions p
-                  join platform.ai_grid_policy_distribution d on d.policy_id = p.policy_id
-                   and (d.pinned_version is null or d.pinned_version = p.version)
-                 where p.policy_id = :policyId
-                 order by p.published_at desc nulls last, p.version desc limit 1
-                """, Map.of("policyId", policyId), rs -> rs.next() ? rs.getBoolean(1) : null);
-        if (Boolean.FALSE.equals(configurable)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This policy is governed by the platform and cannot be configured by a tenant");
-        }
+    /** Tenant policies are the live policies of the platform catalog. */
+    private List<PolicyDefinition> catalogPolicies() {
+        return jdbc.query(CATALOG_POLICY.formatted(AiGridPolicyResolution.live()) + " order by p.policy_id",
+                (rs, n) -> catalogDefinition(rs));
     }
 
-    /** Tenant policy projections are populated exclusively from the governed catalog. */
-    private List<PolicyDefinition> catalogPolicies(Tenant tenant) {
-        return jdbc.query("""
-                select distinct on (p.policy_id) p.policy_id,p.version,p.name,p.severity,p.artifact_types_json::text,
-                       p.required_resource_families_json::text,p.description,p.remediation
-                  from %s p
-                  join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id
-                 where p.evaluation_mode not like 'RUNTIME_%%' and p.policy_id not like 'AGCF-RT-%%'
-                   and p.lifecycle in ('VALIDATED','APPROVED','PUBLISHED','CANARY','DEPRECATED')
-                   and platform.ai_grid_policy_visible_to_tenant(
-                           d.available or p.lifecycle='DEPRECATED', d.rollout_stage,
-                           d.canary_tenant_ids_json, cast(:tenantId as uuid))
-                 order by p.policy_id,p.version
-                """.formatted(AiGridPolicyResolution.versions(":tenantId")), Map.of("tenantId", tenant.getId().toString()), (rs, n) -> catalogDefinition(rs));
-    }
-
-    private java.util.Optional<PolicyDefinition> catalogDefinition(Tenant tenant, String policyId) {
-        List<PolicyDefinition> definitions = jdbc.query("""
-                select p.policy_id,p.version,p.name,p.severity,p.artifact_types_json::text,
-                       p.required_resource_families_json::text,p.description,p.remediation
-                  from %s p
-                  join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id
-                 where p.policy_id=:id and p.evaluation_mode not like 'RUNTIME_%%' and p.policy_id not like 'AGCF-RT-%%'
-                   and p.lifecycle in ('VALIDATED','APPROVED','PUBLISHED','CANARY','DEPRECATED')
-                   and platform.ai_grid_policy_visible_to_tenant(
-                           d.available or p.lifecycle='DEPRECATED', d.rollout_stage,
-                           d.canary_tenant_ids_json, cast(:tenantId as uuid))
-                 order by p.version limit 1
-                """.formatted(AiGridPolicyResolution.versions(":tenantId")), Map.of("id", policyId, "tenantId", tenant.getId().toString()), (rs, n) -> catalogDefinition(rs));
-        return definitions.stream().findFirst();
+    private java.util.Optional<PolicyDefinition> catalogDefinition(String policyId) {
+        return jdbc.query(CATALOG_POLICY.formatted(AiGridPolicyResolution.live()) + " where p.policy_id=:id",
+                Map.of("id", policyId), (rs, n) -> catalogDefinition(rs)).stream().findFirst();
     }
 
     /** Parameter definitions are populated exclusively from the governed catalog. */
     private List<PolicyParameterSpec> policyParameterSpecs(String policyId) {
         List<String> definitions = jdbc.query("""
                 select parameter_definitions_json::text from %s
-                 where policy_id=:id and lifecycle in ('VALIDATED','APPROVED','PUBLISHED','CANARY')
-                 order by published_at desc nulls last, version desc limit 1
-                """.formatted(AiGridPolicyResolution.currentVersions()), Map.of("id", policyId), (rs, n) -> rs.getString(1));
+                 p where policy_id=:id
+                """.formatted(AiGridPolicyResolution.live()), Map.of("id", policyId), (rs, n) -> rs.getString(1));
         List<PolicyParameterSpec> catalogSpecs = definitions.isEmpty() ? List.of() : parameterSpecs(definitions.get(0));
         return catalogSpecs;
     }
@@ -1545,37 +1484,15 @@ public class AiSecurityApiService {
                 .count();
 
         List<PolicyParameterValueResponse> parameters = buildParameterValues(definition.id());
-        Map<String, Object> governance = jdbc.query("""
-                select p.version, p.lifecycle, p.governance_owner, p.governance_status,
-                       p.tenant_configurable, d.default_selection,
-                       coalesce(s.configuration_source, 'PLATFORM_DEFAULT') configuration_source,
-                       s.updated_at
+        PolicyGovernanceResponse policyGovernance = jdbc.query("""
+                select p.version, p.lifecycle, p.governance_owner, s.tenant_configured_at
                   from %s p
-                  join platform.ai_grid_policy_distribution d on d.policy_id = p.policy_id
-                   and (d.pinned_version is null or d.pinned_version = p.version)
                   left join ai_grid_policy_selections s on s.policy_id = p.policy_id
                  where p.policy_id = :policyId
-                 order by p.published_at desc nulls last, p.version desc limit 1
-                """.formatted(AiGridPolicyResolution.currentVersions()), Map.of("policyId", definition.id()), rs -> {
-                    if (!rs.next()) return Map.of();
-                    Map<String, Object> values = new LinkedHashMap<>();
-                    values.put("version", rs.getString("version"));
-                    values.put("lifecycle", rs.getString("lifecycle"));
-                    values.put("owner", rs.getString("governance_owner"));
-                    values.put("status", rs.getString("governance_status"));
-                    values.put("tenantConfigurable", rs.getBoolean("tenant_configurable"));
-                    values.put("platformDefaultSelection", rs.getString("default_selection"));
-                    values.put("configurationSource", rs.getString("configuration_source"));
-                    values.put("updatedAt", rs.getTimestamp("updated_at"));
-                    return values;
-                });
-        PolicyGovernanceResponse policyGovernance = new PolicyGovernanceResponse(
-                (String) governance.get("version"), (String) governance.get("lifecycle"),
-                (String) governance.get("owner"), (String) governance.get("status"),
-                Boolean.TRUE.equals(governance.get("tenantConfigurable")),
-                (String) governance.get("platformDefaultSelection"),
-                (String) governance.get("configurationSource"),
-                governance.get("updatedAt") instanceof java.sql.Timestamp timestamp ? timestamp.toInstant() : null);
+                """.formatted(AiGridPolicyResolution.live()), Map.of("policyId", definition.id()),
+                rs -> rs.next() ? new PolicyGovernanceResponse(rs.getString("version"), rs.getString("lifecycle"),
+                        rs.getString("governance_owner"), instant(rs, "tenant_configured_at"))
+                        : new PolicyGovernanceResponse(null, null, null, null));
         Tenant tenant=new Tenant(); tenant.setId(com.prototype.vulnwatch.service.TenantContext.getCurrentTenantId());
         tenant.setSchemaName(com.prototype.vulnwatch.service.TenantContext.getCurrentSchemaName());
         var processing=aiGridApi.policyAssessmentStatus(tenant,definition.id());
@@ -1683,25 +1600,22 @@ public class AiSecurityApiService {
 
     private PolicyResponse policy(PolicyDefinition definition) {
         Map<String, Object> row = jdbc.queryForMap("""
-                select d.available,
-                       case when s.configuration_source='TENANT_OVERRIDE' then s.selection else d.default_selection end as selection,
+                select coalesce(s.selection,'ENABLED') as selection,
                        coalesce(open_counts.open_count, 0) as open_count,
                        coalesce(lifetime_counts.lifetime_count, 0) as lifetime_count,
                        quality.last_evaluated_at, quality.pass_count, quality.fail_count,
-                       quality.no_decision_count,
-                       (select lifecycle from platform.ai_grid_policy_versions where policy_id=d.policy_id
-                         and version=d.pinned_version limit 1) as lifecycle
-                  from platform.ai_grid_policy_distribution d
+                       quality.no_decision_count, d.lifecycle
+                  from %s d
                   left join ai_grid_policy_selections s on s.policy_id = d.policy_id
                   left join (
                       select policy_id, count(*) as open_count from findings
                        where finding_kind in ('AI_POSTURE', 'AI_EXPOSURE')
                          and status = 'OPEN' group by policy_id
-                  ) open_counts on open_counts.policy_id = d.policy_id
+                  ) open_counts on open_counts.policy_id = coalesce(d.evaluation_definition_json#>>'{correlationPath,correlationId}', d.policy_id)
                   left join (
                       select policy_id, count(*) as lifetime_count from findings
                        where finding_kind in ('AI_POSTURE', 'AI_EXPOSURE') group by policy_id
-                  ) lifetime_counts on lifetime_counts.policy_id = d.policy_id
+                  ) lifetime_counts on lifetime_counts.policy_id = coalesce(d.evaluation_definition_json#>>'{correlationPath,correlationId}', d.policy_id)
                   left join (
                 select policy_id, max(evaluated_at) as last_evaluated_at,
                              count(*) filter (where decision = 'PASS') as pass_count,
@@ -1710,12 +1624,8 @@ public class AiSecurityApiService {
                         from ai_grid_assessments group by policy_id
                   ) quality on quality.policy_id = d.policy_id
                  where d.policy_id = :policyId
-                """, Map.of("policyId", definition.id()));
-        boolean available = Boolean.TRUE.equals(row.get("available"));
-        String lifecycle = (String) row.get("lifecycle");
-        String selection = (String) row.get("selection");
-        boolean enabled = available && !"DEPRECATED".equals(lifecycle)
-                && ("REQUIRED".equals(selection) || "ENABLED".equals(selection));
+                """.formatted(AiGridPolicyResolution.live()), Map.of("policyId", definition.id()));
+        boolean enabled = "ENABLED".equals(row.get("selection"));
         long pass = number(row.get("pass_count"));
         long fail = number(row.get("fail_count"));
         long noDecision = number(row.get("no_decision_count"));
@@ -1723,12 +1633,11 @@ public class AiSecurityApiService {
         return new PolicyResponse(
                 definition.id(), definition.version(), definition.name(), definition.severity(),
                 definition.artifactTypes(), definition.requiredResourceFamilies(), definition.description(),
-                definition.remediation(), available, enabled,
+                definition.remediation(), enabled,
                 number(row.get("open_count")), number(row.get("lifetime_count")),
                 row.get("last_evaluated_at") instanceof java.sql.Timestamp timestamp ? timestamp.toInstant() : null,
                 coverageGate.coverage(), coverageGate.threshold(), coverageGate.status(),
-                coverageGate.evaluatedArtifacts(), coverageGate.noDecisionCount(), lifecycle,
-                "DEPRECATED".equals(lifecycle) ? "PLATFORM_DEPRECATED" : null);
+                coverageGate.evaluatedArtifacts(), coverageGate.noDecisionCount(), (String) row.get("lifecycle"));
     }
 
     static CoverageGate coverageGate(String severity, long pass, long fail, long noDecision) {
@@ -2054,10 +1963,10 @@ public class AiSecurityApiService {
     public record PolicyResponse(
             String id, String version, String name, String severity, List<String> artifactTypes,
             List<String> requiredResourceFamilies, String description, String remediation,
-            boolean available, boolean enabled,
+            boolean enabled,
             long openFindings, long lifetimeFindings, Instant lastEvaluatedAt, double decisionCoverage,
             double decisionCoverageThreshold, String decisionCoverageStatus,
-            long evaluatedArtifacts, long noDecisionCount, String lifecycle, String inactiveReason
+            long evaluatedArtifacts, long noDecisionCount, String lifecycle
     ) {
     }
 
@@ -2091,8 +2000,7 @@ public class AiSecurityApiService {
 
     public record PolicyGovernanceResponse(
             String platformPolicyVersion, String platformLifecycle, String platformOwner,
-            String governanceStatus, boolean tenantConfigurable, String platformDefaultSelection,
-            String configurationSource, Instant tenantConfigurationUpdatedAt
+            Instant tenantConfigurationUpdatedAt
     ) {
     }
 

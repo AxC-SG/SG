@@ -11,9 +11,10 @@ import { useActor } from '../features/auth/context';
 import { hasRole } from '../features/auth/roles';
 import { FrameworkLogos } from '../features/ai-security/FrameworkLogos';
 import { policyFrameworks } from '../features/ai-security/frameworkMappings';
+import { usePolicySwitch } from '../features/ai-security/usePolicySwitch';
 import { ProviderLogo } from '../features/ai-security/ProviderLogo';
 import { formatLabel, severityClassName } from '../features/cve-workbench/formatting';
-import type { AiGridPolicy, AiGridPolicyAssessmentStateSummary, AiGridPolicySelection } from '../features/ai-security/types';
+import type { AiGridPolicy, AiGridPolicyAssessmentStateSummary } from '../features/ai-security/types';
 
 const SEVERITY_RANK: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
 const PROVIDER_ORDER = ['AWS', 'AZURE', 'MULTI_CLOUD'];
@@ -74,13 +75,7 @@ export function AiPoliciesPage() {
     queryFn: api.listAiGridPolicies,
   });
   const assessmentStatesQuery = useQuery({ queryKey: ['ai-assessment-states-latest'], queryFn: api.getLatestAiGridAssessmentStates });
-  const mutation = useMutation({
-    mutationFn: ({ id, selection }: { id: string; selection: AiGridPolicySelection }) =>
-      api.updateAiGridPolicySelection(id, selection),
-    onSuccess: () => {
-      void invalidateAiAssessmentQueries(queryClient);
-    },
-  });
+  const policySwitch = usePolicySwitch();
   const canManage = hasRole(actor, 'TENANT_ADMIN') || hasRole(actor, 'PLATFORM_OWNER');
   const canExecute = canManage || hasRole(actor, 'SECURITY_ANALYST');
   const executeMutation = useMutation({
@@ -138,7 +133,7 @@ export function AiPoliciesPage() {
         <div>
           <span className="ai-security-kicker">Built-in, versioned controls</span>
           <h2>Policies</h2>
-          <p>Governed AI security controls, with tenant selection and evidence readiness shown independently.</p>
+          <p>Every policy is on by default. Turn one off to stop checking it in this workspace and defer its findings.</p>
         </div>
       </section>
 
@@ -201,7 +196,7 @@ export function AiPoliciesPage() {
             </button>
           </div>
           {executeMutation.isError ? <div className="notice error">Selected policies could not be assessed. Please try again.</div> : null}
-          {mutation.isError ? <div className="notice error" role="alert">The policy could not be {mutation.variables?.selection === 'ENABLED' ? 'enabled' : 'disabled'}. Its previous state is unchanged.</div> : null}
+          {policySwitch.notice}
           <ActiveFilterChips filters={activeFilters} onClearAll={clearFilters} label="Active policy filters" />
           <ResultScope offset={0} count={visiblePolicies.length} total={policies.length} noun="policy" pluralNoun="policies" filtered={activeFilters.length > 0} />
           {executionOutcome ? <div role="status" className={`notice ${assessmentPending(executionOutcome) ? '' : executionOutcome.assessmentStatus === 'COMPLETE' ? 'success' : ''}`}>{assessmentMessage(executionOutcome)}</div> : null}
@@ -231,7 +226,7 @@ export function AiPoliciesPage() {
                         <th>Assessment state</th>
                         <th>Provide</th>
                         <th>Artefact types</th>
-                        <th>Enabled/disabled</th>
+                        <th>On/off</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -240,10 +235,10 @@ export function AiPoliciesPage() {
                           key={policy.policyId}
                           policy={policy}
                           canManage={canManage}
-                          saving={mutation.isPending && mutation.variables?.id === policy.policyId}
+                          saving={policySwitch.pendingId === policy.policyId}
                           detailPath={pathForPolicyDetail(policy.policyId)}
                           onOpen={() => navigate(pathForPolicyDetail(policy.policyId))}
-                          onSelect={(checked) => mutation.mutate({ id: policy.policyId, selection: checked ? 'ENABLED' : 'DISABLED' })}
+                          onSelect={(checked) => policySwitch.request({ id: policy.policyId, name: policy.name, openFindings: policy.openFindings }, checked)}
                           selected={selectedPolicyIds.has(policy.policyId)}
                           onToggleSelected={(checked) => setSelectedPolicyIds((current) => {
                             const next = new Set(current);
@@ -260,6 +255,7 @@ export function AiPoliciesPage() {
           </div>
         </>
       )}
+      {policySwitch.dialog}
     </div>
   );
 }
@@ -286,7 +282,6 @@ function FrameworkCounts({ policies }: { policies: AiGridPolicy[] }) {
 }
 
 function buildPolicyInsights(policies: AiGridPolicy[]) {
-  const required = policies.filter((policy) => policy.selection === 'REQUIRED').length;
   const enabled = policies.filter((policy) => policy.selection === 'ENABLED').length;
   const critical = policies.filter((policy) => policy.severity.toUpperCase() === 'CRITICAL').length;
   const high = policies.filter((policy) => policy.severity.toUpperCase() === 'HIGH').length;
@@ -301,8 +296,8 @@ function buildPolicyInsights(policies: AiGridPolicy[]) {
   }));
   const readinessPercent = policies.length === 0 ? 0 : Math.round((ready / policies.length) * 100);
   return {
-    required, enabled, critical, high, ready, partial, blocked, noResources, notEvaluated,
-    providers, readinessPercent, total: policies.length, enforced: required + enabled,
+    enabled, critical, high, ready, partial, blocked, noResources, notEvaluated,
+    providers, readinessPercent, total: policies.length, off: policies.length - enabled,
     gaps: policies.length - ready,
   };
 }
@@ -319,9 +314,9 @@ function PolicyInsights({ insights, loading }: { insights: PolicyInsights; loadi
       />
       <PolicyInsightCard
         tone="accent"
-        label="Enforcement posture"
-        value={value(insights.enforced)}
-        detail={loading ? 'Loading selections' : `${value(insights.required)} required · ${value(insights.enabled)} enabled`}
+        label="Policies on"
+        value={value(insights.enabled)}
+        detail={loading ? 'Loading selections' : `${value(insights.off)} turned off`}
       />
       <PolicyInsightCard
         tone={insights.critical > 0 ? 'critical' : 'accent'}
@@ -424,7 +419,7 @@ function PolicyRows({ policy, canManage, saving, detailPath, onOpen, onSelect, s
           <label className="ai-policy-toggle" onClick={(event) => event.stopPropagation()}>
             <input
               type="checkbox"
-              checked={policy.selection === 'REQUIRED' || policy.selection === 'ENABLED'}
+              checked={policy.selection === 'ENABLED'}
               disabled={!canManage || saving}
               onChange={(event) => onSelect(event.target.checked)}
               aria-label={`${policy.name} enabled`}

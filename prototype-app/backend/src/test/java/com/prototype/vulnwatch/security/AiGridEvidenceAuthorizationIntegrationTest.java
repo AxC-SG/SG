@@ -9,11 +9,13 @@ import static org.mockito.Mockito.never;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.prototype.vulnwatch.aisecurity.controller.AiGridController;
 import com.prototype.vulnwatch.aisecurity.service.AiExposureIntelligenceService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridApiService;
+import com.prototype.vulnwatch.aisecurity.service.AiGridPolicySwitchService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridPolicyPortfolioService;
 import com.prototype.vulnwatch.aisecurity.service.AiSecurityAccessService;
 import com.prototype.vulnwatch.config.ApiKeyAuthenticationFilter;
@@ -58,6 +60,7 @@ class AiGridEvidenceAuthorizationIntegrationTest {
     @MockitoBean private WorkspaceService workspaceService;
     @MockitoBean private AiSecurityAccessService accessService;
     @MockitoBean private AiGridApiService apiService;
+    @MockitoBean private AiGridPolicySwitchService policySwitch;
     @MockitoBean private AiGridPolicyPortfolioService policyPortfolioService;
     @MockitoBean private AiExposureIntelligenceService intelligenceService;
     @MockitoBean private JwtDecoder jwtDecoder;
@@ -130,19 +133,35 @@ class AiGridEvidenceAuthorizationIntegrationTest {
     }
 
     @Test
-    void tenantAdminCanEnableAllDistributedPoliciesThroughTheTenantBoundary() throws Exception {
+    void tenantAdminCanTurnPoliciesOffAndOnThroughTheTenantBoundary() throws Exception {
         authenticate("admin.jwt", "admin", "TENANT_ADMIN");
-        when(apiService.enableAllDistributedPolicies(eq(tenant), eq("admin"), anyString()))
-                .thenReturn(new AiGridApiService.BulkPolicySelectionResult(159, 103, 127, 32));
+        when(policySwitch.setEnabled(tenant, "AGCF-AGT-001", false, "Not used here", "admin"))
+                .thenReturn(new AiGridPolicySwitchService.SwitchResult("AGCF-AGT-001", false, 4));
+        when(policySwitch.enableAll(tenant, "Back to the default", "admin"))
+                .thenReturn(new AiGridPolicySwitchService.EnableAllResult(41, 3));
 
-        mockMvc.perform(post("/api/ai-policies/enable-all")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reason\":\"Program 2 pilot\"}")
-                        .header("Authorization", "Bearer admin.jwt"))
-                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/ai-policies/AGCF-AGT-001/enabled").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":false,\"reason\":\"Not used here\"}").header("Authorization", "Bearer admin.jwt"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.affectedFindings").value(4));
+        mockMvc.perform(put("/api/ai-policies/AGCF-AGT-001/enabled").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"No choice given\"}").header("Authorization", "Bearer admin.jwt"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/ai-policies/enable-all").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"Back to the default\"}").header("Authorization", "Bearer admin.jwt"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.turnedOn").value(3));
 
-        verify(accessService).assertEntitled(tenant);
-        verify(apiService).enableAllDistributedPolicies(tenant, "admin", "Program 2 pilot");
+        verify(accessService, org.mockito.Mockito.atLeast(2)).assertEntitled(tenant);
+    }
+
+    @Test
+    void onlyAnAdminCanTurnAPolicyOff() throws Exception {
+        for (String role : List.of("SECURITY_ANALYST", "INVENTORY_ADMIN", "READ_ONLY_AUDITOR")) {
+            authenticate("other.jwt", "other", role);
+            mockMvc.perform(put("/api/ai-policies/AGCF-AGT-001/enabled").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"enabled\":false}").header("Authorization", "Bearer other.jwt"))
+                    .andExpect(status().isForbidden());
+        }
+        org.mockito.Mockito.verifyNoInteractions(policySwitch);
     }
 
     @Test

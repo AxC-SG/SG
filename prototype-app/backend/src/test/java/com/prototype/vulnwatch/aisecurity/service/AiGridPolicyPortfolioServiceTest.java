@@ -10,7 +10,6 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.Tenant;
-import com.prototype.vulnwatch.service.AuditEventService;
 import com.prototype.vulnwatch.service.TenantSchemaExecutionService;
 import java.util.List;
 import java.util.Map;
@@ -27,7 +26,7 @@ class AiGridPolicyPortfolioServiceTest {
     private final NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
     private final TenantSchemaExecutionService tenantExecution = mock(TenantSchemaExecutionService.class);
     private final AiGridPolicyPortfolioService service = new AiGridPolicyPortfolioService(
-            jdbc, new ObjectMapper(), mock(AuditEventService.class), tenantExecution);
+            jdbc, new ObjectMapper(), tenantExecution);
 
     @Test
     @SuppressWarnings("unchecked")
@@ -48,9 +47,6 @@ class AiGridPolicyPortfolioServiceTest {
 
         assertFalse(coverage.tenantSchemaReady());
         assertEquals(List.of("TENANT_SCHEMA_VERSION_UNAVAILABLE"), coverage.blockers());
-        verify(jdbc).query(contains("r.selection='PREVIEW'"), any(SqlParameterSource.class), any(RowMapper.class));
-        verify(jdbc).query(contains("platform.ai_grid_policy_visible_to_tenant"),
-                any(SqlParameterSource.class), any(RowMapper.class));
     }
 
     @Test

@@ -72,7 +72,7 @@ class AiSecurityObservationPostgresIntegrationTest {
     @Autowired private AiGridApiService aiGridApiService;
     @Autowired private com.prototype.vulnwatch.aisecurity.service.AiGridAssessmentWorker assessmentWorker;
     @Autowired private com.prototype.vulnwatch.aisecurity.service.AiSecurityApiService aiSecurityApiService;
-    @Autowired private com.prototype.vulnwatch.aisecurity.service.AiGridRulePreviewService previews;
+    @Autowired private com.prototype.vulnwatch.aisecurity.service.AiGridPolicySwitchService policySwitch;
     @Autowired private AiGridBudgetService budgetService;
     @Autowired private AiGridCoverageService coverageService;
     @Autowired private AiGridCapabilityService capabilityService;
@@ -342,124 +342,6 @@ class AiSecurityObservationPostgresIntegrationTest {
         UUID deleted = syncRunFacade.start(tenant).getId();
         ingestModel(tenant, connectorId, deleted, List.of(), List.of());
         assertFalse(active(tenant, model.providerResourceId()));
-    }
-
-    @Test
-    void aPreviewRunsBesideTheLiveRuleWithoutFindingsOrDistributionChanges() {
-        Tenant tested = provision("Preview Tested Co", "preview-tested-co");
-        Tenant other = provision("Preview Other Co", "preview-other-co");
-        String policyId = "EXAMPLE_WEAK_GUARDRAIL";
-        seedPreviewVersion(policyId, "99.0.0", "{\"fact\":\"model.foundation_identifier_configured\",\"eq\":\"preview-fails\"}");
-        String distributionBefore = distribution(policyId);
-
-        var preview = previews.start(policyId, new com.prototype.vulnwatch.aisecurity.service.AiGridRulePreviewService
-                .StartCommand("99.0.0", List.of(tested.getId()), "try the new version"), "platform-owner");
-        ingestPreviewAgent(tested, "preview-fails");
-        ingestPreviewAgent(other, "preview-fails");
-
-        assertEquals(List.of("FAIL"), previewDecisions(tested, preview.id()));
-        assertEquals(List.of(), previewDecisions(other, preview.id()));
-        assertEquals(distributionBefore, distribution(policyId));
-        tenantExecution.run(tested, () -> {
-            assertEquals(0, jdbc.queryForObject("select count(*) from findings where policy_id=:id",
-                    Map.of("id", policyId), Integer.class));
-            assertEquals(0, jdbc.queryForObject("select count(*) from ai_grid_assessments where policy_version='99.0.0'",
-                    Map.of(), Integer.class), "A preview must never reach assessments");
-            return null;
-        });
-        // The tenant without a preview is the control: the live rule must behave the same in both.
-        assertEquals(liveState(other, policyId), liveState(tested, policyId));
-        var results = previews.results(preview.id(), tested.getId());
-        assertEquals("99.0.0", results.get(0).version());
-        assertEquals("FAIL", results.get(0).decision());
-
-        ingestPreviewAgent(tested, "safe");
-        assertEquals(List.of("PASS"), previewDecisions(tested, preview.id()));
-        ingestPreviewAgent(tested, null);
-        assertEquals(List.of("NO_DECISION"), previewDecisions(tested, preview.id()), "Missing data must not pass");
-
-        previews.end(preview.id(), "platform-owner");
-        ingestPreviewAgent(tested, "preview-fails");
-        assertEquals(List.of("NO_DECISION"), previewDecisions(tested, preview.id()), "An ended preview stops running");
-        assertThrows(org.springframework.web.server.ResponseStatusException.class,
-                () -> previews.results(preview.id(), other.getId()));
-    }
-
-    @Test
-    void previewRefusesPublishedUnknownAndSecondVersions() {
-        Tenant tenant = provision("Preview Guard Co", "preview-guard-co");
-        String policyId = "EXAMPLE_WILDCARD_AGENT_ROLE";
-        String predicate = "{\"fact\":\"model.foundation_identifier_configured\",\"eq\":\"x\"}";
-        seedPreviewVersion(policyId, "99.0.0", predicate);
-        seedPreviewVersion(policyId, "99.0.1", predicate);
-        String live = TenantContext.runAsPlatform(() -> jdbc.queryForObject("""
-                select version from platform.ai_grid_policy_versions where policy_id=:id and lifecycle='PUBLISHED' limit 1
-                """, Map.of("id", policyId), String.class));
-
-        assertEquals(409, previewStatus(policyId, live, tenant));
-        assertEquals(404, previewStatus(policyId, "0.0.1", tenant));
-        assertEquals(400, previewStatus(policyId, "", tenant));
-        assertEquals(200, previewStatus(policyId, "99.0.0", tenant));
-        assertEquals(409, previewStatus(policyId, "99.0.1", tenant), "One active preview per rule");
-    }
-
-    private List<String> liveState(Tenant tenant, String policyId) {
-        return tenantExecution.run(tenant, () -> jdbc.queryForList("""
-                select 'gap|' || state || '|' || status || '|' || reason from ai_grid_coverage_gaps where policy_id=:id
-                union all
-                select 'assessment|' || policy_version || '|' || selection || '|' || decision || '|' || reason_code
-                  from ai_grid_assessments where policy_id=:id
-                order by 1
-                """, Map.of("id", policyId), String.class));
-    }
-
-    private int previewStatus(String policyId, String version, Tenant tenant) {
-        try {
-            previews.start(policyId, new com.prototype.vulnwatch.aisecurity.service.AiGridRulePreviewService
-                    .StartCommand(version, List.of(tenant.getId()), "note"), "platform-owner");
-            return 200;
-        } catch (org.springframework.web.server.ResponseStatusException ex) {
-            return ex.getStatusCode().value();
-        }
-    }
-
-    private void seedPreviewVersion(String policyId, String version, String predicate) {
-        TenantContext.runAsPlatform(() -> jdbc.update("""
-                insert into platform.ai_grid_policy_versions (policy_id, version, name, description, severity, lifecycle,
-                    workflow_class, default_selection, artifact_types_json, required_capabilities_json,
-                    required_relationships_json, required_resource_families_json, required_facts_json, predicate_json,
-                    reason_code, remediation, framework_mappings_json, native_kinds_json, scope_resolution, package_digest,
-                    provider, evaluation_mode, evaluation_definition_json, release_family)
-                select policy_id, :version, name, description, severity, 'VALIDATED', workflow_class, 'PREVIEW',
-                    '["AI_AGENT"]', '[]', '[]', '[]',
-                    '[{"factKey":"model.foundation_identifier_configured","valueType":"STRING","evidenceClasses":["CONFIGURATION"],"maxAgeSeconds":86400}]',
-                    cast(:predicate as jsonb), 'PREVIEW_TEST', remediation, framework_mappings_json,
-                    '["AWS_BEDROCK_AGENT"]', 'STATIC', 'preview-test-' || :version, 'AWS', 'ARTIFACT_FACTS',
-                    jsonb_build_object('mode', 'ARTIFACT_FACTS', 'artifactFacts', jsonb_build_object('predicate', cast(:predicate as jsonb))),
-                    'AGCF_PHASE_1'
-                  from platform.ai_grid_policy_versions where policy_id=:id order by created_at limit 1
-                """, Map.of("id", policyId, "version", version, "predicate", predicate)));
-    }
-
-    private UUID ingestPreviewAgent(Tenant tenant, String model) {
-        UUID connectorId = awsConnector(tenant);
-        UUID runId = syncRunFacade.start(tenant).getId();
-        observationService.ingest(tenant, evidenceEnvelope(tenant, connectorId, runId, "us-east-1", "BEDROCK_AGENTS",
-                "preview-" + runId, List.of(new ArtifactObservation("arn:aws:bedrock:us-east-1:123456789012:agent/preview",
-                        "AI_AGENT", "AWS_BEDROCK_AGENT", "Preview agent",
-                        model == null ? Map.of() : Map.of("foundationModel", model)))));
-        return runId;
-    }
-
-    private List<String> previewDecisions(Tenant tenant, UUID previewId) {
-        return tenantExecution.run(tenant, () -> jdbc.queryForList(
-                "select decision from ai_grid_preview_results where preview_id=:id", Map.of("id", previewId), String.class));
-    }
-
-    private String distribution(String policyId) {
-        return TenantContext.runAsPlatform(() -> jdbc.queryForObject(
-                "select row_to_json(d)::text from platform.ai_grid_policy_distribution d where policy_id=:id",
-                Map.of("id", policyId), String.class));
     }
 
     private UUID awsConnector(Tenant tenant) {
@@ -942,60 +824,15 @@ class AiSecurityObservationPostgresIntegrationTest {
 
         var completeCoverage = aiGridApiService.coverage(tenant);
         jdbc.update("""
-                insert into platform.ai_grid_policy_versions (
-                    policy_id, version, name, description, severity, lifecycle, workflow_class,
-                    default_selection, artifact_types_json, required_capabilities_json,
-                    required_relationships_json, required_resource_families_json, required_facts_json,
-                    predicate_json, reason_code, remediation, framework_mappings_json,
-                    parameter_definitions_json, native_kinds_json, scope_resolution, package_digest, published_at,
-                    provider, evaluation_mode, evaluation_definition_json, release_family, release_wave)
-                select 'AI_GRID_COVERAGE_OMISSION_TEST', '1.0.0', 'Coverage omission test', description,
-                       severity, 'VALIDATED', workflow_class, 'PREVIEW', artifact_types_json,
-                       required_capabilities_json, required_relationships_json,
-                       required_resource_families_json, required_facts_json, predicate_json,
-                       'AI_GRID_COVERAGE_OMISSION', remediation, framework_mappings_json,
-                       parameter_definitions_json, native_kinds_json, scope_resolution,
-                       'integration-test-coverage-omission-digest', null,
-                       provider, evaluation_mode, evaluation_definition_json, release_family, release_wave
-                  from platform.ai_grid_policy_versions
-                 where policy_id = 'EXAMPLE_WEAK_GUARDRAIL' and version = '2.0.0'
-                on conflict do nothing
-                """, Map.of());
-        jdbc.update("""
-                insert into platform.ai_grid_policy_release_decisions
-                    (id, policy_id, policy_version, package_digest, decision, reason, decided_by)
-                select md5('AI_GRID_COVERAGE_OMISSION_TEST:1.0.0')::uuid,
-                       policy_id, version, package_digest, 'APPROVED',
-                       'Integration-test package approval', 'integration-test'
-                  from platform.ai_grid_policy_versions
-                 where policy_id = 'AI_GRID_COVERAGE_OMISSION_TEST' and version = '1.0.0'
-                on conflict do nothing
-                """, Map.of());
-        jdbc.update("""
-                update platform.ai_grid_policy_versions
-                   set lifecycle='PUBLISHED', published_at=now(), approved_by='integration-test', approved_at=now()
-                 where policy_id = 'AI_GRID_COVERAGE_OMISSION_TEST' and version = '1.0.0'
-                """, Map.of());
-        jdbc.update("""
-                insert into platform.ai_grid_policy_distribution
-                    (policy_id, available, default_selection, rollout_stage, pinned_version,
-                     approved_package_digest, release_decision_id, updated_by)
-                select 'AI_GRID_COVERAGE_OMISSION_TEST', true, 'PREVIEW', 'GENERAL_AVAILABILITY', '1.0.0',
-                       p.package_digest, r.id, 'integration-test'
+                insert into platform.ai_grid_policy_versions
+                select (jsonb_populate_record(p, jsonb_build_object('policy_id', 'AI_GRID_COVERAGE_OMISSION_TEST',
+                        'version', '1.0.0', 'name', 'Coverage omission test', 'reason_code', 'AI_GRID_COVERAGE_OMISSION',
+                        'package_digest', 'integration-test-coverage-omission-digest'))).*
                   from platform.ai_grid_policy_versions p
-                  join platform.ai_grid_policy_release_decisions r
-                    on r.policy_id=p.policy_id and r.policy_version=p.version
-                   and r.decision='APPROVED' and r.package_digest=p.package_digest
-                 where p.policy_id='AI_GRID_COVERAGE_OMISSION_TEST' and p.version='1.0.0'
-                on conflict (policy_id) do update set
-                    available = excluded.available,
-                    default_selection = excluded.default_selection,
-                    rollout_stage = excluded.rollout_stage,
-                    approved_package_digest = excluded.approved_package_digest,
-                    release_decision_id = excluded.release_decision_id,
-                    updated_by = excluded.updated_by,
-                    updated_at = now()
+                 where policy_id = 'EXAMPLE_WEAK_GUARDRAIL' and version = '2.0.0'
                 """, Map.of());
+        jdbc.update("insert into platform.ai_grid_policy_distribution (policy_id, updated_by)"
+                + " values ('AI_GRID_COVERAGE_OMISSION_TEST', 'integration-test')", Map.of());
         tenantExecution.run(tenant, () -> reconciliationService.reconcile(tenant, runId));
         tenantExecution.run(tenant, () -> {
             UUID epochId = coverageService.refreshCurrent(tenant, runId);
@@ -1009,8 +846,8 @@ class AiSecurityObservationPostgresIntegrationTest {
         assertEquals(completeCoverage.missingAssessments() + 1, incompleteCoverage.missingAssessments());
         assertTrue(incompleteCoverage.decisionReachabilityPercent()
                 < completeCoverage.decisionReachabilityPercent());
-        assertEquals(completeCoverage.ownerFacingDecisionReachabilityPercent(),
-                incompleteCoverage.ownerFacingDecisionReachabilityPercent());
+        assertTrue(incompleteCoverage.ownerFacingDecisionReachabilityPercent()
+                < completeCoverage.ownerFacingDecisionReachabilityPercent());
         assertEquals("MISSING_ASSESSMENT", aiGridApiService.coverageDetails(tenant).stream()
                 .filter(item -> "AI_GRID_COVERAGE_OMISSION_TEST".equals(item.policyId()))
                 .findFirst().orElseThrow().gapState());
@@ -1026,8 +863,9 @@ class AiSecurityObservationPostgresIntegrationTest {
                  where policy_id = 'AI_GRID_COVERAGE_OMISSION_TEST'
                    and state = 'MISSING_ASSESSMENT' and status = 'OPEN'
                 """, Map.of(), Integer.class)));
-        jdbc.update("delete from platform.ai_grid_policy_versions where policy_id = 'AI_GRID_COVERAGE_OMISSION_TEST'",
-                Map.of());
+        for (String table : List.of("ai_grid_policy_distribution", "ai_grid_policy_versions")) {
+            jdbc.update("delete from platform." + table + " where policy_id = 'AI_GRID_COVERAGE_OMISSION_TEST'", Map.of());
+        }
 
         tenantExecution.run(tenant, () -> {
             jdbc.update("update ai_grid_snapshot_manifests set observed_at = now() - interval '48 hours' where run_id = :runId",
@@ -1138,6 +976,8 @@ class AiSecurityObservationPostgresIntegrationTest {
             return null;
         });
 
+        // A stored version cannot change, so the test lifts that rule while it asks for more confident facts.
+        jdbc.getJdbcOperations().execute("alter table platform.ai_grid_policy_versions disable trigger trg_ai_grid_policy_version_immutable");
         try {
             jdbc.update("""
                     update platform.ai_grid_policy_versions
@@ -1197,27 +1037,16 @@ class AiSecurityObservationPostgresIntegrationTest {
                        set required_facts_json = required_facts_json #- '{0,minConfidence}'
                      where policy_id = 'EXAMPLE_WEAK_GUARDRAIL' and version = '2.0.0'
                     """, Map.of());
+            jdbc.getJdbcOperations().execute("alter table platform.ai_grid_policy_versions enable trigger trg_ai_grid_policy_version_immutable");
         }
 
-        // Required controls are intentionally immutable for tenants.  Use an enabled
-        // distribution in this isolated test to exercise the owner-facing closure path.
-        jdbc.update("""
-                update platform.ai_grid_policy_distribution
-                   set default_selection = 'ENABLED', updated_at = now()
-                 where policy_id = 'EXAMPLE_WEAK_GUARDRAIL'
-                """, Map.of());
-        aiGridApiService.updateSelection(tenant, "EXAMPLE_WEAK_GUARDRAIL", "DISABLED",
-                "integration-reviewer", "Validate governance downgrade lifecycle");
+        assertEquals(1, policySwitch.setEnabled(tenant, "EXAMPLE_WEAK_GUARDRAIL", false,
+                "Not needed in this workspace", "integration-reviewer").affectedFindings());
         aiGridApiService.replay(tenant, recurrenceRun);
         tenantExecution.run(tenant, () -> {
-            assertEquals("AUTO_CLOSED", jdbc.queryForObject(
-                    "select status from findings where id = :id", Map.of("id", findingId), String.class));
-            assertEquals("AUTO_POLICY_NOT_OWNER_FACING", jdbc.queryForObject(
-                    "select closed_reason from findings where id = :id", Map.of("id", findingId), String.class));
-            assertEquals(1, jdbc.queryForObject("""
-                    select count(*) from finding_events
-                     where finding_id = :id and event_type = 'AUTO_CLOSED'
-                    """, Map.of("id", findingId), Integer.class));
+            assertEquals("SUPPRESSED|EXAMPLE_WEAK_GUARDRAIL", jdbc.queryForObject(
+                    "select status || '|' || suppressed_by_policy_id from findings where id = :id",
+                    Map.of("id", findingId), String.class), "Turning a policy off defers its finding; nothing was fixed");
             return null;
         });
 

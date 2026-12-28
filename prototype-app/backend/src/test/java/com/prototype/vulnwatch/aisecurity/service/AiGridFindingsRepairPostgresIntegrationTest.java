@@ -39,35 +39,10 @@ class AiGridFindingsRepairPostgresIntegrationTest {
     @Autowired AiGridAssessmentService assessments;
     @Autowired AiGridAssessmentWorker worker;
     @Autowired AiGridApiService api;
+    @Autowired AiGridPolicySwitchService policySwitch;
     @Autowired AiSecurityApiService compatibility;
     @Autowired AiGridCoverageService coverage;
     @Autowired AiSecurityDigestBaselineService baselines;
-
-    @Test void unpublishedPreviewsNeverDisplaceThePinnedLiveVersion() {
-        Tenant tenant=tenant();
-        execution.run(tenant,() -> {
-            // The newest version of these live rules is a VALIDATED preview (platform V42 and V53); the 1.0.0 stays live.
-            List<String> mismatches=jdbc.query("""
-                    select d.policy_id from platform.ai_grid_policy_distribution d
-                      join lateral (select version from platform.ai_grid_policy_versions v where v.policy_id=d.policy_id
-                          order by published_at desc,version desc limit 1) old on true
-                     where d.available and d.rollout_stage='GENERAL_AVAILABILITY' and old.version<>d.pinned_version
-                       and d.policy_id not like 'RESOLUTION_%'
-                    """,(rs,row) -> rs.getString(1));
-            assertEquals(java.util.Set.of("AGCF-AGT-001","AGCF-AGT-002","AGCF-AGT-003","AGCF-AGT-004","AGCF-AGT-005","AGCF-AGT-007","AGCF-AGT-008","AGCF-MCP-002",
-                    "AGCF-SVC-001","AGCF-SVC-002","AGCF-SVC-005","AGCF-SVC-006","AGCF-SVC-007"),new java.util.HashSet<>(mismatches));
-            Map<String,String> resolved=new java.util.HashMap<>();
-            jdbc.query("select policy_id,version from "+AiGridPolicyResolution.versions(":tenantId")+" p",
-                    Map.of("tenantId",tenant.getId()),rs -> { resolved.put(rs.getString(1),rs.getString(2)); });
-            for (String id:mismatches) {
-                String pin=jdbc.queryForObject("select pinned_version from platform.ai_grid_policy_distribution where policy_id=:id",Map.of("id",id),String.class);
-                assertEquals("1.0.0",pin,id);
-                assertEquals(pin,resolved.get(id),id);
-                assertEquals(pin,api.policies(tenant).stream().filter(policy -> policy.policyId().equals(id)).findFirst().orElseThrow().version());
-            }
-            return null;
-        });
-    }
 
     @Test void malformedAndSqlFailingPoliciesRollbackIndependentlyAndLeavePriorFindingsUnchanged() {
         Tenant tenant=tenant(); String suffix=UUID.randomUUID().toString();
@@ -93,9 +68,9 @@ class AiGridFindingsRepairPostgresIntegrationTest {
             assertEquals(priorEvidence,jdbc.queryForObject("select evidence::text from findings where policy_id=:id",Map.of("id",sqlFailure),String.class));
             assertEquals(2,count("select count(*) from ai_grid_coverage_gaps where state='POLICY_EVALUATION_ERROR' and artifact_id is null and status='OPEN'"));
             assertEquals(2,count("select count(*) from ai_grid_assessments where reason_code='POLICY_EVALUATION_ERROR' and decision='ERROR'"));
-            var bad=assertThrows(ResponseStatusException.class,() -> api.updateSelection(tenant,malformed,"ENABLED","owner","invalid edit"));
-            assertEquals(400,bad.getStatusCode().value());
-            assertDoesNotThrow(() -> api.updateSelection(tenant,healthy,"ENABLED","owner","healthy edit"));
+            // One broken policy does not stop another from running.
+            policySwitch.setEnabled(tenant,healthy,false,"pause it","owner");
+            assertEquals(1,policySwitch.setEnabled(tenant,healthy,true,"healthy again","owner").affectedFindings());
             assertEquals("COMPLETE",worker.policyStatus(tenant,healthy).assessmentStatus());
             assertTrue(compatibility.findings(tenant,healthy,"OPEN",0,10).total()>0);
         });
@@ -114,22 +89,8 @@ class AiGridFindingsRepairPostgresIntegrationTest {
             assertEquals(1,count("select count(*) from ai_grid_assessments where policy_id='"+id+"' and subject_id='"+fresh.artifactId()+"' and decision='FAIL'"));
             assessments.evaluateHistorical(tenant,stale.runId());
             assertEquals(1,count("select count(*) from findings where policy_id='"+id+"' and status='OPEN'"),"historical replay cannot open a newer current finding");
-            api.updateSelection(tenant,id,"PREVIEW","owner","withdraw");
+            assertEquals(1,policySwitch.setEnabled(tenant,id,false,"withdraw","owner").affectedFindings());
             assertEquals(0,count("select count(*) from findings where policy_id='"+id+"' and status='OPEN'"));
-        });
-    }
-
-    @Test void savedPlatformDefaultsAreIgnoredWhileExplicitTenantOverridesWin() {
-        Tenant tenant=tenant(); String id="SELECTION_"+UUID.randomUUID(); policy(id,"{\"fact\":\"test.failure\",\"eq\":true}");
-        TenantContext.runAsPlatform(() -> jdbc.update("update platform.ai_grid_policy_distribution set default_selection='PREVIEW' where policy_id=:id",Map.of("id",id)));
-        execution.run(tenant,() -> {
-            jdbc.update("insert into ai_grid_policy_selections(policy_id,tenant_id,selection,configuration_source,updated_by) values (:id,:tenant,'ENABLED','PLATFORM_DEFAULT','test')",Map.of("id",id,"tenant",tenant.getId()));
-            Snapshot snapshot=snapshot(tenant,"AWS:selection",Instant.now(),true);
-            assessments.evaluateCurrent(tenant,snapshot.runId(),Set.of(id),() -> {});
-            assertEquals(0,count("select count(*) from findings where policy_id='"+id+"'"));
-            assertEquals("PREVIEW",api.policies(tenant).stream().filter(policy -> policy.policyId().equals(id)).findFirst().orElseThrow().selection());
-            api.updateSelection(tenant,id,"ENABLED","owner","override");
-            assertEquals(1,count("select count(*) from findings where policy_id='"+id+"' and status='OPEN'"));
         });
     }
 
@@ -198,41 +159,22 @@ class AiGridFindingsRepairPostgresIntegrationTest {
         });
     }
 
-    @Test void unpinnedVersionsCanaryVisibilityAndRevokedApprovalRemainConsistent() {
+    @Test void onlyTheLiveVersionRunsAndAPausedPolicyRunsForNobody() {
         Tenant one=tenant(),two=tenant(); String id="RESOLUTION_"+UUID.randomUUID();
         policy(id,"{\"fact\":\"test.failure\",\"eq\":true}");
-        TenantContext.runAsPlatform(() -> {
-            jdbc.update("""
-                    insert into platform.ai_grid_policy_versions(policy_id,version,name,description,severity,lifecycle,workflow_class,
-                        default_selection,artifact_types_json,required_resource_families_json,required_facts_json,predicate_json,reason_code,remediation,
-                        provider,evaluation_mode,evaluation_definition_json,release_family)
-                    select policy_id,'2.0.0',name,description,severity,'VALIDATED',workflow_class,default_selection,
-                        artifact_types_json,required_resource_families_json,required_facts_json,predicate_json,reason_code,remediation,
-                        provider,evaluation_mode,evaluation_definition_json,release_family
-                      from platform.ai_grid_policy_versions where policy_id=:id and version='1.0.0'
-                    """,Map.of("id",id));
-            jdbc.getJdbcTemplate().execute("alter table platform.ai_grid_policy_distribution disable trigger trg_ai_grid_distribution_approval");
-            try { jdbc.update("update platform.ai_grid_policy_distribution set pinned_version=null where policy_id=:id",Map.of("id",id)); }
-            finally { jdbc.getJdbcTemplate().execute("alter table platform.ai_grid_policy_distribution enable trigger trg_ai_grid_distribution_approval"); }
-        });
-        assertEquals("1.0.0",api.policies(one).stream().filter(policy -> policy.policyId().equals(id)).findFirst().orElseThrow().version());
-        TenantContext.runAsPlatform(() -> jdbc.update("update platform.ai_grid_policy_distribution set pinned_version='1.0.0',rollout_stage='CANARY',canary_tenant_ids_json=cast(:cohort as jsonb) where policy_id=:id",Map.of("id",id,"cohort","[\""+one.getId()+"\"]")));
-        assertTrue(api.policies(one).stream().anyMatch(policy -> policy.policyId().equals(id)));
-        assertFalse(api.policies(two).stream().anyMatch(policy -> policy.policyId().equals(id)));
-        UUID decision=UUID.randomUUID(),binding=UUID.randomUUID(); String digest="a".repeat(64);
-        TenantContext.runAsPlatform(() -> {
-            jdbc.update("insert into platform.ai_grid_policy_release_decisions(id,policy_id,policy_version,decision,reason,decided_by,package_digest,approved_package_digest) values (:decision,:id,'1.0.0','APPROVED','test','owner',:digest,:digest)",Map.of("id",id,"decision",decision,"digest",digest));
-            jdbc.update("update platform.ai_grid_policy_versions set package_digest=:digest where policy_id=:id and version='1.0.0'",Map.of("id",id,"digest",digest));
-            jdbc.update("update platform.ai_grid_policy_distribution set release_decision_id=:decision,approved_package_digest=:digest where policy_id=:id",Map.of("id",id,"decision",decision,"digest",digest));
-            jdbc.update("""
-                    insert into platform.ai_grid_policy_release_bindings(id,approval_decision_id,policy_id,policy_version,
-                        approved_package_digest,distribution_snapshot_json,target_tenant_ids_json,bound_by)
-                    values (:binding,:decision,:id,'1.0.0',:digest,'{}'::jsonb,cast(:targets as jsonb),'owner')
-                    """,Map.of("binding",binding,"decision",decision,"id",id,"digest",digest,"targets","[\""+one.getId()+"\"]"));
-        });
-        assertTrue(api.policies(one).stream().anyMatch(policy -> policy.policyId().equals(id)));
-        TenantContext.runAsPlatform(() -> jdbc.update("update platform.ai_grid_policy_release_bindings set state='REVOKED',revoked_at=now(),revoked_by='owner',revocation_reason='test' where id=:id",Map.of("id",binding)));
-        assertFalse(api.policies(one).stream().anyMatch(policy -> policy.policyId().equals(id)));
+        TenantContext.runAsPlatform(() -> jdbc.update("""
+                insert into platform.ai_grid_policy_versions
+                select (jsonb_populate_record(p,jsonb_build_object('version','2.0.0','lifecycle','DRAFT','published_at',null))).*
+                  from platform.ai_grid_policy_versions p where policy_id=:id
+                """,Map.of("id",id)));
+        for (Tenant tenant:java.util.List.of(one,two)) assertEquals("1.0.0",live(tenant,id));
+        TenantContext.runAsPlatform(() -> jdbc.update("update platform.ai_grid_policy_distribution set paused=true where policy_id=:id",Map.of("id",id)));
+        for (Tenant tenant:java.util.List.of(one,two)) assertNull(live(tenant,id));
+    }
+
+    private String live(Tenant tenant,String id) {
+        return api.policies(tenant).stream().filter(policy -> policy.policyId().equals(id)).findFirst()
+                .map(AiGridApiService.PolicyView::version).orElse(null);
     }
 
     @Test void baselineObservationSurvivesFindingFailureAndApprovalRevocationIsReconciledAfterCommit() {
@@ -273,17 +215,17 @@ class AiGridFindingsRepairPostgresIntegrationTest {
         TenantContext.runAsPlatform(() -> {
             jdbc.update("""
                     insert into platform.ai_grid_policy_versions(policy_id,version,name,description,severity,lifecycle,workflow_class,
-                      default_selection,artifact_types_json,native_kinds_json,required_resource_families_json,required_facts_json,
-                      predicate_json,reason_code,remediation,published_at,provider,evaluation_mode,evaluation_definition_json,release_family)
-                    values (:id,'1.0.0','Repair policy','Test','HIGH','PUBLISHED','POSTURE_FINDING','ENABLED',
+                      artifact_types_json,native_kinds_json,required_resource_families_json,required_facts_json,
+                      predicate_json,reason_code,remediation,published_at,provider,evaluation_mode,evaluation_definition_json,
+                      release_family,package_digest)
+                    values (:id,'1.0.0','Repair policy','Test','HIGH','PUBLISHED','POSTURE_FINDING',
                       '["AI_AGENT"]'::jsonb,'[]'::jsonb,'[]'::jsonb,
                       '[{"factKey":"test.failure","valueType":"BOOLEAN","evidenceClasses":["CONFIGURATION"],"maxAgeSeconds":3600}]'::jsonb,
                       cast(:predicate as jsonb),'TEST_FAILURE','Fix',now(),'AWS','ARTIFACT_FACTS',
                       jsonb_build_object('mode','ARTIFACT_FACTS','artifactFacts',jsonb_build_object('predicate',cast(:predicate as jsonb))),
-                      -- A governed family without a package file, so the test rule needs no package digest or approval.
-                      'AGCF_PHASE_2')
+                      'AGCF_PHASE_2','test-package')
                     """,Map.of("id",id,"predicate",predicate));
-            jdbc.update("insert into platform.ai_grid_policy_distribution(policy_id,available,default_selection,pinned_version) values (:id,true,'ENABLED','1.0.0')",Map.of("id",id));
+            jdbc.update("insert into platform.ai_grid_policy_distribution(policy_id,updated_by) values (:id,'test')",Map.of("id",id));
         });
     }
     private Snapshot snapshot(Tenant tenant,String scope,Instant observed,boolean fails) {

@@ -17,7 +17,6 @@ function buildPolicy(overrides: Partial<AiSecurityPolicy> = {}): AiSecurityPolic
     requiredResourceFamilies: ['BEDROCK_KNOWLEDGE_BASES', 'S3_EXPOSURE'],
     description: 'A Bedrock knowledge base uses an S3 data source that is publicly accessible.',
     remediation: 'Block public access and restrict the bucket policy to the knowledge-base execution role.',
-    available: true,
     enabled: true,
     openFindings: 1,
     lifetimeFindings: 2,
@@ -73,6 +72,7 @@ function buildPolicyMetadata(nativeKindsJson: string, name = 'Bedrock agent poli
     readiness: 'READY',
     failedArtifacts: 0,
     totalArtifacts: 1,
+    openFindings: 0,
   };
 }
 
@@ -125,8 +125,7 @@ describe('AiPolicyDetailPage', () => {
   function buildConfiguration(overrides: Partial<PolicyConfiguration> = {}): PolicyConfiguration {
     return {
       governance: {
-        platformPolicyVersion: '1.0.0', platformLifecycle: 'PUBLISHED', platformOwner: 'platform', governanceStatus: 'APPROVED',
-        tenantConfigurable: true, platformDefaultSelection: 'ENABLED', configurationSource: 'PLATFORM_DEFAULT', tenantConfigurationUpdatedAt: null,
+        platformPolicyVersion: '1.0.0', platformLifecycle: 'PUBLISHED', platformOwner: 'platform', tenantConfigurationUpdatedAt: null,
       },
       scope: { mode: 'ALL', conditionLogic: 'AND', conditions: [], updatedBy: null, updatedAt: null },
       exceptions: [],
@@ -144,6 +143,19 @@ describe('AiPolicyDetailPage', () => {
       </ActorContextState.Provider>,
     );
   }
+
+  it('lets an admin turn the policy off after confirming the findings it defers', async () => {
+    vi.spyOn(api, 'getAiGridPolicyDetail').mockResolvedValue(buildPolicy());
+    vi.spyOn(api, 'listAiSecurityFindings').mockResolvedValue({ items: [], page: 0, size: 200, total: 0 });
+    const update = vi.spyOn(api, 'setAiGridPolicyEnabled').mockResolvedValue({ policyId: 'AWS_BEDROCK_PUBLIC_KB_S3', enabled: false, affectedFindings: 1 });
+    renderAsAdmin();
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'On' }));
+    expect(await screen.findByText(/Its 1 open finding will be deferred/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off' }));
+    expect(await screen.findByText(/1 finding was deferred\./)).toBeInTheDocument();
+    expect(update).toHaveBeenCalledWith('AWS_BEDROCK_PUBLIC_KB_S3', false);
+  });
 
   it('waits for the catalog instead of reporting not found while one source is still loading', async () => {
     vi.spyOn(api, 'getAiGridPolicyDetail').mockRejectedValue(new Error('legacy detail unavailable'));
@@ -171,7 +183,7 @@ describe('AiPolicyDetailPage', () => {
 
     await screen.findByRole('heading', { name: 'Public knowledge-base S3 source' });
     fireEvent.click(screen.getByRole('button', { name: 'Governance' }));
-    expect(await screen.findByText('Permitted by platform')).toBeInTheDocument();
+    expect(await screen.findByText('1.0.0 · Published')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Custom list' }));
     expect(screen.getByText('Unsaved scope changes')).toBeInTheDocument();
     expect(screen.getByText(/currently match the saved scope/)).toBeInTheDocument();

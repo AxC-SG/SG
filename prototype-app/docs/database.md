@@ -17,7 +17,7 @@ The frontend presentation migration introduced no schema migration or new persis
 - **Database name (local):** `vulnwatch`
 - **JDBC URL default:** `jdbc:postgresql://localhost:5432/vulnwatch`
 - **Migration directories:** `backend/src/main/resources/db/migration/postgres_reset/` (platform/`public` schema) and `backend/src/main/resources/db/migration/tenant/` (per-tenant schema, applied by the tenant schema control plane, not by the application's own startup Flyway run)
-- **Flyway baselines:** `postgres_reset/V1__platform_schema.sql` and `tenant/V1__tenant_schema.sql`; current packaged heads are platform V56 (`V56__crypto_library_catalog_ssh_and_encryption_libraries.sql`) and tenant V117 (`V117__cbom_classically_weak_readiness.sql`). Main's AgentCore V53 is unchanged; new crypto catalog reference migrations follow at V54–V56.
+- **Flyway baselines:** `postgres_reset/V1__platform_schema.sql` and `tenant/V1__tenant_schema.sql`; current packaged heads are platform V57 (`V57__simple_ai_policy_flow.sql`) and tenant V118 (`V118__tenant_ai_policy_switch.sql`). Main's AgentCore V53 is unchanged; new crypto catalog reference migrations follow at V54–V56.
 - **Replay rule:** V1 baselines bootstrap fresh databases only; all applied files are immutable and no baseline or later migration may be replayed manually against existing state
 - **`ddl-auto`:** `none` (Flyway owns all DDL; Hibernate never creates or alters tables)
 
@@ -1323,7 +1323,7 @@ Historical pre-reset tenant V3 tables (retained schema; no active runtime ingest
 
 ### Platform schema tables (pre-reset provenance: `V47`–`V73`)
 
-**Rule previews (platform V36, tenant V97):** `platform.ai_grid_policy_previews` names one exact rule version and its test tenants. `ai_grid_preview_results` in each tenant holds the latest result per resource, with FORCE RLS. Previews never change distribution or findings. Platform V37 installs the preview versions as VALIDATED; V38 withdraws live rules that cannot give a right answer.
+**Rule previews (platform V36, tenant V97; removed by platform V57 and tenant V118):** ran one exact rule version beside the live one for named test tenants. Platform V37 installed the preview versions; V38 withdrew live rules that cannot give a right answer.
 
 **Corrected rules (platform V40):** 34 AI Grid rules were rewritten in place at version 1.0.0 so each checks what its name says. Severity, default selection and attack-path rules did not change. Six older duplicate rules and AGCF-AZR-025 are hidden, and AGCF-AWS-024 is shown. Approvals follow the new digests but no longer prove a review of the new logic; redo them before the first customer. Statuses are stored in capital letters, and a blank or "UNKNOWN" word is no answer.
 
@@ -1337,13 +1337,15 @@ Historical pre-reset tenant V3 tables (retained schema; no active runtime ingest
 
 **AgentCore coverage (platform V53):** adds the resource family `AWS_AGENTCORE_HARNESSES`, the optional capability `AGENTCORE_HARNESSES` (its remediation names the four permissions) and one new version of seven existing rules: AGCF-AGT-001, 002 and 007 at 2.0.0, and AGCF-AGT-003, AGCF-AGT-004, AGCF-MCP-002 and AGCF-SVC-001 at 2.1.0. Each is copied from the version before it with the changed columns replaced, is VALIDATED with governance status DRAFT, and is neither pinned nor approved. No existing version, distribution setting or release decision changes. Its checks name rule versions: it refuses to run if a base version is missing or a new one exists.
 
+**Simple policy flow (platform V57, tenant V118):** a policy is live for every tenant unless the platform paused it or the tenant turned it off (see "Policy" flow in [business-logic-guide.md](business-logic-guide.md#ai-security--ai-grid-pipeline)). V57 drops the 26 approval, certification, preview, rollout and deprecation tables with their triggers and functions. `ai_grid_policy_versions.lifecycle` becomes `DRAFT`, `PUBLISHED` (at most one per policy), `SUPERSEDED` or `RETIRED`, `catalog_status` holds what the catalog file says (`DRAFT`, `RELEASED`, `RETIRED`), and a trigger refuses any other change to a stored version. `ai_grid_policy_distribution` keeps one row per policy with `paused`; policies that raised no findings before start paused. Tenant V118 reduces `ai_grid_policy_selections.selection` to `ENABLED`/`DISABLED` (only a tenant's own override stays `DISABLED`), clears `platform_policy_version` so every tenant is checked once, adds `findings.suppressed_by_policy_id` (set while a finding is deferred only because its policy is off or paused) and drops `ai_grid_preview_results`. The previous backend reads the dropped tables, so deploy the matching backend with the migration; there is no way back except a restore.
+
 **Leftover rows of deleted rules (tenant V103):** deletes `ai_grid_policy_selections`, `ai_grid_policy_parameters`, `ai_grid_policy_scopes`, `ai_grid_policy_artifact_overrides` and `ai_grid_assessments` rows of the 174 rule IDs platform V41 and V42 deleted or renamed (named, as in tenant V102). An assessment referenced by `findings.assessment_id` is kept; `ai_grid_policy_selection_history` is kept. It refuses to run if any named ID is still in the platform catalog.
 
 **AI Grid provider-neutral rules:** a rule is named for the risk, not the provider, and lists the resource kinds of every provider it covers; its description says which ("Covers …"), and the provider is shown separately. Most rules still cover one provider: the category ID is a name, not a claim of cross-cloud coverage. IDs are by category: `AGCF-AGT` agent and AI identity, `AGCF-MCP`, `AGCF-MDL` model, `AGCF-GRD` guardrail, `AGCF-DAT` data, `AGCF-SVC` AI service or resource, `AGCF-XSP` attack path. A merged rule takes the highest severity and the most-on default of the rules it replaces. Each covered kind needs only its own connector capabilities, named in `artifactFacts.capabilitiesByNativeKind` (`AiGridAssessmentService.capabilitiesFor`; import rejects a map that misses a kind or names a capability the rule does not require); a rule without the map needs all its capabilities. Every required fact must be reported for every covered kind, so every provider reports the same fact: `resource.state_observed` (AWS status, Azure provisioning state), `identity.key_auth_enabled_configured` (Azure account, ML endpoint, Search and Storage key login), `identity.wildcard_permission_observed` (AWS wildcard IAM actions, Azure custom role reaching a high-impact operation through a wildcard), `mcp.outbound_auth_configured`, `logging.model_activity_enabled_configured`, `guardrail.attached_configured`, `agent.model_configured`, `data.public_access_allowed_configured`, `mcp.target_subtype_configured` (`NOT_APPLICABLE` for a Foundry MCP server, as for an AgentCore MCP server), and Azure also reports `guardrail.content_filter_count_configured`, `model.provider_name_observed` and `model.identifier_observed`. `onlyWithFact` may name its marker per resource kind (the AGT-005 preview judges only the Azure identities AI resources run as). Every rule has an evaluation mode, a provider (`AWS`, `AZURE`, `MICROSOFT_COPILOT` or `MULTI_CLOUD`), a release family and an array of framework mappings; the engine has no path for a rule without them, and import refuses a package that names `requiredResourceFamilies` (rules name connector capabilities instead). An incomplete scan never passes: a rule needs its capability at `COMPLETE`, a setting that was not read is stored as null and clears the old value, and each fact has a maximum age (`AiGridCorrectedRulesPostgresIntegrationTest` covers a denied and a partial IAM scan). The approvals of the available rules are source-controlled and unreviewed, like V40's and V41's.
 
-Governance-only — no tenant data. `platform.ai_grid_policy_distribution` (`V67` provenance; rollout stage GA/canary/paused/retired, canary tenant list, pinned version) is the sole policy-distribution control. `ai_grid_technology_versions`, `ai_grid_fact_definitions`, `ai_grid_policy_versions` (`V50`, `V51`, `V70` provenance; the immutable policy package catalog — lifecycle state, `native_kinds_json`/`scope_resolution`, `parameter_definitions_json`) and `ai_grid_correlation_versions`/`_correlation_precision_reviews` hold canonical correlation templates. Release/certification governance uses `ai_grid_answer_key_environments`/`_cases`/`_runs`/`_results`, precision-review tables, release decisions, gate evidence, and immutable release manifest items. `ai_grid_policy_candidates` is the RICE-style intake backlog for future policy authoring. The one-time AI Grid reset log/service is not present in the clean-start baseline.
+Platform reference data, no tenant data. `platform.ai_grid_policy_distribution` holds the platform-wide pause. `ai_grid_technology_versions`, `ai_grid_fact_definitions`, `ai_grid_policy_versions` (every policy version; written only by `AiGridCatalogSync`) and `ai_grid_correlation_versions` hold the catalog and the canonical correlation templates.
 
-**Historical pre-reset platform V2 framework contract (now reset V1):** `platform.ai_grid_frameworks` and `platform.ai_grid_framework_controls` are the authoritative registry for OWASP GenAI LLM Top 10 2026 and OWASP Agentic Top 10 2026 reporting. `platform.ai_grid_registered_framework_mappings(jsonb)` (V39) limits policy mappings to registered, active frameworks on every read. `platform.ai_grid_runtime_field_definitions` is the allowlist of typed execution/event columns that runtime predicates may reference; diagnostic/extension JSON is intentionally absent. The immutable SQL function `platform.ai_grid_policy_visible_to_tenant(available, rollout_stage, canary_ids, tenant_id)` centralizes the GA or tenant-listed CANARY/DEV visibility rule used by catalog and coverage queries.
+**Historical pre-reset platform V2 framework contract (now reset V1):** `platform.ai_grid_frameworks` and `platform.ai_grid_framework_controls` are the authoritative registry for OWASP GenAI LLM Top 10 2026 and OWASP Agentic Top 10 2026 reporting. `platform.ai_grid_registered_framework_mappings(jsonb)` (V39) limits policy mappings to registered, active frameworks on every read. `platform.ai_grid_runtime_field_definitions` is the allowlist of typed execution/event columns that runtime predicates may reference; diagnostic/extension JSON is intentionally absent.
 
 **Historical pre-reset platform V3 runtime evaluation contract (deferred):** widens `ai_grid_policy_versions.evaluation_mode` to add `RUNTIME_FACTS`, `RUNTIME_SEQUENCE`, `RUNTIME_AGGREGATE`, and the bounded meta-mode `RUNTIME_COVERAGE`; widens `evaluation_subject` to add `EXECUTION`. Adds `physical_column` (boolean) to `ai_grid_runtime_field_definitions` and ~19 new `execution.*`/`event.*` field rows sourced from the tenant V3 columns above (three — `execution.version_approval_state`, `execution.version_lifecycle_state`, `event.component_approval_state` — are derived/non-physical). Inserts five new `ai_grid_resource_family_definitions` rows (`RUNTIME_EXECUTIONS`, `RUNTIME_EVENT_DECISIONS`, `RUNTIME_COMPONENT_USE`, `RUNTIME_DATA_HANDLING`, `RUNTIME_AUTONOMY_CONTROLS`) and matching `ai_grid_capability_definitions` rows (`RUNTIME_EXECUTION_METADATA`, `RUNTIME_VERSION_CORRELATION`, `RUNTIME_EVENT_DECISIONS`, `RUNTIME_ACTION_OUTCOMES`, `RUNTIME_TOOL_CORRELATION`, `RUNTIME_DATA_CLASSIFICATION`, plus four `optional=true` wave-2C capabilities — `RUNTIME_HANDOFF_EVIDENCE`, `RUNTIME_MEMORY_EVIDENCE`, `RUNTIME_PROVENANCE_EVIDENCE`, `RUNTIME_CONTAINMENT_EVIDENCE` — that stay unsupported pending an authoritative evidence source). These rows are what let an unsupported runtime evidence family report a named `NOT_ASSESSED` capability gap instead of silently passing.
 
@@ -1691,53 +1693,7 @@ V112 also adds `assets.data_secrecy_years` smallint (0–100), the years the dat
 - PK: `id`
 - FK: `tenant_id` → `tenants.id`
 
-### AI Grid: platform policy rollout and deprecation
-
-**`ai_grid_policy_rollouts`** (`platform` schema) — Platform rollout of a policy version (previous/new version, package digest, distribution snapshot, status, release decision link).
-
-- Columns: `id` uuid*, `release_id` varchar(128)*, `release_type` varchar(64)*, `policy_id` varchar(128)*, `previous_version` varchar(32), `new_version` varchar(32)*, `package_digest` varchar(64)*, `distribution_snapshot_json` jsonb*, `status` varchar(32)* = 'PENDING', `created_at` timestamptz*, `started_at` timestamptz, `completed_at` timestamptz, `approved_package_digest` varchar(64), `release_decision_id` uuid
-- PK: `id`
-- Unique: `release_id, policy_id, new_version`
-
-**`ai_grid_policy_rollout_tasks`** (`platform` schema) — Per-tenant rollout work items drained by `AiGridPolicyRolloutService` (status, attempts, retry time, source/assessment run ids).
-
-- Columns: `id` uuid*, `rollout_id` uuid*, `tenant_id` uuid*, `status` varchar(32)* = 'PENDING', `attempts` integer* = 0, `next_retry_at` timestamptz, `source_snapshot_run_id` uuid, `assessment_run_id` uuid, `failure_detail` text, `created_at` timestamptz*, `started_at` timestamptz, `completed_at` timestamptz, `updated_at` timestamptz*
-- PK: `id`
-- Unique: `rollout_id, tenant_id`
-- FK: `rollout_id` → `ai_grid_policy_rollouts.id`, `tenant_id` → `tenants.id`
-
-**`ai_grid_policy_deprecations`** (`platform` schema) — Policy deprecation records with optional successor policy and idempotency key.
-
-- Columns: `id` uuid*, `policy_id` varchar(128)*, `policy_version` varchar(32)*, `reason` text*, `successor_policy_id` varchar(128), `deprecated_by` varchar(255)*, `deprecated_at` timestamptz*, `idempotency_key` varchar(128)*
-- PK: `id`
-- Unique: `idempotency_key`; `policy_id, policy_version`
-
-**`ai_grid_policy_deprecation_tasks`** (`platform` schema) — Per-tenant deprecation work items drained by `AiGridPolicyDeprecationService`.
-
-- Columns: `id` uuid*, `deprecation_id` uuid*, `tenant_id` uuid*, `state` varchar(32)* = 'PENDING', `attempts` integer* = 0, `next_retry_at` timestamptz, `failure_detail` text, `created_at` timestamptz*, `started_at` timestamptz, `completed_at` timestamptz, `updated_at` timestamptz*
-- PK: `id`
-- Unique: `deprecation_id, tenant_id`
-- FK: `deprecation_id` → `ai_grid_policy_deprecations.id`, `tenant_id` → `tenants.id`
-
-**`ai_grid_policy_inactivation_tasks`** (`platform` schema) — Per-tenant policy inactivation work items with retry state.
-
-- Columns: `id` uuid*, `policy_id` varchar(128)*, `tenant_id` uuid*, `reason` varchar(64)*, `status` varchar(32)* = 'PENDING', `attempts` integer* = 0, `next_retry_at` timestamptz, `failure_detail` text, `queued_at` timestamptz*, `started_at` timestamptz, `completed_at` timestamptz, `updated_at` timestamptz*
-- PK: `id`
-- Unique: `policy_id, tenant_id`
-- FK: `tenant_id` → `tenants.id`
-
-**`ai_grid_policy_replacements`** (`platform` schema) — Predecessor → successor policy mapping within a release family.
-
-- Columns: `predecessor_policy_id` varchar(128)*, `successor_policy_id` varchar(128)*, `release_family` varchar(64)*, `created_at` timestamptz*
-- PK: `predecessor_policy_id`
-- Unique: `successor_policy_id`
-
-**`ai_grid_policy_dev_deployments`** (`platform` schema) — Records of development deployments of a policy version to specific tenants.
-
-- Columns: `id` uuid*, `policy_id` varchar(128)*, `policy_version` varchar(32)*, `target_tenant_ids_json` jsonb*, `test_note` text*, `deployed_by` varchar(255)*, `deployed_at` timestamptz*
-- PK: `id`
-
-### AI Grid: release governance and precision evidence
+### AI Grid: control objectives and relationships
 
 **`ai_grid_control_objectives`** (`platform` schema) — Control objective catalog (security and remediation intent, owner, lifecycle).
 
@@ -1748,105 +1704,6 @@ V112 also adds `assets.data_secrecy_years` smallint (0–100), the years the dat
 
 - Columns: `relationship_type` varchar(128)*, `source` varchar(64)*, `directional` boolean* = true, `lifecycle` varchar(32)* = 'ACTIVE', `description` text*
 - PK: `relationship_type`
-
-**`ai_grid_policy_release_decisions`** (`platform` schema) — `APPROVED`/`BLOCKED` decisions for a policy version, referencing the answer-key run and precision review, with package digest and revocation fields.
-
-- Columns: `id` uuid*, `policy_id` varchar(128)*, `policy_version` varchar(32)*, `decision` varchar(32)*, `answer_key_run_id` uuid, `precision_review_id` uuid, `reason` text*, `decided_by` varchar(255)*, `decided_at` timestamptz*, `package_digest` varchar(64), `revoked_at` timestamptz, `revoked_by` varchar(255), `revocation_reason` text, `approved_package_digest` varchar(128)
-- PK: `id`
-- FK: `answer_key_run_id` → `ai_grid_answer_key_runs.id`, `precision_review_id` → `ai_grid_precision_reviews.id`
-
-**`ai_grid_policy_release_bindings`** (`platform` schema) — Binds an approval decision to an approved package digest, distribution snapshot, and target tenants; can be revoked.
-
-- Columns: `id` uuid*, `approval_decision_id` uuid*, `policy_id` varchar(128)*, `policy_version` varchar(32)*, `approved_package_digest` varchar(128)*, `distribution_snapshot_json` jsonb*, `target_tenant_ids_json` jsonb*, `bound_by` varchar(255)*, `bound_at` timestamptz*, `state` varchar(32)* = 'ACTIVE', `revoked_at` timestamptz, `revoked_by` varchar(255), `revocation_reason` text
-- PK: `id`
-- Unique: `policy_id, policy_version, approved_package_digest`; `approval_decision_id`
-- FK: `approval_decision_id` → `ai_grid_policy_release_decisions.id`
-
-**`ai_grid_release_decisions`** (`platform` schema) — Release-level `APPROVED`/`BLOCKED` decisions with a gate snapshot.
-
-- Columns: `id` uuid*, `release_id` varchar(32)*, `decision` varchar(16)*, `gate_snapshot_json` jsonb*, `reason` text*, `decided_by` varchar(255)*, `decided_at` timestamptz*
-- PK: `id`
-
-**`ai_grid_release_gate_evidence`** (`platform` schema) — Gate evidence per release and gate code (status, reference, validity, material digest).
-
-- Columns: `id` uuid*, `release_id` varchar(32)*, `gate_code` varchar(96)*, `status` varchar(16)*, `evidence_reference` text*, `rationale` text*, `valid_until` timestamptz*, `recorded_by` varchar(255)*, `recorded_at` timestamptz*, `material_digest` varchar(64)
-- PK: `id`
-
-**`ai_grid_release_manifest_items`** (`platform` schema) — Policies/subjects included in a release manifest, by type, id, and version.
-
-- Columns: `release_id` varchar(32)*, `subject_type` varchar(32)*, `subject_id` varchar(128)*, `subject_version` varchar(32)*, `created_at` timestamptz*
-- PK: `release_id, subject_type, subject_id, subject_version`
-
-**`ai_grid_phase_1_preview_release`** (`platform` schema) — Single-row-per-release-family preview state: manifest digest, policy count, internal tenant, approved cohort.
-
-- Columns: `release_family` varchar(64)*, `manifest_digest` varchar(64)*, `total_policies` integer*, `state` varchar(32)* = 'PAUSED', `internal_tenant_id` uuid, `approved_cohort_json` jsonb* = '[]', `last_approved_cohort_json` jsonb* = '[]', `approved_by` varchar(255), `approved_at` timestamptz, `updated_at` timestamptz*
-- PK: `release_family`
-
-**`ai_grid_phase_1_preview_gate_evidence`** (`platform` schema) — Preview gate results keyed by `gate_key`.
-
-- Columns: `gate_key` varchar(64)*, `status` varchar(16)* = 'PENDING', `evidence_ref` varchar(1024), `results_json` jsonb* = '{}', `recorded_by` varchar(255), `recorded_at` timestamptz*
-- PK: `gate_key`
-
-**`ai_grid_phase_1_release_gate_evidence`** (`platform` schema) — Phase-1 release gate evidence history.
-
-- Columns: `id` uuid*, `gate_key` varchar(64)*, `status` varchar(16)*, `evidence_json` jsonb*, `recorded_by` varchar(255)*, `recorded_at` timestamptz*
-- PK: `id`
-
-**`ai_grid_answer_key_cases`** (`platform` schema) — Labeled expected outcomes (applicability, decision, finding) per policy version used to validate policies.
-
-- Columns: `id` uuid*, `environment_id` uuid*, `case_key` varchar(160)*, `scenario` varchar(32)*, `policy_id` varchar(128), `policy_version` varchar(32), `expected_applicability` varchar(32), `expected_decision` varchar(32), `expected_finding` boolean, `expected_json` jsonb*, `label_version` varchar(32)*, `rationale` text*, `evidence_reference` text*, `created_by` varchar(255)*, `created_at` timestamptz*
-- PK: `id`
-- Unique: `environment_id, case_key`
-- FK: `environment_id` → `ai_grid_answer_key_environments.id`
-
-**`ai_grid_answer_key_runs`** (`platform` schema) — Answer-key validation runs (catalog digest, matched/total cases, PASS/FAIL, provenance `EXTERNAL_ATTESTATION` or `PLATFORM_RUN_BOUND`).
-
-- Columns: `id` uuid*, `environment_id` uuid*, `catalog_digest` varchar(128)*, `status` varchar(32)*, `total_cases` integer*, `matched_cases` integer*, `executed_by` varchar(255)*, `started_at` timestamptz*, `completed_at` timestamptz*, `source_tenant_id` uuid, `source_run_id` uuid, `provenance_state` varchar(32)*
-- PK: `id`
-- FK: `environment_id` → `ai_grid_answer_key_environments.id`, `source_tenant_id` → `tenants.id`
-
-**`ai_grid_answer_key_results`** (`platform` schema) — Per-case result of an answer-key run: observed JSON, matched flag, mismatch reason.
-
-- Columns: `id` uuid*, `run_id` uuid*, `case_id` uuid*, `observed_json` jsonb*, `matched` boolean*, `mismatch_reason` text, `created_at` timestamptz*, `source_assessment_id` uuid, `source_decision_fingerprint` varchar(64)
-- PK: `id`
-- Unique: `run_id, case_id`
-- FK: `case_id` → `ai_grid_answer_key_cases.id`, `run_id` → `ai_grid_answer_key_runs.id`
-
-**`ai_grid_precision_reviews`** (`platform` schema) — Statistical precision reviews per policy version: sampling method, minimum sample size, true/false positives, precision and confidence bounds, bias review.
-
-- Columns: `id` uuid*, `policy_id` varchar(128)*, `policy_version` varchar(32)*, `population_definition` text*, `sampling_method` text*, `minimum_sample_size` integer*, `confidence_level` double precision*, `precision_threshold` double precision* = 0.95, `material_change_digest` varchar(128)*, `bias_status` varchar(32)* = 'PENDING', `bias_rationale` text, `bias_reviewed_by` varchar(255), `status` varchar(32)* = 'DRAFT', `resolved_positive_samples` integer* = 0, `true_positives` integer* = 0, `false_positives` integer* = 0, `precision_value` double precision, `confidence_lower` double precision, `confidence_upper` double precision, `finalized_at` timestamptz, `created_by` varchar(255)*, `created_at` timestamptz*, `label_set_version` varchar(32)*, `answer_key_run_id` uuid
-- PK: `id`
-- Unique: `policy_id, policy_version, material_change_digest`
-- FK: `answer_key_run_id` → `ai_grid_answer_key_runs.id`
-
-**`ai_grid_precision_samples`** (`platform` schema) — Samples drawn for a precision review, with observed outcome and provenance.
-
-- Columns: `id` uuid*, `review_id` uuid*, `sample_key` varchar(160)*, `provider` varchar(32)*, `resource_family` varchar(128)*, `severity` varchar(32)*, `observed_outcome` varchar(32)*, `predicted_finding` boolean*, `evidence_reference` text*, `created_at` timestamptz*, `source_tenant_id` uuid, `source_run_id` uuid, `source_assessment_id` uuid, `source_decision_fingerprint` varchar(128), `provenance_state` varchar(32)*
-- PK: `id`
-- Unique: `review_id, sample_key`; `review_id, source_assessment_id`
-- FK: `review_id` → `ai_grid_precision_reviews.id`, `source_tenant_id` → `tenants.id`
-
-**`ai_grid_precision_labels`** (`platform` schema) — Reviewer labels on precision samples.
-
-- Columns: `id` uuid*, `sample_id` uuid*, `reviewer` varchar(255)*, `label` varchar(32)*, `label_version` varchar(32)*, `rationale` text*, `evidence_reference` text*, `created_at` timestamptz*
-- PK: `id`
-- Unique: `sample_id, reviewer`
-- FK: `sample_id` → `ai_grid_precision_samples.id`
-
-**`ai_grid_precision_adjudications`** (`platform` schema) — Final adjudicated label for a sample.
-
-- Columns: `id` uuid*, `sample_id` uuid*, `final_label` varchar(32)*, `rationale` text*, `adjudicated_by` varchar(255)*, `created_at` timestamptz*
-- PK: `id`
-- Unique: `sample_id`
-- FK: `sample_id` → `ai_grid_precision_samples.id`
-
-**`ai_grid_correlation_precision_reviews`** (`platform` schema) — Precision reviews for correlation logic (sample size, accepted samples, precision vs threshold, reviewer).
-
-- Columns: `id` uuid*, `correlation_id` varchar(128)*, `correlation_version` varchar(32)*, `material_digest` varchar(128)*, `sample_size` integer*, `accepted_samples` integer*, `precision_value` double precision*, `precision_threshold` double precision*, `status` varchar(32)*, `evidence_reference` varchar(1024)*, `reviewed_by` varchar(255)*, `reviewed_at` timestamptz*
-- PK: `id`
-- Unique: `correlation_id, correlation_version, material_digest`
-- FK: `correlation_id, correlation_version` → `ai_grid_correlation_versions.correlation_id, version`
-
 
 ## Post-reset prerequisite storage and ownership
 
@@ -1888,7 +1745,7 @@ There are **two independent Flyway migration lines**, never applied by the same 
 
 Platform V35–V44 and tenant V97–V103 keep the numbers main first applied them under. The BOM/findings integration's migrations follow as platform V45–V51 (feed recovery, candidate evidence, full source fields) and tenant V104–V109 (BOM evaluation jobs, application component findings, finding automation). A December 16 merge had renumbered the applied ones; databases migrated with that numbering must be rebuilt.
 
-Current latest: platform `V53__ai_grid_agentcore_coverage.sql` and tenant `V114__crypto_library_override_versions.sql`, each following its own immutable V1 baseline. The next platform migration is V54 and the next tenant migration is V115. Tenant request compatibility is V114–V114. Startup/readiness also require the retained platform work structures, the V6 waiting-state constraint, the schedule-occurrence index and the reviewed-intelligence structures; this structural check does not certify deployed migration history or rollback compatibility.
+Current latest: platform `V57__simple_ai_policy_flow.sql` and tenant `V118__tenant_ai_policy_switch.sql`, each following its own immutable V1 baseline. The next platform migration is V58 and the next tenant migration is V119. Tenant request compatibility is V118–V118. Startup/readiness also require the retained platform work structures, the V6 waiting-state constraint, the schedule-occurrence index and the reviewed-intelligence structures; this structural check does not certify deployed migration history or rollback compatibility.
 
 **Rollout mechanics** (`TenantSchemaMigrationService.migrateAll()`, mirrored by `ProductionBootstrapCli` for the standalone production bootstrap path):
 1. Hold a Postgres advisory lock (`scout-tenant-schema-migrator` / `scout-production-bootstrap`, 30s timeout) so only one migration run proceeds at a time.

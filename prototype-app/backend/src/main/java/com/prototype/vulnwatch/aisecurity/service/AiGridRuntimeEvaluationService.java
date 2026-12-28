@@ -63,7 +63,7 @@ public class AiGridRuntimeEvaluationService {
             LOG.debug(AiRuntimeScope.REASON);
             return 0;
         }
-        List<RuntimePolicy> policies = loadRuntimePolicies(tenant);
+        List<RuntimePolicy> policies = loadRuntimePolicies();
         if (policies.isEmpty()) return 0;
         Map<String, String> selections = loadSelections();
         Map<String, Map<String, Object>> parameters = loadParameters();
@@ -76,10 +76,10 @@ public class AiGridRuntimeEvaluationService {
         boolean findingChanged = false;
         int evaluated = 0;
         for (RuntimePolicy policy : policies) {
-            String selection = selections.getOrDefault(policy.id(), policy.defaultSelection());
+            String selection = selections.getOrDefault(policy.id(), "ENABLED");
             // PREVIEW and DISABLED stay inert until a tenant explicitly overrides them, so a new
             // runtime package never evaluates or opens findings on distribution alone.
-            if (!"ENABLED".equals(selection) && !"REQUIRED".equals(selection)) continue;
+            if (!"ENABLED".equals(selection)) continue;
             evaluated++;
             List<String> providers = isAnyProvider(policy.provider())
                     ? runtimeProviders(windowStart) : List.of(policy.provider());
@@ -523,26 +523,20 @@ public class AiGridRuntimeEvaluationService {
 
     // ------------------------------------------------------------------ reads
 
-    private List<RuntimePolicy> loadRuntimePolicies(Tenant tenant) {
+    private List<RuntimePolicy> loadRuntimePolicies() {
         return jdbc.query("""
-                select distinct on (p.policy_id)
-                       p.policy_id, p.version, p.name, p.severity, p.provider, p.reason_code,
-                       p.evaluation_mode, p.evaluation_definition_json::text definition,
-                       coalesce(d.default_selection, p.default_selection) default_selection
+                select p.policy_id, p.version, p.name, p.severity, p.provider, p.reason_code,
+                       p.evaluation_mode, p.evaluation_definition_json::text definition
                   from platform.ai_grid_policy_versions p
-                  join platform.ai_grid_policy_distribution d
-                    on d.policy_id = p.policy_id and d.available = true
+                  join platform.ai_grid_policy_distribution d on d.policy_id = p.policy_id and not d.paused
                  where p.evaluation_mode in ('RUNTIME_FACTS', 'RUNTIME_SEQUENCE', 'RUNTIME_AGGREGATE',
                                              'RUNTIME_COVERAGE')
-                   and p.lifecycle in ('VALIDATED', 'APPROVED', 'PUBLISHED', 'CANARY')
-                   and platform.ai_grid_policy_visible_to_tenant(
-                           d.available, d.rollout_stage, d.canary_tenant_ids_json, cast(:tenantId as uuid))
-                 order by p.policy_id, p.published_at desc nulls last, p.version desc
-                """, Map.of("tenantId", tenant.getId().toString()), (rs, n) -> new RuntimePolicy(
+                   and p.lifecycle = 'PUBLISHED'
+                 order by p.policy_id
+                """, (rs, n) -> new RuntimePolicy(
                 rs.getString("policy_id"), rs.getString("version"), rs.getString("name"),
                 rs.getString("severity"), rs.getString("provider"), rs.getString("reason_code"),
-                rs.getString("evaluation_mode"), tree(rs.getString("definition")),
-                rs.getString("default_selection")));
+                rs.getString("evaluation_mode"), tree(rs.getString("definition"))));
     }
 
     private Map<String, List<String>> loadRequiredCapabilities(List<RuntimePolicy> policies) {
@@ -899,11 +893,10 @@ public class AiGridRuntimeEvaluationService {
     }
 
     record RuntimePolicy(String id, String version, String name, String severity, String provider,
-                         String reasonCode, String evaluationMode, JsonNode definition,
-                         String defaultSelection) {
+                         String reasonCode, String evaluationMode, JsonNode definition) {
         RuntimePolicy withProvider(String value) {
             return new RuntimePolicy(id, version, name, severity, value, reasonCode,
-                    evaluationMode, definition, defaultSelection);
+                    evaluationMode, definition);
         }
     }
     record RuntimeField(String sourceTable, String sourceColumn, String valueType, boolean physicalColumn) { }

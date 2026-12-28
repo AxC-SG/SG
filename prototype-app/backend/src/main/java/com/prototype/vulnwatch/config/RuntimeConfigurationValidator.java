@@ -41,7 +41,6 @@ public class RuntimeConfigurationValidator {
         for (String property : new String[] {
                 "app.test-personas.enabled", "app.tenancy.allow-header-tenant-selection",
                 "app.cmdb.sccm.mock-mode", "app.security.bootstrap.platform-owners.enabled",
-                "app.ai-security.grid.demo-auto-publish-bundled-policies",
                 "app.demo.synchronous-tenant-provisioning-enabled", "app.schema-migration.enabled",
                 "spring.flyway.enabled"}) {
             if (environment.getProperty(property, Boolean.class, false)) {

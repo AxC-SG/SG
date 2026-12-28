@@ -16,6 +16,7 @@ import type {
   PolicyScopeCondition,
   PolicyScopeMode,
 } from '../features/ai-security/types';
+import { usePolicySwitch } from '../features/ai-security/usePolicySwitch';
 import { timeAgo } from '../lib/time';
 
 const SEVERITY_RANK: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
@@ -245,13 +246,9 @@ export function AiPolicyDetailPage({ policyId }: { policyId: string }) {
     queryKey: ['ai-security-findings-for-policy', policyId],
     queryFn: () => api.listAiSecurityFindings(policyId, undefined, 0, 200),
   });
-  const mutation = useMutation({
-    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => api.updateAiGridPolicySelection(id, enabled ? 'ENABLED' : 'DISABLED'),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['ai-security-policies'] });
-      void queryClient.invalidateQueries({ queryKey: ['ai-grid-policies'] });
-    },
-  });
+  // The switch is an admin's; analysts keep scope, exceptions and parameters.
+  const canSwitch = hasRole(actor, 'TENANT_ADMIN') || hasRole(actor, 'PLATFORM_OWNER');
+  const policySwitch = usePolicySwitch();
 
   const policyMetadata: AiGridPolicy | null = policyMetadataQuery.data?.find((item) => item.policyId === policyId) ?? null;
   const nativeKinds = parseJsonArray(policyMetadata?.nativeKindsJson);
@@ -265,9 +262,8 @@ export function AiPolicyDetailPage({ policyId }: { policyId: string }) {
     requiredResourceFamilies: [],
     description: `${policyMetadata.provider} governed AI security policy evaluated with ${policyMetadata.evaluationMode}.`,
     remediation: 'Review the policy evidence and remediate any failing control objective.',
-    available: true,
     enabled: policyMetadata.selection !== 'DISABLED',
-    openFindings: 0,
+    openFindings: policyMetadata.openFindings,
     lifetimeFindings: 0,
     lastEvaluatedAt: null,
     decisionCoverage: 0,
@@ -276,7 +272,6 @@ export function AiPolicyDetailPage({ policyId }: { policyId: string }) {
     evaluatedArtifacts: 0,
     noDecisionCount: 0,
     lifecycle: policyMetadata.lifecycle,
-    inactiveReason: null,
   } : null);
   usePageHeader(policy ? { title: policy.name } : null);
   const allFindings = React.useMemo(() => findingsQuery.data?.items ?? [], [findingsQuery.data?.items]);
@@ -463,13 +458,14 @@ export function AiPolicyDetailPage({ policyId }: { policyId: string }) {
           <input
             type="checkbox"
             checked={policy.enabled}
-            disabled={!canManage || mutation.isPending || policy.lifecycle === 'DEPRECATED'}
-            onChange={(event) => mutation.mutate({ id: policy.id, enabled: event.target.checked })}
+            disabled={!canSwitch || policySwitch.pendingId != null}
+            onChange={(event) => policySwitch.request({ id: policy.id, name: policy.name, openFindings: policy.openFindings }, event.target.checked)}
           />
-          <span>{policy.lifecycle === 'DEPRECATED' ? 'Deprecated · inactive' : policy.enabled ? 'Enabled' : 'Disabled'}</span>
+          <span>{policy.enabled ? 'On' : 'Off'}</span>
         </label>
       </div>
-      {mutation.isError ? <p className="notice error" role="alert">The policy could not be {mutation.variables?.enabled ? 'enabled' : 'disabled'}. Its previous state is unchanged.</p> : null}
+      {policySwitch.notice}
+      {policySwitch.dialog}
 
       <div className="cvd2-tab-bar">
         <button type="button" className={`cvd2-tab${tab === 'overview' ? ' active' : ''}`} onClick={() => setTab('overview')}>
@@ -494,7 +490,7 @@ export function AiPolicyDetailPage({ policyId }: { policyId: string }) {
                 <div className="cvd-ov-left">
                   <div className="cvd-ov-meta">
                     <span className={`cvd-status-pill ${policy.enabled ? 'cvd-status-ok' : 'cvd-status-neutral'}`}>
-                      {policy.lifecycle === 'DEPRECATED' ? 'Deprecated · inactive' : policy.enabled ? 'Enabled' : 'Disabled'}
+                      {policy.enabled ? 'On' : 'Off'}
                     </span>
                     {policy.lastEvaluatedAt && (
                       <span className="cvd-ov-meta-eval">· Last evaluated {formatDate(policy.lastEvaluatedAt)}</span>
@@ -628,13 +624,12 @@ export function AiPolicyDetailPage({ policyId }: { policyId: string }) {
             <div className="cvd2-overview-body ai-policy-governance">
               <div className="cvd2-overview-main">
                 <div className="cvd2-panel">
-                  <div className="cvd2-panel-hdr">Governance boundary</div>
+                  <div className="cvd2-panel-hdr">Policy version</div>
                   <div className="cvd-tech-attrs">
-                    <div className="cvd-tech-attr"><span className="cvd-tech-attr-label">Platform baseline</span><span className="cvd-tech-attr-value">{configuration.governance.platformPolicyVersion ?? '—'} · {formatLabel(configuration.governance.platformLifecycle ?? '—')}</span></div>
-                    <div className="cvd-tech-attr"><span className="cvd-tech-attr-label">Tenant state</span><span className="cvd-tech-attr-value">{formatLabel(configuration.governance.configurationSource)}</span></div>
-                    <div className="cvd-tech-attr"><span className="cvd-tech-attr-label">Tenant configuration</span><span className="cvd-tech-attr-value">{configuration.governance.tenantConfigurable ? 'Permitted by platform' : 'Platform controlled'}</span></div>
+                    <div className="cvd-tech-attr"><span className="cvd-tech-attr-label">Live version</span><span className="cvd-tech-attr-value">{configuration.governance.platformPolicyVersion ?? '—'} · {formatLabel(configuration.governance.platformLifecycle ?? '—')}</span></div>
+                    <div className="cvd-tech-attr"><span className="cvd-tech-attr-label">This workspace</span><span className="cvd-tech-attr-value">{policy.enabled ? 'On' : 'Off'}</span></div>
                   </div>
-                  <p className="panel-caption">The platform owns the policy definition and release lifecycle. This tenant can configure scope, exceptions, and parameters only when the platform permits it.</p>
+                  <p className="panel-caption">New versions apply automatically. Scope, exceptions and parameters set here are kept.</p>
                 </div>
                 <div className="cvd2-panel">
                   <div className="cvd2-panel-hdr">Scope · which AI inventory this policy evaluates</div>

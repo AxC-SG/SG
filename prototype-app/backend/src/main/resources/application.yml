@@ -115,9 +115,8 @@ app:
       retry-backoff-ms: ${APP_AI_SECURITY_COPILOT_RETRY_BACKOFF_MS:250}
     grid:
       enabled: ${APP_AI_GRID_ENABLED:true}
-      # Demo-only convenience: publish the source-controlled bundled catalog to all
-      # active tenants at startup. Governance APIs remain enabled and this is off by default.
-      demo-auto-publish-bundled-policies: ${APP_AI_GRID_DEMO_AUTO_PUBLISH_BUNDLED_POLICIES:false}
+      # Also run draft policies. On only in development environments (today the lab); released policies always run.
+      include-draft-policies: ${APP_AI_GRID_INCLUDE_DRAFT_POLICIES:false}
     aws:
       max-concurrent: ${APP_AI_SECURITY_AWS_MAX_CONCURRENT:2}
       admission-timeout-seconds: ${APP_AI_SECURITY_AWS_ADMISSION_TIMEOUT_SECONDS:30}
@@ -223,8 +222,8 @@ app:
     default-schema: ${APP_DEFAULT_TENANT_SCHEMA:tenant_default}
     enforce-schema-version: ${APP_ENFORCE_TENANT_SCHEMA_VERSION:false}
     # Defaults must equal TenantSchemaCompatibility; MigrationCatalogTest fails when they drift.
-    minimum-compatible-schema-version: ${APP_MINIMUM_TENANT_SCHEMA_VERSION:117}
-    maximum-compatible-schema-version: ${APP_MAXIMUM_TENANT_SCHEMA_VERSION:117}
+    minimum-compatible-schema-version: ${APP_MINIMUM_TENANT_SCHEMA_VERSION:118}
+    maximum-compatible-schema-version: ${APP_MAXIMUM_TENANT_SCHEMA_VERSION:118}
   test-personas:
     enabled: ${APP_TEST_PERSONAS_ENABLED:false}
     token-ttl-minutes: ${APP_TEST_PERSONA_TOKEN_TTL_MINUTES:60}
