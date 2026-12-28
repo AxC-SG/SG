@@ -1,7 +1,7 @@
 package com.prototype.vulnwatch.aisecurity.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -10,7 +10,6 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.migration.PackagedMigrationCatalog;
-import com.prototype.vulnwatch.service.AuditEventService;
 import com.prototype.vulnwatch.service.TenantSchemaExecutionService;
 import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
 import java.sql.Connection;
@@ -61,7 +60,7 @@ class AiGridPolicyPortfolioPostgresIntegrationTest {
             when(execution.run(any(Tenant.class), any(Supplier.class)))
                     .thenAnswer(invocation -> invocation.getArgument(1, Supplier.class).get());
             AiGridPolicyPortfolioService service = new AiGridPolicyPortfolioService(
-                    jdbc, new ObjectMapper(), mock(AuditEventService.class), execution);
+                    jdbc, new ObjectMapper(), execution);
             Tenant tenant = new Tenant(); tenant.setId(TENANT_ID); tenant.setSchemaName("tenant_default");
 
             assertEquals(java.util.Set.of("OWASP_AGENTIC_TOP_10", "OWASP_GENAI_LLM_TOP_10"), service.frameworks().stream()
@@ -74,30 +73,6 @@ class AiGridPolicyPortfolioPostgresIntegrationTest {
                          else '[]'::jsonb end) m
                      where m->>'framework' not like 'OWASP%'
                     """, Map.of(), Integer.class));
-            assertEquals(0, jdbc.queryForObject("""
-                    select count(*) from platform.ai_grid_policy_distribution d
-                      join platform.ai_grid_policy_versions p on p.policy_id=d.policy_id and p.version=d.pinned_version
-                     where d.available and d.approved_package_digest is not null
-                       and (d.approved_package_digest <> p.package_digest
-                            or not platform.ai_grid_approved_decision_matches(d.policy_id, d.pinned_version,
-                                d.approved_package_digest, d.release_decision_id))
-                    """, Map.of(), Integer.class));
-            var shippingService = new AiGridPolicyShippingStatusService(jdbc, new ObjectMapper());
-            var shipping = shippingService.status();
-            assertEquals(69, shipping.digestMatchedPolicies());
-            // Every live approval so far came from a migration or the package compiler, and 26 live rules still carry
-            // the generated placeholder text, so release stays blocked.
-            java.util.List<String> placeholder = shippingService.placeholderTextPolicies();
-            assertEquals(java.util.List.of("41 available rules have no reviewed approval (answer-key run and precision review)",
-                    placeholder.size() + " available rules have placeholder control text or no owner"), shipping.blockers());
-            assertEquals(26, placeholder.size(), () -> "Live rules with placeholder text: " + placeholder);
-            assertTrue(placeholder.containsAll(java.util.List.of("AGCF-XSP-004", "AGCF-AGT-004", "AGCF-MDL-003")));
-            assertFalse(placeholder.contains("AGCF-AGT-001"), "A live rule with real text and an owner does not block");
-            // A live rule with real text but no owner blocks release too.
-            jdbc.update("update platform.ai_grid_policy_versions set governance_owner=null where policy_id='AGCF-AGT-001' and lifecycle='PUBLISHED'", Map.of());
-            assertTrue(shippingService.placeholderTextPolicies().contains("AGCF-AGT-001"));
-            jdbc.update("update platform.ai_grid_policy_versions set governance_owner='AI Grid Security' where policy_id='AGCF-AGT-001' and lifecycle='PUBLISHED'", Map.of());
-            assertFalse(shippingService.placeholderTextPolicies().contains("AGCF-AGT-001"));
             var withoutEpoch = service.frameworkCoverage(tenant, "OWASP_GENAI_LLM_TOP_10", "2026", null);
             assertEquals(java.util.List.of("NO_COVERAGE_EPOCH"), withoutEpoch.blockers());
             assertTrue(withoutEpoch.controls().stream().filter(control -> control.mappedPolicies() > 0)
@@ -109,8 +84,9 @@ class AiGridPolicyPortfolioPostgresIntegrationTest {
             assertEquals("EFFECTIVE", control(service, tenant, mapping, epoch).coverageStatus());
             updateReadiness(connection, epoch, "ENABLED", "PARTIAL", 0);
             assertEquals("PARTIAL", control(service, tenant, mapping, epoch).coverageStatus());
-            updateReadiness(connection, epoch, "PREVIEW", "READY", 1);
-            assertEquals("PREVIEW", control(service, tenant, mapping, epoch).coverageStatus());
+            // A policy the tenant turned off covers nothing.
+            updateReadiness(connection, epoch, "DISABLED", "READY", 1);
+            assertNotEquals("EFFECTIVE", control(service, tenant, mapping, epoch).coverageStatus());
         }
     }
 
@@ -124,10 +100,9 @@ class AiGridPolicyPortfolioPostgresIntegrationTest {
         try (Statement statement = connection.createStatement(); ResultSet rs = statement.executeQuery("""
                 select p.policy_id,p.version,m->>'framework',m->>'frameworkVersion',m->>'controlId'
                   from platform.ai_grid_policy_versions p
-                  join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id and d.pinned_version=p.version
+                  join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id and not d.paused
                   cross join lateral jsonb_array_elements(p.framework_mappings_json) m
-                 where p.release_family in ('AGCF_PHASE_1','AGCF_PHASE_2') and d.available=true
-                   and d.rollout_stage='GENERAL_AVAILABILITY'
+                 where p.lifecycle='PUBLISHED'
                    and m->>'framework'='OWASP_GENAI_LLM_TOP_10'
                  order by p.policy_id limit 1
                 """)) {

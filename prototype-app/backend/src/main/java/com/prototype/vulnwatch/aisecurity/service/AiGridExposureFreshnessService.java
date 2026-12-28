@@ -56,10 +56,11 @@ public class AiGridExposureFreshnessService {
                             Map.of("tenantId", tenant.getId()), rs -> null);
                     Integer stale = jdbc.queryForObject("""
                             select count(*) from ai_grid_exposure_paths p where p.state='VALIDATED_EXPOSURE'
+                              and p.correlation_id not in %s
                               and exists (select 1 from ai_grid_exposure_observations o
                                    where o.exposure_path_id=p.id and o.coverage_epoch_id=p.last_complete_epoch_id
                                      and o.temporal_valid_until is not null and o.temporal_valid_until<now())
-                            """, Map.of(), Integer.class);
+                            """.formatted(AiGridPolicyResolution.inactiveCorrelations()), Map.of(), Integer.class);
                     AiGridCoverageService.CurrentState current = coverage.currentState();
                     if (stale != null && stale > 0 && current != null) {
                         UUID epochId = coverage.refreshCurrent(tenant, current.triggerRunId());

@@ -71,10 +71,9 @@ public class AiGridAssessmentService {
 
     private AssessmentSummary evaluateIsolated(Tenant tenant, UUID runId, Set<String> filter,
                                                boolean current, Runnable deliveryGuard) {
-        List<String> policyIds = jdbc.query("select policy_id from " + AiGridPolicyResolution.versions(":tenantId")
+        List<String> policyIds = jdbc.query("select policy_id from " + AiGridPolicyResolution.enabled()
                 + " p where policy_id not in ('AI_GUARDRAIL_CONFIGURATION_CHANGED_AFTER_APPROVAL',"
-                + "'AI_ARTIFACT_DIGEST_CHANGED_AFTER_APPROVAL') order by policy_id",
-                Map.of("tenantId", tenant.getId()), (rs, row) -> rs.getString(1));
+                + "'AI_ARTIFACT_DIGEST_CHANGED_AFTER_APPROVAL') order by policy_id", (rs, row) -> rs.getString(1));
         int subjects = 0;
         int evaluated = 0;
         List<PolicyFailure> failures = new ArrayList<>();
@@ -93,8 +92,8 @@ public class AiGridAssessmentService {
                            and (jsonb_array_length(p.native_kinds_json)=0
                                 or jsonb_exists(p.native_kinds_json,b.content_json->>'nativeKind'))
                         """.formatted(current ? "(" + AiGridCurrentEvidence.MANIFESTS + ")" : "ai_grid_snapshot_manifests",
-                        AiGridPolicyResolution.versions(":tenantId")),
-                        new MapSqlParameterSource().addValue("tenantId", tenant.getId()).addValue("policyId", policyId)
+                        AiGridPolicyResolution.enabled()),
+                        new MapSqlParameterSource().addValue("policyId", policyId)
                                 .addValue("runId", runId).addValue("current", current), Integer.class);
                 if (current) isolated.executeWithoutResult(status -> {
                     lockTenant(tenant);
@@ -131,37 +130,7 @@ public class AiGridAssessmentService {
                 });
             }
         }
-        if (current) evaluatePreviews(tenant, runId, filter, deliveryGuard);
         return new AssessmentSummary(evaluated, subjects, List.copyOf(failures));
-    }
-
-    /** Previews run after live rules; a broken preview is audited and never changes the live outcome. */
-    private void evaluatePreviews(Tenant tenant, UUID runId, Set<String> filter, Runnable deliveryGuard) {
-        for (Policy preview : loadPreviewPolicies(tenant)) {
-            if (filter != null && !filter.isEmpty() && !filter.contains(preview.id())) continue;
-            try {
-                isolated.executeWithoutResult(status -> {
-                    lockTenant(tenant);
-                    deliveryGuard.run();
-                    Instant startedAt = Instant.now();
-                    evaluatePolicies(tenant, runId, Set.of(preview.id()), List.of(preview), true);
-                    // A resource that is gone or no longer matches must not keep its old result.
-                    jdbc.update("delete from ai_grid_preview_results where preview_id=:id and evaluated_at<:startedAt",
-                            Map.of("id", preview.previewId(), "startedAt", Timestamp.from(startedAt)));
-                });
-            } catch (RuntimeException error) {
-                if (error instanceof AiGridAssessmentWorker.LeaseLostException) throw error;
-                isolated.executeWithoutResult(status -> {
-                    lockTenant(tenant);
-                    deliveryGuard.run();
-                    // No result is better than an out-of-date one that looks like a pass.
-                    jdbc.update("delete from ai_grid_preview_results where preview_id=:id", Map.of("id", preview.previewId()));
-                    audit.recordExplicitActor(tenant.getId(), "ai-grid-assessment", "SYSTEM",
-                            "ai_grid.policy.preview_failed", "ai_security_policy", preview.id(),
-                            json(PolicyFailure.from(preview.id(), error)), "FAILURE");
-                });
-            }
-        }
     }
 
     void lockTenant(Tenant tenant) {
@@ -185,13 +154,13 @@ public class AiGridAssessmentService {
                     selection,applicability,evidence_readiness,decision,reason_code,missing_evidence_json,
                     input_facts_json,fingerprint,evaluation_as_of,decision_fingerprint)
                 select :id,:tenantId,:runId,p.policy_id,p.version,'POLICY',:subjectId,
-                    case when s.configuration_source='TENANT_OVERRIDE' then s.selection else p.resolved_default_selection end,
+                    'ENABLED',
                     'APPLICABLE','COLLECTION_ERROR','ERROR','POLICY_EVALUATION_ERROR','["POLICY_EVALUATION_ERROR"]'::jsonb,
                     '{}'::jsonb,:fingerprint,now(),:fingerprint
-                  from %s p left join ai_grid_policy_selections s on s.policy_id=p.policy_id where p.policy_id=:policyId
+                  from %s p where p.policy_id=:policyId
                 on conflict(tenant_id,run_id,policy_id,subject_type,subject_id,fingerprint) do update set
                     decision='ERROR',reason_code='POLICY_EVALUATION_ERROR',evaluated_at=now(),evaluation_as_of=now()
-                """.formatted(AiGridPolicyResolution.versions(":tenantId")),
+                """.formatted(AiGridPolicyResolution.enabled()),
                 new MapSqlParameterSource().addValue("id",UUID.randomUUID()).addValue("tenantId",tenant.getId())
                 .addValue("runId",runId).addValue("policyId",failure.policyId()).addValue("fingerprint",fingerprint)
                 .addValue("subjectId",UUID.nameUUIDFromBytes(failure.policyId().getBytes(StandardCharsets.UTF_8))));
@@ -199,12 +168,10 @@ public class AiGridAssessmentService {
                 "ai_security_policy", failure.policyId(), json(failure), "FAILURE");
     }
 
-    void withdrawPolicy(Tenant tenant,String policyId) { findings.closeForPolicy(tenant,policyId); }
-
     public void preflight(Tenant tenant, String policyId, Map<String, Object> proposedParameters) {
         try {
-            Policy policy = loadPublishedPolicies(tenant, Set.of(policyId)).stream().findFirst().orElseThrow(
-                    () -> new IllegalArgumentException("Distributed policy is unavailable"));
+            Policy policy = loadPolicies(Set.of(policyId), AiGridPolicyResolution.live()).stream().findFirst().orElseThrow(
+                    () -> new IllegalArgumentException("The policy is not live"));
             if (!"CORRELATION_PATH".equals(policy.evaluationMode())) {
                 predicates.validate(policy.predicate());
                 if ("DIRECT_RELATIONSHIP".equals(policy.evaluationMode())) {
@@ -250,7 +217,7 @@ public class AiGridAssessmentService {
     }
 
     private int evaluatePolicyRun(Tenant tenant, UUID runId, Set<String> policyIds, boolean current) {
-        return evaluatePolicies(tenant, runId, policyIds, loadPublishedPolicies(tenant, policyIds), current);
+        return evaluatePolicies(tenant, runId, policyIds, loadPolicies(policyIds, AiGridPolicyResolution.enabled()), current);
     }
 
     private int evaluatePolicies(Tenant tenant, UUID runId, Set<String> policyIds, List<Policy> policies,
@@ -266,7 +233,6 @@ public class AiGridAssessmentService {
         Map<String, ScopeConfig> scopes = loadScopes(policyIds);
         Map<String, Map<String, String>> overrides = loadOverrides();
         Map<String, Map<String, Object>> parameters = loadParameters(policyIds);
-        Map<String, String> selections = loadSelections();
         Map<AiGridCapabilityService.CapabilityKey, AiGridCapabilityService.CapabilityState> capabilityIndex = current ? capabilities.latestIndex() : capabilities.forRun(runId);
         List<Artifact> artifacts = jdbc.query("""
                 select distinct on (m.artifact_id)
@@ -311,7 +277,7 @@ public class AiGridAssessmentService {
                 assessedSubjects++;
                 findingChanged |= evaluateSubject(tenant, current ? artifact.sourceRunId() : runId, evaluationAsOf, policy, artifact,
                         scopes.getOrDefault(policy.id(), ScopeConfig.all()),
-                        selections.getOrDefault(policy.id(), policy.defaultSelection()), cache,
+                        cache,
                         overrides.getOrDefault(policy.id(), Map.of()),
                         effectiveParameters, capabilityIndex);
             }
@@ -322,19 +288,19 @@ public class AiGridAssessmentService {
 
     private boolean evaluateSubject(Tenant tenant, UUID runId, Instant evaluationAsOf,
                                     Policy policy, Artifact artifact, ScopeConfig policyScope,
-                                    String selection, RunEvaluationCache cache,
+                                    RunEvaluationCache cache,
                                     Map<String, String> overrides, Map<String, Object> parameters,
                                     Map<AiGridCapabilityService.CapabilityKey, AiGridCapabilityService.CapabilityState> capabilityIndex) {
-        boolean live = cache.current && policy.previewId() == null;
+        boolean live = cache.current;
         boolean inScope = AiSecurityPolicyScopeMatcher.isInScope(policyScope,
                 new ArtifactScopeFacts(artifact.provider(), artifact.region(), artifact.accountId(),
                         artifact.artifactType(), artifact.nativeKind(), artifact.name()),
                 overrides.get(artifact.id().toString()));
         if (!inScope) {
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
-                    policy, artifact, "DISABLED", "NOT_APPLICABLE", "READY", "NO_DECISION",
+                    policy, artifact, "NOT_APPLICABLE", "READY", "NO_DECISION",
                     "OUT_OF_SCOPE", List.of(), Map.of());
-            return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
+            return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.closeOutsideScope(tenant, result);
         }
         List<String> artifactCapabilities = capabilitiesFor(policy.requiredCapabilities(), policy.evaluationDefinition(),
                 artifact.nativeKind());
@@ -342,7 +308,7 @@ public class AiGridAssessmentService {
                 artifact.region(), artifactCapabilities, evaluationAsOf);
         if (!capabilityGaps.isEmpty()) {
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
-                    policy, artifact, selection, "APPLICABLE", "CAPABILITY_UNAVAILABLE", "NO_DECISION",
+                    policy, artifact, "APPLICABLE", "CAPABILITY_UNAVAILABLE", "NO_DECISION",
                     "CAPABILITY_UNAVAILABLE", capabilityGaps, Map.of());
             if (live) upsertGap(tenant, runId, artifact.id(), policy.id(), "CAPABILITY_UNAVAILABLE", capabilityGaps,
                     capabilities.remediation(artifactCapabilities));
@@ -354,7 +320,7 @@ public class AiGridAssessmentService {
         if (!unset.isEmpty()) {
             List<String> missing = unset.stream().map(key -> "parameter:" + key + ":NOT_CONFIGURED").toList();
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf, policy, artifact,
-                    selection, "APPLICABLE", "MISSING_FACTS", "NO_DECISION", "PARAMETER_NOT_CONFIGURED", missing, Map.of());
+                    "APPLICABLE", "MISSING_FACTS", "NO_DECISION", "PARAMETER_NOT_CONFIGURED", missing, Map.of());
             if (live) upsertGap(tenant, runId, artifact.id(), policy.id(), "MISSING_FACTS", missing,
                     "Set this rule's required settings and reassess");
             return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
@@ -367,7 +333,7 @@ public class AiGridAssessmentService {
                 : marker.asText("");
         if (!onlyWith.isEmpty() && !availableFacts.containsKey(onlyWith)) {
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf, policy, artifact,
-                    selection, "NOT_APPLICABLE", "READY", "NOT_APPLICABLE", "OUTSIDE_RULE_SCOPE", List.of(), Map.of());
+                    "NOT_APPLICABLE", "READY", "NOT_APPLICABLE", "OUTSIDE_RULE_SCOPE", List.of(), Map.of());
             if (live) resolveGap(tenant, artifact.id(), policy.id());
             return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
         }
@@ -401,7 +367,7 @@ public class AiGridAssessmentService {
             String decision = factIssues.stream().anyMatch(issue -> "ERROR".equals(issue.kind()))
                     ? "ERROR" : "NO_DECISION";
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
-                    policy, artifact, selection, "APPLICABLE", readiness,
+                    policy, artifact, "APPLICABLE", readiness,
                     decision, decision.equals("ERROR") ? "FACT_COLLECTION_ERROR" : readiness, missing, evidence);
             if (live) upsertGap(tenant, runId, artifact.id(), policy.id(), gapState(readiness), missing);
             return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
@@ -414,7 +380,7 @@ public class AiGridAssessmentService {
                 : cache.directEvidence(artifact.id(), relationshipTypes(policy), evaluationAsOf);
         if (relationships.status() == AiGridGraphEvidenceResolver.Status.ABSENT) {
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
-                    policy, artifact, selection, "NOT_APPLICABLE", "READY",
+                    policy, artifact, "NOT_APPLICABLE", "READY",
                     "NOT_APPLICABLE", "REQUIRED_RELATIONSHIP_ABSENT", relationships.issues(), Map.of());
             if (live) resolveGap(tenant, artifact.id(), policy.id());
             return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
@@ -422,7 +388,7 @@ public class AiGridAssessmentService {
         if (relationships.status() == AiGridGraphEvidenceResolver.Status.STALE) {
             List<String> missing = relationships.issues().stream().map(type -> "relationship:" + type + ":STALE").toList();
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
-                    policy, artifact, selection, "APPLICABLE", "STALE", "NO_DECISION",
+                    policy, artifact, "APPLICABLE", "STALE", "NO_DECISION",
                     "STALE_RELATIONSHIP_EVIDENCE", missing, Map.of());
             if (live) upsertGap(tenant, runId, artifact.id(), policy.id(), "STALE_EVIDENCE", missing);
             return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
@@ -431,7 +397,7 @@ public class AiGridAssessmentService {
                 relationships.relationships(), evidence);
         if (direct != null && !"READY".equals(direct.readiness())) {
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
-                    policy, artifact, selection, "APPLICABLE", direct.readiness(), direct.decision(),
+                    policy, artifact, "APPLICABLE", direct.readiness(), direct.decision(),
                     direct.reason(), direct.missing(), evidence);
             if (live) upsertGap(tenant, runId, artifact.id(), policy.id(), gapState(direct.readiness()), direct.missing());
             return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
@@ -442,13 +408,13 @@ public class AiGridAssessmentService {
             if (reaches == null) {
                 List<String> missing = List.of("fact:" + reach.path("fact").asText() + ":MISSING");
                 AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf, policy, artifact,
-                        selection, "APPLICABLE", "MISSING_FACTS", "NO_DECISION", "EVIDENCE_INCOMPLETE", missing, evidence);
+                        "APPLICABLE", "MISSING_FACTS", "NO_DECISION", "EVIDENCE_INCOMPLETE", missing, evidence);
                 if (live) upsertGap(tenant, runId, artifact.id(), policy.id(), "MISSING_FACTS", missing);
                 return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
             }
             if (!reaches) {
                 AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf, policy, artifact,
-                        selection, "NOT_APPLICABLE", "READY", "NOT_APPLICABLE", "OUTSIDE_RULE_SCOPE", List.of(), evidence);
+                        "NOT_APPLICABLE", "READY", "NOT_APPLICABLE", "OUTSIDE_RULE_SCOPE", List.of(), evidence);
                 if (live) resolveGap(tenant, artifact.id(), policy.id());
                 return live && !"SUPERSEDED".equals(result.reasonCode())
                         && findings.closeOutsideScope(tenant, result);
@@ -459,15 +425,15 @@ public class AiGridAssessmentService {
                 && !evaluatePredicate(rule.path("passRequires"), predicateFacts, parameters, evaluationAsOf)) {
             List<String> missing = List.of("evidence:INCOMPLETE");
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf, policy, artifact,
-                    selection, "APPLICABLE", "MISSING_FACTS", "NO_DECISION", "EVIDENCE_INCOMPLETE", missing, evidence);
+                    "APPLICABLE", "MISSING_FACTS", "NO_DECISION", "EVIDENCE_INCOMPLETE", missing, evidence);
             if (live) upsertGap(tenant, runId, artifact.id(), policy.id(), "MISSING_FACTS", missing);
             return live && !"SUPERSEDED".equals(result.reasonCode()) && findings.reconcile(tenant, result);
         }
-        String coveredBy = failure ? coveredBy(tenant, policy, artifact, rule.path("coveredBy"), availableFacts,
+        String coveredBy = failure ? coveredBy(artifact, rule.path("coveredBy"), availableFacts,
                 parameters, evaluationAsOf, cache) : null;
         if (coveredBy != null) {
             AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf, policy, artifact,
-                    selection, "NOT_APPLICABLE", "READY", "NOT_APPLICABLE", "REPORTED_BY_" + coveredBy, List.of(), evidence);
+                    "NOT_APPLICABLE", "READY", "NOT_APPLICABLE", "REPORTED_BY_" + coveredBy, List.of(), evidence);
             if (live) resolveGap(tenant, artifact.id(), policy.id());
             return live && !"SUPERSEDED".equals(result.reasonCode())
                     && findings.closeCovered(tenant, result, coveredBy);
@@ -477,7 +443,7 @@ public class AiGridAssessmentService {
         }
         String decision = failure ? "FAIL" : "PASS";
         AiGridFindingService.AssessmentResult result = persist(tenant, runId, evaluationAsOf,
-                policy, artifact, selection,
+                policy, artifact,
                 "APPLICABLE", "READY", decision, failure ? policy.reasonCode() : "CONTROL_SATISFIED",
                 List.of(), evidence);
         if (live) resolveGap(tenant, artifact.id(), policy.id());
@@ -488,7 +454,7 @@ public class AiGridAssessmentService {
      * Names the rule that already reports this problem, so one problem makes one finding. A rule stands in only
      * when this tenant runs it, with findings on, for this resource; otherwise the problem would go unreported.
      */
-    private String coveredBy(Tenant tenant, Policy policy, Artifact artifact, JsonNode covers, Map<String, Fact> facts,
+    private String coveredBy(Artifact artifact, JsonNode covers, Map<String, Fact> facts,
                              Map<String, Object> parameters, Instant asOf, RunEvaluationCache cache) {
         for (JsonNode cover : covers) {
             Map<String, JsonNode> known = new LinkedHashMap<>();
@@ -500,7 +466,7 @@ public class AiGridAssessmentService {
             }
             if (!ready || !evaluatePredicate(cover.path("when"), known, parameters, asOf)) continue;
             String coverId = cover.path("policyId").asText();
-            for (Policy candidate : cache.coveringRules(tenant, coverId, policy.previewId() != null)) {
+            for (Policy candidate : cache.coveringRules(coverId)) {
                 if (!candidate.nativeKinds().contains(artifact.nativeKind())) continue;
                 boolean inScope = AiSecurityPolicyScopeMatcher.isInScope(
                         loadScopes(Set.of(coverId)).getOrDefault(coverId, ScopeConfig.all()),
@@ -586,39 +552,10 @@ public class AiGridAssessmentService {
         return predicates.evaluate(predicate, facts, parameters,evaluationAsOf);
     }
 
-    private AiGridFindingService.AssessmentResult persistPreview(Tenant tenant, UUID runId, Instant evaluationAsOf,
-            Policy policy, Artifact artifact, String applicability, String readiness, String decision,
-            String reason, List<String> missing, Map<String, Object> evidence) {
-        jdbc.update("""
-                insert into ai_grid_preview_results (tenant_id, preview_id, artifact_id, policy_id, policy_version, run_id,
-                    applicability, evidence_readiness, decision, reason_code, missing_evidence_json, input_facts_json,
-                    evaluated_at)
-                values (:tenantId, :previewId, :artifactId, :policyId, :version, :runId, :applicability, :readiness,
-                    :decision, :reason, cast(:missing as jsonb), cast(:evidence as jsonb), :evaluatedAt)
-                on conflict (tenant_id, preview_id, artifact_id) do update set run_id=excluded.run_id,
-                    applicability=excluded.applicability, evidence_readiness=excluded.evidence_readiness,
-                    decision=excluded.decision, reason_code=excluded.reason_code,
-                    missing_evidence_json=excluded.missing_evidence_json,
-                    input_facts_json=excluded.input_facts_json, evaluated_at=excluded.evaluated_at
-                """, new MapSqlParameterSource().addValue("tenantId", tenant.getId())
-                .addValue("previewId", policy.previewId()).addValue("artifactId", artifact.id())
-                .addValue("policyId", policy.id()).addValue("version", policy.version()).addValue("runId", runId)
-                .addValue("applicability", applicability).addValue("readiness", readiness)
-                .addValue("decision", decision).addValue("reason", reason).addValue("missing", json(missing))
-                .addValue("evidence", json(evidence)).addValue("evaluatedAt", Timestamp.from(evaluationAsOf)));
-        return new AiGridFindingService.AssessmentResult(policy.previewId(), runId, policy.id(), policy.version(),
-                policy.name(), policy.severity(), "PREVIEW", decision, reason, artifact.id(),
-                postureFindingFingerprint(tenant.getId(), policy.id(), artifact.id()), evidence);
-    }
-
     private AiGridFindingService.AssessmentResult persist(Tenant tenant, UUID runId, Instant evaluationAsOf,
             Policy policy,
-            Artifact artifact, String selection, String applicability, String readiness, String decision,
+            Artifact artifact, String applicability, String readiness, String decision,
             String reason, List<String> missing, Map<String, Object> evidence) {
-        if (policy.previewId() != null) {
-            return persistPreview(tenant, runId, evaluationAsOf, policy, artifact, applicability, readiness, decision,
-                    reason, missing, evidence);
-        }
         UUID assessmentId = UUID.randomUUID();
         String findingFingerprint = postureFindingFingerprint(tenant.getId(), policy.id(), artifact.id());
         String decisionFingerprint = decisionFingerprint(policy.version(), decision, evidence);
@@ -628,7 +565,7 @@ public class AiGridAssessmentService {
                     evidence_readiness, decision, reason_code, missing_evidence_json, input_facts_json,
                     fingerprint, evaluation_as_of, decision_fingerprint)
                 values (:id, :tenantId, :runId, :policyId, :policyVersion, 'ARTIFACT', :subjectId,
-                    :manifestId, :selection, :applicability, :readiness, :decision, :reason,
+                    :manifestId, 'ENABLED', :applicability, :readiness, :decision, :reason,
                     cast(:missing as jsonb), cast(:evidence as jsonb), :findingFingerprint,
                     :evaluationAsOf, :decisionFingerprint)
                 on conflict (tenant_id, run_id, policy_id, subject_type, subject_id, fingerprint) do update set
@@ -645,17 +582,17 @@ public class AiGridAssessmentService {
                 """, new MapSqlParameterSource().addValue("id", assessmentId).addValue("tenantId", tenant.getId())
                 .addValue("runId", runId).addValue("policyId", policy.id()).addValue("policyVersion", policy.version())
                 .addValue("subjectId", artifact.id()).addValue("manifestId", artifact.manifestId())
-                .addValue("selection", selection).addValue("applicability", applicability).addValue("readiness", readiness)
+                .addValue("applicability", applicability).addValue("readiness", readiness)
                 .addValue("decision", decision).addValue("reason", reason).addValue("missing", json(missing))
                 .addValue("evidence", json(evidence)).addValue("findingFingerprint", findingFingerprint)
                 .addValue("evaluationAsOf", Timestamp.from(evaluationAsOf))
                 .addValue("decisionFingerprint", decisionFingerprint), UUID.class);
-        if (persisted == null) return new AiGridFindingService.AssessmentResult(assessmentId, runId, policy.id(), policy.version(), policy.name(), policy.severity(), "PREVIEW", "NO_DECISION", "SUPERSEDED", artifact.id(), findingFingerprint, evidence);
+        if (persisted == null) return new AiGridFindingService.AssessmentResult(assessmentId, runId, policy.id(), policy.version(), policy.name(), policy.severity(), "ENABLED", "NO_DECISION", "SUPERSEDED", artifact.id(), findingFingerprint, evidence);
         snapshots.outbox(tenant, "ASSESSMENT_COMPLETED", "ASSESSMENT", persisted,
                 decisionFingerprint, Map.of("decision", decision, "subjectId", artifact.id(),
                         "decisionFingerprint", decisionFingerprint));
         return new AiGridFindingService.AssessmentResult(persisted, runId, policy.id(), policy.version(), policy.name(),
-                policy.severity(), selection, decision, reason, artifact.id(), findingFingerprint, evidence);
+                policy.severity(), "ENABLED", decision, reason, artifact.id(), findingFingerprint, evidence);
     }
 
     /**
@@ -692,61 +629,24 @@ public class AiGridAssessmentService {
         return asOf;
     }
 
-    private List<Policy> loadPublishedPolicies(Tenant tenant, Set<String> policyIds) {
+    private List<Policy> loadPolicies(Set<String> policyIds, String versions) {
         return jdbc.query("""
-                select distinct on (policy_id)
-                       p.policy_id, p.version, p.name, p.severity, coalesce(d.default_selection,p.default_selection) default_selection, p.artifact_types_json::text,
-                       native_kinds_json::text,
-                       required_capabilities_json::text, required_relationships_json::text,
-                       required_facts_json::text, predicate_json::text, parameter_definitions_json::text, reason_code,
-                       evaluation_mode,evaluation_definition_json::text,p.provider
-                  from %s p
-                  join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id and d.available=true
-                where p.policy_id in (:policyIds)
-                   and p.release_family in ('AGCF_PHASE_1','AGCF_PHASE_2')
-                   and p.lifecycle in ('VALIDATED', 'APPROVED', 'PUBLISHED', 'CANARY')
-                   and platform.ai_grid_policy_visible_to_tenant(
-                           d.available, d.rollout_stage, d.canary_tenant_ids_json, cast(:tenantId as uuid))
-                 order by p.policy_id, p.published_at desc, p.version desc
-                """.formatted(AiGridPolicyResolution.versions(":tenantId")), Map.of("tenantId", tenant.getId().toString(), "policyIds", policyIds), (rs, n) -> policy(rs, null));
-    }
-
-    private List<Policy> loadPreviewPolicies(Tenant tenant) {
-        return jdbc.query("""
-                select p.policy_id, p.version, p.name, p.severity, p.default_selection, p.artifact_types_json::text,
-                       p.native_kinds_json::text, p.required_capabilities_json::text,
-                       p.required_relationships_json::text,
+                select p.policy_id, p.version, p.name, p.severity, p.artifact_types_json::text, p.native_kinds_json::text,
+                       p.required_capabilities_json::text, p.required_relationships_json::text,
                        p.required_facts_json::text, p.predicate_json::text, p.parameter_definitions_json::text,
-                       p.reason_code, p.evaluation_mode, p.evaluation_definition_json::text, p.provider,
-                       preview.id preview_id, preview.parameters_json::text preview_parameters
-                  from platform.ai_grid_policy_previews preview
-                  join platform.ai_grid_policy_versions p on p.policy_id=preview.policy_id
-                   and p.version=preview.policy_version and p.package_digest=preview.package_digest
-                 where preview.ended_at is null and p.lifecycle in ('VALIDATED','APPROVED')
-                   and jsonb_exists(preview.target_tenant_ids_json, :tenantId)
-                 order by p.policy_id
-                """, Map.of("tenantId", tenant.getId().toString()),
-                (rs, n) -> policy(rs, rs.getObject("preview_id", UUID.class)));
-    }
-
-    private Policy policy(java.sql.ResultSet rs, UUID previewId) throws java.sql.SQLException {
-        Map<String, Object> parameters = new LinkedHashMap<>(defaults(rs.getString("parameter_definitions_json")));
-        if (previewId != null) parameters.putAll(readMap(rs.getString("preview_parameters")));
-        return new Policy(rs.getString("policy_id"), rs.getString("version"), rs.getString("name"),
-                rs.getString("severity"), rs.getString("default_selection"), strings(rs.getString("artifact_types_json")),
+                       p.reason_code, p.evaluation_mode, p.evaluation_definition_json::text, p.provider
+                  from %s p where p.policy_id in (:policyIds) order by p.policy_id
+                """.formatted(versions), Map.of("policyIds", policyIds), (rs, n) -> new Policy(
+                rs.getString("policy_id"), rs.getString("version"), rs.getString("name"),
+                rs.getString("severity"), strings(rs.getString("artifact_types_json")),
                 strings(rs.getString("native_kinds_json")),
                 strings(rs.getString("required_capabilities_json")), strings(rs.getString("required_relationships_json")),
-                requirements(rs.getString("required_facts_json")), tree(rs.getString("predicate_json")), parameters,
-                rs.getString("reason_code"), rs.getString("evaluation_mode"), tree(rs.getString("evaluation_definition_json")), rs.getString("provider"), previewId);
+                requirements(rs.getString("required_facts_json")), tree(rs.getString("predicate_json")),
+                defaults(rs.getString("parameter_definitions_json")),
+                rs.getString("reason_code"), rs.getString("evaluation_mode"),
+                tree(rs.getString("evaluation_definition_json")), rs.getString("provider")));
     }
 
-    private Map<String, String> loadSelections() {
-        return jdbc.query("select policy_id, selection from ai_grid_policy_selections where configuration_source='TENANT_OVERRIDE'", rs -> {
-            Map<String, String> result = new LinkedHashMap<>();
-            while (rs.next()) result.putIfAbsent(rs.getString(1), rs.getString(2));
-            return result;
-        });
-    }
     private boolean providerMatches(String policyProvider, String artifactProvider) {
         return "MULTI_CLOUD".equals(policyProvider) || (policyProvider != null && policyProvider.equalsIgnoreCase(artifactProvider));
     }
@@ -1004,15 +904,10 @@ public class AiGridAssessmentService {
             if (facts == null) facts = loadFactIndex(runId, current);
             return facts;
         }
-        /** Rules this tenant runs with findings on. A preview may also rely on another preview. */
-        List<Policy> coveringRules(Tenant tenant, String policyId, boolean preview) {
-            return coveringRules.computeIfAbsent(policyId, id -> {
-                List<Policy> rules = new ArrayList<>(loadPublishedPolicies(tenant, Set.of(id)).stream()
-                        .filter(rule -> Set.of("REQUIRED", "ENABLED").contains(
-                                loadSelections().getOrDefault(id, rule.defaultSelection()))).toList());
-                if (preview) loadPreviewPolicies(tenant).stream().filter(rule -> id.equals(rule.id())).forEach(rules::add);
-                return rules;
-            });
+        /** The covering rule, when this tenant runs it. */
+        List<Policy> coveringRules(String policyId) {
+            return coveringRules.computeIfAbsent(policyId,
+                    id -> loadPolicies(Set.of(id), AiGridPolicyResolution.enabled()));
         }
         List<AiGridGraphEvidenceResolver.Relationship> relationships(Instant asOf) {
             if (directRelationships == null) directRelationships = current ? graphEvidence.directIndexForCurrent(asOf) : graphEvidence.directIndexForRun(runId, asOf);
@@ -1025,11 +920,11 @@ public class AiGridAssessmentService {
         }
     }
 
-    private record Policy(String id, String version, String name, String severity, String defaultSelection,
+    private record Policy(String id, String version, String name, String severity,
                           List<String> artifactTypes, List<String> nativeKinds,
                           List<String> requiredCapabilities, List<String> requiredRelationships,
                           List<FactRequirement> requiredFacts, JsonNode predicate, Map<String,Object> parameterDefaults, String reasonCode,
-                          String evaluationMode, JsonNode evaluationDefinition, String provider, UUID previewId) {}
+                          String evaluationMode, JsonNode evaluationDefinition, String provider) {}
     private record DirectDefinition(JsonNode sourcePredicate, JsonNode targetPredicate, List<String> edgeConstraints) {}
     record DirectDecision(boolean failure, String decision, String readiness, String reason, List<String> missing) {
         static DirectDecision ready(boolean failure) { return new DirectDecision(failure, failure ? "FAIL" : "PASS", "READY", "", List.of()); }

@@ -237,7 +237,7 @@ public class AiSecurityDigestBaselineService {
         String fingerprint = sha256(policyId + "|" + artifactId + "|" + digestKind);
         // Withdrawal/incompatibility removes the basis for an existing drift finding. It is
         // still a setup/uncertainty state; this lifecycle reconciliation is not a policy pass.
-        String selection = workflowSelection(tenant, policyId, guardrail);
+        String selection = workflowSelection(policyId, guardrail);
         UUID assessmentId = persistComparison(tenant, artifactId, digestKind, outcome, sourceRunId, observedAt, policyId, selection, fingerprint);
         var assessment = new AiGridFindingService.AssessmentResult(assessmentId, sourceRunId,
                 policyId, "1.0.0", guardrail ? "Approved control configuration changed; review required" : "Approved AI definition changed",
@@ -277,28 +277,13 @@ public class AiSecurityDigestBaselineService {
                 .addValue("decisionFingerprint", sha256(kind + "|" + outcome + "|" + runId + "|" + observedAt)), UUID.class);
     }
 
-    private String workflowSelection(Tenant tenant, String policyId, boolean guardrail) {
-        List<String> selected = jdbc.query("select selection from ai_grid_policy_selections where policy_id=:policyId and configuration_source='TENANT_OVERRIDE'",
-                Map.of("policyId", policyId), (rs, row) -> rs.getString(1));
-        if (!guardrail) {
-            List<String> defaults=jdbc.query("select resolved_default_selection from " + AiGridPolicyResolution.versions(":tenantId") + " p where policy_id=:policyId",
-                    Map.of("tenantId",tenant.getId(),"policyId",policyId),(rs,row) -> rs.getString(1));
-            return selected.isEmpty() ? defaults.isEmpty() ? "ENABLED" : defaults.get(0) : selected.get(0);
-        }
-        // New control-regression findings must pass the existing distribution/canary boundary.
-        List<String> distributed = jdbc.query("""
-                select d.default_selection from platform.ai_grid_policy_distribution d
-                 join platform.ai_grid_policy_versions p on p.policy_id=d.policy_id and p.version=d.pinned_version
-                where d.policy_id=:policyId and p.version='1.0.0'
-                  and d.approved_package_digest=p.package_digest
-                  and exists (select 1 from platform.ai_grid_policy_release_decisions r
-                      where r.id=d.release_decision_id and r.policy_id=p.policy_id and r.policy_version=p.version
-                        and r.package_digest=p.package_digest and r.decision='APPROVED')
-                  and p.lifecycle in ('APPROVED','PUBLISHED','CANARY')
-                  and platform.ai_grid_policy_visible_to_tenant(d.available,d.rollout_stage,d.canary_tenant_ids_json,cast(:tenantId as uuid))
-                """, Map.of("policyId", policyId, "tenantId", tenant.getId().toString()), (rs, row) -> rs.getString(1));
-        if (distributed.isEmpty()) return "DISABLED";
-        return selected.isEmpty() ? distributed.get(0) : selected.get(0);
+    /** The guardrail check needs a live catalog policy; the definition check always runs. A tenant can turn both off. */
+    private String workflowSelection(String policyId, boolean guardrail) {
+        Boolean runs = jdbc.queryForObject("select "
+                + (guardrail ? "exists (select 1 from " + AiGridPolicyResolution.enabled() + " p where p.policy_id=:policyId)"
+                        : "not exists (select 1 from ai_grid_policy_selections where policy_id=:policyId and selection='DISABLED')"),
+                Map.of("policyId", policyId), Boolean.class);
+        return Boolean.TRUE.equals(runs) ? "ENABLED" : "DISABLED";
     }
 
     public Response approveObservation(Tenant tenant, UUID artifactId, ObservationRequest request, String actor, boolean reapproval) {

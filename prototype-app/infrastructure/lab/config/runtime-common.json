@@ -7,6 +7,7 @@
     "enable_bom_uploads": true,
     "enable_managed_auth": true,
     "enable_smoke_fixtures": true,
+    "enable_draft_ai_policies": true,
     "customer_limit": 10
   }
 }

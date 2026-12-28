@@ -34,9 +34,8 @@ public class AiGridHealthCheckService {
                   join ai_security_artifacts a on a.id=latest.subject_id and a.active
                   join %s p on p.policy_id=latest.policy_id
                  where latest.decision='FAIL' order by 4, 2 limit 500
-                """.formatted(AiGridPolicyResolution.versions(":tenantId")),
-                Map.of("rules", RULES,
-                        "tenantId", tenant.getId().toString()),
+                """.formatted(AiGridPolicyResolution.enabled()),
+                Map.of("rules", RULES),
                 (rs, row) -> new HealthProblem(rs.getString(1), rs.getString(2), rs.getObject(3, UUID.class),
                         rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7),
                         rs.getTimestamp(8).toInstant())));

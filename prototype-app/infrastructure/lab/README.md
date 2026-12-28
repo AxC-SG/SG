@@ -19,7 +19,7 @@ How to run the cycle, the budget rule and the lab's history are in the [lab reco
 
 ## Runtime configuration and tooling
 
-`config/runtime-common.json` owns shared certificate, secret and KMS references and feature flags. Each `runtime-{running,down,noenroll,stopped}.json` supplies only its lifecycle settings; only `stopped` adds the pinned enrollment reference. These are renderer inputs, not standalone Terraform var files. `lab.sh` and `release.py` render the same configuration into a private temporary `*.tfvars.json` file. The renderer explicitly merges `backend_candidate`, because Terraform replaces whole object values across var files.
+`config/runtime-common.json` owns shared certificate, secret and KMS references and feature flags. Each `runtime-{running,down,noenroll,stopped}.json` supplies only its lifecycle settings; only `stopped` adds the pinned enrollment reference. These are renderer inputs, not standalone Terraform var files. `enable_draft_ai_policies` (on in the lab) makes the worker run draft AI policies as well as released ones; Terraform refuses it when the environment is production. `lab.sh` and `release.py` render the same configuration into a private temporary `*.tfvars.json` file. The renderer explicitly merges `backend_candidate`, because Terraform replaces whole object values across var files.
 
 For a manual Bootstrap plan, render the selected mode first (from the repository root), then pass the result after the foundation var file, together with the released `backend_images`:
 

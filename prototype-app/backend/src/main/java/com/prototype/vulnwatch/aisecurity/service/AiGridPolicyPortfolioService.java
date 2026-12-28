@@ -2,10 +2,8 @@ package com.prototype.vulnwatch.aisecurity.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.Tenant;
-import com.prototype.vulnwatch.service.AuditEventService;
 import com.prototype.vulnwatch.service.TenantContext;
 import com.prototype.vulnwatch.service.TenantSchemaExecutionService;
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -15,18 +13,17 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class AiGridPolicyPortfolioService {
-    private final NamedParameterJdbcTemplate jdbc; private final ObjectMapper mapper; private final AuditEventService audit;
+    private final NamedParameterJdbcTemplate jdbc; private final ObjectMapper mapper;
     private final TenantSchemaExecutionService tenantExecution;
-    public AiGridPolicyPortfolioService(NamedParameterJdbcTemplate jdbc, ObjectMapper mapper, AuditEventService audit,
+    public AiGridPolicyPortfolioService(NamedParameterJdbcTemplate jdbc, ObjectMapper mapper,
                                         TenantSchemaExecutionService tenantExecution) {
-        this.jdbc=jdbc; this.mapper=mapper; this.audit=audit; this.tenantExecution=tenantExecution;
+        this.jdbc=jdbc; this.mapper=mapper; this.tenantExecution=tenantExecution;
     }
     /**
      * Per-control coverage for a framework version, built from the structured mapping model
-     * ({framework, frameworkVersion, controlId, mappingType, rationale}). Coverage status is
-     * derived only from what the pinned coverage epoch proves. REQUIRED/ENABLED policies may
-     * become EFFECTIVE; PREVIEW is reported separately; mapped but undistributed policies remain
-     * BREADTH_ONLY; and a tenant below schema V2 receives NOT_ASSESSED with an explicit blocker.
+     * ({framework, frameworkVersion, controlId, mappingType, rationale}). A control is EFFECTIVE only when a policy
+     * this tenant runs reached a decision in the pinned coverage epoch; a control whose mapped policies are all
+     * drafts or paused is BREADTH_ONLY.
      */
     public FrameworkCoverage frameworkCoverage(Tenant tenant, String framework, String version, UUID requestedEpoch) {
         return tenantExecution.run(tenant, () -> {
@@ -60,14 +57,16 @@ public class AiGridPolicyPortfolioService {
 
             List<ControlCoverage> controls = jdbc.query("""
                     with latest as (
-                        select p.* from %s p
+                        select distinct on (p.policy_id) p.* from platform.ai_grid_policy_versions p
+                         where p.lifecycle<>'RETIRED' and p.evaluation_mode not like 'RUNTIME\\_%'
+                           and p.policy_id not like 'AGCF-RT-%'
+                         order by p.policy_id,(p.lifecycle='PUBLISHED') desc,string_to_array(p.version,'.')::int[] desc
                     ), mapped as (
-                        select p.policy_id,p.version,p.provider,p.lifecycle,d.available,d.rollout_stage,
-                               d.canary_tenant_ids_json,
+                        select p.policy_id,p.version,p.lifecycle='PUBLISHED' and not d.paused live,d.paused,
                                mapping->>'controlId' control_id,mapping->>'mappingType' mapping_type,
                                mapping->>'rationale' rationale
                           from latest p
-                          left join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id
+                          join platform.ai_grid_policy_distribution d on d.policy_id=p.policy_id
                           cross join lateral jsonb_array_elements(case
                               when jsonb_typeof(p.framework_mappings_json)='array' then p.framework_mappings_json
                               else '[]'::jsonb end) mapping
@@ -82,44 +81,25 @@ public class AiGridPolicyPortfolioService {
                           from mapped m
                           join readiness r on r.policy_id=m.policy_id and r.policy_version=m.version
                           cross join lateral jsonb_array_elements_text(coalesce(r.missing_evidence_json,'[]'::jsonb)) blocker
-                         where r.selection in ('REQUIRED','ENABLED','PREVIEW')
-                           and platform.ai_grid_policy_visible_to_tenant(
-                               m.available,m.rollout_stage,m.canary_tenant_ids_json,cast(:tenantId as uuid))
+                         where r.selection='ENABLED' and m.live
                          group by m.control_id
                     )
                     select c.control_id,c.name,
                            count(m.policy_id) mapped_count,
-                           count(m.policy_id) filter (where platform.ai_grid_policy_visible_to_tenant(
-                               m.available,m.rollout_stage,m.canary_tenant_ids_json,cast(:tenantId as uuid))) distributed_count,
-                           count(m.policy_id) filter (where r.selection in ('REQUIRED','ENABLED')
-                               and platform.ai_grid_policy_visible_to_tenant(
-                                   m.available,m.rollout_stage,m.canary_tenant_ids_json,cast(:tenantId as uuid))) selected_count,
-                           count(m.policy_id) filter (where r.selection in ('REQUIRED','ENABLED')
-                               and r.readiness='PARTIAL' and platform.ai_grid_policy_visible_to_tenant(
-                                   m.available,m.rollout_stage,m.canary_tenant_ids_json,cast(:tenantId as uuid))) partial_count,
-                           count(m.policy_id) filter (where r.selection='PREVIEW'
-                               and platform.ai_grid_policy_visible_to_tenant(
-                                   m.available,m.rollout_stage,m.canary_tenant_ids_json,cast(:tenantId as uuid))) preview_count,
-                           count(m.policy_id) filter (where r.selection='PREVIEW' and r.decision_ready_count>0
-                               and platform.ai_grid_policy_visible_to_tenant(
-                                   m.available,m.rollout_stage,m.canary_tenant_ids_json,cast(:tenantId as uuid))) preview_ready_count,
-                           count(m.policy_id) filter (where r.selection in ('REQUIRED','ENABLED')
-                               and platform.ai_grid_policy_visible_to_tenant(
-                                   m.available,m.rollout_stage,m.canary_tenant_ids_json,cast(:tenantId as uuid))
+                           count(m.policy_id) filter (where m.live) distributed_count,
+                           count(m.policy_id) filter (where m.live and r.selection='ENABLED') selected_count,
+                           count(m.policy_id) filter (where m.live and r.selection='ENABLED'
+                               and r.readiness='PARTIAL') partial_count,
+                           count(m.policy_id) filter (where m.live and r.selection='ENABLED'
                                and r.readiness='READY' and r.decision_ready_count>0) effective_count,
-                           coalesce(sum(r.decision_ready_count) filter (where r.selection in ('REQUIRED','ENABLED')
-                               and platform.ai_grid_policy_visible_to_tenant(
-                                   m.available,m.rollout_stage,m.canary_tenant_ids_json,cast(:tenantId as uuid))),0) decision_ready_count,
-                           coalesce(sum(r.applicable_count) filter (where r.selection in ('REQUIRED','ENABLED')
-                               and platform.ai_grid_policy_visible_to_tenant(
-                                   m.available,m.rollout_stage,m.canary_tenant_ids_json,cast(:tenantId as uuid))),0) applicable_count,
-                           count(m.policy_id) filter (where m.rollout_stage='PAUSED') paused_count,
+                           coalesce(sum(r.decision_ready_count) filter (where m.live and r.selection='ENABLED'),0) decision_ready_count,
+                           coalesce(sum(r.applicable_count) filter (where m.live and r.selection='ENABLED'),0) applicable_count,
+                           count(m.policy_id) filter (where m.paused) paused_count,
                            coalesce(b.blockers,'[]'::jsonb)::text blockers,
                            coalesce(jsonb_agg(distinct jsonb_build_object(
                                'policyId',m.policy_id,'policyVersion',m.version,'mappingType',m.mapping_type,
                                'rationale',m.rationale,'selection',r.selection,'readiness',r.readiness,
-                               'distributed',platform.ai_grid_policy_visible_to_tenant(
-                                   m.available,m.rollout_stage,m.canary_tenant_ids_json,cast(:tenantId as uuid))))
+                               'distributed',m.live))
                                filter (where m.policy_id is not null),'[]'::jsonb)::text mapping_details
                       from platform.ai_grid_framework_controls c
                       left join mapped m on m.control_id=c.control_id
@@ -127,25 +107,24 @@ public class AiGridPolicyPortfolioService {
                       left join blockers b on b.control_id=c.control_id
                      where c.framework_key=:framework and c.framework_version=:version
                      group by c.control_id,c.name,c.display_order,b.blockers order by c.display_order
-                    """.formatted(AiGridPolicyResolution.catalogVersions(":tenantId")), new MapSqlParameterSource().addValue("framework", framework).addValue("version", version)
+                    """, new MapSqlParameterSource().addValue("framework", framework).addValue("version", version)
                     .addValue("tenantId", tenant.getId()).addValue("epoch", epoch), (rs, row) -> {
                 long mapped = rs.getLong("mapped_count");
                 long distributed = rs.getLong("distributed_count");
                 long effective = rs.getLong("effective_count");
-                long preview = rs.getLong("preview_count");
                 long partial = rs.getLong("partial_count");
                 String status = !tenantSchemaReady || epoch == null ? "NOT_ASSESSED"
                         : mapped == 0 ? "NOT_COVERED" : effective > 0 ? "EFFECTIVE"
                         : distributed == 0 ? "BREADTH_ONLY" : partial > 0 ? "PARTIAL"
-                        : preview > 0 ? "PREVIEW" : "NOT_ASSESSED";
+                        : "NOT_ASSESSED";
                 List<String> blockers = strings(rs.getString("blockers"));
                 if (!tenantSchemaReady) blockers = List.of("TENANT_SCHEMA_VERSION_UNAVAILABLE");
                 else if (epoch == null) blockers = List.of("NO_COVERAGE_EPOCH");
                 else if (effective > 0) blockers = List.of();
                 else if (mapped > 0 && distributed == 0) blockers = rs.getLong("paused_count") > 0
-                        ? List.of("POLICY_PAUSED_PENDING_EVIDENCE") : List.of("POLICY_NOT_DISTRIBUTED");
+                        ? List.of("POLICY_PAUSED") : List.of("POLICY_NOT_RELEASED");
                 return new ControlCoverage(rs.getString("control_id"), rs.getString("name"), status, mapped,
-                        distributed, rs.getLong("selected_count"), preview, rs.getLong("preview_ready_count"),
+                        distributed, rs.getLong("selected_count"),
                         effective, rs.getLong("applicable_count"), rs.getLong("decision_ready_count"), blockers,
                         mappingDetails(rs.getString("mapping_details")));
             });
@@ -175,18 +154,6 @@ public class AiGridPolicyPortfolioService {
                 .toList());
     }
 
-    public List<Candidate> candidates() { return TenantContext.runAsPlatform(() -> jdbc.query("""
-            select id,title,source_type,status,technology_id,rationale,platform.ai_grid_registered_framework_mappings(framework_mappings_json)::text framework_mappings_json,risk_score,reach_score,evidence_maturity,remediation_clarity,owner,created_by,created_at,updated_at
-              from platform.ai_grid_policy_candidates order by (risk_score*35+reach_score*20+evidence_maturity*30+remediation_clarity*15) desc,created_at desc
-            """, (rs,n) -> new Candidate(rs.getObject(1, UUID.class),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getInt(8),rs.getInt(9),rs.getInt(10),rs.getInt(11),rs.getString(12),rs.getString(13),rs.getTimestamp(14).toInstant(),rs.getTimestamp(15).toInstant()))); }
-    public Candidate create(CandidateCommand command, String actor) { return TenantContext.runAsPlatform(() -> {
-        UUID id=UUID.randomUUID(); jdbc.update("""
-            insert into platform.ai_grid_policy_candidates (id,title,source_type,status,technology_id,rationale,framework_mappings_json,risk_score,reach_score,evidence_maturity,remediation_clarity,owner,created_by)
-            values (:id,:title,:source,:status,:technology,:rationale,cast(:mappings as jsonb),:risk,:reach,:evidence,:clarity,:owner,:actor)
-            """, new MapSqlParameterSource().addValue("id",id).addValue("title",command.title()).addValue("source",command.sourceType()).addValue("status",command.status()).addValue("technology",command.technologyId()).addValue("rationale",command.rationale()).addValue("mappings",json(command.frameworkMappings())).addValue("risk",score(command.riskScore())).addValue("reach",score(command.reachScore())).addValue("evidence",score(command.evidenceMaturity())).addValue("clarity",score(command.remediationClarity())).addValue("owner",command.owner()).addValue("actor",actor));
-        audit.record("ai_grid.policy_candidate.created","ai_grid_policy_candidate",id.toString(),"{\"source\":\""+command.sourceType()+"\"}"); return candidates().stream().filter(candidate -> candidate.id().equals(id)).findFirst().orElseThrow(); }); }
-    private int score(int value) { if(value<1||value>5) throw new IllegalArgumentException("Candidate scores must be between 1 and 5"); return value; }
-    private String json(Map<String,Object> value) { try{return mapper.writeValueAsString(value==null?Map.of():value);}catch(Exception ex){throw new IllegalArgumentException(ex);} }
     private List<String> strings(String value) {
         try { return mapper.readValue(value == null ? "[]" : value, new com.fasterxml.jackson.core.type.TypeReference<>() {}); }
         catch (Exception ex) { throw new IllegalStateException("Invalid stored framework coverage blockers", ex); }
@@ -200,8 +167,7 @@ public class AiGridPolicyPortfolioService {
                                     boolean tenantSchemaReady, List<String> blockers,
                                     List<ControlCoverage> controls) {}
     public record ControlCoverage(String controlId, String name, String coverageStatus, long mappedPolicies,
-                                  long distributedPolicies, long selectedPolicies, long previewPolicies,
-                                  long previewDecisionReadyPolicies, long effectivePolicies,
+                                  long distributedPolicies, long selectedPolicies, long effectivePolicies,
                                   long applicableCount, long decisionReadyCount, List<String> blockers,
                                   List<PolicyMapping> mappings) {}
     public record PolicyMapping(String policyId, String policyVersion, String mappingType, String rationale,
@@ -211,6 +177,4 @@ public class AiGridPolicyPortfolioService {
     public record FrameworkControl(String controlId, String name, int displayOrder) {}
     private record FrameworkControlRow(String frameworkKey, String frameworkVersion, String displayName,
                                        String controlId, String controlName, int displayOrder) {}
-    public record Candidate(UUID id,String title,String sourceType,String status,String technologyId,String rationale,String frameworkMappingsJson,int riskScore,int reachScore,int evidenceMaturity,int remediationClarity,String owner,String createdBy,Instant createdAt,Instant updatedAt) { public int priorityScore(){return riskScore*35+reachScore*20+evidenceMaturity*30+remediationClarity*15;} }
-    public record CandidateCommand(String title,String sourceType,String status,String technologyId,String rationale,Map<String,Object> frameworkMappings,int riskScore,int reachScore,int evidenceMaturity,int remediationClarity,String owner) {}
 }

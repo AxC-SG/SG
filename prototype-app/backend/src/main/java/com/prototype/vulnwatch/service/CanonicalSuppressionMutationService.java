@@ -89,9 +89,18 @@ public class CanonicalSuppressionMutationService {
         finding.setSuppressedUntil(suppressedUntil);
         finding.setSuppressedByRuleId(ruleId);
         finding.setSuppressedByRuleName(trimToNull(ruleName));
+        finding.setSuppressedByPolicyId(null);
         finding.touch();
         return event(finding, "SUPPRESSED", actor, "Finding suppression applied",
                 previous, FindingStatus.SUPPRESSED, source.name(), effectiveType);
+    }
+
+    /** Defers a finding only because its AI policy no longer runs; turning the policy on again restores it. */
+    public FindingEvent deferForPolicy(Finding finding, String policyId, String reason, String actor) {
+        FindingEvent event = suppress(finding, FindingExceptionType.DEFERRED, reason, null, null, null,
+                SuppressionMutationSource.POLICY_DISABLED, actor);
+        finding.setSuppressedByPolicyId(policyId);
+        return event;
     }
 
     public FindingEvent clearMetadata(Finding finding, String actor, String eventType, String summary) {
@@ -101,6 +110,7 @@ public class CanonicalSuppressionMutationService {
         finding.setSuppressedUntil(null);
         finding.setSuppressedByRuleId(null);
         finding.setSuppressedByRuleName(null);
+        finding.setSuppressedByPolicyId(null);
         finding.touch();
         cancelPendingIfResolved(finding, actor);
         return event(finding, eventType, actor, summary, finding.getStatus(), finding.getStatus(), "CLEAR");
@@ -128,6 +138,7 @@ public class CanonicalSuppressionMutationService {
         finding.setSuppressedUntil(null);
         finding.setSuppressedByRuleId(null);
         finding.setSuppressedByRuleName(null);
+        finding.setSuppressedByPolicyId(null);
         finding.touch();
         return event(finding, eventType, actor, summary, previous, FindingStatus.OPEN, "REOPEN");
     }

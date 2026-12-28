@@ -107,10 +107,10 @@ public class AiGridRunMetricsService {
                 .filter(item -> "PASS".equals(item.decision()) || "FAIL".equals(item.decision()))
                 .count();
         long ownerExpected = candidates.stream()
-                .filter(item -> "REQUIRED".equals(item.selection()) || "ENABLED".equals(item.selection()))
+                .filter(item -> "ENABLED".equals(item.selection()))
                 .filter(item -> !"NOT_APPLICABLE".equals(item.applicability())).count();
         long ownerDecisions = candidates.stream()
-                .filter(item -> "REQUIRED".equals(item.selection()) || "ENABLED".equals(item.selection()))
+                .filter(item -> "ENABLED".equals(item.selection()))
                 .filter(item -> "PASS".equals(item.decision()) || "FAIL".equals(item.decision()))
                 .count();
         double reachability = percentage(decisions, expected);

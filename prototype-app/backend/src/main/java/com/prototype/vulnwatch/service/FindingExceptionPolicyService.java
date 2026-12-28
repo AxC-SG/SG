@@ -113,7 +113,9 @@ public class FindingExceptionPolicyService {
                 && (compensatingControl == null || compensatingControl.isBlank())) {
             throw new IllegalArgumentException("An accepted risk requires a compensating control");
         }
-        boolean copy = !crypto && source == SuppressionMutationSource.SYSTEM_COPY;
+        // Turning a policy off is a decision about the policy, not a request to except one finding.
+        boolean copy = !crypto && (source == SuppressionMutationSource.SYSTEM_COPY
+                || source == SuppressionMutationSource.POLICY_DISABLED);
         if (policy.requestRequired() && source != SuppressionMutationSource.APPROVED_REQUEST && !copy) {
             if (crypto && isCriticalOrUnknown(severity)) {
                 denyCrypto("CRITICAL_REQUIRES_APPROVAL",

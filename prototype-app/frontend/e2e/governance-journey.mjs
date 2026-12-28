@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // UI 2.0 P5 — Governance and platform administration browser journey (plan "Minimum critical
 // browser journeys" 5: authorized tenant selection → tenant controls versus platform controls →
-// policy lifecycle/cohort → identity/admin forms → audit/role/lifecycle restrictions).
+// policy catalog and pause → identity/admin forms → audit/role/lifecycle restrictions).
 //
 // Runs the same deterministic journey against any build (legacy or UI 2.0) so behaviour can be
 // compared, records request URLs and bodies to verify serialisation, and saves screenshots.
@@ -18,7 +18,7 @@ import { unexpectedFailures } from './known-failures.mjs';
 import { actor, failOnUnexpectedApi, routeFixtures } from './fixtures.mjs';
 import {
   ACTIVE_TENANT_ID,
-  APPROVED_PLATFORM_POLICY_ID,
+  SECOND_PLATFORM_POLICY_ID,
   FIXTURE_TENANT_ID,
   PENDING_GRANT_ID,
   PRIMARY_PLATFORM_POLICY_ID,
@@ -112,9 +112,14 @@ for (const theme of themes) {
 
   requests.length = 0;
   await page.locator('.ai-security-table-panel tbody tr', { hasText: 'Guardrail contains a non-blocking filter' }).locator('.ai-policy-toggle').click();
+  const offDialog = page.getByRole('dialog', { name: 'Turn this policy off?' });
+  await offDialog.waitFor();
+  await shot(page, tag('policy-turn-off'));
+  check(tag('turning a policy off is confirmed before sending'), calls(requests, '/ai-policies/policy.azure.1/enabled', 'PUT').length === 0);
+  await offDialog.getByRole('button', { name: 'Turn off' }).click();
   await settle(page);
-  const selection = calls(requests, '/ai-policies/policy.azure.1/selection', 'PUT').at(-1);
-  check(tag('enable toggle sends selection DISABLED'), selection && body(selection).selection === 'DISABLED', selection?.body);
+  const switched = calls(requests, '/ai-policies/policy.azure.1/enabled', 'PUT').at(-1);
+  check(tag('turning a policy off sends enabled false'), switched && body(switched).enabled === false, switched?.body);
 
   await page.locator('.ai-security-table-panel .data-table tbody tr', { hasText: 'Model endpoint allows public access' }).locator('td').nth(1).click();
   await page.waitForURL(new RegExp(`/policies/${PRIMARY_POLICY_ID.replace('.', '\\.')}`));
@@ -267,12 +272,11 @@ for (const theme of themes) {
   check(tag('platform EOL renders the catalog'), await pp.getByText('10 matching products').waitFor({ timeout: 10_000 }).then(() => true, () => false));
   await shot(pp, tag('platform-eol'));
 
-  // ── Platform policy distribution and lifecycle ────────────────────────────
+  // ── Platform policy catalog ───────────────────────────────────────────────
   preq.length = 0;
   await pp.goto(`${base}/platform/ai-policies`, { waitUntil: 'networkidle' });
   await pp.getByText('6 of 6 policies').waitFor();
-  check(tag('studio lists 6 catalog policies'), (await pp.locator('.policy-catalog-row').count()) === 6);
-  check(tag('studio shows shipping blocker'), await pp.getByText('aws.kb.cross-account-read: digest mismatch against approved package').isVisible());
+  check(tag('catalog lists 6 policies'), (await pp.locator('.policy-catalog-row').count()) === 6);
   await shot(pp, tag('platform-ai-policies'));
   await pp.getByLabel('Provider').selectOption('AZURE');
   await settle(pp);
@@ -280,49 +284,29 @@ for (const theme of themes) {
   await pp.getByRole('button', { name: 'Clear filters' }).click();
   await settle(pp);
   check(tag('clear filters restores 6'), await pp.getByText('6 of 6 policies').isVisible());
-  await pp.locator('.policy-rollout-panel tr', { hasText: APPROVED_PLATFORM_POLICY_ID }).getByRole('button', { name: 'Retry' }).click();
-  await settle(pp);
-  check(tag('retry posts the failed rollout'), calls(preq, '/platform/ai-grid/policy-rollouts/rollout-1/retry', 'POST').length === 1);
 
   await pp.getByRole('link', { name: 'Open policy: Unrestricted agent tool permissions', exact: true }).click();
   await pp.waitForURL(new RegExp(`/platform/ai-policies/${PRIMARY_PLATFORM_POLICY_ID}`));
   check(tag('open policy navigates to platform detail'), new URL(pp.url()).pathname === `/platform/ai-policies/${PRIMARY_PLATFORM_POLICY_ID}`, here(pp));
-  await pp.getByText('Platform Governance').waitFor();
+  await pp.getByRole('button', { name: 'Pause policy' }).waitFor();
   await settle(pp);
   await shot(pp, tag('platform-policy-detail'));
-  await pp.locator('.cvd2-tab', { hasText: 'Governance' }).click();
-  await settle(pp);
-  const approve = pp.getByRole('button', { name: 'Approve policy' });
-  check(tag('approve requires an evidence note'), await approve.isDisabled());
-  await pp.getByPlaceholder('Describe the review evidence supporting approval or rollout').fill('Dev/test cohort passed with no false positives.');
   preq.length = 0;
-  await pp.getByLabel('Canary tenants').selectOption([ACTIVE_TENANT_ID]);
-  await pp.getByRole('button', { name: 'Deploy to dev/test' }).click();
+  await pp.getByRole('button', { name: 'Pause policy' }).click();
+  const pauseDialog = pp.getByRole('dialog', { name: 'Pause this policy for every tenant?' });
+  await pauseDialog.waitFor();
+  check(tag('pause is confirmed before sending'), calls(preq, `/platform/ai-grid/policies/${PRIMARY_PLATFORM_POLICY_ID}/pause`, 'POST').length === 0);
+  await pauseDialog.getByRole('button', { name: 'Pause policy' }).click();
   await settle(pp);
-  const deploy = calls(preq, `/platform/ai-grid/validation/policies/${PRIMARY_PLATFORM_POLICY_ID}/dev-deploy`, 'POST').at(-1);
-  check(tag('dev/test deploy posts cohort and note'), deploy && same(body(deploy), { targetTenantIds: [ACTIVE_TENANT_ID], testNote: 'Dev/test cohort passed with no false positives.' }), deploy?.body);
-  await approve.click();
-  await pp.getByRole('status').filter({ hasText: 'Policy approved successfully.' }).waitFor();
-  const approval = calls(preq, `/platform/ai-grid/validation/policies/${PRIMARY_PLATFORM_POLICY_ID}/approve`, 'POST').at(-1);
-  check(tag('approve posts the evidence note'), approval && body(approval).tenantTestNote === 'Dev/test cohort passed with no false positives.', approval?.body);
-  check(tag('publish stays disabled while VALIDATED'), await pp.getByRole('button', { name: 'Publish to all active tenants' }).isDisabled());
-  await shot(pp, tag('platform-policy-governance'));
+  const pauses = calls(preq, `/platform/ai-grid/policies/${PRIMARY_PLATFORM_POLICY_ID}/pause`, 'POST').length;
+  check(tag('pause is sent once'), pauses === 1, String(pauses));
   await pp.getByRole('button', { name: '← Back to Policy distribution' }).click();
   await pp.waitForURL(/\/platform\/ai-policies$/);
   check(tag('back returns to policy distribution'), new URL(pp.url()).pathname === '/platform/ai-policies', here(pp));
 
-  preq.length = 0;
-  await pp.goto(`${base}/platform/ai-policies/${APPROVED_PLATFORM_POLICY_ID}`, { waitUntil: 'networkidle' });
-  await pp.locator('.cvd2-tab', { hasText: 'Governance' }).click();
-  await pp.getByRole('button', { name: 'Publish to all active tenants' }).click();
-  const publishDialog = pp.getByRole('dialog', { name: 'Publish to all active tenants?' });
-  await publishDialog.waitFor();
-  check(tag('publish all is reviewed before sending'), calls(preq, `/platform/ai-grid/validation/policies/${APPROVED_PLATFORM_POLICY_ID}/publish`, 'POST').length === 0);
-  await publishDialog.getByRole('button', { name: 'Publish to all' }).click();
-  await settle(pp);
-  const publish = calls(preq, `/platform/ai-grid/validation/policies/${APPROVED_PLATFORM_POLICY_ID}/publish`, 'POST').at(-1);
-  check(tag('publish all sends publishAll with no cohort'), publish && same(body(publish), { targetTenantIds: [], publishAll: true }), publish?.body);
-  check(tag('suspended tenants are not canary options'), !(await pp.getByLabel('Canary tenants').locator('option', { hasText: 'Globex' }).count()));
+  await pp.goto(`${base}/platform/ai-policies/${SECOND_PLATFORM_POLICY_ID}`, { waitUntil: 'networkidle' });
+  check(tag('a paused policy offers resume and its version history'), (await pp.getByRole('button', { name: 'Resume policy' }).isVisible())
+    && (await pp.getByRole('button', { name: 'View version 1.0.0' }).isVisible()));
 
   // ── Authorized workspace selection ────────────────────────────────────────
   preq.length = 0;

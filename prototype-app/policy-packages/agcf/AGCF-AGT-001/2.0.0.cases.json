@@ -1,0 +1,7 @@
+{
+  "cases": [
+    { "name": "Outbound access has no credentials configured", "facts": { "mcp.outbound_auth_configured": false }, "expect": "FAIL" },
+    { "name": "Outbound access uses configured credentials", "facts": { "mcp.outbound_auth_configured": true }, "expect": "PASS" },
+    { "name": "The outbound credential setting was not collected", "facts": {}, "expect": "NO_DECISION" }
+  ]
+}

@@ -92,7 +92,7 @@ public final class AiGridDemoSeed {
             // Re-assess each finalized run (all capabilities now observed) through the product's assessment worker.
             Set<String> policies = Set.copyOf(jdbc.getJdbcTemplate().queryForList("""
                     select policy_id from platform.ai_grid_policy_distribution
-                     where available and default_selection in ('REQUIRED','ENABLED','PREVIEW')""", String.class));
+                     where not paused""", String.class));
             AiGridAssessmentWorker worker = ctx.getBean(AiGridAssessmentWorker.class);
             worker.enqueue(tenant, awsRun, policies);
             worker.enqueue(tenant, azureRun, policies);

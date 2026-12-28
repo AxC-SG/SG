@@ -765,7 +765,7 @@ const posture = (id) => ({
   controls: (aiById.get(id)?.summary.policiesTotal ?? 0) === 0 ? [] : [
     { policyId: 'policy.aws.2', selection: 'ENABLED', evidenceReadiness: 'READY', decision: 'FAIL', missingEvidenceJson: '[]' },
     { policyId: 'policy.aws.3', selection: 'ENABLED', evidenceReadiness: 'READY', decision: 'PASS', missingEvidenceJson: '[]' },
-    { policyId: 'policy.azure.1', selection: 'PREVIEW', evidenceReadiness: 'MISSING_EVIDENCE', decision: 'NO_DECISION', missingEvidenceJson: '["guardrailConfiguration"]' },
+    { policyId: 'policy.azure.1', selection: 'ENABLED', evidenceReadiness: 'MISSING_EVIDENCE', decision: 'NO_DECISION', missingEvidenceJson: '["guardrailConfiguration"]' },
   ],
   exposures: id === PRIMARY_AI_ASSET_ID ? [{ id: 'exposure-1', title: 'Public agent → knowledge base', severity: 'CRITICAL', priority: 92 }] : [],
 });

@@ -62,9 +62,8 @@ public class AiGridFindingService {
         if ("EXECUTION".equals(assessment.subjectType())
                 || AiRuntimeScope.runtimePolicy(assessment.policyId(), null)) return false;
         if (AiGridHealthCheckService.RULES.contains(assessment.policyId())) return false;
-        boolean workflowEnabled = "REQUIRED".equals(assessment.selection())
-                || "ENABLED".equals(assessment.selection());
-        if (!workflowEnabled) return closeForPolicyDowngrade(tenant, assessment);
+        // A policy that is off reports nothing; AiGridPolicySwitchService decides what happens to its findings.
+        if (!"ENABLED".equals(assessment.selection())) return false;
         if ("FAIL".equals(assessment.decision())) return openOrUpdate(tenant, assessment);
         if ("PASS".equals(assessment.decision())) return closeVerified(tenant, assessment);
         return false;
@@ -85,34 +84,6 @@ public class AiGridFindingService {
         finding.setReasonCode(assessment.reasonCode());
         findings.save(finding);
         return true;
-    }
-
-    /**
-     * Closes owner-facing AI findings when a policy is no longer available or enabled.
-     * This keeps policy administration on the canonical finding workflow.
-     */
-    @Transactional
-    public int closeForPolicy(Tenant tenant, String policyId) {
-        return closeForPolicy(tenant, policyId, FindingCloseReason.AUTO_POLICY_NOT_OWNER_FACING);
-    }
-
-    @Transactional
-    public int closeForPolicy(Tenant tenant, String policyId, FindingCloseReason reason) {
-        List<Finding> candidates = findings.findOpenAiFindingsByTenantAndPolicy(tenant, policyId);
-        Instant closedAt = Instant.now();
-        for (Finding finding : candidates) {
-            workflow.autoCloseFinding(
-                    finding,
-                    reason,
-                    "AI finding auto-closed because the policy is inactive",
-                    Map.of("policyId", policyId),
-                    closedAt);
-        }
-        if (!candidates.isEmpty()) {
-            findings.saveAll(candidates);
-            refreshProjectionAfterCommit(tenant);
-        }
-        return candidates.size();
     }
 
     /** Closes a finding that another rule now reports, without claiming that anything was fixed. */
@@ -172,8 +143,8 @@ public class AiGridFindingService {
                  where s.subject_type='ARTIFACT' and s.subject_role='PRIMARY'
                    and jsonb_array_length(p.native_kinds_json)>0
                    and not jsonb_exists(p.native_kinds_json,a.native_kind)
-                """.formatted(AiGridPolicyResolution.versions(":tenantId")),
-                Map.of("policyId", policyId, "tenantId", tenant.getId()), java.util.UUID.class));
+                """.formatted(AiGridPolicyResolution.enabled()),
+                Map.of("policyId", policyId), java.util.UUID.class));
         if (moved.isEmpty()) return 0;
         List<Finding> closing = findings.findOpenAiFindingsByTenantAndPolicy(tenant, policyId).stream()
                 .filter(finding -> moved.contains(finding.getId())).toList();
@@ -250,23 +221,6 @@ public class AiGridFindingService {
         finding.setPolicyVersion(assessment.policyVersion());
         finding.setReasonCode(assessment.reasonCode());
         workflow.resolveByVerifiedReassessment(finding, assessment.assessmentId(), observedAt, assessment.runId());
-        findings.save(finding);
-        return true;
-    }
-
-    private boolean closeForPolicyDowngrade(Tenant tenant, AssessmentResult assessment) {
-        Finding finding = creation.find(tenant,identity(tenant,assessment)).orElse(null);
-        if (finding == null || (finding.getStatus() == FindingStatus.AUTO_CLOSED
-                && finding.getClosedReason() == FindingCloseReason.AUTO_POLICY_NOT_OWNER_FACING)) {
-            return false;
-        }
-        workflow.autoCloseFinding(finding, FindingCloseReason.AUTO_POLICY_NOT_OWNER_FACING,
-                "AI finding auto-closed because its policy is no longer owner-facing",
-                Map.of("policyId", assessment.policyId(), "selection", assessment.selection(),
-                        "assessmentId", assessment.assessmentId(), "runId", assessment.runId()), Instant.now());
-        finding.setAssessmentId(assessment.assessmentId());
-        finding.setPolicyVersion(assessment.policyVersion());
-        finding.setReasonCode("POLICY_" + assessment.selection());
         findings.save(finding);
         return true;
     }

@@ -7,7 +7,6 @@ import com.prototype.vulnwatch.aisecurity.model.AiSecurityContracts.ObservationE
 import com.prototype.vulnwatch.aisecurity.model.AiSecurityContracts.ScopeStatus;
 import com.prototype.vulnwatch.aisecurity.service.AiGridAssessmentService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridCapabilityService;
-import com.prototype.vulnwatch.aisecurity.service.AiGridRulePreviewService;
 import com.prototype.vulnwatch.aisecurity.service.AiSecurityObservationService;
 import com.prototype.vulnwatch.aisecurity.service.AiSecuritySyncRunFacade;
 import com.prototype.vulnwatch.domain.Tenant;
@@ -34,7 +33,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
-/** Previews the paused Azure rules and the 2.0.0 previews of live rules. Missing, old or denied data must never pass. */
+/** Runs the paused Azure rules and the 2.0.0 versions of live rules as live rules. Missing, old or denied data must never pass. */
 @PostgresIntegrationTest
 @TestPropertySource(properties = "spring.main.allow-circular-references=true")
 class AiGridAzureProvenRulesPostgresIntegrationTest {
@@ -56,9 +55,12 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
     @Autowired private AiSecurityObservationService observations;
     @Autowired private AiGridCapabilityService capabilities;
     @Autowired private AiGridAssessmentService assessments;
-    @Autowired private AiGridRulePreviewService previews;
     @Autowired private com.prototype.vulnwatch.aisecurity.service.AiGridApiService api;
     @Autowired private NamedParameterJdbcTemplate jdbc;
+    private LivePolicyTrial trials;
+
+    @org.junit.jupiter.api.BeforeEach
+    void trials() { trials = new LivePolicyTrial(jdbc, tenantExecution); }
 
     private record Fixture(String rule, String family, String type, String kind, String setting, Object bad, Object good,
                            Map<String, Object> base, Map<String, Object> list) { }
@@ -84,7 +86,7 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
                 Map.of(), Map.of("approvedComputeTypes", "small")));
         fixtures.add(new Fixture("SVC-012", "AZURE_ML_ENDPOINTS", OTHER, "AZURE_ML_ENDPOINTS", "routesTraffic", false, true,
                 Map.of("provisioningState", "Succeeded"), Map.of()));
-        // 2.0.0 previews of live rules: the folded Azure checks.
+        // 2.0.0 versions of live rules: the folded Azure checks.
         fixtures.add(new Fixture("AGT-003@2.0.0", "AZURE_FOUNDRY_DEPLOYMENTS", "AI_MODEL", "AZURE_FOUNDRY_DEPLOYMENTS", "raiPolicyName", "", "strict", Map.of(), Map.of()));
         fixtures.add(new Fixture("AGT-004@2.0.0", "AZURE_FOUNDRY_AGENTS", "AI_AGENT", "AZURE_FOUNDRY_AGENTS", "modelDeployment", "gpt-bad", "gpt-ok",
                 Map.of(), Map.of("approvedAgentModels", "gpt-ok")));
@@ -119,27 +121,27 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
     }
 
     private void check(Tenant tenant, Fixture f) {
-        UUID preview = start(tenant, f.rule(), f.list());
+        UUID trial = start(tenant, f.rule(), f.list());
         Map<String, Object> bad = with(f.base(), f.setting(), f.bad());
         Map<String, Object> good = with(f.base(), f.setting(), f.good());
         String name = f.rule() + " " + f.kind();
         try {
-            assertEquals("FAIL", run(tenant, preview, f, bad, Instant.now(), ScopeStatus.COMPLETE), name);
-            assertEquals("PASS", run(tenant, preview, f, good, Instant.now(), ScopeStatus.COMPLETE), name);
-            assertEquals("UNKNOWN", run(tenant, preview, f, f.base(), Instant.now(), ScopeStatus.COMPLETE), name + " missing");
-            assertEquals("UNKNOWN", run(tenant, preview, f, good, Instant.now().minusSeconds(172_800), ScopeStatus.COMPLETE), name + " old");
+            assertEquals("FAIL", run(tenant, trial, f, bad, Instant.now(), ScopeStatus.COMPLETE), name);
+            assertEquals("PASS", run(tenant, trial, f, good, Instant.now(), ScopeStatus.COMPLETE), name);
+            assertEquals("UNKNOWN", run(tenant, trial, f, f.base(), Instant.now(), ScopeStatus.COMPLETE), name + " missing");
+            assertEquals("UNKNOWN", run(tenant, trial, f, good, Instant.now().minusSeconds(172_800), ScopeStatus.COMPLETE), name + " old");
             // Denied: the scan sees the resource but not its setting. A pass from an earlier scan must not survive.
-            run(tenant, preview, f, good, Instant.now(), ScopeStatus.COMPLETE);
-            assertEquals("UNKNOWN", run(tenant, preview, f, with(f.base(), f.setting(), null), Instant.now(), ScopeStatus.PARTIAL), name + " denied");
+            run(tenant, trial, f, good, Instant.now(), ScopeStatus.COMPLETE);
+            assertEquals("UNKNOWN", run(tenant, trial, f, with(f.base(), f.setting(), null), Instant.now(), ScopeStatus.PARTIAL), name + " denied");
         } finally {
-            previews.end(preview, "platform-owner");
+            trials.end(trial);
         }
         if (f.list().isEmpty()) return;
         UUID unset = start(tenant, f.rule(), Map.of());
         try {
             assertEquals("UNKNOWN", run(tenant, unset, f, bad, Instant.now(), ScopeStatus.COMPLETE), name + " no list");
         } finally {
-            previews.end(unset, "platform-owner");
+            trials.end(unset);
         }
     }
 
@@ -154,24 +156,24 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
             Map<String, Object> owner = Map.of("aiRuntimeRole", true, "canElevateAccess", true, "highImpactWildcardPermission", true,
                     "privilegedRoleScopes", List.of("/subscriptions/s"), "privilegedRoleScopesComplete", true);
             scan(tenant, identity, owner, Instant.now(), ScopeStatus.COMPLETE);
-            assertEquals("FAIL", decision(tenant, ids.get("AGT-016")));
-            assertEquals("NOT_APPLICABLE", decision(tenant, ids.get("AGT-015")));
-            // The wildcard preview leaves the identity to the rule about raising access, as AGCF-AZR-036 did.
-            assertEquals("NOT_APPLICABLE", decision(tenant, ids.get("AGT-005@2.0.0")));
+            assertEquals("FAIL", decision(ids.get("AGT-016")));
+            assertEquals("NOT_APPLICABLE", decision(ids.get("AGT-015")));
+            // The wildcard rule leaves the identity to the rule about raising access, as AGCF-AZR-036 did.
+            assertEquals("NOT_APPLICABLE", decision(ids.get("AGT-005@2.0.0")));
             // An identity that no AI resource runs as is outside these rules.
             Map<String, Object> other = new HashMap<>(owner);
             other.remove("aiRuntimeRole");
             scan(tenant, identity, other, Instant.now(), ScopeStatus.COMPLETE);
-            for (String rule : List.of("AGT-015", "AGT-016", "AGT-005@2.0.0")) assertEquals("NOT_APPLICABLE", decision(tenant, ids.get(rule)));
+            for (String rule : List.of("AGT-015", "AGT-016", "AGT-005@2.0.0")) assertEquals("NOT_APPLICABLE", decision(ids.get(rule)));
             // One unapproved place fails even when the list is incomplete; approved ones alone do not pass it.
             scan(tenant, identity, Map.of("aiRuntimeRole", true, "privilegedRoleScopes", List.of("/subscriptions/s/resourcegroups/ai-two"),
                     "privilegedRoleScopesComplete", false), Instant.now(), ScopeStatus.COMPLETE);
-            assertEquals("FAIL", decision(tenant, ids.get("AGT-015")));
+            assertEquals("FAIL", decision(ids.get("AGT-015")));
             scan(tenant, identity, Map.of("aiRuntimeRole", true, "privilegedRoleScopes", List.of("/subscriptions/s/resourcegroups/ai"),
                     "privilegedRoleScopesComplete", false), Instant.now(), ScopeStatus.COMPLETE);
-            assertEquals("UNKNOWN", decision(tenant, ids.get("AGT-015")));
+            assertEquals("UNKNOWN", decision(ids.get("AGT-015")));
         } finally {
-            ids.values().forEach(id -> previews.end(id, "platform-owner"));
+            ids.values().forEach(id -> trials.end(id));
         }
     }
 
@@ -191,13 +193,12 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
 
     private UUID start(Tenant tenant, String rule, Map<String, Object> list) {
         String[] id = (rule.contains("@") ? rule : rule + "@1.0.0").split("@");
-        return previews.start("AGCF-" + id[0], new AiGridRulePreviewService.StartCommand(id[1], List.of(tenant.getId()),
-                "azure", list), "platform-owner").id();
+        return trials.start(tenant, "AGCF-" + id[0], id[1], list);
     }
 
-    private String run(Tenant tenant, UUID preview, Fixture f, Map<String, Object> settings, Instant observedAt, ScopeStatus status) {
+    private String run(Tenant tenant, UUID trial, Fixture f, Map<String, Object> settings, Instant observedAt, ScopeStatus status) {
         scan(tenant, f, settings, observedAt, status);
-        return decision(tenant, preview, f.kind());
+        return decision(trial, f.kind());
     }
 
     private void scan(Tenant tenant, Fixture f, Map<String, Object> settings, Instant observedAt, ScopeStatus status) {
@@ -225,16 +226,15 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
         tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, rules));
     }
 
-    private String decision(Tenant tenant, UUID preview) {
-        return decision(tenant, preview, "%");
+    private String decision(UUID trial) {
+        return decision(trial, "%");
     }
 
-    private String decision(Tenant tenant, UUID preview, String kind) {
-        List<String> raw = tenantExecution.run(tenant, () -> jdbc.queryForList(
-                "select r.decision from ai_grid_preview_results r join ai_security_artifacts a on a.id=r.artifact_id"
-                        + " where r.preview_id=:id and a.native_kind like :kind", Map.of("id", preview, "kind", kind), String.class));
-        assertEquals(1, raw.size());
-        return "NO_DECISION".equals(raw.get(0)) ? "UNKNOWN" : raw.get(0);
+    private String decision(UUID trial, String kind) {
+        List<String> results = trials.results(trial, kind);
+        assertEquals(1, results.size(), results.toString());
+        String decision = results.get(0).split("\\|")[0];
+        return "NO_DECISION".equals(decision) ? "UNKNOWN" : decision;
     }
 
     private UUID connector(Tenant tenant) {

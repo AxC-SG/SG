@@ -36,7 +36,7 @@ class RuntimeConfigurationValidatorTest {
     void rejectsBootstrapMockAndForwardingBypasses() {
         for (String unsafe : new String[] {"app.test-personas.enabled", "app.tenancy.allow-header-tenant-selection",
                 "app.cmdb.sccm.mock-mode", "app.security.bootstrap.platform-owners.enabled",
-                "app.ai-security.grid.demo-auto-publish-bundled-policies", "app.schema-migration.enabled"}) {
+                "app.schema-migration.enabled"}) {
             assertThatThrownBy(() -> new RuntimeConfigurationValidator(production().withProperty(unsafe, "true")).validate())
                     .isInstanceOf(IllegalStateException.class);
         }

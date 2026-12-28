@@ -116,8 +116,8 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
                 new Fixture("SVC-004", "AZURE_DIAGNOSTIC_SETTINGS", OTHER, "AZURE_DIAGNOSTIC_SETTINGS", "hasDestination", false, true, null),
                 new Fixture("SVC-001", accounts, OTHER, accounts, "provisioningState", "Failed", "Succeeded", "NewState"),
                 new Fixture("SVC-001", "AZURE_SEARCH_SERVICES", OTHER, "AZURE_SEARCH_SERVICES", "provisioningState", "failed", "succeeded", "newState"),
-                new Fixture("SVC-005", accounts, OTHER, accounts, "tags", Map.of("env", "x"), Map.of("Owner", "team"), null),
-                new Fixture("SVC-005", "AZURE_SEARCH_SERVICES", OTHER, "AZURE_SEARCH_SERVICES", "tags", Map.of("env", "x"), Map.of("owner", "team"), null),
+                new Fixture("SVC-005", accounts, OTHER, accounts, "tags", Map.of("env", "x"), TAGGED, null),
+                new Fixture("SVC-005", "AZURE_SEARCH_SERVICES", OTHER, "AZURE_SEARCH_SERVICES", "tags", Map.of("env", "x"), TAGGED, null),
                 new Fixture("GRD-004", "AZURE_RAI_POLICIES", "AI_GUARDRAIL", "AZURE_RAI_POLICIES", "raiNonBlockingFilterObserved", true, false, null),
                 new Fixture("GRD-002", "AZURE_RAI_POLICIES", "AI_GUARDRAIL", "AZURE_RAI_POLICIES", "raiFilterCount", 0, 2, null),
                 new Fixture("AGT-001", "AZURE_FOUNDRY_AGENTS", "MCP_SERVER", "AZURE_FOUNDRY_MCP_SERVER", "foundryAuthAuthoritative", false, true, null),
@@ -152,7 +152,7 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
             case "SVC-007" -> Map.of("effectivePublicNetworkExposure", false);
             default -> Map.of();
         };
-        select(tenant, f.rule());
+        resume(f.rule());
         if (LISTS.containsKey(f.rule())) {
             assertEquals("UNKNOWN", run(tenant, f, with(base, f.setting(), f.good()), Instant.now(), ScopeStatus.COMPLETE), name + " no list");
             parameters(tenant, f.rule(), LISTS.get(f.rule()));
@@ -230,7 +230,7 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
     @Test
     void anOpenServiceIsReportedOnce() {
         Tenant tenant = provision("Corrected Network Co", "corrected-network-co");
-        select(tenant, "SVC-007");
+        resume("SVC-007");
         Fixture account = new Fixture("SVC-006", "AZURE_AI_ACCOUNTS", OTHER, "AZURE_AI_ACCOUNTS", "", null, null, null);
         run(tenant, account, Map.of("effectivePublicNetworkExposure", true, "privateEndpointApproved", false), Instant.now(), ScopeStatus.COMPLETE);
         assertEquals("FAIL", latest(tenant, "SVC-006", account.kind()));
@@ -305,12 +305,9 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
         return "NO_DECISION".equals(decision) ? "UNKNOWN" : decision;
     }
 
-    private void select(Tenant tenant, String rule) {
-        tenantExecution.run(tenant, () -> jdbc.update("""
-                insert into ai_grid_policy_selections (tenant_id,policy_id,selection,configuration_source,updated_by)
-                values (:tenant,:rule,'ENABLED','TENANT_OVERRIDE','test')
-                on conflict (policy_id) do update set selection='ENABLED', configuration_source='TENANT_OVERRIDE'
-                """, Map.of("tenant", tenant.getId(), "rule", "AGCF-" + rule)));
+    /** Some of these policies ship paused; the platform resumes one before it is checked. */
+    private void resume(String rule) {
+        jdbc.update("update platform.ai_grid_policy_distribution set paused=false where policy_id=:rule", Map.of("rule", "AGCF-" + rule));
     }
 
     private void parameter(Tenant tenant, String rule, String key, String value) {

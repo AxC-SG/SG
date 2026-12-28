@@ -38,7 +38,6 @@ COMPONENT_PREFIXES = (
     # tests and performance certification.
     ("prototype-app/scripts/", {"backend"}),
     ("prototype-app/policy-packages/", {"backend"}),
-    ("prototype-app/certification/", {"backend"}),
     ("prototype-app/test-fixtures/", {"backend"}),
     ("prototype-app/sample-data/", {"backend"}),
 )

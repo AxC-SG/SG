@@ -125,8 +125,8 @@ public class AiExposureIntelligenceService {
                        false activity_observed
                   from ai_grid_exposure_paths p
                   join ai_security_artifacts a on a.id=p.root_cause_artifact_id@@OWNERJOIN@@
-                 where p.status='OPEN' and p.state='VALIDATED_EXPOSURE'
-                """.replace("@@OWNER@@", ownerLabel("a"))
+                 where p.status='OPEN' and p.state='VALIDATED_EXPOSURE' and p.correlation_id not in @@OFF@@
+                """.replace("@@OFF@@", AiGridPolicyResolution.inactiveCorrelations()).replace("@@OWNER@@", ownerLabel("a"))
                 .replace("@@OWNERJOIN@@", ownerJoin("a")), (rs, n) -> priority(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                 rs.getDouble(4), rs.getObject(5, UUID.class), rs.getString(6), rs.getTimestamp(7).toInstant(),
                 rs.getString(8), rs.getString(9), rs.getString(10), rs.getString(11), rs.getString(12),
@@ -161,8 +161,9 @@ public class AiExposureIntelligenceService {
                 select p.id,p.title,coalesce(a.provider,'UNKNOWN'),coalesce(a.account_id,'UNKNOWN'),p.validated_at
                   from ai_grid_exposure_paths p join ai_security_artifacts a on a.id=p.root_cause_artifact_id
                  where p.state='VALIDATED_EXPOSURE' and p.validated_at >= now() - interval '14 days'
+                   and p.correlation_id not in %s
                  order by p.validated_at desc limit 20
-                """, (rs, n) -> new ActivityItem("VALIDATED", "EXPOSURE", rs.getObject(1, UUID.class),
+                """.formatted(AiGridPolicyResolution.inactiveCorrelations()), (rs, n) -> new ActivityItem("VALIDATED", "EXPOSURE", rs.getObject(1, UUID.class),
                 rs.getString(2), rs.getString(3), rs.getString(4), rs.getTimestamp(5).toInstant())));
         return items.stream().sorted(Comparator.comparing(ActivityItem::observedAt).reversed()).toList();
     }
