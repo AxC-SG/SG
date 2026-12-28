@@ -155,7 +155,7 @@ class AiGridPolicySwitchPostgresIntegrationTest {
         assertEquals("OPEN", finding(tenant, policy));
         execution.run(tenant, () -> jdbc.update("""
                 insert into ai_grid_policy_artifact_overrides (id,tenant_id,policy_id,artifact_id,override,created_by)
-                values (gen_random_uuid(),:tenant,:id,:agent,'EXCLUDE','admin')
+                values (gen_random_uuid(),:tenant,:id,:agent,'EXCLUDED','admin')
                 """, Map.of("tenant", tenant.getId(), "id", policy, "agent", agent)));
         scan(tenant, policy, agent, true);
         assertEquals("AUTO_CLOSED", finding(tenant, policy));

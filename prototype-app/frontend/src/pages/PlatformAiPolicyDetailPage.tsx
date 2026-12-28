@@ -109,14 +109,14 @@ export function PlatformAiPolicyDetailPage({ policyId }: { policyId: string }) {
             {versions.data ? (
               <div className="table-scroll" role="region" aria-label="Version history" tabIndex={0}>
                 <table className="data-table">
-                  <thead><tr><th>Version</th><th>State</th><th>Went live</th><th>Release notes</th><th aria-label="Actions" /></tr></thead>
+                  <thead><tr><th>Version</th><th>State</th><th>Went live</th><th>Release notes</th><th><span className="ui2-sr-only">Actions</span></th></tr></thead>
                   <tbody>{versions.data.map((item) => (
                     <tr key={item.version}>
                       <td><strong>{item.version}</strong></td>
                       <td>{formatLabel(item.lifecycle)}</td>
                       <td>{item.publishedAt ? formatDate(item.publishedAt) : '—'}</td>
                       <td>{item.releaseNotes || '—'}</td>
-                      <td><button type="button" className="btn btn-secondary btn-sm" aria-label={`View version ${item.version}`} aria-pressed={item.version === version} onClick={() => setSelectedVersion(item.version)}>{item.version === version ? 'Shown below' : 'View'}</button></td>
+                      <td><button type="button" className="btn btn-secondary btn-sm" aria-label={item.version === version ? `Shown below: version ${item.version}` : `View version ${item.version}`} aria-pressed={item.version === version} onClick={() => setSelectedVersion(item.version)}>{item.version === version ? 'Shown below' : 'View'}</button></td>
                     </tr>
                   ))}</tbody>
                 </table>

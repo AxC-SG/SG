@@ -8,7 +8,7 @@ Every AI policy is a versioned JSON package in `agcf/<policy ID>/<version>.json`
 2. **Test it.** Drafts run only where `APP_AI_GRID_INCLUDE_DRAFT_POLICIES` is on: today the lab. Add `<version>.cases.json` beside the package (below).
 3. **Release it.** Change the status to `"released"` in a pull request, run the script again and deploy. The policy goes live for every tenant; the backend checks each tenant's latest scan with it and creates the findings.
 4. **Change it.** A listed package never changes. Add a new version instead; the highest released version is live and the older ones stay in the version history. An optional `releaseNotes` text in the `catalog.json` entry is shown there.
-5. **Withdraw it.** Change the status to `"retired"`. If an older released version exists it becomes live again; if none does, the policy's findings close.
+5. **Withdraw it.** Change the status of its newest version to `"retired"`. The policy stops for every tenant and its findings close. To go back to earlier logic instead, add a new version that contains it.
 
 A platform owner can pause a live policy for every tenant at once, without a deployment (Platform → Policy Distribution). A tenant admin can turn a policy off for their own workspace. Both defer its open findings, and turning it on again restores exactly those.
 

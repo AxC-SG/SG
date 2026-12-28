@@ -78,7 +78,7 @@ export function PlatformAiPolicyStudio() {
         ) : (
           <div className="table-scroll policy-catalog-table" role="region" aria-label="Policy catalog" tabIndex={0}>
             <table className="data-table">
-              <thead><tr><th>Policy</th><th>Status</th><th>Version</th><th>Applicability</th><th>Native types</th><th>Framework mapping</th><th aria-label="Actions" /></tr></thead>
+              <thead><tr><th>Policy</th><th>Status</th><th>Version</th><th>Applicability</th><th>Native types</th><th>Framework mapping</th><th><span className="ui2-sr-only">Actions</span></th></tr></thead>
               <tbody>
                 {policies.length === 0 ? (
                   <tr><td colSpan={7} className="policy-empty-cell">No policies match the selected filters. <button type="button" className="btn btn-secondary btn-sm" onClick={clearFilters}>Clear filters</button></td></tr>
