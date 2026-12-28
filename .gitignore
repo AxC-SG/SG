@@ -19,7 +19,6 @@ prototype-app/frontend/coverage/
 prototype-app/frontend/e2e/.artifacts/
 prototype-app/frontend/e2e/.results/
 prototype-app/frontend/test-results/
-prototype-app/frontend/playwright-report/
 
 # Dependency caches
 node_modules/
