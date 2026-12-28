@@ -34,6 +34,7 @@ public class CbomGraphService {
         boolean truncated = false;
         for (int distance = 1; distance <= depth && !frontier.isEmpty(); distance++) {
             List<CbomRelationship> adjacent = relationships.findAdjacent(tenant.getId(),
+                    frontier.stream().map(Key::type).distinct().toList(),
                     frontier.stream().map(Key::id).toList(), filter);
             Set<Key> next = new LinkedHashSet<>();
             for (CbomRelationship edge : adjacent) {

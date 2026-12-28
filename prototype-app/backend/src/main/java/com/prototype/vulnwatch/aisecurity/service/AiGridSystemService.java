@@ -269,9 +269,10 @@ public class AiGridSystemService {
                 .addValue("source", source).addValue("rationale", rationale).addValue("runId", runId)
                 .addValue("epochId", coverageEpochId)
                 .addValue("validFrom", java.sql.Timestamp.from(now)));
-        Map<UUID, String> overrides = membershipOverrides(systemId);
+        Map<UUID, Review> accepted = acceptedReviews(systemId);
         for (UUID member : members) {
-            boolean reviewed = "ACCEPT".equals(overrides.get(member));
+            Review review = accepted.get(member);
+            boolean reviewed = review != null;
             jdbc.update("""
                     insert into ai_grid_system_memberships
                         (id,tenant_id,system_revision_id,artifact_id,membership_state,confidence_method,
@@ -282,8 +283,8 @@ public class AiGridSystemService {
                     .addValue("revisionId", revisionId).addValue("artifactId", member)
                     .addValue("method", reviewed ? "USER_CONFIRMED" : "PROVIDER_RELATIONSHIP")
                     .addValue("confidence", reviewed ? 1.0 : 0.95).addValue("validFrom", java.sql.Timestamp.from(now))
-                    .addValue("actor", reviewed ? decision.actor() : null)
-                    .addValue("decidedAt", reviewed ? java.sql.Timestamp.from(now) : null)
+                    .addValue("actor", reviewed ? review.actor() : null)
+                    .addValue("decidedAt", reviewed ? review.decidedAt() : null)
                     .addValue("evidence", json(Map.of("runId", runId == null ? "USER_REVISION" : runId.toString(),
                             "boundedDepth", MAX_DEPTH, "boundedFanOut", MAX_FAN_OUT))));
         }
@@ -305,6 +306,18 @@ public class AiGridSystemService {
         jdbc.query("select artifact_id,decision from ai_grid_system_membership_overrides where system_id=:id",
                 Map.of("id", systemId), rs -> {
             result.put(rs.getObject(1, UUID.class), rs.getString(2));
+        });
+        return result;
+    }
+
+    /** Who accepted each member and when; an automatic derivation has no decision of its own to take these from. */
+    private Map<UUID, Review> acceptedReviews(UUID systemId) {
+        Map<UUID, Review> result = new HashMap<>();
+        jdbc.query("""
+                select artifact_id,actor,decided_at from ai_grid_system_membership_overrides
+                 where system_id=:id and decision='ACCEPT'
+                """, Map.of("id", systemId), rs -> {
+            result.put(rs.getObject(1, UUID.class), new Review(rs.getString(2), rs.getTimestamp(3)));
         });
         return result;
     }
@@ -423,5 +436,6 @@ public class AiGridSystemService {
     private record Edge(UUID target, String type) {}
     private record NodeDepth(UUID id, int depth) {}
     private record CurrentRevision(UUID id, int revision, UUID runId, UUID epochId, List<UUID> members) {}
+    private record Review(String actor, java.sql.Timestamp decidedAt) {}
     private record MembershipDecision(UUID artifactId, String decision, String actor) {}
 }
