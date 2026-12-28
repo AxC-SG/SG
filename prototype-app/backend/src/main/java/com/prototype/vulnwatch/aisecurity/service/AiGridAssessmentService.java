@@ -560,7 +560,8 @@ public class AiGridAssessmentService {
         }
         return jdbc.queryForList("""
                 select distinct coalesce(name, provider_resource_id) agent from ai_security_artifacts
-                 where id in (:ids) and (artifact_type='AI_AGENT' or native_kind='AWS_AGENTCORE_RUNTIME') and active order by agent limit 100
+                 where id in (:ids) and (artifact_type='AI_AGENT' or native_kind='AWS_AGENTCORE_RUNTIME')
+                   and coalesce(attributes_json->>'managedByHarness','false') <> 'true' and active order by agent limit 100
                 """, Map.of("ids", seen), String.class);
     }
 

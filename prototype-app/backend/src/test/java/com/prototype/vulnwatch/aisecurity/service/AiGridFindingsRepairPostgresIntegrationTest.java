@@ -46,7 +46,7 @@ class AiGridFindingsRepairPostgresIntegrationTest {
     @Test void unpublishedPreviewsNeverDisplaceThePinnedLiveVersion() {
         Tenant tenant=tenant();
         execution.run(tenant,() -> {
-            // The newest version of these live rules is a VALIDATED 2.0.0 preview (platform V42); the 1.0.0 stays live.
+            // The newest version of these live rules is a VALIDATED preview (platform V42 and V53); the 1.0.0 stays live.
             List<String> mismatches=jdbc.query("""
                     select d.policy_id from platform.ai_grid_policy_distribution d
                       join lateral (select version from platform.ai_grid_policy_versions v where v.policy_id=d.policy_id
@@ -54,7 +54,7 @@ class AiGridFindingsRepairPostgresIntegrationTest {
                      where d.available and d.rollout_stage='GENERAL_AVAILABILITY' and old.version<>d.pinned_version
                        and d.policy_id not like 'RESOLUTION_%'
                     """,(rs,row) -> rs.getString(1));
-            assertEquals(java.util.Set.of("AGCF-AGT-003","AGCF-AGT-004","AGCF-AGT-005","AGCF-AGT-008","AGCF-MCP-002",
+            assertEquals(java.util.Set.of("AGCF-AGT-001","AGCF-AGT-002","AGCF-AGT-003","AGCF-AGT-004","AGCF-AGT-005","AGCF-AGT-007","AGCF-AGT-008","AGCF-MCP-002",
                     "AGCF-SVC-001","AGCF-SVC-002","AGCF-SVC-005","AGCF-SVC-006","AGCF-SVC-007"),new java.util.HashSet<>(mismatches));
             Map<String,String> resolved=new java.util.HashMap<>();
             jdbc.query("select policy_id,version from "+AiGridPolicyResolution.versions(":tenantId")+" p",

@@ -45,7 +45,7 @@ class AiGridProvenRulesPostgresIntegrationTest {
     private static final String BUCKET = "arn:aws:s3:::rule-bucket";
     private static final String KB = "arn:aws:bedrock:us-east-1:123456789012:knowledge-base/kb";
     /** Only these rules are run, so the test stays quick. */
-    private static final java.util.Set<String> CHECKED = java.util.Set.of("AGCF-AGT-003", "AGCF-AGT-004", "AGCF-MCP-002",
+    private static final java.util.Set<String> CHECKED = java.util.Set.of("AGCF-AGT-001", "AGCF-AGT-003", "AGCF-AGT-004", "AGCF-AGT-007", "AGCF-MCP-002",
             "AGCF-AGT-011", "AGCF-AGT-012", "AGCF-AGT-013",
             "AGCF-DAT-002", "AGCF-DAT-004", "AGCF-DAT-005", "AGCF-DAT-006", "AGCF-DAT-007", "AGCF-DAT-008", "AGCF-DAT-009",
             "AGCF-DAT-010", "AGCF-GRD-010", "AGCF-MDL-004", "AGCF-SVC-001", "AGCF-SVC-008", "AGCF-SVC-009", "AGCF-SVC-010",
@@ -397,6 +397,30 @@ class AiGridProvenRulesPostgresIntegrationTest {
                         new RelationshipObservation(source, BUCKET, "BACKED_BY_DATA_STORE", Map.of())));
         capabilities.finalizeRun(tenant, run);
         tenantExecution.run(tenant, () -> assessments.evaluateRun(tenant, run, CHECKED));
+    }
+
+    /** Platform V53 previews: the same questions asked of AgentCore harnesses, their MCP servers and runtimes. */
+    @Test
+    void agentCoreRulesJudgeOnlyWhatWasRead() {
+        Tenant tenant = provision("AgentCore Rules Co", "agentcore-rules-co");
+        String family = "AWS_AGENTCORE_HARNESSES";
+        String harness = "AWS_AGENTCORE_HARNESS";
+        String server = "AWS_AGENTCORE_HARNESS_MCP_SERVER";
+        corrected(tenant, "AGCF-AGT-001@2.0.0", family, "MCP_SERVER", server, "outboundAuthType", Map.of(),
+                Map.of("NONE", "FAIL", "AWS_IAM", "PASS", "API_KEY", "PASS", "UNKNOWN", "UNKNOWN"));
+        corrected(tenant, "AGCF-AGT-003@2.1.0", family, "AI_AGENT", harness, "guardrailAttached", Map.of(),
+                Map.of(false, "FAIL", true, "PASS"));
+        corrected(tenant, "AGCF-AGT-004@2.1.0", family, "AI_AGENT", harness, "foundationModel",
+                Map.of("approvedAgentModels", "good.model"), Map.of("good.model", "PASS", "bad.model", "FAIL", "", "UNKNOWN"));
+        corrected(tenant, "AGCF-AGT-007@2.0.0", family, "AI_AGENT", harness, "codeExecutionEnabled", Map.of(),
+                Map.of(true, "FAIL", false, "PASS"));
+        corrected(tenant, "AGCF-MCP-002@2.1.0", family, "MCP_SERVER", server, "endpointHost",
+                Map.of("approvedMcpTargetSubtypes", "MCP_SERVER", "approvedMcpServerHosts", "good.example"),
+                Map.of("good.example", "PASS", "bad.example", "FAIL"));
+        corrected(tenant, "AGCF-SVC-001@2.1.0", family, "AI_AGENT", harness, "status", Map.of(),
+                Map.of("CREATE_FAILED", "FAIL", "READY", "PASS", "NEW_STATE", "UNKNOWN"));
+        corrected(tenant, "AGCF-SVC-001@2.1.0", "AWS_AGENTCORE_RUNTIMES", "AI_COMPONENT", "AWS_AGENTCORE_RUNTIME", "status",
+                Map.of(), Map.of("UPDATE_FAILED", "FAIL", "READY", "PASS", "NEW_STATE", "UNKNOWN"));
     }
 
     @Test

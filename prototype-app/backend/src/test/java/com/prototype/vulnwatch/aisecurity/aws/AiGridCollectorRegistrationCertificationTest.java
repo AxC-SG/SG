@@ -62,6 +62,7 @@ class AiGridCollectorRegistrationCertificationTest {
     private static boolean hasGovernedPolicies(String capability) {
         return Set.of("BEDROCK_AGENTS", "BEDROCK_GUARDRAILS", "BEDROCK_KNOWLEDGE_BASES",
                 "BEDROCK_MODELS_JOBS", "LAMBDA_URLS", "IAM_ROLE_POLICIES", "AGENTCORE_GATEWAYS_TARGETS",
+                "AGENTCORE_HARNESSES", "AGENTCORE_RUNTIME_TOOLS",
                 "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS").contains(capability);
     }
 }

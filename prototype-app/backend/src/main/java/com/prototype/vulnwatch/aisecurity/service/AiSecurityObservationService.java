@@ -510,6 +510,7 @@ public class AiSecurityObservationService {
                    ) or :family = case a.native_kind
                        when 'AWS_BEDROCK_AGENT' then 'BEDROCK_AGENTS'
                        when 'AWS_AGENTCORE_RUNTIME' then 'AWS_AGENTCORE_RUNTIMES'
+                       when 'AWS_AGENTCORE_HARNESS' then 'AWS_AGENTCORE_HARNESSES'
                        when 'AZURE_FOUNDRY_AGENTS' then 'AZURE_FOUNDRY_AGENTS'
                        when 'AZURE_CLASSIC_FOUNDRY_AGENTS' then 'AZURE_CLASSIC_FOUNDRY_AGENTS'
                        when 'MICROSOFT_COPILOT' then 'COPILOT_STUDIO' end)

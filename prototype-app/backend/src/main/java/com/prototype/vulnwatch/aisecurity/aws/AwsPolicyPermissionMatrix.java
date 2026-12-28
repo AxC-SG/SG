@@ -12,14 +12,16 @@ import org.springframework.stereotype.Component;
 @Component
 public class AwsPolicyPermissionMatrix {
 
-    public static final int VERSION = 1;
+    public static final int VERSION = 2;
     public static final List<String> PROHIBITED_MUTATION_ACTIONS = List.of(
             "iam:CreateAccessKey", "iam:UpdateAccessKey", "iam:DeleteAccessKey",
             "iam:PassRole", "cloudformation:*", "cloudtrail:PutEventSelectors",
             "logs:Put*", "s3:Put*", "s3:Delete*", "xray:Put*");
     /** The catalog rules each capability feeds: the AWS resource kinds of every catalog (1.0.0) rule and their capabilities. */
     private static final Map<String, List<String>> POLICIES_BY_CAPABILITY = Map.ofEntries(
-            Map.entry("AGENTCORE_GATEWAYS_TARGETS", List.of("AGCF-AGT-001", "AGCF-MCP-001", "AGCF-SVC-001")),
+            Map.entry("AGENTCORE_GATEWAYS_TARGETS", List.of("AGCF-AGT-001", "AGCF-MCP-001", "AGCF-MCP-002", "AGCF-SVC-001")),
+            Map.entry("AGENTCORE_HARNESSES", List.of("AGCF-AGT-001", "AGCF-AGT-003", "AGCF-AGT-004", "AGCF-AGT-007", "AGCF-MCP-002", "AGCF-SVC-001")),
+            Map.entry("AGENTCORE_RUNTIME_TOOLS", List.of("AGCF-SVC-001")),
             Map.entry("AWS_LINKED_DATA_STORES", List.of("AGCF-DAT-002", "AGCF-DAT-004", "AGCF-DAT-005", "AGCF-DAT-006", "AGCF-DAT-009", "AGCF-DAT-013")),
             Map.entry("AWS_MODEL_DATA_PROVENANCE", List.of("AGCF-MDL-004")),
             Map.entry("AWS_S3_ENCRYPTION", List.of("AGCF-DAT-014")),
@@ -98,6 +100,9 @@ public class AwsPolicyPermissionMatrix {
         addAgentCore(result, "AWS_AGENTCORE_RUNTIMES", "AGENTCORE_RUNTIMES", "AGENTCORE_RUNTIME_TOOLS", List.of(
                 "bedrock-agentcore:ListAgentRuntimes", "bedrock-agentcore:GetAgentRuntime",
                 "bedrock-agentcore:ListAgentRuntimeVersions", "bedrock-agentcore:ListAgentRuntimeEndpoints"));
+        addAgentCore(result, "AWS_AGENTCORE_HARNESSES", "AGENTCORE_HARNESSES", "AGENTCORE_HARNESSES", List.of(
+                "bedrock-agentcore:ListHarnesses", "bedrock-agentcore:GetHarness",
+                "bedrock-agentcore:ListHarnessVersions", "bedrock-agentcore:ListHarnessEndpoints"));
         addAgentCore(result, "AWS_AGENTCORE_BROWSERS", "AGENTCORE_BROWSERS", "AGENTCORE_RUNTIME_TOOLS", List.of("bedrock-agentcore:ListBrowsers"));
         addAgentCore(result, "AWS_AGENTCORE_CODE_INTERPRETERS", "AGENTCORE_CODE_INTERPRETERS", "AGENTCORE_RUNTIME_TOOLS",
                 List.of("bedrock-agentcore:ListCodeInterpreters"));

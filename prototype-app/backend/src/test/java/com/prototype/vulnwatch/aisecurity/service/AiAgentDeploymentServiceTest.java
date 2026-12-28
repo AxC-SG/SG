@@ -36,6 +36,12 @@ class AiAgentDeploymentServiceTest {
         assertEquals(Reason.VERIFIED_SERVING_ROUTE, result.reasonCode());
         assertEquals(List.of(routeId), result.evidenceReferences().get(0).routeIds());
     }
+    @Test void aHarnessIsServedThroughItsReadyEndpoint() throws Exception {
+        assertEquals(Status.SERVED, evaluate("AWS_AGENTCORE_HARNESS", edges(), resources("AWS_AGENTCORE_HARNESS_ENDPOINT", "READY")).status());
+        assertEquals(Reason.AMBIGUOUS_ROUTE_STATE, evaluate("AWS_AGENTCORE_HARNESS", edges(), resources("AWS_AGENTCORE_HARNESS_ENDPOINT", "CREATING")).reasonCode());
+        assertEquals(Reason.NO_SERVING_ENDPOINT, evaluate("AWS_AGENTCORE_HARNESS", List.of(),
+                List.of(resource(agentId, "AWS_AGENTCORE_HARNESS", "{}"))).reasonCode());
+    }
     @Test void preparedBedrockAliasNeedsAnAcceptedResolvedTarget() throws Exception {
         assertEquals(Status.SERVED, evaluate("AWS_BEDROCK_AGENT", edges(), resources("AWS_BEDROCK_AGENT_ALIAS", "PREPARED")).status());
         assertEquals(Reason.UNRESOLVED_VERSION, evaluate("AWS_BEDROCK_AGENT", edges().subList(0, 2), resources("AWS_BEDROCK_AGENT_ALIAS", "PREPARED")).reasonCode());
@@ -115,6 +121,7 @@ class AiAgentDeploymentServiceTest {
     }
     @Test void inventoryClassificationDoesNotCountVersionsBotsOrRoutesAsAgents() {
         assertTrue(AiAgentInventoryClassification.isAgent("AWS_AGENTCORE_RUNTIME"));
+        assertTrue(AiAgentInventoryClassification.isAgent("AWS_AGENTCORE_HARNESS"));
         assertFalse(AiAgentInventoryClassification.isAgent("AZURE_BOT_SERVICES"));
         assertFalse(AiAgentInventoryClassification.isAgent("AWS_BEDROCK_AGENT_ALIAS"));
         for (String kind : AiAgentInventoryClassification.VERSION_KINDS) assertFalse(AiAgentInventoryClassification.isAgent(kind));

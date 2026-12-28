@@ -212,7 +212,30 @@ public final class AiGridDemoSeed {
                 "AWS_AGENTCORE_GATEWAY_TARGET", "inventory-api-tools", attrs("status", "READY", "outboundAuthType", "OAUTH",
                         "tags", tags("fulfilment", "production", "medium")));
         scopes.add(new Scope("AWS_AGENTCORE_GATEWAY_TARGETS", List.of(ticketTarget, inventoryTarget), List.of(
-                rel(opsGateway, ticketTarget, "ROUTES_TO_TARGET"), rel(partnerGateway, inventoryTarget, "ROUTES_TO_TARGET"))));
+                rel(opsGateway, ticketTarget, "CONTAINS_MCP_TARGET"), rel(partnerGateway, inventoryTarget, "CONTAINS_MCP_TARGET"))));
+
+        String coreArn = "arn:aws:bedrock-agentcore:" + AWS_REGION + ":" + AWS_ACCOUNT + ":";
+        ArtifactObservation researchRuntime = artifact(coreArn + "runtime/research_assistant-a1b2c3", "AI_COMPONENT", "AWS_AGENTCORE_RUNTIME",
+                "research-assistant", attrs("status", "READY", "version", "4", "inboundAuthType", "AWS_IAM", "networkMode", "PUBLIC",
+                        "protocol", "HTTP", "environmentVariableCount", 2, "deployedArtifact", true, "stableRuntimeArnObserved", true,
+                        "authoritativeWorkloadBoundaryObserved", true, "stableMembershipObserved", true, "managedByHarness", false,
+                        "agentCoreRootQualified", true));
+        ArtifactObservation returnsRuntime = artifact(coreArn + "runtime/returns_helper-d4e5f6", "AI_COMPONENT", "AWS_AGENTCORE_RUNTIME",
+                "returns-helper-environment", attrs("status", "READY", "version", "2", "networkMode", "PUBLIC", "deployedArtifact", true,
+                        "managedByHarness", true, "agentCoreRootQualified", false));
+        scopes.add(new Scope("AWS_AGENTCORE_RUNTIMES", List.of(researchRuntime, returnsRuntime), List.of()));
+
+        String harnessArn = coreArn + "harness/returns_helper-g7h8i9";
+        ArtifactObservation returnsHarness = artifact(harnessArn, "AI_AGENT", "AWS_AGENTCORE_HARNESS", "returns-helper",
+                attrs("harnessId", "returns_helper-g7h8i9", "status", "READY", "version", "2", "executionRoleArn", role + "returns-helper",
+                        "modelProvider", "BEDROCK", "foundationModel", "amazon.nova-pro", "guardrailAttached", false,
+                        "codeExecutionEnabled", true, "inboundAuthType", "AWS_IAM", "networkMode", "PUBLIC", "environmentVariableCount", 1));
+        ArtifactObservation shippingMcp = artifact(harnessArn + "/mcp-server/shipping", "MCP_SERVER", "AWS_AGENTCORE_HARNESS_MCP_SERVER",
+                "mcp.shipping.example.com", attrs("endpointHost", "mcp.shipping.example.com", "endpointExposure", "EXTERNAL_ENDPOINT",
+                        "outboundAuthType", "NONE"));
+        scopes.add(new Scope("AWS_AGENTCORE_HARNESSES", List.of(returnsHarness, shippingMcp), List.of(
+                rel(returnsHarness, returnsRuntime, "HAS_COMPONENT"), rel(returnsHarness, shippingMcp, "CONNECTS_TO_MCP"),
+                rel(returnsHarness, partnerGateway, "CONNECTS_TO_MCP"))));
         return scopes;
     }
 
