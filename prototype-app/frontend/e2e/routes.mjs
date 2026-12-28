@@ -1,4 +1,4 @@
-// Representative routes per presentation family, shared by the visual spec, the affected-route
+// Representative routes per presentation family, shared by the route sweep, the axe audit, the affected-route
 // runner and e2e/affected-routes.json. `who` selects the fixture actor: tenant, platform or
 // signedOut (auth entry and public pages).
 import { APPROVED_PLATFORM_POLICY_ID, PRIMARY_POLICY_ID } from './governance-fixtures.mjs';

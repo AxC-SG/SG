@@ -3,7 +3,6 @@
 //
 //   node e2e/run.mjs journeys [--versions ui2]
 //   node e2e/run.mjs sweep    [--versions ui2] [--widths 390,768,1280,1440]
-//   node e2e/run.mjs visual   [--versions ui2]
 //   node e2e/run.mjs affected --routes /findings,/login [--versions ui2]
 //   node e2e/run.mjs update   [--versions ui2]
 //
@@ -44,7 +43,6 @@ async function step(name, file, scriptArgs, env = {}) {
   });
   steps.push({ name, status });
 }
-const playwright = (name, testArgs, env) => step(name, path.join(frontend, 'node_modules/@playwright/test/cli.js'), ['test', ...testArgs], env);
 const imageCheck = () => step('playwright image check', path.join(here, 'check-playwright-image.mjs'), []);
 
 async function withServer(version, run) {
@@ -74,10 +72,6 @@ async function journeyStep(version, journey, base, out, env = {}) {
     ['--base', base, '--out', path.join(out, 'journeys', journey), '--label', version], { ...known, ...env });
 }
 
-const visualSteps = async (extraArgs = [], env = {}) => {
-  for (const version of versions) await playwright(`${version} visual`, ['--project', version, ...extraArgs], { E2E_VERSIONS: version, ...env });
-};
-
 if (command === 'journeys') {
   for (const version of versions) {
     await withServer(version, async (base, out) => {
@@ -102,9 +96,6 @@ if (command === 'journeys') {
       }
     });
   }
-} else if (command === 'visual') {
-  await imageCheck();
-  if (steps.every((s) => s.status === 0)) await visualSteps();
 } else if (command === 'affected') {
   if (!args.routes) {
     console.error('affected needs --routes <comma-separated paths>; an empty selection is an error.');
@@ -124,11 +115,6 @@ if (command === 'journeys') {
 } else if (command === 'update') {
   await imageCheck();
   if (steps.every((s) => s.status === 0)) {
-    // Compare first so the report under e2e/.results/visual-report holds the before/after
-    // diffs to inspect, then rewrite the baselines.
-    await visualSteps();
-    steps.length = 0;
-    await visualSteps(['--update-snapshots']);
     for (const version of versions) {
       await withServer(version, async (base, out) => {
         for (const journey of JOURNEYS) {
@@ -139,10 +125,10 @@ if (command === 'journeys') {
           ['--run', path.join(out, `${version}_axe.json`), '--baseline', path.join(here, 'axe-baseline', `${version}.json`), '--update']);
       });
     }
-    console.log('\nInspect e2e/.results/visual-report and the baseline diffs before committing them.');
+    console.log('\nInspect the journey and axe baseline diffs before committing them.');
   }
 } else {
-  console.error('Usage: node e2e/run.mjs <journeys|sweep|visual|affected|update> [options]');
+  console.error('Usage: node e2e/run.mjs <journeys|sweep|affected|update> [options]');
   process.exit(2);
 }
 

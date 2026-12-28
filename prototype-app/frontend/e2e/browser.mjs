@@ -1,4 +1,4 @@
-// Deterministic browser setup shared by the fixture-backed scripts and the visual spec.
+// Deterministic browser setup shared by the fixture-backed scripts.
 //
 // Every context gets the same locale, time zone and fixed clock, requests to other hosts are
 // blocked, animations and transitions take zero time, and the Google Fonts import in

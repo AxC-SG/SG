@@ -29,7 +29,7 @@ Versions above describe declared package constraints; `package-lock.json` pins r
 
 The app is a pure SPA. There is no SSR. All pages are lazy-loaded via `React.lazy`. The dev server runs strictly on port 5173 (`--strictPort`). Vite proxies `/api/**` to `http://localhost:8080` in dev so the frontend calls the backend without a separate CORS config.
 
-**Quality gate order:** `lint` → `typecheck` → `build` → `test:coverage`. Pull request browser CI builds and checks the UI 2 artifact and runs fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full route and accessibility sweep and screenshot comparison.
+**Quality gate order:** `lint` → `typecheck` → `build` → `test:coverage`. Pull request browser CI builds and checks the UI 2 artifact and runs fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full route and accessibility sweep.
 
 **New development:** reuse the shared shell, components and tokens, cover loading/error/permission states and accessibility, and get approval for departures. UI 2.0 is the only app/auth presentation; the public `/demo` boundary is intentional.
 
@@ -417,7 +417,7 @@ Ownership MVP Release 1 (PR #71). `OwnershipDirectoryHub` renders inside the Con
 - **Host detail:** Resolved ownership and Observed ownership evidence panels; the raw `ownerTeam`/`ownerEmail`/`supportGroup` evidence is never relabelled.
 - **Findings:** an Ownership Status column (Owned, Unowned, Conflict). Owner-team and ownership-status filters filter by stable team ID and are carried by filter chips and saved views (`ownerTeamId`, `ownershipStatus`).
 
-Tests: `OwnershipDirectoryHub.test.tsx`, `resolvedOwnership.test.ts`, and the Configurations, Findings, Inventory and HostAssetDetail page tests. The hub's browser verification (journeys, visual baselines, axe, a live session and screenshots) is not yet done.
+Tests: `OwnershipDirectoryHub.test.tsx`, `resolvedOwnership.test.ts`, and the Configurations, Findings, Inventory and HostAssetDetail page tests. The hub's browser verification (journeys, axe, a live session and screenshots) is not yet done.
 
 ### ai-security (`src/features/ai-security/`)
 

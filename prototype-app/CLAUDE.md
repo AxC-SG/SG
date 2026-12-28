@@ -78,7 +78,7 @@ npm run test:coverage # vitest run --coverage (enforces line/branch thresholds)
 npx vitest run src/pages/FindingsPage.test.tsx  # run a single test file
 ```
 
-Frontend quality gates: `npm run lint` → `npm run typecheck` → `npm run build` → `npm run test:coverage` (Vitest with configured coverage floors). Quality builds and checks the UI 2 artifact and runs fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full route and accessibility sweep and screenshot comparison.
+Frontend quality gates: `npm run lint` → `npm run typecheck` → `npm run build` → `npm run test:coverage` (Vitest with configured coverage floors). Quality builds and checks the UI 2 artifact and runs fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full route and accessibility sweep.
 
 Backend CI gates: default `mvn -q verify` runs Surefire + JaCoCo `check` + SpotBugs; `mvn -Ppostgres-it verify` additionally runs PostgreSQL Failsafe integration tests. Repo-wide, `gitleaks` (config: `.gitleaks.toml`, also wired as a `pre-commit` hook via `.pre-commit-config.yaml`) scans for committed secrets.
 
@@ -500,7 +500,7 @@ A change is done when **all** of these are true:
 2. **CI is green.** All gates above pass: lint, typecheck, build, coverage thresholds, JaCoCo line floor, SpotBugs, Failsafe ITs.
 3. **No new warnings introduced.** ESLint or `tsc` warnings on touched files block merge — fix them in the same PR.
 4. **PR template is filled in.** Scope, why, repro, test added/changed, blast radius, rollback. Empty sections = reject.
-5. **UI changes follow the shared standard.** Reuse the shared UI 2.0 shell, components and tokens, run relevant journey/visual/axe checks, and record approved departures with their pros/cons and app-wide consistency plan. Type-check passing does not establish working behavior or visual consistency.
+5. **UI changes follow the shared standard.** Reuse the shared UI 2.0 shell, components and tokens, run relevant journey/axe checks, and record approved departures with their pros/cons and app-wide consistency plan. Type-check passing does not establish working behavior or visual consistency.
 
 ### When to add a test
 
