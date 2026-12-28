@@ -20,14 +20,20 @@ public interface CbomRelationshipRepository extends JpaRepository<CbomRelationsh
             order by r.id
             """)
     List<CbomRelationship> findComponentEdges(@Param("tenantId") UUID tenantId, @Param("sourceBomId") UUID sourceBomId);
+    /**
+     * Edges touching a node id whose type is one of {@code nodeTypes}. The types let PostgreSQL use the source and
+     * target indexes, which lead with the type; the caller still matches exact type and id pairs.
+     */
     @Query("""
             select r from CbomRelationship r
             where r.tenant.id = :tenantId
-              and (r.sourceId in :nodeIds or r.targetId in :nodeIds)
+              and ((r.sourceType in :nodeTypes and r.sourceId in :nodeIds)
+                or (r.targetType in :nodeTypes and r.targetId in :nodeIds))
               and (:relationshipType is null or r.relationshipType = :relationshipType)
             order by r.id
             """)
     List<CbomRelationship> findAdjacent(@Param("tenantId") UUID tenantId,
+                                        @Param("nodeTypes") Collection<String> nodeTypes,
                                         @Param("nodeIds") Collection<UUID> nodeIds,
                                         @Param("relationshipType") String relationshipType);
 }

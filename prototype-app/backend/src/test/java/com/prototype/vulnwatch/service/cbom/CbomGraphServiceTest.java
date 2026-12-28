@@ -31,7 +31,7 @@ class CbomGraphServiceTest {
         edge.setTargetType("APPLICATION"); edge.setTargetId(application); edge.setRelationshipType("USED_BY");
         edge.setEvidenceKind("DECLARED"); edge.setValidUntil(Instant.now().minusSeconds(60));
         ReflectionTestUtils.setField(edge, "id", UUID.randomUUID());
-        when(relationships.findAdjacent(eq(tenant.getId()), any(), eq(null))).thenReturn(List.of(edge), List.of());
+        when(relationships.findAdjacent(eq(tenant.getId()), eq(List.of("COMPONENT")), any(), eq(null))).thenReturn(List.of(edge));
 
         var result = new CbomGraphService(relationships).traverse(tenant, "component", component, 2, null, 100);
 

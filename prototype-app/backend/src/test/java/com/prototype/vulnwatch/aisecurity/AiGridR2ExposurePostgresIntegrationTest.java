@@ -23,6 +23,7 @@ import com.prototype.vulnwatch.support.PostgresIntegrationTest;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -444,6 +445,211 @@ class AiGridR2ExposurePostgresIntegrationTest {
             assertEquals(1,count("select count(*) from findings where finding_kind='AI_EXPOSURE' and status='OPEN'"));
         });
     }
+    @Test
+    void fanOutLimitNeitherClosesNorDowngradesAnExposureItCutOff() {
+        Tenant tenant = provisionTenant("fan-out");
+        tenantExecution.run(tenant, () -> {
+            UUID agent = UUID.randomUUID();
+            UUID exposed = lastSortedId();
+            seedArtifact(tenant, agent, "AI_AGENT", "AWS_BEDROCK_AGENT", "agent");
+            seedArtifact(tenant, exposed, "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE", "exposed");
+            Relationship exposedEdge = new Relationship(agent, exposed, "USES_KNOWLEDGE_BASE");
+            addValidatingFacts(tenant, agent, exposed, Instant.now().plus(1, ChronoUnit.HOURS));
+            correlateEpoch(tenant, List.of(agent, exposed), List.of(exposedEdge));
+            UUID finding = jdbc.queryForObject("select id from findings where finding_kind='AI_EXPOSURE'", Map.of(), UUID.class);
+            Instant due = deadline(finding);
+            assertNotNull(due);
+
+            List<UUID> artifacts = new ArrayList<>(List.of(agent, exposed));
+            List<Relationship> edges = new ArrayList<>();
+            for (int index = 0; index < 100; index++) {
+                UUID filler = earlySortedId(index);
+                seedArtifact(tenant, filler, "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE", "kb-" + index);
+                artifacts.add(filler);
+                edges.add(new Relationship(agent, filler, "USES_KNOWLEDGE_BASE"));
+            }
+            List<Relationship> withExposed = new ArrayList<>(edges);
+            withExposed.add(exposedEdge);
+            UUID crowdedRun = correlateEpoch(tenant, artifacts, withExposed);
+            assertExposure("VALIDATED_EXPOSURE", "OPEN");
+            assertEquals(due, deadline(finding), "a limit must not pause the finding's SLA");
+            assertEquals(1, exposures.verifyReplay(tenant, crowdedRun).validated());
+
+            jdbc.update("update ai_grid_host_context_facts set valid_until=now()-interval '1 second'", Map.of());
+            correlateEpoch(tenant, artifacts, withExposed);
+            assertExposure("EXPOSURE_HYPOTHESIS", "OPEN");
+
+            correlateEpoch(tenant, artifacts, edges);
+            assertExposure("CLOSED", "CLOSED");
+        });
+    }
+
+    @Test
+    void pathLimitNeitherClosesNorDowngradesAnExposureItCutOff() {
+        Tenant tenant = provisionTenant("path-limit");
+        tenantExecution.run(tenant, () -> {
+            UUID agent = UUID.randomUUID();
+            UUID lastHop = lastSortedId();
+            UUID exposed = UUID.randomUUID();
+            seedArtifact(tenant, agent, "AI_AGENT", "AWS_BEDROCK_AGENT", "agent");
+            seedArtifact(tenant, lastHop, "SUPPORTING_RESOURCE", "AWS_LAMBDA_FUNCTION", "last-hop");
+            seedArtifact(tenant, exposed, "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE", "exposed");
+            List<UUID> artifacts = new ArrayList<>(List.of(agent, lastHop, exposed));
+            List<Relationship> edges = new ArrayList<>(List.of(new Relationship(agent, lastHop, "USES_DATA_SOURCE"),
+                    new Relationship(lastHop, exposed, "USES_KNOWLEDGE_BASE")));
+            addValidatingFacts(tenant, agent, exposed, Instant.now().plus(1, ChronoUnit.HOURS));
+            correlateEpoch(tenant, artifacts, edges);
+            assertExposure("VALIDATED_EXPOSURE", "OPEN");
+
+            // 100 one-hop paths plus 99 x 100 two-hop paths reach the 10,000 limit before the last hop is expanded.
+            List<UUID> knowledgeBases = new ArrayList<>();
+            for (int index = 0; index < 100; index++) {
+                UUID kb = earlySortedId(1000 + index);
+                seedArtifact(tenant, kb, "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE", "kb-" + index);
+                knowledgeBases.add(kb);
+            }
+            artifacts.addAll(knowledgeBases);
+            for (int index = 0; index < 99; index++) {
+                UUID hop = earlySortedId(index);
+                seedArtifact(tenant, hop, "SUPPORTING_RESOURCE", "AWS_LAMBDA_FUNCTION", "hop-" + index);
+                artifacts.add(hop);
+                edges.add(new Relationship(agent, hop, "USES_DATA_SOURCE"));
+                for (UUID kb : knowledgeBases) edges.add(new Relationship(hop, kb, "USES_KNOWLEDGE_BASE"));
+            }
+            correlateEpoch(tenant, artifacts, edges);
+            assertExposure("VALIDATED_EXPOSURE", "OPEN");
+        });
+    }
+
+    @Test
+    void evidenceForOneSystemLeavesOtherSystemsExposuresUntouched() {
+        Tenant tenant = provisionTenant("partial");
+        tenantExecution.run(tenant, () -> {
+            UUID changedAgent = UUID.randomUUID(); UUID changedKb = UUID.randomUUID();
+            UUID otherAgent = UUID.randomUUID(); UUID otherKb = UUID.randomUUID();
+            for (UUID agent : List.of(changedAgent, otherAgent)) seedArtifact(tenant, agent, "AI_AGENT", "AWS_BEDROCK_AGENT", "agent");
+            for (UUID kb : List.of(changedKb, otherKb))
+                seedArtifact(tenant, kb, "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE", "kb");
+            Instant validUntil = Instant.now().plus(1, ChronoUnit.HOURS);
+            addValidatingFacts(tenant, changedAgent, changedKb, validUntil);
+            addValidatingFacts(tenant, otherAgent, otherKb, validUntil);
+            correlateEpoch(tenant, List.of(changedAgent, changedKb, otherAgent, otherKb), List.of(
+                    new Relationship(changedAgent, changedKb, "USES_KNOWLEDGE_BASE"),
+                    new Relationship(otherAgent, otherKb, "USES_KNOWLEDGE_BASE")));
+            assertEquals("VALIDATED_EXPOSURE", stateFor(changedAgent));
+            assertEquals("VALIDATED_EXPOSURE", stateFor(otherAgent));
+            UUID otherFinding = jdbc.queryForObject("select finding_id from ai_grid_exposure_paths where root_cause_artifact_id=:id",
+                    Map.of("id", otherAgent), UUID.class);
+            Instant due = deadline(otherFinding);
+            assertNotNull(due);
+
+            Instant now = Instant.now();
+            api.ingestTrustedEvidence(tenant, "SCOUT_REACHABILITY_GRAPH", List.of(new AiGridApiService.TrustedEvidenceItem(
+                    changedAgent, new TrustedFactInput("network.internet_reachability_verified",
+                    objectMapper.valueToTree(false), "KNOWN", "evidence://not-reachable", now, now, validUntil, 0.99))));
+
+            assertEquals("EXPOSURE_HYPOTHESIS", stateFor(changedAgent), "the re-evaluated system still reacts to its evidence");
+            assertEquals("VALIDATED_EXPOSURE", stateFor(otherAgent));
+            assertEquals(due, deadline(otherFinding));
+        });
+    }
+
+    @Test
+    void acceptedMembersSurviveLaterRelationshipChangesWithTheirOwnReviewer() {
+        Tenant tenant = provisionTenant("accepted-member");
+        tenantExecution.run(tenant, () -> {
+            UUID agent = UUID.randomUUID(); UUID kb = UUID.randomUUID();
+            UUID first = UUID.randomUUID(); UUID second = UUID.randomUUID();
+            seedArtifact(tenant, agent, "AI_AGENT", "AWS_BEDROCK_AGENT", "agent");
+            seedArtifact(tenant, kb, "KNOWLEDGE_BASE", "AWS_BEDROCK_KNOWLEDGE_BASE", "kb");
+            seedArtifact(tenant, first, "SUPPORTING_RESOURCE", "AWS_S3_BUCKET", "first");
+            seedArtifact(tenant, second, "SUPPORTING_RESOURCE", "AWS_S3_BUCKET", "second");
+            List<UUID> artifacts = List.of(agent, kb, first, second);
+            correlateEpoch(tenant, artifacts, List.of());
+            UUID systemId = jdbc.queryForObject("select id from ai_grid_systems", Map.of(), UUID.class);
+            systems.reviseMembership(tenant, systemId, first, "ACCEPT", "first-analyst", "Confirmed", null, List.of());
+            systems.reviseMembership(tenant, systemId, second, "ACCEPT", "second-analyst", "Confirmed", null, List.of());
+
+            correlateEpoch(tenant, artifacts, List.of(new Relationship(agent, kb, "USES_KNOWLEDGE_BASE")));
+
+            Map<UUID, String> reviewers = new java.util.HashMap<>();
+            jdbc.query("""
+                    select m.artifact_id,m.decided_by,m.decided_at from ai_grid_systems s
+                      join ai_grid_system_revisions r on r.system_id=s.id and r.revision=s.current_revision
+                      join ai_grid_system_memberships m on m.system_revision_id=r.id
+                    """, Map.of(), rs -> {
+                reviewers.put(rs.getObject(1, UUID.class), rs.getString(2));
+                assertEquals(rs.getString(2) == null, rs.getTimestamp(3) == null);
+            });
+            Map<UUID, String> expected = new java.util.HashMap<>(Map.of(first, "first-analyst", second, "second-analyst"));
+            expected.put(agent, null);
+            expected.put(kb, null);
+            assertEquals(expected, reviewers);
+        });
+    }
+
+    @Test
+    void newEvidenceDowngradesAnExposureWhoseRootCauseCameFromAnotherRun() {
+        Tenant tenant = provisionTenant("other-run");
+        tenantExecution.run(tenant, () -> {
+            UUID agent = UUID.randomUUID(); UUID kb = UUID.randomUUID();
+            seedArtifact(tenant, agent, "AI_AGENT", "AWS_BEDROCK_AGENT", "agent");
+            seedArtifact(tenant, kb, "KNOWLEDGE_BASE", "AZURE_AI_SEARCH", "kb");
+            UUID agentRun = UUID.randomUUID(); UUID dataRun = UUID.randomUUID(); Instant observed = Instant.now();
+            seedManifest(tenant, agentRun, agent, observed, "other-run-agent");
+            seedManifest(tenant, dataRun, kb, observed, "other-run-kb");
+            jdbc.update("update ai_grid_snapshot_manifests set scope_key='AWS:agents' where run_id=:id", Map.of("id", agentRun));
+            jdbc.update("update ai_grid_snapshot_manifests set scope_key='AZURE:data' where run_id=:id", Map.of("id", dataRun));
+            upsertSource(tenant, agentRun, agent, observed);
+            upsertSource(tenant, dataRun, kb, observed);
+            seedCompleteScope(tenant, agentRun, "AWS", "AWS:agents", observed);
+            seedCompleteScope(tenant, dataRun, "AZURE", "AZURE:data", observed);
+            seedRelationship(tenant, agentRun, agent, kb, "USES_KNOWLEDGE_BASE", observed);
+            Instant validUntil = observed.plus(1, ChronoUnit.HOURS);
+            addValidatingFacts(tenant, agent, kb, validUntil);
+            UUID epoch = coverage.refreshCurrent(tenant, dataRun);
+            systems.deriveForCurrentEpoch(tenant, epoch, dataRun);
+            exposures.correlateCurrentEpoch(tenant, epoch, dataRun);
+            assertEquals("VALIDATED_EXPOSURE", stateFor(agent));
+
+            Instant now = Instant.now();
+            api.ingestTrustedEvidence(tenant, "SCOUT_REACHABILITY_GRAPH", List.of(new AiGridApiService.TrustedEvidenceItem(
+                    agent, new TrustedFactInput("network.internet_reachability_verified",
+                    objectMapper.valueToTree(false), "KNOWN", "evidence://not-reachable", now, now, validUntil, 0.99))));
+            assertEquals("EXPOSURE_HYPOTHESIS", stateFor(agent));
+        });
+    }
+
+    private Tenant provisionTenant(String name) {
+        Tenant tenant = tenants.createTenant("R2 " + name + " " + UUID.randomUUID(),
+                "r2-" + name + "-" + UUID.randomUUID(), "pilot", null);
+        migrations.provisionNewTenant(tenant);
+        return tenant;
+    }
+
+    private UUID correlateEpoch(Tenant tenant, List<UUID> artifacts, List<Relationship> relationships) {
+        UUID run = seedGraphRun(tenant, artifacts, relationships);
+        seedCompleteScope(tenant, run, "AWS", "AWS:test", Instant.now());
+        UUID epoch = coverage.refreshCurrent(tenant, run);
+        systems.deriveForCurrentEpoch(tenant, epoch, run);
+        exposures.correlateCurrentEpoch(tenant, epoch, run);
+        return run;
+    }
+
+    /** The traversal keeps the first edges by target id, so these ids decide which edge a limit drops. */
+    private static UUID earlySortedId(int index) { return UUID.fromString(String.format("00000000-0000-4000-8000-%012d", index)); }
+    private static UUID lastSortedId() { return UUID.fromString("ffffffff-ffff-4fff-bfff-ffffffffffff"); }
+
+    private void assertExposure(String state, String status) {
+        assertEquals(Map.of("state", state, "status", status),
+                jdbc.queryForMap("select state,status from ai_grid_exposure_paths", Map.of()));
+    }
+
+    private String stateFor(UUID rootCause) {
+        return jdbc.queryForObject("select state from ai_grid_exposure_paths where root_cause_artifact_id=:id",
+                Map.of("id", rootCause), String.class);
+    }
+
     private Instant deadline(UUID finding) { return jdbc.query("select due_at from findings where id=:id",Map.of("id",finding),rs -> rs.next() && rs.getTimestamp(1)!=null ? rs.getTimestamp(1).toInstant() : null); }
     private void expireAndCorrelate(Tenant tenant,List<UUID> artifacts,List<Relationship> paths) {
         jdbc.update("update ai_grid_host_context_facts set valid_until=now()-interval '1 second'",Map.of());
