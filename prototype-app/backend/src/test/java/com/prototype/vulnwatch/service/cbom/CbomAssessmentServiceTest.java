@@ -45,6 +45,30 @@ class CbomAssessmentServiceTest {
         assertThat(claims.getValue()).extracting(CbomClaimAssurance::getAssuranceLevel).containsExactly("DECLARED","UNKNOWN");
     }
 
+    @Test void aCbomLastAssessedUnderAnotherRulePackageIsReclassifiedBeforeItsNewRun(){
+        Tenant tenant=new Tenant();UUID tenantId=UUID.randomUUID();tenant.setId(tenantId);
+        BomIngestionRecord bom=new BomIngestionRecord();bom.setTenant(tenant);bom.setBomType(BomType.CBOM);bom.setStatus(BomStatus.ACTIVE);
+        org.springframework.test.util.ReflectionTestUtils.setField(bom,"id",UUID.randomUUID());
+        when(boms.findById(bom.getId())).thenReturn(Optional.of(bom));
+        when(packages.effective(tenant)).thenReturn(new CbomRulePackageService.EffectivePackage("scoutgrid-baseline","2.1.0","sha256:new","2.0","{}"));
+        when(runs.findFirstByBom_IdAndRulePackageDigestAndEvaluatorVersionAndStatusOrderByCreatedAtDesc(any(),any(),any(),any())).thenReturn(Optional.empty());
+        when(runs.save(any())).thenAnswer(call->call.getArgument(0));
+        CbomIngestionService ingestion=mock(CbomIngestionService.class);
+        CbomAssessmentService service=new CbomAssessmentService(boms,components,findings,runs,issues,assurances,packages);
+        service.setIngestion(ingestion);
+
+        when(runs.findByTenant_IdAndBom_IdOrderByCreatedAtDesc(any(),any(),any())).thenReturn(List.of());
+        service.assess(tenant,bom.getId());
+        verify(ingestion,never()).reevaluate(any(),any());
+
+        CbomAssessmentRun last=new CbomAssessmentRun();last.setRulePackageDigest("sha256:old");
+        when(runs.findByTenant_IdAndBom_IdOrderByCreatedAtDesc(any(),any(),any())).thenReturn(List.of(last));
+        InOrder order=inOrder(ingestion,components);
+        service.assess(tenant,bom.getId());
+        order.verify(ingestion).reevaluate(tenant,bom);
+        order.verify(components).findByTenant_IdAndSourceBom_IdAndActiveTrueOrderByRiskScoreDescNameAsc(tenantId,bom.getId());
+    }
+
     @Test void assessmentPublishesCbomDeltasForTheArtifactFindingsWithoutATenantScan(){
         Tenant tenant=new Tenant();UUID tenantId=UUID.randomUUID();tenant.setId(tenantId);
         BomIngestionRecord bom=new BomIngestionRecord();bom.setTenant(tenant);bom.setBomType(BomType.CBOM);

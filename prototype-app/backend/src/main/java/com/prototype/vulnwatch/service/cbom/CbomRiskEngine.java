@@ -91,7 +91,12 @@ public class CbomRiskEngine {
         Rules rules = new Rules(component, context, findings);
         if (component.getAssetType() != null) {
             switch (component.getAssetType()) {
-                case ALGORITHM -> algorithmRules(rules, result, context.parameters());
+                // An algorithm a library merely offers is not a use, so there is nothing to replace; readiness reports the gap.
+                case ALGORITHM -> {
+                    if (!graph.offeredOnly(component.getId())) {
+                        algorithmRules(rules, result, context.parameters(), graph.hybridPart(component.getId()));
+                    }
+                }
                 case CERTIFICATE -> certificateRules(rules, component, graph, context);
                 case PROTOCOL -> protocolRules(rules, component, result);
                 case RELATED_CRYPTO_MATERIAL -> materialRules(rules, component, result, context.parameters());
@@ -101,7 +106,7 @@ public class CbomRiskEngine {
         return new Evaluation(result, findings);
     }
 
-    private void algorithmRules(Rules rules, CbomQuantumClassifier.Result result, RuleParameters p) {
+    private void algorithmRules(Rules rules, CbomQuantumClassifier.Result result, RuleParameters p, boolean hybridPart) {
         CbomAlgorithmIdentity.Identity identity = result.identity();
         if (identity == null) return;
         if (identity.baseClass() == CbomQuantumClass.CLASSICALLY_WEAK) {
@@ -110,7 +115,8 @@ public class CbomRiskEngine {
                     "algorithm", identity.family());
         }
         weakKey(rules, identity, p);
-        if (identity.baseClass() == CbomQuantumClass.QUANTUM_VULNERABLE) {
+        // The classical half of a hybrid is protected by the post-quantum half; the hybrid itself is what is used.
+        if (identity.baseClass() == CbomQuantumClass.QUANTUM_VULNERABLE && !hybridPart) {
             rules.add("CBOM-QUANTUM-VULNERABLE", CbomRiskClass.QUANTUM_VULNERABLE, result.function(),
                     identity.family() + " (" + functionLabel(result.function()) + ") is classical public-key cryptography that a "
                             + "cryptographically relevant quantum computer can break.",

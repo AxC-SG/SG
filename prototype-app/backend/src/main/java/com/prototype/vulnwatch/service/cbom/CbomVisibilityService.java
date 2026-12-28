@@ -343,7 +343,7 @@ public class CbomVisibilityService {
                        transmission, sensitivity, used_in, not_before, issuer, subject, oid, mode, algorithm_family, certificate_format, quantum_class, crypto_function_class,
                        crypto_functions, classical_security_level, nist_quantum_security_level, cipher_suites::text AS cipher_suites,
                        execution_environment, implementation_platform, certification_levels, material_id, serial_number,
-                       library_purl, library_version,
+                       library_purl, library_version, source_locations::text AS source_locations,
                        (SELECT r.name FROM cbom_components r WHERE r.id = c.algorithm_ref_id) AS algorithm_ref_name,
                        active, created_at, updated_at
                   FROM cbom_components c WHERE c.id = ?
@@ -356,7 +356,7 @@ public class CbomVisibilityService {
                         else if (value instanceof Timestamp t) value = t.toInstant();
                         else if (value instanceof java.time.OffsetDateTime o) value = o.toInstant();
                         else if (value instanceof java.sql.Array array) value = textArray(array);
-                        if ("cipher_suites".equals(meta.getColumnLabel(i)) && value instanceof String json) value = jsonOrNull(json);
+                        if (("cipher_suites".equals(meta.getColumnLabel(i)) || "source_locations".equals(meta.getColumnLabel(i))) && value instanceof String json) value = jsonOrNull(json);
                         if (value instanceof java.util.List<?> list && list.isEmpty()) value = null;
                         if (value != null) values.put(camel(meta.getColumnLabel(i)), value);
                     }
@@ -378,7 +378,7 @@ public class CbomVisibilityService {
         List<Claim> claims = source == null || source.assessmentRunId() == null ? List.of() : jdbc.query("""
                 SELECT claim_path, assurance_level, evidence_state, explanation FROM cbom_claim_assurances
                  WHERE assessment_run_id = ? AND cbom_component_id = ? ORDER BY claim_path
-                """, (rs, row) -> new Claim(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)),
+                """, (rs, row) -> new Claim(rs.getString(1), rs.getString(2), rs.getString(3), CbomLibraryUsageReviewService.displayExplanation(rs.getString(1), rs.getString(4), JSON)),
                 source.assessmentRunId(), componentId);
         List<FindingEvidence> findings = jdbc.query("""
                 SELECT r.id, r.rule_id, r.rule_version, r.severity, r.risk_class, r.title, r.detail, r.evidence::text,

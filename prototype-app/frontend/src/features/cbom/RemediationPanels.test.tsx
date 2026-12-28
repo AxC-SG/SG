@@ -97,6 +97,32 @@ describe('crypto remediation panels', () => {
     expect(await screen.findByRole('link', { name: 'Q1 crypto' })).toHaveAttribute('href', '/vuln-repo/campaigns/c-1');
   });
 
+  it.each([undefined, null, 'invalid', {}])('keeps incompatible rule responses from crashing or enabling writes (%j)', async (disabledRuleIds) => {
+    vi.spyOn(api, 'getCbomRuleConfiguration').mockResolvedValue({ ...RULES, disabledRuleIds } as unknown as CbomRuleConfiguration);
+    const preview = vi.spyOn(api, 'previewCbomRuleConfiguration');
+    const update = vi.spyOn(api, 'updateCbomRuleConfiguration');
+    renderAs(ADMIN, <CbomRulesPanel />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The running backend needs an upgrade');
+    expect(screen.getByRole('heading', { name: 'CBOM rule package' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Activate configuration' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Minimum rsa bits')).not.toBeInTheDocument();
+    expect(preview).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('loads policy settings after retrying with an upgraded backend response', async () => {
+    vi.spyOn(api, 'getCbomRuleConfiguration')
+      .mockResolvedValueOnce({ ...RULES, disabledRuleIds: undefined } as unknown as CbomRuleConfiguration)
+      .mockResolvedValue(RULES);
+    renderAs(ADMIN, <CbomRulesPanel />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The running backend needs an upgrade');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry rule configuration' }));
+    expect(await screen.findByLabelText('Minimum rsa bits')).toBeInTheDocument();
+    expect(screen.queryByText(/The running backend needs an upgrade/)).not.toBeInTheDocument();
+  });
+
   it('requires an impact preview of the exact draft before a tenant admin can activate rules', async () => {
     vi.spyOn(api, 'getCbomRuleConfiguration').mockResolvedValue(RULES);
     const preview = vi.spyOn(api, 'previewCbomRuleConfiguration').mockResolvedValue({

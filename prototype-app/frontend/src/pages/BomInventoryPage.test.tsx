@@ -115,6 +115,18 @@ describe('BomInventoryPage', () => {
     expect(assets).toHaveBeenCalledWith('bom-c');
   });
 
+  it('opens the application readiness deep link and preserves the classical weakness filter', async () => {
+    vi.spyOn(api, 'getBomDashboard').mockResolvedValue(EMPTY_DASHBOARD);
+    vi.spyOn(api, 'listBomInventory').mockResolvedValue([]);
+    vi.spyOn(api, 'getCbomPolicyProfile').mockReturnValue(new Promise(() => {}));
+    vi.spyOn(api, 'getCbomApplicationSummary').mockReturnValue(new Promise(() => {}));
+    const applications = vi.spyOn(api, 'getCbomApplications').mockResolvedValue({ items: [], nextCursor: null });
+    renderWithProviders(<BomInventoryPage />, { route: '/inventory/bom-inventory?bomView=app-readiness&state=CLASSICALLY_WEAK' });
+    expect(await screen.findByRole('button', { name: 'Application readiness' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('Readiness')).toHaveValue('CLASSICALLY_WEAK');
+    await waitFor(() => expect(applications).toHaveBeenCalledWith(expect.objectContaining({ state: 'CLASSICALLY_WEAK' }), null, 50));
+  });
+
   it('switches to the tenant cryptographic posture and inventory views', async () => {
     vi.spyOn(api, 'getBomDashboard').mockResolvedValue(EMPTY_DASHBOARD);
     vi.spyOn(api, 'listBomInventory').mockResolvedValue([BOM_ITEM]);

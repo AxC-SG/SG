@@ -51,10 +51,10 @@ class CbomRuleLifecyclePostgresIntegrationTest {
     void reconcilerRecordsBaselineAvailabilityUnderTheLeaseAndOnlyAdminsChangeRules() throws Exception {
         JsonNode initial = rules();
         assertEquals("scoutgrid-baseline", initial.path("packageId").asText());
-        assertEquals("2.0.0", initial.path("effectiveVersion").asText());
+        assertEquals("2.1.0", initial.path("effectiveVersion").asText());
         assertEquals("CURRENT", initial.path("pinState").asText());
-        assertEquals("2.0.0", initial.path("availableVersions").get(0).path("version").asText());
-        assertTrue(initial.path("availableVersions").get(0).path("pinnable").asBoolean());
+        assertEquals("2.1.0", initial.path("availableVersions").get(1).path("version").asText());
+        assertTrue(initial.path("availableVersions").get(1).path("pinnable").asBoolean());
         assertEquals(2048, initial.path("parameters").path("minimumRsaBits").asInt());
         assertEquals(12, initial.path("rules").size(), "every packaged rule is visible to the workspace");
         JsonNode rsaRule = null;
@@ -65,15 +65,15 @@ class CbomRuleLifecyclePostgresIntegrationTest {
 
         var summary = reconciler.rollout();
         assertTrue(summary.tenantsVisited() >= 1);
-        assertEquals(0, summary.tenantsUpgraded(), "the baseline package moves no tenant");
-        assertEquals(0, summary.jobsEnqueued(), "bootstrapping on the baseline does not reassess the fleet");
+        assertTrue(summary.tenantsUpgraded() >= 1, "tenants on the first baseline move to the newest general package");
+        assertEquals("2.1.0", rules().path("effectiveVersion").asText());
 
         var lease = TenantContext.runAsPlatform(() -> jdbc.queryForMap(
                 "select owner, stage, completed_stage, tenants_processed from platform.cbom_rule_rollout_leases where package_key = ?",
-                "scoutgrid-baseline@2.0.0"));
+                "scoutgrid-baseline@2.1.0"));
         assertEquals(null, lease.get("owner"), "the lease is released after the run");
         assertEquals("GENERAL", lease.get("completed_stage"));
-        assertEquals("EFFECTIVE", rules().path("availableVersions").get(0).path("tenantStatus").asText());
+        assertEquals("EFFECTIVE", rules().path("availableVersions").get(1).path("tenantStatus").asText());
         assertEquals(0, reconciler.rollout().tenantsVisited(), "a completed stage is not revisited");
 
         // A pin change by a direct tenant administrator is recorded; others are refused.
@@ -83,7 +83,7 @@ class CbomRuleLifecyclePostgresIntegrationTest {
                         .contentType("application/json")
                         .content("{\"versionPolicy\":\"PINNED\",\"pinnedVersion\":\"2.0.0\",\"reason\":\"freeze\"}"))
                 .andExpect(status().isForbidden());
-        assertEquals(0L, (long) inTenant(() -> jdbc.queryForObject("select count(*) from cbom_rule_selection_history", Long.class)));
+        assertEquals(0L, (long) inTenant(() -> jdbc.queryForObject("select count(*) from cbom_rule_selection_history where action <> 'ROLLOUT_UPGRADE'", Long.class)));
 
         // The selection history store itself works against the real tenant table.
         inTenant(() -> {

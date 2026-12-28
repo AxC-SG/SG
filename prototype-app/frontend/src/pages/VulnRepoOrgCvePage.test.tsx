@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cveWorkbenchApi } from '../features/cve-workbench/api';
 import { renderWithProviders } from '../test/test-utils';
 import { VulnRepoOrgCvePage } from './VulnRepoOrgCvePage';
@@ -9,7 +9,7 @@ describe('VulnRepoOrgCvePage', () => {
     vi.restoreAllMocks();
   });
 
-  it('ignores concept review query params and renders only the current investigation flow', async () => {
+  beforeEach(() => {
     vi.spyOn(cveWorkbenchApi, 'listOrgSpecificCves').mockResolvedValue({
       summary: {
         reviewQueueCount: 1,
@@ -111,6 +111,9 @@ describe('VulnRepoOrgCvePage', () => {
       vendorIntelligence: [],
     });
 
+  });
+
+  it('ignores concept review query params and renders only the current investigation flow', async () => {
     renderWithProviders(<VulnRepoOrgCvePage />, {
       route: '/vuln-repo/org-cves?investigationCanvas=concept',
     });
@@ -120,10 +123,16 @@ describe('VulnRepoOrgCvePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'CVE-2026-1001' }));
 
     await waitFor(() => {
-      expect(cveWorkbenchApi.getCveDetail).toHaveBeenCalledWith('CVE-2026-1001');
+      expect(cveWorkbenchApi.getCveDetail).toHaveBeenCalledWith('CVE-2026-1001', false);
     });
 
     expect(screen.queryByText('Investigation Canvas Review')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Investigation canvas concept review')).not.toBeInTheDocument();
   });
+  it('loads a direct CVE route with a scoped query from the first request', async () => {
+    renderWithProviders(<VulnRepoOrgCvePage initialCveId="CVE-2026-1001" />);
+    await waitFor(() => expect(cveWorkbenchApi.getCveDetail).toHaveBeenCalledWith('CVE-2026-1001', false));
+    expect(vi.mocked(cveWorkbenchApi.listOrgSpecificCves).mock.calls.every(([params]) => params?.query === 'CVE-2026-1001')).toBe(true);
+  });
+
 });

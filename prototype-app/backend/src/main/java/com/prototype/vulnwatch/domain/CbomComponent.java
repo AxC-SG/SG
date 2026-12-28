@@ -102,6 +102,14 @@ public class CbomComponent {
     @Column(name = "cipher_suites", columnDefinition = "jsonb")
     private String cipherSuites;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "source_locations", columnDefinition = "jsonb", nullable = false)
+    private String sourceLocations = "[]";
+
+    public String getSourceLocations() { return sourceLocations; }
+    public void setSourceLocations(String value) { sourceLocations = value == null ? "[]" : value; }
+
+
     @Column(name = "library_purl")
     private String libraryPurl;
 

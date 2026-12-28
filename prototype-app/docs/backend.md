@@ -184,7 +184,7 @@ For saved-source and standalone repository runs, `assetsIngested` counts reposit
 | GET | `/api/bom/cbom/applications/summary` | Counts per state, HNDL and crypto-blind counts |
 | GET | `/api/bom/cbom/applications/{assetId}` | Readiness detail (404 when the asset has none) |
 | PUT | `/api/bom/cbom/applications/{assetId}/data-secrecy` | `{dataSecrecyYears}` 0–100 (`TENANT_ADMIN`/`INVENTORY_ADMIN`, `@SensitiveTenantAction`) |
-| GET | `/api/bom/cbom/applications/{assetId}/cbom?specVersion=1.6\|1.7` | Merged CycloneDX CBOM download, schema-validated (500 `CBOM_EXPORT_INVALID`), audited |
+| GET | `/api/bom/cbom/applications/{assetId}/cbom?specVersion=1.6\|1.7` | Merged CycloneDX CBOM download with the declared relationships (`dependencies` and typed references), schema-validated (500 `CBOM_EXPORT_INVALID`), audited |
 | GET | `/api/bom/cbom/applications/{assetId}/report?format=json\|csv\|html` | Readiness report with `X-Report-Checksum`, audited |
 | GET | `/api/bom/cbom/portfolio/readiness?groupBy=` | Heatmap by `department`, `environment`, `businessCriticality` or `ownerTeam` |
 | GET | `/api/bom/cbom/portfolio/readiness/trend?days=` | Daily snapshots, 1–730 days |

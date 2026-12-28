@@ -108,6 +108,20 @@ class FindingWorkspaceProjectionPostgresIntegrationTest {
     }
 
     @Test
+    void cursorPagesDoNotRepeatBoundariesWithSubMillisecondTimestamps() {
+        var request = new com.prototype.vulnwatch.dto.FindingsFilterRequest();
+        var filter = request.toFilter();
+        var seen = new java.util.HashSet<java.util.UUID>();
+        String cursor = null;
+        do {
+            var page = findingListProjectionService.queryPage(tenant, filter, cursor, 7);
+            for (var id : page.findingIds()) assertTrue(seen.add(id), "A cursor repeated its boundary finding");
+            cursor = page.nextCursor();
+        } while (cursor != null);
+        assertEquals(expectedFindingCount, seen.size());
+    }
+
+    @Test
     void projectionStatusDetectsMissingRowsAndRebuildRestoresParity() {
         FindingListProjectionService.ProjectionStatus healthy = findingListProjectionService.inspectProjectionStatus(tenant);
         assertEquals(expectedFindingCount, healthy.findingCount());

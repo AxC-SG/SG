@@ -117,7 +117,7 @@ function eolLabel(component: BomComponentSummaryItem): string {
   return component.isEol ? 'EOL' : component.eolDate ? 'Not EOL' : 'Unknown';
 }
 
-type WidgetFilter = 'all' | 'unmapped' | 'vulnerable' | 'eol';
+type WidgetFilter = 'all' | 'unmapped' | 'vulnerable' | 'eol' | 'expired-certificates';
 
 function WidgetRow({
   items,
@@ -139,6 +139,7 @@ function WidgetRow({
     { key: 'unmapped',   label: 'Unmapped Inventory',    value: unmapped.toLocaleString(),     sub: 'active rows without BOM type',                                      color: '#d88f3d', clickable: true },
     { key: 'vulnerable', label: 'Vulnerable',            value: vulnerable,                    sub: `${items.filter(c => c.criticalCveCount > 0).length} with critical CVEs`, color: 'var(--dp-critical)', clickable: true },
     { key: 'eol',        label: 'EOL Components',        value: eol,                           sub: 'past end-of-life',                                                  color: '#d88f3d', clickable: true },
+    { key: 'expired-certificates', label: 'Expired Certificates', value: items.filter(c => c.expiredCertificate === true).length, sub: 'past declared expiry date', color: 'var(--dp-critical)', clickable: true },
   ];
 
   return (
@@ -266,7 +267,7 @@ function BomTypeBreakdown({
       counts[t] = (counts[t] ?? 0) + 1;
     }
   }
-  const mappedCount = Object.values(counts).reduce((sum, count) => sum + count, 0);
+  const mappedCount = items.filter(c => c.bomTypes.length > 0).length;
   const unmappedCount = items.filter((c) => c.bomTypes.length === 0).length;
 
   return (
@@ -276,6 +277,7 @@ function BomTypeBreakdown({
           <h4 style={{ margin: 0 }}>BOM Type Distribution</h4>
           <span className="panel-caption">
             {mappedCount.toLocaleString()} mapped · {unmappedCount.toLocaleString()} unmapped inventory rows
+            <br />Components shared by multiple BOM types are counted in each type.
           </span>
         </div>
       </div>
@@ -310,12 +312,23 @@ function BomTypeBreakdown({
 
 type BomView = 'list' | 'component-detail' | 'app-detail' | 'cbom-detail';
 
-export function BomComponents() {
+type BomComponentsProps = {
+  applicationId?: string;
+  initialFilter?: 'all' | 'vulnerable' | 'eol' | 'expired-certificates';
+  initialBomType?: string;
+  onSelectComponent?: (component: BomComponentSummaryItem, initialVersion?: string) => void;
+};
+
+export function BomComponents({ applicationId, initialFilter = 'all', initialBomType = '', onSelectComponent }: BomComponentsProps = {}) {
   const [view, setView] = React.useState<BomView>('list');
   const [selectedComponent, setSelectedComponent] = React.useState<BomComponentSummaryItem | null>(null);
   const [initialComponentVersion, setInitialComponentVersion] = React.useState<string | undefined>();
   const [componentFromDependencies, setComponentFromDependencies] = React.useState(false);
   const openComponent = (component: BomComponentSummaryItem, fromDependencies = false, filterVersion = false) => {
+    if (onSelectComponent) {
+      onSelectComponent(component, filterVersion || fromDependencies ? component.version ?? undefined : undefined);
+      return;
+    }
     setComponentFromDependencies(fromDependencies);
     setInitialComponentVersion(filterVersion || fromDependencies ? component.version ?? undefined : undefined);
     setSelectedComponent(component);
@@ -340,12 +353,12 @@ export function BomComponents() {
   const [query, setQuery] = React.useState('');
   const [ecosystemFilter, setEcosystemFilter] = React.useState('');
   const [riskFilter, setRiskFilter] = React.useState('');
-  const [bomTypeFilter, setBomTypeFilter] = React.useState('');
+  const [bomTypeFilter, setBomTypeFilter] = React.useState(initialBomType);
   const [licenseFilter, setLicenseFilter] = React.useState<string | null>(null);
   const [correlations, setCorrelations] = React.useState<string[]>([]);
   const [evidenceStates, setEvidenceStates] = React.useState<string[]>([]);
   const [eolStates, setEolStates] = React.useState<string[]>([]);
-  const [widgetFilter, setWidgetFilter] = React.useState<WidgetFilter>('all');
+  const [widgetFilter, setWidgetFilter] = React.useState<WidgetFilter>(initialFilter);
   const [page, setPage] = React.useState(0);
   const [countSelection, setCountSelection] = React.useState<{ kind: 'applications' | 'dependencies'; name: string; members: BomComponentSummaryItem[] } | null>(null);
   const [countQuery, setCountQuery] = React.useState('');
@@ -360,20 +373,17 @@ export function BomComponents() {
   }, [countSelection, view]);
 
   const componentsQuery = useQuery({
-    queryKey: ['bom-components'],
-    queryFn: async () => {
-      const all: BomComponentSummaryItem[] = [];
-      const pageSize = 2000;
-      for (let page = 0; ; page += 1) {
-        const batch = await api.listBomComponents(page, pageSize);
-        all.push(...batch);
-        if (batch.length < pageSize) return all;
-      }
-    },
+    queryKey: applicationId ? ['bom-components', applicationId] : ['bom-components'],
+    queryFn: () => api.listBomComponentSummaries(applicationId),
+    staleTime: 60_000,
   });
   const { data, isPending, isError } = componentsQuery;
 
-  const items = React.useMemo(() => data ?? [], [data]);
+  // Scope before facets, counts, grouping and dependency lookups. Never mutate the shared tenant query cache.
+  const items = React.useMemo(() => applicationId
+    ? [...new Map((data ?? []).filter(component => component.assetId === applicationId)
+        .map(component => [component.componentId, component])).values()]
+    : data ?? [], [applicationId, data]);
 
 
   const ecosystems = [...new Set(items.map((c) => (c.ecosystem ?? '').toLowerCase()).filter(Boolean))].sort();
@@ -390,6 +400,7 @@ export function BomComponents() {
     if (widgetFilter === 'unmapped' && c.bomTypes.length > 0) return false;
     if (widgetFilter === 'vulnerable' && !isVulnerableComponent(c)) return false;
     if (widgetFilter === 'eol' && !c.isEol) return false;
+    if (widgetFilter === 'expired-certificates' && c.expiredCertificate !== true) return false;
     return true;
   });
 
@@ -509,7 +520,7 @@ export function BomComponents() {
           <div>
             <h3>BOM Components</h3>
             <span className="panel-caption">
-              All components across SBOM, CBOM, and AI BOM documents — with correlation and risk status
+              {applicationId ? 'Application components across SBOM, CBOM, and AI BOM documents — with correlation and risk status' : 'All components across SBOM, CBOM, and AI BOM documents — with correlation and risk status'}
             </span>
           </div>
         </div>
@@ -523,14 +534,14 @@ export function BomComponents() {
             onChange={(e) => { setQuery(e.target.value); resetPage(); }}
             style={{ flex: '0 1 280px', width: 280, minWidth: 180, maxWidth: '100%' }}
           />
-          <select className="filter-input" style={{ width: 'auto' }} value={ecosystemFilter}
+          <select aria-label="Ecosystem filter" className="filter-input" style={{ width: 'auto' }} value={ecosystemFilter}
             onChange={(e) => { setEcosystemFilter(e.target.value); resetPage(); }}>
             <option value="">All ecosystems</option>
             {ecosystems.map((eco) => (
               <option key={eco} value={eco}>{eco}</option>
             ))}
           </select>
-          <select className="filter-input" style={{ width: 'auto' }} value={riskFilter}
+          <select aria-label="Risk level filter" className="filter-input" style={{ width: 'auto' }} value={riskFilter}
             onChange={(e) => { setRiskFilter(e.target.value); resetPage(); }}>
             <option value="">All risk levels</option>
             <option value="CRITICAL">Critical</option>
@@ -539,7 +550,7 @@ export function BomComponents() {
             <option value="LOW">Low</option>
             <option value="NONE">None</option>
           </select>
-          <select className="filter-input" style={{ width: 'auto' }} value={bomTypeFilter}
+          <select aria-label="BOM type filter" className="filter-input" style={{ width: 'auto' }} value={bomTypeFilter}
             onChange={(e) => { setBomTypeFilter(e.target.value); resetPage(); }}>
             <option value="">All BOM types</option>
             <option value="SBOM">SBOM</option>

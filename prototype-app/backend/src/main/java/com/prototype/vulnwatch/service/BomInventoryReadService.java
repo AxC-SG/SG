@@ -385,41 +385,69 @@ public class BomInventoryReadService {
     private Map<UUID, List<String>> directDependencyKeys(Tenant tenant) {
         if (evaluationJdbc == null) return Map.of();
         var result = new HashMap<UUID, List<String>>();
+        // Resolve each source occurrence once, rather than running a correlated claim
+        // lookup for every dependency edge (one component can have thousands of edges).
         evaluationJdbc.query("""
-            select distinct coalesce(claim.inventory_component_id, source.id) as component_id,
+            with supported_claims as materialized (
+                select claim.bom_id, claim.bom_component_id, inventory.id as inventory_id, inventory.purl
+                from bom_component_contributions claim
+                join inventory_components inventory on inventory.id=claim.inventory_component_id
+                    and inventory.tenant_id=claim.tenant_id and inventory.component_status='ACTIVE'
+                join bom_ingestion_records b on b.id=claim.bom_id and b.tenant_id=claim.tenant_id
+                    and b.source_id=claim.source_id and b.asset_id=inventory.asset_id and b.status='ACTIVE'
+                where claim.tenant_id=? and claim.contribution_state='SUPPORTED'
+            ), mapped_occurrences as materialized (
+                select source.id as source_id, claim.inventory_id
+                from bom_components source
+                join supported_claims claim on claim.bom_id=source.bom_id and claim.bom_component_id=source.id
+                where source.tenant_id=? and source.is_active=true
+                union
+                select source.id as source_id, claim.inventory_id
+                from bom_components source
+                join supported_claims claim on claim.bom_id=source.bom_id and claim.purl=source.purl
+                where source.tenant_id=? and source.is_active=true and nullif(trim(source.purl),'') is not null
+            )
+            select distinct coalesce(occurrence.inventory_id, source.id) as component_id,
                    coalesce(target.purl, target.id::text, edge.bom_id::text || ':' || edge.target_ref) as dependency_key
             from bom_component_relationships edge
             join bom_ingestion_records b on b.id=edge.bom_id and b.tenant_id=edge.tenant_id and b.status='ACTIVE'
             join bom_components source on source.id=edge.source_component_id and source.tenant_id=edge.tenant_id and source.is_active=true
-            left join bom_component_contributions claim on claim.bom_component_id=source.id
-              and claim.bom_id=edge.bom_id and claim.tenant_id=edge.tenant_id and claim.contribution_state<>'WITHDRAWN'
+            left join mapped_occurrences occurrence on occurrence.source_id=source.id
             left join bom_components target on target.id=edge.target_component_id and target.tenant_id=edge.tenant_id
             where edge.tenant_id=? and edge.relationship_type='DEPENDS_ON'
             """, rs -> {
                 result.computeIfAbsent(rs.getObject("component_id", UUID.class), key -> new ArrayList<>())
                         .add(rs.getString("dependency_key"));
-            }, tenant.getId());
+            }, tenant.getId(), tenant.getId(), tenant.getId(), tenant.getId());
         return result;
     }
 
     @Transactional(readOnly = true)
     public List<BomComponentSummaryResponse> getBomComponentSummaries(Tenant tenant, int page, int size) {
+        List<BomComponentSummaryResponse> summaries = getAllBomComponentSummaries(tenant);
+        int boundedSize = Math.max(1, Math.min(size, 2000));
+        int fromIndex = (int) Math.min((long) Math.max(0, page) * boundedSize, summaries.size());
+        return summaries.subList(fromIndex, Math.min(fromIndex + boundedSize, summaries.size()));
+    }
+
+    /** The grid needs all rows for cross-source grouping and facets; build them only once. */
+    @Transactional(readOnly = true)
+    public List<BomComponentSummaryResponse> getAllBomComponentSummaries(Tenant tenant) {
+        return getAllBomComponentSummaries(tenant, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<BomComponentSummaryResponse> getAllBomComponentSummaries(Tenant tenant, UUID applicationId) {
         List<BomIngestionRecord> activeBomRecords = bomRecordRepository
-                .findByTenant_IdAndStatus(tenant.getId(), BomStatus.ACTIVE);
+                .findByTenant_IdAndStatus(tenant.getId(), BomStatus.ACTIVE).stream()
+                .filter(b -> applicationId == null || applicationId.equals(b.getAssetId())).toList();
         Map<UUID, BomIngestionRecord> bomRecordById = activeBomRecords.stream()
                 .collect(Collectors.toMap(BomIngestionRecord::getId, Function.identity()));
-        Map<UUID, List<String>> bomTypesBySbomUpload = activeBomRecords.stream()
-                .filter(b -> b.getSbomUploadId() != null)
-                .collect(Collectors.groupingBy(
-                        BomIngestionRecord::getSbomUploadId,
-                        Collectors.mapping(
-                                b -> b.getBomType() != null ? b.getBomType().name() : "UNKNOWN",
-                                Collectors.toList()
-                        )
-                ));
+        Map<UUID, List<String>> bomTypesByComponent = activeComponentBomTypes(tenant);
 
-        List<InventoryComponent> inventoryComponents = currentClaims(inventoryComponentRepository
-                .findActiveApplicationComponentsWithAsset(tenant.getId(),InventoryComponentStatus.ACTIVE));
+        List<InventoryComponent> inventoryComponents = currentClaims(applicationId == null
+                ? inventoryComponentRepository.findActiveApplicationComponentsWithAsset(tenant.getId(), InventoryComponentStatus.ACTIVE)
+                : inventoryComponentRepository.findActiveApplicationComponentsWithAsset(tenant.getId(), InventoryComponentStatus.ACTIVE, applicationId));
         List<UUID> inventoryComponentIds = inventoryComponents.stream().map(InventoryComponent::getId).toList();
         Map<UUID,String> completedEvaluations = completedSoftwareEvaluations(tenant);
         Map<UUID, List<ComponentVulnerabilityState>> statesByComponent = new HashMap<>();
@@ -461,10 +489,7 @@ public class BomInventoryReadService {
 
             String correlationState = BomCorrelationStatus.resolve(states.stream().map(ComponentVulnerabilityState::getApplicabilityState).toList(),completedEvaluations.get(c.getId()),c.getPurl());
 
-            List<String> bomTypes = c.getSbomUpload() == null
-                    ? List.of()
-                    : bomTypesBySbomUpload.getOrDefault(c.getSbomUpload().getId(), List.of())
-                            .stream().distinct().sorted().toList();
+            List<String> bomTypes = bomTypesByComponent.getOrDefault(c.getId(), List.of());
             double score = computeApplicationRiskScore(critical, high, medium, low);
 
             List<com.prototype.vulnwatch.domain.Finding> componentFindings =
@@ -564,10 +589,7 @@ public class BomInventoryReadService {
         summaries.sort(Comparator
                 .comparing(BomComponentSummaryResponse::packageName, String.CASE_INSENSITIVE_ORDER)
                 .thenComparing(response -> response.version() != null ? response.version() : ""));
-        int boundedSize = Math.max(1, Math.min(size, 2000));
-        int fromIndex = Math.min(Math.max(0, page) * boundedSize, summaries.size());
-        int toIndex = Math.min(fromIndex + boundedSize, summaries.size());
-        return summaries.subList(fromIndex, toIndex);
+        return summaries;
     }
 
     /**
@@ -596,6 +618,7 @@ public class BomInventoryReadService {
                         .filter(f -> f.getStatus() == com.prototype.vulnwatch.domain.CbomFindingStatus.OPEN
                                 && f.getEvidenceState()!=com.prototype.vulnwatch.domain.BomEvidenceState.WITHDRAWN)
                         .collect(Collectors.groupingBy(f -> f.getComponent().getId()));
+        var certificateDate = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
         for (com.prototype.vulnwatch.domain.CbomComponent asset : assets) {
             BomIngestionRecord record = cbomRecords.get(asset.getSourceBom().getId());
             Asset application = record.getAssetId() != null ? assetById.get(record.getAssetId()) : null;
@@ -620,7 +643,8 @@ public class BomInventoryReadService {
                     (int) findings.stream().filter(f -> f.getSeverity() == com.prototype.vulnwatch.domain.CbomRiskSeverity.CRITICAL).count(),
                     (int) findings.stream().filter(f -> f.getSeverity() == com.prototype.vulnwatch.domain.CbomRiskSeverity.HIGH).count(),
                     null,
-                    List.of()
+                    List.of(),
+                    com.prototype.vulnwatch.service.cbom.CbomCertificateLifecycle.isExpired(asset, certificateDate)
             ));
         }
     }
@@ -679,6 +703,10 @@ public class BomInventoryReadService {
                 .collect(Collectors.toMap(BomIngestionRecord::getId, BomIngestionRecord::getAssetId));
         var cryptoAssets = cryptoBomToAsset.isEmpty() ? java.util.List.<com.prototype.vulnwatch.domain.CbomComponent>of()
                 : cbomComponentRepository.findByTenant_IdAndSourceBom_IdInAndActiveTrue(tenant.getId(),cryptoBomToAsset.keySet());
+        var certificateDate = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
+        Map<UUID,Long> expiredCertificatesByAsset = cryptoAssets.stream()
+                .filter(c -> com.prototype.vulnwatch.service.cbom.CbomCertificateLifecycle.isExpired(c, certificateDate))
+                .collect(Collectors.groupingBy(c -> cryptoBomToAsset.get(c.getSourceBom().getId()), Collectors.counting()));
         Map<UUID,Long> cryptoCountByAsset = new HashMap<>();
         Map<UUID,Integer> cryptoFindingsByAsset = new HashMap<>();
         Map<UUID,Double> cryptoRiskByAsset = new HashMap<>();
@@ -803,7 +831,8 @@ public class BomInventoryReadService {
                     pqc==null?null:(String)pqc.get("state"),
                     pqc==null?null:((Number)pqc.get("confidence")).intValue(),
                     pqc!=null && Boolean.TRUE.equals(pqc.get("hndl_exposed")),
-                    pqc==null||pqc.get("next_deadline")==null?null:pqc.get("next_deadline").toString()
+                    pqc==null||pqc.get("next_deadline")==null?null:pqc.get("next_deadline").toString(),
+                    expiredCertificatesByAsset.getOrDefault(asset.getId(),0L).intValue()
             );
         })
         .sorted(Comparator.comparingDouble(ApplicationRiskResponse::riskScore).reversed())
@@ -812,11 +841,13 @@ public class BomInventoryReadService {
 
     @Transactional(readOnly = true)
     public List<ApplicationCveResponse> getApplicationCves(Tenant tenant, UUID assetId) {
-        Set<UUID> currentIds=currentClaims(inventoryComponentRepository.findByAsset_IdIn(List.of(assetId))).stream()
-                .filter(c -> c.getComponentStatus()==InventoryComponentStatus.ACTIVE).map(InventoryComponent::getId).collect(Collectors.toSet());
+        // Applicability is evaluated on the active inventory component. Do not apply the
+        // source-contribution reconciliation filter here: the application-risk summary and
+        // this detail endpoint must expose the same applicable SBOM CVEs, even when a source
+        // mapping is being repaired or a legacy contribution is no longer current.
         return componentVulnerabilityStateRepository
                 .findHostApplicableCvesByTenantIdAndAssetId(tenant.getId(), assetId)
-                .stream().filter(r -> currentIds.contains(r.getComponentId()))
+                .stream()
                 .map(r -> new ApplicationCveResponse(
                         r.getVulnerabilityId().toString(),
                         r.getComponentId().toString(),
@@ -1093,6 +1124,40 @@ public class BomInventoryReadService {
                     ? component.getComponentType().toUpperCase()
                     : "GENERIC";
         };
+    }
+
+    /** All current, supported memberships; source scheduling holds do not withdraw accepted evidence. */
+    private Map<UUID, List<String>> activeComponentBomTypes(Tenant tenant) {
+        Map<UUID, java.util.SortedSet<String>> types = new HashMap<>();
+        evaluationJdbc.query("""
+                with active_membership_boms as (
+                    select b.* from bom_ingestion_records b
+                    left join bom_sources source on source.id=b.source_id and source.tenant_id=b.tenant_id
+                        and source.asset_id=b.asset_id
+                    where b.tenant_id=? and b.status='ACTIVE'
+                        and (b.source_id is null or source.current_bom_id=b.id)
+                )
+                select distinct inventory.id, coalesce(b.bom_type,'UNKNOWN') as bom_type
+                from active_membership_boms b
+                join bom_component_contributions claim on claim.bom_id=b.id and claim.tenant_id=b.tenant_id
+                    and claim.source_id=b.source_id and claim.contribution_state='SUPPORTED'
+                join inventory_components inventory on inventory.id=claim.inventory_component_id
+                    and inventory.tenant_id=b.tenant_id and inventory.asset_id=b.asset_id
+                    and inventory.component_status='ACTIVE'
+                union
+                select distinct inventory.id, coalesce(b.bom_type,'UNKNOWN') as bom_type
+                from active_membership_boms b
+                join inventory_components inventory on inventory.sbom_upload_id=b.sbom_upload_id
+                    and inventory.tenant_id=b.tenant_id and inventory.asset_id=b.asset_id
+                    and inventory.component_status='ACTIVE'
+                where not exists (select 1 from bom_component_contributions tracked
+                    where tracked.tenant_id=inventory.tenant_id and tracked.inventory_component_id=inventory.id)
+                """, rs -> {
+            types.computeIfAbsent(rs.getObject("id", UUID.class), ignored -> new java.util.TreeSet<>()).add(rs.getString("bom_type"));
+        }, tenant.getId());
+        Map<UUID, List<String>> result = new HashMap<>();
+        types.forEach((id, values) -> result.put(id, List.copyOf(values)));
+        return result;
     }
 
     private Set<UUID> representedBomEntries(Tenant tenant,java.util.Collection<UUID> bomIds,java.util.Collection<UUID> inventoryIds) {

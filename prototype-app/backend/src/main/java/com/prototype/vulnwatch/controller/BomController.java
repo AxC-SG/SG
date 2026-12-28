@@ -189,6 +189,12 @@ public class BomController {
         return bomInventoryReadService.getBomComponentSummaries(tenant, page, size);
     }
 
+    @GetMapping("/components/summary")
+    @PreAuthorize("hasAnyRole('SECURITY_ANALYST','INVENTORY_ADMIN','TENANT_ADMIN','CREATOR','OPERATOR')")
+    public List<BomComponentSummaryResponse> getAllBomComponentSummaries(@RequestParam(required = false) UUID applicationId) {
+        return bomInventoryReadService.getAllBomComponentSummaries(workspaceService.getWorkspace(), applicationId);
+    }
+
     @GetMapping("/components/{componentId}")
     @PreAuthorize("hasAnyRole('SECURITY_ANALYST','INVENTORY_ADMIN','TENANT_ADMIN','CREATOR','OPERATOR')")
     public BomComponentDetailResponse getComponentDetail(@PathVariable UUID componentId) {

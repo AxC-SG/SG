@@ -166,6 +166,15 @@ class SbomParserServiceTest {
     }
 
     @Test
+    void shouldMarkCycloneDx17AsCurrent() {
+        BomInspectionResponse inspection = parser.inspectResolved("CYCLONEDX", "1.7", "CYCLONEDX", "JSON");
+
+        Assertions.assertTrue(inspection.supported());
+        Assertions.assertEquals("CURRENT", inspection.supportLevel());
+        Assertions.assertTrue(inspection.warnings().isEmpty());
+    }
+
+    @Test
     void shouldWarnForLegacyCycloneDxVersion() {
         BomInspectionResponse inspection = parser.inspectResolved("CYCLONEDX", "1.4", "CYCLONEDX", "JSON");
 

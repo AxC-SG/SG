@@ -23,11 +23,15 @@ class BomEvaluationPostgresIntegrationTest {
         r.add("DB_URL",DB::url);r.add("DB_USERNAME",DB::username);r.add("DB_PASSWORD",DB::password);
     }
     @Autowired BomEvaluationService service;
+    @Autowired SourcePackageResolutionService sourcePackages;
+    @Autowired com.fasterxml.jackson.databind.ObjectMapper mapper;
+    @Autowired BomSourceMappingRepairService mappingRepair;
     @Autowired BomInventoryReadService reads;
     @Autowired TenantService tenants;
     @Autowired TenantSchemaExecutionService schemas;
     @Autowired BomIngestionRecordRepository boms;
     @Autowired AssetRepository assets;
+    @Autowired BomComponentRepository documentComponents;
     @Autowired SbomUploadRepository uploads;
     @Autowired InventoryComponentRepository components;
     @Autowired CbomComponentRepository cryptoComponents;
@@ -39,6 +43,168 @@ class BomEvaluationPostgresIntegrationTest {
     @MockitoBean FindingComponentRecomputeService software;
 
     @BeforeEach void resetEvaluator() { reset(software); }
+
+    @Test void duplicateOccurrencesUseTheirSameSourceExactClaimWithoutCrossingApplicationsOrNamespaces() {
+        var tenant=tenants.getDefaultTenant();
+        schemas.run(tenant,() -> {
+            Asset app=new Asset();app.setTenant(tenant);app.setType(AssetType.APPLICATION);app.setName("duplicate occurrences");app.setIdentifier(UUID.randomUUID().toString());app=assets.save(app);
+            SbomUpload upload=new SbomUpload();upload.setTenant(tenant);upload.setAsset(app);upload.setFormat(SbomFormat.CYCLONEDX);upload.setOriginalFilename("occurrences.json");upload=uploads.save(upload);
+            var document=bom(tenant,upload.getId());document.setAssetId(app.getId());boms.save(document);
+            var source=new BomSource();source.setTenantId(tenant.getId());source.setAssetId(app.getId());source.setBomType(BomType.SBOM);source.setCurrentBomId(document.getId());source=sources.save(source);document.setSourceId(source.getId());boms.save(document);
+            var component=new InventoryComponent();component.setTenant(tenant);component.setAsset(app);component.setSbomUpload(upload);component.setPackageName("shared");component.setVersion("1.0");component.setEcosystem("npm");component.setPurl("pkg:npm/%40scope/shared@1.0");component=components.save(component);
+            List<BomComponent> entries=new ArrayList<>();
+            for(String purl:List.of(component.getPurl(),component.getPurl(),"pkg:npm/%40other/shared@1.0")) {
+                var entry=new BomComponent();entry.setTenant(tenant);entry.setBomId(document.getId());entry.setName("shared");entry.setVersion("1.0");entry.setPurl(purl);entries.add(documentComponents.save(entry));
+            }
+            UUID claim=UUID.randomUUID();
+            jdbc.update("insert into bom_component_contributions(id,tenant_id,source_id,bom_id,bom_component_id,inventory_component_id,resolved_identity_key,contribution_state,authoritative_absence,first_contributed_at,last_contributed_at) values(?,?,?,?,?,?,?,'SUPPORTED',false,now(),now())",claim,tenant.getId(),source.getId(),document.getId(),entries.get(0).getId(),component.getId(),component.getPurl());
+            // An invalid legacy cross-application pointer must not resolve the other namespace.
+            Asset other=new Asset();other.setTenant(tenant);other.setType(AssetType.APPLICATION);other.setName("other app");other.setIdentifier(UUID.randomUUID().toString());other=assets.save(other);
+            var foreign=new InventoryComponent();foreign.setTenant(tenant);foreign.setAsset(other);foreign.setSbomUpload(upload);foreign.setPackageName("shared");foreign.setVersion("1.0");foreign.setEcosystem("npm");foreign.setPurl(entries.get(2).getPurl());foreign=components.save(foreign);
+            jdbc.update("insert into bom_component_contributions(id,tenant_id,source_id,bom_id,bom_component_id,inventory_component_id,resolved_identity_key,contribution_state,authoritative_absence,first_contributed_at,last_contributed_at) values(?,?,?,?,?,?,?,'SUPPORTED',false,now(),now())",UUID.randomUUID(),tenant.getId(),source.getId(),document.getId(),entries.get(2).getId(),foreign.getId(),foreign.getPurl());
+            var full=service.enqueue(tenant,document.getId(),"ALL","test","MANUAL");
+            assertEquals(1,jdbc.queryForObject("select total from bom_evaluation_jobs where id=?",Integer.class,full.id()),"Other application inventory must never enter this job");
+            assertEquals(1,((Number)service.list(tenant,document.getId()).get(0).get("warnings")).intValue());
+            assertEquals(entries.get(2).getPurl(),service.applicationWarnings(tenant,app.getId()).get(0).identity());
+            service.cancel(tenant,full.id());
+            var scoped=service.enqueueScope(tenant,new BomEvaluationService.ScopeRequest("COMPONENT",entries.get(1).getId(),"ALL"),"test");
+            assertEquals(1,scoped.size());
+            assertEquals(1,jdbc.queryForObject("select count(*) from bom_evaluation_items where job_id=?",Integer.class,scoped.get(0).id()));
+            assertEquals(component.getId(),jdbc.queryForObject("select unit_id from bom_evaluation_items where job_id=?",UUID.class,scoped.get(0).id()));
+            assertEquals(0,((Number)service.list(tenant,document.getId()).get(0).get("warnings")).intValue());
+            service.cancel(tenant,scoped.get(0).id());
+            jdbc.update("update bom_component_contributions set contribution_state='WITHDRAWN',withdrawn_at=now() where id=?",claim);
+            var withdrawn=service.enqueueScope(tenant,new BomEvaluationService.ScopeRequest("COMPONENT",entries.get(1).getId(),"ALL"),"test");
+            assertEquals(1,((Number)service.list(tenant,document.getId()).get(0).get("warnings")).intValue());
+            service.cancel(tenant,withdrawn.get(0).id());
+            assertEquals(3,documentComponents.findAll().stream().filter(e -> e.getBomId().equals(document.getId())).count());
+        });
+    }
+
+    @Test void sourceReviewResolvesOnlyAfterItsSameApplicationVersionedDependenciesAreEvaluated() {
+        var tenant=tenants.getDefaultTenant();
+        schemas.run(tenant,() -> {
+            Asset app=new Asset();app.setTenant(tenant);app.setType(AssetType.APPLICATION);app.setName("source review");app.setIdentifier(UUID.randomUUID().toString());app=assets.save(app);
+            SbomUpload upload=new SbomUpload();upload.setTenant(tenant);upload.setAsset(app);upload.setFormat(SbomFormat.CYCLONEDX);upload.setOriginalFilename("source-review.json");upload=uploads.save(upload);
+            var document=bom(tenant,upload.getId());document.setAssetId(app.getId());document.setChecksumSha256("a".repeat(64));boms.save(document);
+            BomSource source=new BomSource();source.setTenantId(tenant.getId());source.setAssetId(app.getId());source.setBomType(BomType.SBOM);source.setCurrentBomId(document.getId());source=sources.save(source);document.setSourceId(source.getId());boms.save(document);
+            String sourcePurl="pkg:generic/example/integration@source",dependencyPurl="pkg:maven/org.example/sdk@1.0";
+            UUID wrapper=null,dependency=null,wrapperEntry=null;
+            for(String purl:List.of(sourcePurl,dependencyPurl)) {
+                boolean own=purl.equals(sourcePurl);
+                var component=new InventoryComponent();component.setTenant(tenant);component.setAsset(app);component.setSbomUpload(upload);component.setPackageName(own?"integration":"sdk");component.setVersion(own?"source":"1.0");component.setEcosystem(own?"generic":"maven");component.setPurl(purl);component=components.save(component);
+                var entry=new BomComponent();entry.setTenant(tenant);entry.setBomId(document.getId());entry.setName(component.getPackageName());entry.setVersion(component.getVersion());entry.setPurl(purl);entry=documentComponents.save(entry);
+                if(own) {wrapper=component.getId();wrapperEntry=entry.getId();} else dependency=component.getId();
+            }
+            var proof=mapper.createObjectNode();proof.put("schema","source-package-resolution-v1");proof.put("reviewedInput","SOURCE_AND_RETAINED_BOM");proof.put("reviewedBy","test-reviewer");proof.put("reviewedAt","2026-12-23T00:00:00Z");proof.put("bomChecksum","a".repeat(64));proof.put("declaredPurl",sourcePurl);proof.put("declaredVersion","source");proof.put("owningPackagePurl","pkg:maven/org.example/application@0.1.0");proof.putArray("dependencyPurls").add(dependencyPurl);
+            proof.putArray("sourceFiles").addObject().put("path","src/Integration.java").put("sha256","b".repeat(64));proof.putObject("manifest").put("path","pom.xml").put("sha256","c".repeat(64));
+            UUID evidence=UUID.randomUUID();
+            jdbc.update("insert into bom_component_evidence(id,tenant_id,bom_component_id,bom_id,evidence_type,evidence_value,source_system,created_at) values(?,?,?,?,'SOURCE_PACKAGE_RESOLUTION',?,'LOCAL_SOURCE_REVIEW',now())",evidence,tenant.getId(),wrapperEntry,document.getId(),proof.toString());
+            var job=service.enqueue(tenant,document.getId(),"ALL","test","MANUAL");service.batch(tenant);
+            assertEquals("SUCCEEDED",jdbc.queryForObject("select status from bom_evaluation_jobs where id=?",String.class,job.id()));
+            assertEquals("SOURCE_PACKAGE_RESOLVED",jdbc.queryForObject("select outcome from bom_evaluation_items where job_id=? and unit_id=?",String.class,job.id(),wrapper));
+            assertEquals(0,((Number)service.list(tenant,document.getId()).get(0).get("warnings")).intValue());
+            assertEquals(sourcePurl,jdbc.queryForObject("select purl from inventory_components where id=?",String.class,wrapper));
+            String fingerprint=jdbc.queryForObject("select "+BomCorrelationStatus.fingerprintSql("c")+" from inventory_components c where id=?",String.class,wrapper);
+            jdbc.update("update bom_evaluation_items set outcome='UNKNOWN' where job_id=?",job.id());
+            assertTrue(sourcePackages.resolveCompletedSources(tenant,job.id()).isEmpty(),"An unknown SDK cannot resolve its wrapper");
+            jdbc.update("update bom_evaluation_items set outcome='APPLICABLE' where job_id=? and unit_id=?",job.id(),dependency);
+            assertEquals(1,sourcePackages.resolveCompletedSources(tenant,job.id()).size());
+            assertEquals("APPLICABLE",jdbc.queryForObject("select outcome from bom_evaluation_items where job_id=? and unit_id=?",String.class,job.id(),dependency));
+            jdbc.update("update bom_evaluation_items set outcome='UNKNOWN' where job_id=? and unit_id=?",job.id(),wrapper);
+            proof.put("bomChecksum","d".repeat(64));jdbc.update("update bom_component_evidence set evidence_value=? where id=?",proof.toString(),evidence);
+            assertTrue(sourcePackages.resolveCompletedSources(tenant,job.id()).isEmpty(),"Stale evidence must not resolve a wrapper");
+            assertNotEquals(fingerprint,jdbc.queryForObject("select "+BomCorrelationStatus.fingerprintSql("c")+" from inventory_components c where id=?",String.class,wrapper));
+            var foreign=new Tenant();foreign.setId(UUID.randomUUID());assertTrue(sourcePackages.resolveCompletedSources(foreign,job.id()).isEmpty());
+        });
+    }
+
+    @Test void reassessmentRepairsVariantPointersWhileRetainingRowsAndExcludingNonSoftwareGaps() {
+        var tenant=tenants.getDefaultTenant();
+        schemas.run(tenant,() -> {
+            Asset app=new Asset();app.setTenant(tenant);app.setType(AssetType.APPLICATION);app.setName("mapping repair");app.setIdentifier(UUID.randomUUID().toString());app=assets.save(app);
+            SbomUpload upload=new SbomUpload();upload.setTenant(tenant);upload.setAsset(app);upload.setFormat(SbomFormat.CYCLONEDX);upload.setOriginalFilename("repair.json");upload=uploads.save(upload);
+            var document=bom(tenant,upload.getId());document.setAssetId(app.getId());boms.save(document);
+            BomSource source=new BomSource();source.setTenantId(tenant.getId());source.setAssetId(app.getId());source.setBomType(BomType.SBOM);source.setCurrentBomId(document.getId());source=sources.save(source);
+            document.setSourceId(source.getId());boms.save(document);
+            List<UUID> entries=new ArrayList<>(),inventory=new ArrayList<>();
+            for(String classifier:List.of("linux","macos")) {
+                String purl="pkg:maven/example/native@1.0?classifier="+classifier+"&type=jar";
+                var component=new InventoryComponent();component.setTenant(tenant);component.setAsset(app);component.setSbomUpload(upload);component.setPackageName("native");component.setEcosystem("maven");component.setVersion("1.0");component.setPurl(purl);component=components.save(component);inventory.add(component.getId());
+                var entry=new BomComponent();entry.setTenant(tenant);entry.setBomId(document.getId());entry.setName("native");entry.setVersion("1.0");entry.setPurl(purl);entry=documentComponents.save(entry);entries.add(entry.getId());
+            }
+            var nonSoftware=new BomComponent();nonSoftware.setTenant(tenant);nonSoftware.setBomId(document.getId());nonSoftware.setName("hash metadata");nonSoftware.setComponentType("cryptographic-asset");documentComponents.save(nonSoftware);
+            UUID retainedId=UUID.randomUUID();
+            jdbc.update("insert into bom_component_contributions(id,tenant_id,source_id,bom_id,bom_component_id,inventory_component_id,resolved_identity_key,contribution_state,authoritative_absence,first_contributed_at,last_contributed_at) values(?,?,?,?,?,?,?,'SUPPORTED',false,'2020-01-01',now())",retainedId,tenant.getId(),source.getId(),document.getId(),entries.get(1),inventory.get(0),"old-key");
+            var job=service.enqueue(tenant,document.getId(),"ALL","test","MANUAL");
+            assertEquals(entries.get(0),jdbc.queryForObject("select bom_component_id from bom_component_contributions where id=?",UUID.class,retainedId));
+            assertEquals(2,jdbc.queryForObject("select count(*) from bom_component_contributions where bom_id=?",Integer.class,document.getId()));
+            assertEquals(0,mappingRepair.repairExactMappings(tenant,document.getId()));
+            var foreign=new Tenant();foreign.setId(UUID.randomUUID());assertEquals(0,mappingRepair.repairExactMappings(foreign,document.getId()));
+            assertEquals(0,((Number)service.list(tenant,document.getId()).get(0).get("warnings")).intValue());
+            service.batch(tenant);
+            assertEquals("SUCCEEDED",jdbc.queryForObject("select status from bom_evaluation_jobs where id=?",String.class,job.id()));
+            assertEquals(2,jdbc.queryForObject("select count(*) from bom_evaluation_items where job_id=? and outcome='NO_MATCH'",Integer.class,job.id()));
+            assertTrue(service.applicationWarnings(tenant,app.getId()).isEmpty());
+        });
+    }
+
+    @Test void warningDetailsGroupIdenticalEvidenceAcrossBomsWithoutMergingVariantsOrTenants() {
+        var tenant=tenants.getDefaultTenant();
+        schemas.run(tenant,() -> {
+            Asset app=new Asset();app.setTenant(tenant);app.setName("warning fixture");app.setIdentifier(UUID.randomUUID().toString());app.setType(AssetType.APPLICATION);app=assets.save(app);
+            UUID appId=app.getId();
+            SbomUpload upload=new SbomUpload();upload.setTenant(tenant);upload.setAsset(app);upload.setFormat(SbomFormat.CYCLONEDX);upload.setOriginalFilename("warnings.json");upload=uploads.save(upload);
+            for(String variant:List.of("linux","macos")) {
+                InventoryComponent c=new InventoryComponent();c.setTenant(tenant);c.setAsset(app);c.setSbomUpload(upload);c.setPackageName("native-lib");c.setPurl("pkg:maven/example/native-lib@1.0?classifier="+variant);c.setVersion("1.0");c.setEcosystem("maven");components.save(c);
+            }
+            for(BomType type:List.of(BomType.SBOM,BomType.AI_BOM)) {
+                var document=bom(tenant,upload.getId());document.setAssetId(appId);document.setBomType(type);boms.save(document);
+                BomComponent c=new BomComponent();c.setTenant(tenant);c.setBomId(document.getId());c.setName("orphan");c.setVersion("2.0");c.setPurl("pkg:generic/orphan@2.0");documentComponents.save(c);
+                var job=service.enqueue(tenant,document.getId(),"ALL","test","MANUAL");
+                jdbc.update("update bom_evaluation_items set status='DONE',outcome='UNKNOWN' where job_id=?",job.id());
+                jdbc.update("update bom_evaluation_jobs set status='SUCCEEDED',completed_at=now(),warnings=3 where id=?",job.id());
+            }
+            var warnings=service.applicationWarnings(tenant,appId);
+            assertEquals(3,warnings.size());
+            assertTrue(warnings.stream().allMatch(w -> w.occurrences()==2 && w.bomTypes().equals(List.of("AI_BOM","SBOM"))));
+            assertEquals(2,warnings.stream().filter(w -> w.reasonCode().equals("UNKNOWN_APPLICABILITY")).count());
+            assertEquals(1,warnings.stream().filter(w -> w.reasonCode().equals("UNMAPPED_COMPONENTS")).count());
+            var foreign=new Tenant();foreign.setId(UUID.randomUUID());
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,() -> service.applicationWarnings(foreign,appId));
+            // New pending evaluations replace old warning snapshots, rather than mixing run history.
+            var pending=service.enqueueScope(tenant,new BomEvaluationService.ScopeRequest("APPLICATION",appId,"ALL"),"test");
+            try { assertEquals(1,service.applicationWarnings(tenant,appId).size()); }
+            finally { pending.forEach(job -> service.cancel(tenant,job.id())); }
+        });
+    }
+
+    @Test void applicationStatusRequiresCompleteCoverageAndKeepsTenantBoundaries() {
+        var tenant=tenants.getDefaultTenant();
+        schemas.run(tenant,() -> {
+            Asset app=new Asset();app.setTenant(tenant);app.setName("assessment fixture");app.setIdentifier(UUID.randomUUID().toString());app.setType(AssetType.APPLICATION);app=assets.save(app);
+            UUID appId=app.getId();
+            var first=bom(tenant,null);first.setAssetId(appId);boms.save(first);
+            var second=bom(tenant,null);second.setAssetId(appId);boms.save(second);
+            assertEquals(2,service.applicationStatus(tenant,appId).activeBomCount());
+            assertNull(service.applicationStatus(tenant,appId).lastAssessedAt());
+            var accepted=service.enqueueScope(tenant,new BomEvaluationService.ScopeRequest("APPLICATION",appId,"ALL"),"test");
+            assertEquals(2,accepted.size());
+            assertEquals(accepted,service.enqueueScope(tenant,new BomEvaluationService.ScopeRequest("APPLICATION",appId,"ALL"),"test"));
+            assertEquals(2,service.applicationStatus(tenant,appId).jobs().size());
+            jdbc.update("update bom_evaluation_jobs set status='SUCCEEDED',completed_at='2026-11-01T10:00:00Z' where id=?",accepted.get(0).id());
+            assertNull(service.applicationStatus(tenant,appId).lastAssessedAt());
+            jdbc.update("update bom_evaluation_jobs set status='SUCCEEDED',completed_at='2026-11-02T10:00:00Z' where id=?",accepted.get(1).id());
+            assertEquals("2026-11-01T10:00:00Z",service.applicationStatus(tenant,appId).lastAssessedAt());
+            // A later partial evaluation does not replace the full coverage timestamp.
+            var partial=service.enqueue(tenant,first.getId(),"UNRESOLVED","test","MANUAL");
+            jdbc.update("update bom_evaluation_jobs set status='SUCCEEDED',completed_at=now() where id=?",partial.id());
+            assertEquals("2026-11-01T10:00:00Z",service.applicationStatus(tenant,appId).lastAssessedAt());
+            var foreign=new Tenant();foreign.setId(UUID.randomUUID());
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,() -> service.applicationStatus(foreign,appId));
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,() -> service.applicationStatus(tenant,UUID.randomUUID()));
+        });
+    }
 
     @Test void deduplicatesActiveJobsAndFinishesEmptyScopeWithVisibleActivity() {
         var tenant=tenants.getDefaultTenant();
@@ -233,6 +399,8 @@ class BomEvaluationPostgresIntegrationTest {
     }
 
     private BomIngestionRecord bom(Tenant tenant,UUID upload) {
-        var bom=new BomIngestionRecord();bom.setTenant(tenant);bom.setBomType(BomType.SBOM);bom.setSbomUploadId(upload);bom.setFormat(SbomFormat.CYCLONEDX);return boms.save(bom);
+        var bom=new BomIngestionRecord();bom.setTenant(tenant);bom.setBomType(BomType.SBOM);bom.setSbomUploadId(upload);bom.setFormat(SbomFormat.CYCLONEDX);
+        if(upload!=null) uploads.findById(upload).ifPresent(value -> bom.setAssetId(value.getAsset().getId()));
+        return boms.save(bom);
     }
 }

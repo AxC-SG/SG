@@ -20,7 +20,7 @@ public record PackageCoordinate(String system, String name, String version) {
         if (purl.contains("#")) throw new IllegalArgumentException("Qualified package requires verified public mapping");
         int query=purl.indexOf('?');
         if(query>=0) {
-            if(!purl.startsWith("pkg:maven/") || !purl.substring(query+1).equals("type=jar"))
+            if(!purl.startsWith("pkg:maven/") || !mavenArtifactQualifiers(purl.substring(query+1)))
                 throw new IllegalArgumentException("Qualified package requires verified public mapping");
             purl=purl.substring(0,query);
         }
@@ -34,6 +34,21 @@ public record PackageCoordinate(String system, String name, String version) {
         if(system.equals("PYPI")) name=name.toLowerCase(Locale.ROOT).replaceAll("[-_.]+","-");
         if(system.equals("NUGET")) name=name.toLowerCase(Locale.ROOT);
         return new PackageCoordinate(system,name,version);
+    }
+    // Maven classifiers select a distribution of the same GAV. Keep the original PURL
+    // in inventory; provider coordinates remain group:artifact@version. Registry overrides
+    // and unknown qualifiers still require an explicit verified mapping.
+    private static boolean mavenArtifactQualifiers(String query) {
+        java.util.Set<String> seen=new java.util.HashSet<>();
+        for(String pair:query.split("&",-1)) {
+            String[] entry=pair.split("=",2);
+            if(entry.length!=2 || !seen.add(entry[0])) return false;
+            if(entry[0].equals("type")) { if(!entry[1].equals("jar")) return false; }
+            else if(entry[0].equals("classifier")) {
+                if(!entry[1].matches("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")) return false;
+            } else return false;
+        }
+        return !seen.isEmpty();
     }
     private static String decode(String value) { return URLDecoder.decode(value.replace("+","%2B"),StandardCharsets.UTF_8); }
     public String key() { return system + ":" + name + "@" + version; }

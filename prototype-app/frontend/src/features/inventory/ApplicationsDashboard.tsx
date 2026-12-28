@@ -5,7 +5,7 @@ import { AsyncSection } from '../../components/AsyncSection';
 import { timeAgo } from '../../lib/time';
 import { ApplicationDetailPanel } from './ApplicationDetailPanel';
 import { HndlTag, PqcStatePill } from '../cbom/readiness/ReadinessParts';
-import { PQC_STATE_LABELS } from '../cbom/labels';
+import { PQC_STATE_LABELS, PQC_STATE_ORDER } from '../cbom/labels';
 
 // ── Shared helpers ────────────────────────────────────────────────────────────
 
@@ -134,42 +134,18 @@ function CveInlineBar({ critical, high, medium, low, total }: {
   );
 }
 
-function FilterPills({ value, options, onChange }: {
-  value: string;
-  options: string[];
-  onChange: (v: string) => void;
-}) {
-  return (
-    <div style={{ display: 'flex', gap: 6 }}>
-      {options.map(opt => (
-        <button
-          key={opt}
-          type="button"
-          onClick={() => onChange(opt)}
-          style={{
-            padding: '3px 12px', borderRadius: 999, fontSize: 11, fontWeight: 600,
-            cursor: 'pointer', border: '1px solid var(--dp-border)',
-            background: value === opt ? 'var(--dp-accent)' : 'var(--dp-surface-2)',
-            color: value === opt ? 'var(--dp-surface)' : 'var(--dp-text)',
-          }}
-        >
-          {opt}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 // ── Summary widgets ───────────────────────────────────────────────────────────
 
 const PQC_WIDGET_ROWS = [
   { state: 'PQC_READY', color: 'var(--dp-success, #2f7d4f)' },
   { state: 'IN_TRANSITION', color: 'var(--dp-accent, #5b5bd6)' },
   { state: 'QUANTUM_VULNERABLE', color: 'var(--dp-critical, #b42318)' },
+  { state: 'CLASSICALLY_WEAK', color: 'var(--dp-warning)' },
+  { state: 'INSUFFICIENT_EVIDENCE', color: 'var(--dp-warning)' },
   { state: 'NO_CRYPTO_EVIDENCE', color: null },
 ] as const;
 
-function SummaryWidgets({ apps }: { apps: ApplicationRiskSummary[] }) {
+function SummaryWidgets({ apps, onSelectReadiness }: { apps: ApplicationRiskSummary[]; onSelectReadiness: (state: string) => void }) {
   const highRisk = apps.filter(a => a.riskLevel === 'CRITICAL' || a.riskLevel === 'HIGH').length;
   const totalComponents = apps.reduce((s, a) => s + a.totalComponents, 0);
   const totalVulnerable = apps.reduce((s, a) => s + a.vulnerableComponents, 0);
@@ -195,11 +171,13 @@ function SummaryWidgets({ apps }: { apps: ApplicationRiskSummary[] }) {
         <div className="panel-caption" style={{ marginBottom: 6 }}>PQC readiness</div>
         <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 4 }}>
           {PQC_WIDGET_ROWS.map(({ state, color }) => (
-            <li key={state} style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 14 }}>
+            <li key={state}>
+              <button type="button" className="btn-link" aria-label={`Show ${pqcCount(state)} ${PQC_STATE_LABELS[state]} applications`} onClick={() => onSelectReadiness(state)} style={{ width: '100%', padding: '2px 0', color: 'inherit', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 14 }}>
               <span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: '50%', flex: 'none',
                 ...(color ? { background: color } : { border: '2px solid var(--dp-text-muted, #6b7280)' }) }} />
               <span style={{ flex: 1 }}>{PQC_STATE_LABELS[state]}</span>
               <span>{pqcCount(state)}</span>
+              </button>
             </li>
           ))}
         </ul>
@@ -279,17 +257,23 @@ function AppCard({ app, onSelect }: { app: ApplicationRiskSummary; onSelect: (ap
 
 function AllApplicationsListView({
   apps,
+  readinessFilter,
+  setReadinessFilter,
   onBack,
   onSelect,
 }: {
   apps: ApplicationRiskSummary[];
+  readinessFilter: string;
+  setReadinessFilter: (state: string) => void;
   onBack: () => void;
   onSelect: (app: ApplicationRiskSummary) => void;
 }) {
   const [riskFilter, setRiskFilter] = React.useState<string>('ALL');
   const [sortBy, setSortBy] = React.useState<'risk' | 'name' | 'components'>('risk');
 
-  const filtered = riskFilter === 'ALL' ? apps : apps.filter(a => a.riskLevel === riskFilter);
+  const filtered = apps.filter(app => (riskFilter === 'ALL' || app.riskLevel === riskFilter)
+
+    && (!readinessFilter || (readinessFilter === 'NOT_ASSESSED' ? !app.pqcState : app.pqcState === readinessFilter)));
   const sorted = [...filtered].sort((a, b) => {
     if (sortBy === 'risk') return b.riskScore - a.riskScore;
     if (sortBy === 'components') return b.totalComponents - a.totalComponents;
@@ -313,11 +297,16 @@ function AllApplicationsListView({
             <span className="panel-caption">{sorted.length} of {apps.length} applications</span>
           </div>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-            <FilterPills
-              value={riskFilter}
-              options={['ALL', 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'NONE']}
-              onChange={setRiskFilter}
-            />
+            <select aria-label="Risk score filter" className="filter-input" style={{ width: 'auto' }} value={riskFilter} onChange={event => setRiskFilter(event.target.value)}>
+              <option value="ALL">All risk levels</option>
+              {['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'NONE'].map(value => <option key={value} value={value}>{value.charAt(0) + value.slice(1).toLowerCase()}</option>)}
+            </select>
+            <select aria-label="PQC readiness filter" className="filter-input" style={{ width: 'auto' }} value={readinessFilter} onChange={event => setReadinessFilter(event.target.value)}>
+              <option value="">All PQC readiness states</option>
+              {PQC_STATE_ORDER.map(value => <option key={value} value={value}>{PQC_STATE_LABELS[value]}</option>)}
+              <option value="NOT_ASSESSED">Not yet assessed</option>
+            </select>
+            {(riskFilter !== 'ALL' || readinessFilter) && <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setRiskFilter('ALL'); setReadinessFilter(''); }}>Clear filters</button>}
             <select className="filter-input" style={{ width: 'auto' }} value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)}>
               <option value="risk">Sort: Risk score</option>
               <option value="components">Sort: Components</option>
@@ -330,18 +319,17 @@ function AllApplicationsListView({
           <div className="empty-state"><p>No applications match the selected filter.</p></div>
         ) : (
           <div className="table-scroll">
-            <table className="data-table">
+            <table className="data-table applications-list-table">
               <thead>
                 <tr>
                   <th>Application</th>
                   <th>BOM types</th>
-                  <th>Criticality</th>
                   <th>Components</th>
                   <th>Vulnerable</th>
                   <th>Software findings</th>
                   <th>Crypto findings</th>
-                  <th>PQC readiness</th>
-                  <th>Confidence</th>
+                  <th className="application-readiness-cell">PQC readiness</th>
+                  <th className="application-confidence-cell">Confidence</th>
                   <th>EOL</th>
                   <th>CVEs</th>
                   <th>Risk score</th>
@@ -364,7 +352,6 @@ function AllApplicationsListView({
                           : <span className="panel-caption">—</span>}
                       </div>
                     </td>
-                    <td><span className="status-pill status-auto_closed">{app.businessCriticality}</span></td>
                     <td style={{ fontWeight: 600 }}>{app.totalComponents}</td>
                     <td>
                       {app.vulnerableComponents > 0
@@ -377,8 +364,8 @@ function AllApplicationsListView({
                         : <span className="panel-caption">—</span>}
                     </td>
                     <td>{app.cryptoFindingCount ?? 0}</td>
-                    <td><PqcStatePill state={app.pqcState} /> <HndlTag exposed={app.hndlExposed} /></td>
-                    <td>{app.pqcConfidence == null ? <span className="panel-caption">—</span> : `${app.pqcConfidence}%`}</td>
+                    <td className="application-readiness-cell"><PqcStatePill state={app.pqcState} /> <HndlTag exposed={app.hndlExposed} /></td>
+                    <td className="application-confidence-cell">{app.pqcConfidence == null ? <span className="panel-caption">—</span> : `${app.pqcConfidence}%`}</td>
                     <td>
                       {app.eolComponents > 0
                         ? <span style={{ fontWeight: 700, color: '#d88f3d' }}>{app.eolComponents}</span>
@@ -418,6 +405,7 @@ type NavMode = 'cards' | 'list' | 'detail';
 
 export function ApplicationsDashboard() {
   const [mode, setMode] = React.useState<NavMode>('cards');
+  const [readinessFilter, setReadinessFilter] = React.useState('');
   const [prevMode, setPrevMode] = React.useState<NavMode>('cards');
   const [selectedApp, setSelectedApp] = React.useState<ApplicationRiskSummary | null>(null);
 
@@ -480,6 +468,8 @@ export function ApplicationsDashboard() {
     return (
       <AllApplicationsListView
         apps={apps}
+        readinessFilter={readinessFilter}
+        setReadinessFilter={setReadinessFilter}
         onBack={() => setMode('cards')}
         onSelect={app => selectApp(app, 'list')}
       />
@@ -491,7 +481,7 @@ export function ApplicationsDashboard() {
 
   return (
     <div className="page-grid ui2-inventory-family" style={{ gap: 0 }}>
-      <SummaryWidgets apps={apps} />
+      <SummaryWidgets apps={apps} onSelectReadiness={state => { setReadinessFilter(state); setMode('list'); }} />
 
       <div className="panel">
         <div className="panel-header" style={{ flexWrap: 'wrap', gap: 10 }}>
@@ -504,7 +494,7 @@ export function ApplicationsDashboard() {
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            onClick={() => setMode('list')}
+            onClick={() => { setReadinessFilter(''); setMode('list'); }}
           >
             View all ({apps.length})
           </button>

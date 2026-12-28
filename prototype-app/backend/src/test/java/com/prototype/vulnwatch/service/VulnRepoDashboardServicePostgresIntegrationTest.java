@@ -44,6 +44,9 @@ class VulnRepoDashboardServicePostgresIntegrationTest {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
     }
 
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    private SoftwareIdentitySummaryProjectionService softwareProjection;
+
     @Autowired
     private VulnRepoDashboardService vulnRepoDashboardService;
 
@@ -67,6 +70,9 @@ class VulnRepoDashboardServicePostgresIntegrationTest {
 
     @Autowired
     private FindingRepository findingRepository;
+
+    @Autowired private com.prototype.vulnwatch.repo.SoftwareIdentityRepository identities;
+    @Autowired private com.prototype.vulnwatch.repo.ComponentVulnerabilityStateRepository assessments;
 
     @Test
     void dashboardSummaryCardsRemainConsistentWithSetBasedAggregateQuery() {
@@ -97,6 +103,7 @@ class VulnRepoDashboardServicePostgresIntegrationTest {
         createFinding(tenant, suppressedComponent, resolved, FindingStatus.SUPPRESSED, FindingDecisionState.NOT_AFFECTED);
 
         VulnRepoDashboardResponse response = vulnRepoDashboardService.get(tenant);
+        org.mockito.Mockito.verify(softwareProjection, org.mockito.Mockito.never()).ensureTenantProjection(org.mockito.ArgumentMatchers.any());
 
         assertEquals(3L, response.summaryCards().trackedCount());
         assertEquals(3L, response.summaryCards().trackedAddedLastWeek());
@@ -121,6 +128,27 @@ class VulnRepoDashboardServicePostgresIntegrationTest {
         assertEquals(1L, response.resolutionStatus().resolvedCount());
         assertEquals(0L, response.resolutionStatus().inProgressCount());
         assertEquals(1L, response.resolutionStatus().acceptedRiskCount());
+
+        // Preserve existing semantics: severity spans retained assessments, while
+        // CVE and affected-asset totals count active components only.
+        var identity = new com.prototype.vulnwatch.domain.SoftwareIdentity();
+        identity.setCanonicalKey("dashboard-ranking-identity"); identity.setDisplayName("Dashboard ranking fixture");
+        identity = identities.save(identity);
+        openComponent.setSoftwareIdentity(identity); inventoryComponentRepository.save(openComponent);
+        suppressedComponent.setSoftwareIdentity(identity); suppressedComponent.setComponentStatus(InventoryComponentStatus.RETIRED);
+        inventoryComponentRepository.save(suppressedComponent);
+        for (var component : java.util.List.of(openComponent, suppressedComponent)) {
+            var assessment = new com.prototype.vulnwatch.domain.ComponentVulnerabilityState();
+            assessment.setTenant(tenant); assessment.setComponent(component);
+            assessment.setVulnerability(component == openComponent ? epssPriority : kevImpacted);
+            assessments.save(assessment);
+        }
+        var ranking = vulnRepoDashboardService.get(tenant).topAffectedSoftware().get(0);
+        assertEquals(1L, ranking.cveCount());
+        assertEquals(1L, ranking.criticalCount());
+        assertEquals(1L, ranking.highCount());
+        assertEquals(1L, ranking.impactedAssetCount());
+
         } finally {
             TenantContext.clear();
         }

@@ -82,6 +82,17 @@ const OVERRIDES: CryptoLibraryOverrides = {
 describe('LibraryOverridesPanel', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it('shows context-required catalog entries without claiming PQC support or a required upgrade', async () => {
+    const context = { ...OVERRIDES.catalog[1], libraryKey: 'crypto-js', displayName: 'CryptoJS', purlType: 'npm',
+      purlName: 'crypto-js', assessmentScope: 'CONTEXT_REQUIRED' as const, note: 'Symmetric and hash utilities.' };
+    vi.spyOn(api, 'getCryptoLibraryOverrides').mockResolvedValue({ catalog: [context], overrides: [] });
+    renderAs(ADMIN, <LibraryOverridesPanel />);
+    expect(await screen.findByRole('link', { name: 'CryptoJS' })).toBeInTheDocument();
+    expect(screen.getAllByText('Usage evidence required')).toHaveLength(4);
+    expect(screen.queryByText('No support')).not.toBeInTheDocument();
+    expect(screen.queryByText('Supported (unversioned)')).not.toBeInTheDocument();
+  });
+
   it('shows the catalog and saves the edited overrides', async () => {
     vi.spyOn(api, 'getCryptoLibraryOverrides').mockResolvedValue(OVERRIDES);
     const put = vi.spyOn(api, 'putCryptoLibraryOverrides').mockResolvedValue(OVERRIDES);

@@ -45,6 +45,12 @@ public class BomComponentCategorizationService {
         return !NON_SOFTWARE_TYPES.contains(rawComponentType.trim().toLowerCase(Locale.ROOT));
     }
 
+    static String softwareTypeSql(String alias) {
+        if(!alias.matches("[a-z][a-z0-9_]*")) throw new IllegalArgumentException("Internal SQL alias required");
+        return "lower(trim(coalesce("+alias+".component_type,''))) not in ("+
+                NON_SOFTWARE_TYPES.stream().sorted().map(type -> "'"+type+"'").collect(java.util.stream.Collectors.joining(","))+")";
+    }
+
     public BomComponentCategory categorize(String rawComponentType, BomType bomType, String supplier) {
         String type = rawComponentType == null ? "" : rawComponentType.trim().toLowerCase(Locale.ROOT);
 

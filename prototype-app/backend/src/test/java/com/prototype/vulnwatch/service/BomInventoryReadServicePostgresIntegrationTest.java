@@ -82,10 +82,105 @@ class BomInventoryReadServicePostgresIntegrationTest {
     @Autowired private com.prototype.vulnwatch.repo.BomComponentRepository bomComponents;
     @Autowired private com.prototype.vulnwatch.repo.BomComponentRelationshipRepository relationships;
 
+    @Autowired private com.prototype.vulnwatch.repo.BomSourceRepository membershipSources;
+    @Autowired private com.prototype.vulnwatch.repo.BomComponentContributionRepository membershipClaims;
+
     @BeforeEach
     void clearFixtures() {
         jdbcTemplate.execute("TRUNCATE TABLE tenant_default.assets CASCADE");
         jdbcTemplate.execute("TRUNCATE TABLE platform.vulnerabilities CASCADE");
+    }
+
+    @Test
+    void componentTypesUnionCurrentSupportedSourcesAndDoNotDoubleCountOrResurrectHistory() {
+        Tenant tenant = tenantService.getDefaultTenant();
+        Asset app = createApplicationAsset(tenant, "shared-membership-app");
+        SbomUpload latest = createSbom(tenant, app, "latest-ai-membership");
+        InventoryComponent component = createActiveComponent(tenant, app, latest, "shared-membership");
+        var ai = membershipBom(tenant, app, latest, com.prototype.vulnwatch.domain.BomType.AI_BOM);
+        var sbom = membershipBom(tenant, app, createSbom(tenant, app, "older-sbom"), com.prototype.vulnwatch.domain.BomType.SBOM);
+        var duplicateType = membershipBom(tenant, app, createSbom(tenant, app, "second-sbom"), com.prototype.vulnwatch.domain.BomType.SBOM);
+        var aiClaim = membershipClaim(tenant, ai, component);
+        var sbomClaim = membershipClaim(tenant, sbom, component);
+        membershipClaim(tenant, duplicateType, component);
+        assertEquals(List.of("AI_BOM", "SBOM"), membershipTypes(tenant, component));
+
+        // Pausing future source work does not revoke evidence in its current accepted document.
+        var held = membershipSources.findById(ai.getSourceId()).orElseThrow();
+        held.setState(com.prototype.vulnwatch.domain.BomSourceState.HELD_ENTITLEMENT); membershipSources.save(held);
+        assertEquals(List.of("AI_BOM", "SBOM"), membershipTypes(tenant, component));
+
+        sbomClaim.setContributionState(com.prototype.vulnwatch.domain.BomContributionState.WITHDRAWN);
+        sbomClaim.setWithdrawnAt(Instant.now()); membershipClaims.save(sbomClaim);
+        duplicateType.setStatus(com.prototype.vulnwatch.domain.BomStatus.SUPERSEDED); bomRecords.save(duplicateType);
+        // Latest-upload compatibility must not resurrect a withdrawn source for a tracked component.
+        component.setSbomUpload(sbomUploadRepository.findById(sbom.getSbomUploadId()).orElseThrow());
+        inventoryComponentRepository.save(component);
+        assertEquals(List.of("AI_BOM"), membershipTypes(tenant, component));
+        assertEquals(3, membershipClaims.findByInventoryComponentIdIn(List.of(component.getId())).size());
+        assertEquals(com.prototype.vulnwatch.domain.BomContributionState.SUPPORTED,
+                membershipClaims.findById(aiClaim.getId()).orElseThrow().getContributionState());
+    }
+
+    @Test
+    void membershipsRejectNonCurrentDocumentsAndCrossApplicationClaimsAndKeepLegacyFallbackScoped() {
+        Tenant tenant = tenantService.getDefaultTenant();
+        Asset app = createApplicationAsset(tenant, "member-app");
+        Asset other = createApplicationAsset(tenant, "unrelated-member-app");
+        SbomUpload upload = createSbom(tenant, app, "member-upload");
+        var component = createActiveComponent(tenant, app, upload, "member");
+        var ai = membershipBom(tenant, app, upload, com.prototype.vulnwatch.domain.BomType.AI_BOM);
+        membershipClaim(tenant, ai, component);
+        var stale = membershipBom(tenant, app, createSbom(tenant, app, "old-current"), com.prototype.vulnwatch.domain.BomType.SBOM);
+        membershipClaim(tenant, stale, component);
+        var source = membershipSources.findById(stale.getSourceId()).orElseThrow();
+        source.setCurrentBomId(null); membershipSources.save(source);
+        var unrelated = membershipBom(tenant, other, createSbom(tenant, other, "unrelated"), com.prototype.vulnwatch.domain.BomType.VENDOR);
+        membershipClaim(tenant, unrelated, component);
+        assertEquals(List.of("AI_BOM"), membershipTypes(tenant, component));
+
+        var legacyUpload = createSbom(tenant, app, "legacy-untracked");
+        var legacy = createActiveComponent(tenant, app, legacyUpload, "legacy");
+        membershipBom(tenant, app, legacyUpload, com.prototype.vulnwatch.domain.BomType.SBOM);
+        assertEquals(List.of("SBOM"), membershipTypes(tenant, legacy));
+        var badLegacy = createActiveComponent(tenant, other, legacyUpload, "legacy-wrong-application");
+        assertEquals(List.of(), membershipTypes(tenant, badLegacy));
+        Tenant foreign = new Tenant(); foreign.setId(UUID.randomUUID());
+        assertEquals(List.of(), bomInventoryReadService.getBomComponentSummaries(foreign, 0, 50));
+        assertEquals(List.of(), bomInventoryReadService.getAllBomComponentSummaries(foreign));
+        assertEquals(List.of(), bomInventoryReadService.getAllBomComponentSummaries(foreign, app.getId()));
+        assertEquals(List.of(), bomInventoryReadService.getAllBomComponentSummaries(tenant, UUID.randomUUID()));
+        var all = bomInventoryReadService.getAllBomComponentSummaries(tenant);
+        for (var application : List.of(app, other)) {
+            assertEquals(all.stream().filter(row -> row.assetId().equals(application.getId().toString())).toList(),
+                    bomInventoryReadService.getAllBomComponentSummaries(tenant, application.getId()));
+        }
+    }
+
+    private List<String> membershipTypes(Tenant tenant, InventoryComponent component) {
+        return bomInventoryReadService.getBomComponentSummaries(tenant, 0, 100).stream()
+                .filter(row -> row.componentId().equals(component.getId().toString())).findFirst().orElseThrow().bomTypes();
+    }
+
+    private com.prototype.vulnwatch.domain.BomIngestionRecord membershipBom(Tenant tenant, Asset app, SbomUpload upload,
+                                                                         com.prototype.vulnwatch.domain.BomType type) {
+        var source = new com.prototype.vulnwatch.domain.BomSource();
+        source.setTenantId(tenant.getId()); source.setAssetId(app.getId()); source.setBomType(type);
+        source = membershipSources.save(source);
+        var bom = new com.prototype.vulnwatch.domain.BomIngestionRecord();
+        bom.setTenant(tenant); bom.setAssetId(app.getId()); bom.setBomType(type); bom.setFormat(SbomFormat.CYCLONEDX);
+        bom.setSourceId(source.getId()); bom.setSbomUploadId(upload.getId()); bom = bomRecords.save(bom);
+        source.setCurrentBomId(bom.getId()); membershipSources.save(source);
+        return bom;
+    }
+
+    private com.prototype.vulnwatch.domain.BomComponentContribution membershipClaim(Tenant tenant,
+            com.prototype.vulnwatch.domain.BomIngestionRecord bom, InventoryComponent component) {
+        var claim = new com.prototype.vulnwatch.domain.BomComponentContribution();
+        claim.setTenantId(tenant.getId()); claim.setSourceId(bom.getSourceId()); claim.setBomId(bom.getId());
+        claim.setInventoryComponentId(component.getId()); claim.setResolvedIdentityKey(component.getPurl());
+        claim.setFirstContributedAt(Instant.now()); claim.setLastContributedAt(Instant.now());
+        return membershipClaims.save(claim);
     }
 
     @Test
@@ -168,6 +263,41 @@ class BomInventoryReadServicePostgresIntegrationTest {
         assertEquals(List.of("pkg:npm/target@1"), summary.directDependencyKeys());
         bom.setStatus(com.prototype.vulnwatch.domain.BomStatus.SUPERSEDED); bomRecords.save(bom);
         assertEquals(0, bomInventoryReadService.getBomComponentSummaries(tenant, 0, 50).size());
+    }
+
+    @Test
+    void dependencyMappingUnionsExactClaimsAndRepeatedOccurrencesWithoutCrossApplicationClaims() {
+        Tenant tenant = tenantService.getDefaultTenant();
+        Asset app = createApplicationAsset(tenant, "occurrence-dependencies");
+        var upload = createSbom(tenant, app, "occurrence-dependencies");
+        var bom = membershipBom(tenant, app, upload, com.prototype.vulnwatch.domain.BomType.SBOM);
+        var inventory = createActiveComponent(tenant, app, upload, "occurrence-source");
+        var first = dependencyComponent(tenant, bom.getId(), "first-occurrence", inventory.getPurl());
+        var second = dependencyComponent(tenant, bom.getId(), "second-occurrence", inventory.getPurl());
+        var target = dependencyComponent(tenant, bom.getId(), "dependency", "pkg:npm/dependency@1");
+        var claim = membershipClaim(tenant, bom, inventory);
+        claim.setBomComponentId(first.getId()); membershipClaims.save(claim);
+        var otherApp = createApplicationAsset(tenant, "other-dependency-app");
+        var unrelated = createActiveComponent(tenant, otherApp, upload, "unrelated-source");
+        unrelated.setPurl(inventory.getPurl()); inventoryComponentRepository.save(unrelated);
+        var invalid = membershipClaim(tenant, bom, unrelated);
+        invalid.setBomComponentId(second.getId()); membershipClaims.save(invalid);
+        for (var source : List.of(first, second)) {
+            var edge = new com.prototype.vulnwatch.domain.BomComponentRelationship();
+            edge.setTenantId(tenant.getId()); edge.setBomId(bom.getId());
+            edge.setSourceRef(source.getName()); edge.setTargetRef(target.getName());
+            edge.setSourceComponentId(source.getId()); edge.setTargetComponentId(target.getId());
+            edge.setRelationshipType("DEPENDS_ON"); relationships.save(edge);
+        }
+        var summaries = bomInventoryReadService.getBomComponentSummaries(tenant, 0, 50);
+        var mapped = summaries.stream().filter(r -> r.componentId().equals(inventory.getId().toString())).findFirst().orElseThrow();
+        var other = summaries.stream().filter(r -> r.componentId().equals(unrelated.getId().toString())).findFirst().orElseThrow();
+        assertEquals(summaries, bomInventoryReadService.getAllBomComponentSummaries(tenant));
+        assertEquals(summaries.subList(0, 1), bomInventoryReadService.getBomComponentSummaries(tenant, 0, 1));
+        assertEquals(summaries.subList(1, 2), bomInventoryReadService.getBomComponentSummaries(tenant, 1, 1));
+        assertEquals(List.of(), bomInventoryReadService.getBomComponentSummaries(tenant, Integer.MAX_VALUE, 2000));
+        assertEquals(List.of("pkg:npm/dependency@1"), mapped.directDependencyKeys());
+        assertEquals(List.of(), other.directDependencyKeys());
     }
 
     private com.prototype.vulnwatch.domain.BomComponent dependencyComponent(Tenant tenant, UUID bomId, String name, String purl) {

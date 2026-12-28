@@ -477,6 +477,26 @@ class CveDetailControllerPostgresIntegrationTest {
         assertNotNull(finding.getSuppressedUntil());
     }
 
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    private EpssTrendService epssTrends;
+
+    @Test
+    void optionalHistoryCannotBlockTheCoreDetailResponse() throws Exception {
+        String cveId = "CVE-2099-99881";
+        var vulnerability = createVulnerability(cveId);
+        vulnerability.setEpssScore(0.5); vulnerabilityRepository.save(vulnerability);
+        org.mockito.Mockito.doReturn(0.1).when(epssTrends).fetchSevenDayDelta(
+                org.mockito.ArgumentMatchers.eq(cveId), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        mockMvc.perform(get("/api/cve-detail/{cveId}", cveId).param("includeEpssTrend", "false")
+                        .header("X-API-Key", "test-api-key").header("X-Creator-Key", "test-creator-key").header("X-User-ID", "test-user"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.summary.epssScore").value(0.5));
+        org.mockito.Mockito.verify(epssTrends, org.mockito.Mockito.never()).fetchSevenDayDelta(
+                org.mockito.ArgumentMatchers.eq(cveId), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        mockMvc.perform(get("/api/cve-detail/{cveId}", cveId)
+                        .header("X-API-Key", "test-api-key").header("X-Creator-Key", "test-creator-key").header("X-User-ID", "test-user"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.summary.epssSevenDayDelta").value(0.1));
+    }
+
     @Test
     void getCveDetailHandlesTextPayloadFieldsOnPostgres() throws Exception {
         String cveId = "ADV-DEMO-DETAIL-001";

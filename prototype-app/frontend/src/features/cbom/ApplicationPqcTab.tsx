@@ -11,17 +11,29 @@ import { ConfidenceMeter, HndlTag, LibraryStatusCell, NoCryptoEvidenceState, Pqc
 
 const FUNCTIONS: CbomCryptoFunctionClass[] = ['KEY_ESTABLISHMENT', 'SIGNATURE', 'ENCRYPTION', 'HASH_MAC', 'OTHER'];
 
-const VULNERABLE_CLASSES = ['QUANTUM_VULNERABLE', 'CLASSICALLY_WEAK'];
-
-/** "N classical public-key uses · N hybrid · N PQC" from the per-function class counts. */
+/** Keep classical weakness and quantum vulnerability separate in the readiness caption. */
 function usageSummary(counts: CbomApplicationDetail['functionCounts']): string {
-  let classical = 0, hybrid = 0, pqc = 0;
+  let quantumVulnerable = 0, weak = 0, hybrid = 0, pqc = 0;
   Object.values(counts).forEach((byClass) => Object.entries(byClass ?? {}).forEach(([cls, n]) => {
-    if (VULNERABLE_CLASSES.includes(cls)) classical += n;
+    if (cls === 'QUANTUM_VULNERABLE') quantumVulnerable += n;
+    else if (cls === 'CLASSICALLY_WEAK') weak += n;
     else if (cls === 'HYBRID') hybrid += n;
     else if (cls === 'PQC') pqc += n;
   }));
-  return `${classical} classical public-key uses · ${hybrid} hybrid · ${pqc} PQC`;
+  return `${quantumVulnerable} quantum-vulnerable uses · ${weak} classically weak · ${hybrid} hybrid · ${pqc} PQC`;
+}
+
+/** NOT_COUNTED covers what a library only offers and the halves of a hybrid: listed, but not a use to act on. */
+function classLabel(cls: string): string {
+  return cls === 'NOT_COUNTED' ? 'Library offer or hybrid part' : titleCase(cls);
+}
+
+function replacement(fn: CbomCryptoFunctionClass, counts: Record<string, number>, preStandard: boolean): string {
+  if ((counts.QUANTUM_VULNERABLE ?? 0) + (counts.CLASSICALLY_WEAK ?? 0) > 0) return FUNCTION_REPLACEMENTS[fn];
+  if ((counts.UNKNOWN ?? 0) > 0) return 'Classification required';
+  if (preStandard && (counts.PQC ?? 0) + (counts.HYBRID ?? 0) > 0) return 'Check for pre-standard algorithms (see Blockers)';
+  if (Object.keys(counts).every((cls) => cls === 'NOT_COUNTED')) return 'No use found';
+  return 'No change needed';
 }
 
 /** One application's PQC readiness (mock screen 3): state, confidence inputs, functions, libraries, blockers, data lifetime. */
@@ -51,6 +63,7 @@ export function ApplicationPqcTab({ assetId }: { assetId: string }) {
 
   const notFound = detailQuery.error instanceof ApiError && detailQuery.error.status === 404;
   const detail = detailQuery.data;
+  const preStandard = detail?.blockers.some((blocker) => blocker.kind === 'PRE_STANDARD_PQC') ?? false;
   const state = detailQuery.isPending ? 'pending' : notFound ? 'empty' : detailQuery.isError ? 'error' : 'ready';
 
   return (
@@ -109,8 +122,8 @@ export function ApplicationPqcTab({ assetId }: { assetId: string }) {
                         <tr key={fn}>
                           <td><strong>{FUNCTION_LABELS[fn] ?? titleCase(fn)}</strong></td>
                           <td>{vulnerable}</td>
-                          <td>{vulnerable === 0 && <span aria-hidden="true">✓ </span>}{Object.entries(counts).map(([cls, n]) => `${titleCase(cls)} ${n}`).join(' · ')}</td>
-                          <td>{vulnerable > 0 ? FUNCTION_REPLACEMENTS[fn] : 'No change needed'}</td>
+                          <td>{replacement(fn, counts, preStandard) === 'No change needed' && <span aria-hidden="true">✓ </span>}{Object.entries(counts).map(([cls, n]) => `${classLabel(cls)} ${n}`).join(' · ')}</td>
+                          <td>{replacement(fn, counts, preStandard)}</td>
                         </tr>
                       );
                     })}
@@ -126,12 +139,12 @@ export function ApplicationPqcTab({ assetId }: { assetId: string }) {
             {detail.libraries.length === 0 ? <p className="panel-caption">No catalogued cryptographic library is listed in this application's SBOM.</p> : (
               <div className="table-scroll">
                 <table className="data-table">
-                  <thead><tr><th>Library</th><th>Version</th><th>PQC support</th></tr></thead>
+                  <thead><tr><th>Library</th><th>Version</th><th>PQC support / source usage</th></tr></thead>
                   <tbody>
                     {detail.libraries.map((library) => (
                       <tr key={`${library.library}-${library.version}`}>
                         <td>{library.library}</td><td>{library.version ?? '—'}</td>
-                        <td title={library.reason}><LibraryStatusCell status={library.status} />{library.readyVersion && <> · PQC-ready from <span>{library.readyVersion}</span></>}</td>
+                        <td title={library.reason}><LibraryStatusCell status={library.status} />{library.readyVersion && <> · PQC-ready from <span>{library.readyVersion}</span></>}{library.status === 'USAGE_ASSESSED' && <p className="panel-caption" style={{ maxWidth: '65ch', overflowWrap: 'anywhere' }}>{library.reason}</p>}</td>
                       </tr>
                     ))}
                   </tbody>

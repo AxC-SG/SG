@@ -28,8 +28,13 @@ public class CryptoLibraryCatalogService {
 
     public enum VersionScheme { SEMVER, NONE }
 
+    private static final java.util.regex.Pattern COMMIT_HASH = java.util.regex.Pattern.compile(
+            "(?i)[0-9a-f]{40}|[0-9a-f]{64}|(?=[0-9]*[a-f])(?=[a-f]*[0-9])[0-9a-f]{7,39}");
+
+    public enum AssessmentScope { PUBLIC_KEY_PROVIDER, CONTEXT_REQUIRED }
+
     /** Per library: the application's PQC position with that library. */
-    public enum LibraryStatus { OK, UPGRADE_NEEDED, UNKNOWN }
+    public enum LibraryStatus { OK, UPGRADE_NEEDED, UNKNOWN, USAGE_ASSESSED }
 
     /** A tenant's statement about a library the catalog lacks or describes wrongly for its fork. */
     public enum OverrideStatus { PQC_READY, UPGRADE_NEEDED, NOT_CRYPTO }
@@ -37,7 +42,20 @@ public class CryptoLibraryCatalogService {
     public record Entry(String libraryKey, String displayName, String purlType, String purlName, String cpeVendor,
                         String cpeProduct, VersionScheme versionScheme, String mlKemMinVersion, String mlDsaMinVersion,
                         String slhDsaMinVersion, String hybridTlsMinVersion, boolean pqcSupported, String sourceUrl,
-                        LocalDate reviewedAt, int catalogVersion, String note) {
+                        LocalDate reviewedAt, int catalogVersion, String note, AssessmentScope assessmentScope) {
+
+        public Entry {
+            assessmentScope = assessmentScope == null ? AssessmentScope.PUBLIC_KEY_PROVIDER : assessmentScope;
+        }
+
+        public Entry(String libraryKey, String displayName, String purlType, String purlName, String cpeVendor,
+                     String cpeProduct, VersionScheme versionScheme, String mlKemMinVersion, String mlDsaMinVersion,
+                     String slhDsaMinVersion, String hybridTlsMinVersion, boolean pqcSupported, String sourceUrl,
+                     LocalDate reviewedAt, int catalogVersion, String note) {
+            this(libraryKey, displayName, purlType, purlName, cpeVendor, cpeProduct, versionScheme, mlKemMinVersion,
+                    mlDsaMinVersion, slhDsaMinVersion, hybridTlsMinVersion, pqcSupported, sourceUrl, reviewedAt,
+                    catalogVersion, note, AssessmentScope.PUBLIC_KEY_PROVIDER);
+        }
 
         /** The first version that can protect key establishment: ML-KEM, else hybrid TLS. */
         public String readyVersion() {
@@ -103,12 +121,12 @@ public class CryptoLibraryCatalogService {
         return jdbc.query("""
                 select library_key, display_name, purl_type, purl_name, cpe_vendor, cpe_product, version_scheme,
                        ml_kem_min_version, ml_dsa_min_version, slh_dsa_min_version, hybrid_tls_min_version,
-                       pqc_supported, source_url, reviewed_at, catalog_version, note
+                       pqc_supported, source_url, reviewed_at, catalog_version, note, assessment_scope
                   from platform.crypto_library_catalog order by display_name
                 """, (rs, row) -> new Entry(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
                 rs.getString(5), rs.getString(6), VersionScheme.valueOf(rs.getString(7)), rs.getString(8), rs.getString(9),
                 rs.getString(10), rs.getString(11), rs.getBoolean(12), rs.getString(13),
-                rs.getDate(14).toLocalDate(), rs.getInt(15), rs.getString(16)));
+                rs.getDate(14).toLocalDate(), rs.getInt(15), rs.getString(16), AssessmentScope.valueOf(rs.getString(17))));
     }
 
     /** Replaces the whole catalog (platform owner). Each changed entry's catalog version increases by one. */
@@ -124,13 +142,13 @@ public class CryptoLibraryCatalogService {
             jdbc.update("""
                     insert into platform.crypto_library_catalog (library_key, display_name, purl_type, purl_name, cpe_vendor,
                         cpe_product, version_scheme, ml_kem_min_version, ml_dsa_min_version, slh_dsa_min_version,
-                        hybrid_tls_min_version, pqc_supported, source_url, reviewed_at, catalog_version, note, updated_at)
-                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now())
+                        hybrid_tls_min_version, pqc_supported, source_url, reviewed_at, catalog_version, note, assessment_scope, updated_at)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now())
                     """, entry.libraryKey(), entry.displayName().trim(), lower(entry.purlType()), lower(entry.purlName()),
                     lower(entry.cpeVendor()), lower(entry.cpeProduct()), entry.versionScheme().name(), blank(entry.mlKemMinVersion()),
                     blank(entry.mlDsaMinVersion()), blank(entry.slhDsaMinVersion()), blank(entry.hybridTlsMinVersion()),
                     entry.pqcSupported(), entry.sourceUrl().trim(), java.sql.Date.valueOf(entry.reviewedAt()), version,
-                    blank(entry.note()));
+                    blank(entry.note()), entry.assessmentScope().name());
         }
         return catalog();
     }
@@ -155,6 +173,7 @@ public class CryptoLibraryCatalogService {
             if (entry.purlType() == null && entry.cpeProduct() == null) problems.add(key + ": give a purl or a CPE product to match on.");
             boolean anyVersion = entry.mlKemMinVersion() != null || entry.mlDsaMinVersion() != null
                     || entry.slhDsaMinVersion() != null || entry.hybridTlsMinVersion() != null;
+            if (entry.assessmentScope() == AssessmentScope.CONTEXT_REQUIRED && (anyVersion || entry.pqcSupported())) problems.add(key + ": a context-required library cannot claim PQC support or minimum versions.");
             if (!entry.pqcSupported() && anyVersion) problems.add(key + ": a library without PQC support lists no minimum versions.");
             if (!https(entry.sourceUrl())) problems.add(key + ": the source must be an https URL.");
             if (entry.reviewedAt() == null || entry.reviewedAt().isAfter(LocalDate.now().plusDays(1))) {
@@ -210,6 +229,13 @@ public class CryptoLibraryCatalogService {
      * The PQC position of one library version against the catalog and the tenant's overrides. Returns
      * empty when the package is not a known cryptographic library (and no override names it).
      */
+    /** An explicit tenant exclusion is different from a missing catalog assessment. */
+    public static boolean excludedByOverride(String purl, String fallbackName, List<Override> overrides) {
+        String name = Purl.parse(purl).map(Purl::name).orElse(lower(fallbackName));
+        return overrides.stream().filter(override -> override.purlName().equals(name)).findFirst()
+                .map(override -> override.status() == OverrideStatus.NOT_CRYPTO).orElse(false);
+    }
+
     public static Optional<Assessment> assess(String purl, String fallbackName, String version, List<Entry> catalog,
                                               List<Override> overrides) {
         Optional<Purl> parsed = Purl.parse(purl);
@@ -230,9 +256,15 @@ public class CryptoLibraryCatalogService {
                 : entry.cpeProduct() != null && name.equals(entry.cpeProduct())).findFirst();
         if (match.isEmpty()) return Optional.empty();
         Entry entry = match.get();
+        if (entry.assessmentScope() == AssessmentScope.CONTEXT_REQUIRED) {
+            return Optional.of(new Assessment(entry.displayName(), resolvedVersion, LibraryStatus.UNKNOWN,
+                    "Recognized cryptographic library; usage evidence is required to assess PQC applicability."
+                            + (entry.note() == null ? "" : " " + entry.note()), null, entry.libraryKey()));
+        }
         if (!entry.pqcSupported()) {
             return Optional.of(new Assessment(entry.displayName(), resolvedVersion, LibraryStatus.UPGRADE_NEEDED,
-                    entry.displayName() + " has no post-quantum algorithms; replace it for key establishment and signatures.",
+                    entry.displayName() + " has no catalogued post-quantum public-key support; plan migration if used for key establishment or signatures."
+                            + (entry.note() == null ? "" : " " + entry.note()),
                     null, entry.libraryKey()));
         }
         String ready = entry.readyVersion();
@@ -245,6 +277,11 @@ public class CryptoLibraryCatalogService {
                     "The version is not recorded; " + entry.displayName() + " supports ML-KEM from " + ready + ".",
                     ready, entry.libraryKey()));
         }
+        if (isCommitHash(resolvedVersion)) {
+            return Optional.of(new Assessment(entry.displayName(), resolvedVersion, LibraryStatus.UNKNOWN,
+                    "The recorded version is a source commit, not a release; " + entry.displayName() + " supports ML-KEM from " + ready + ".",
+                    ready, entry.libraryKey()));
+        }
         if (VersionUtil.compare(resolvedVersion, ready) >= 0) {
             return Optional.of(new Assessment(entry.displayName(), resolvedVersion, LibraryStatus.OK,
                     entry.displayName() + " " + resolvedVersion + " supports ML-KEM.", ready, entry.libraryKey()));
@@ -252,6 +289,11 @@ public class CryptoLibraryCatalogService {
         return Optional.of(new Assessment(entry.displayName(), resolvedVersion, LibraryStatus.UPGRADE_NEEDED,
                 "Upgrade " + entry.displayName() + " from " + resolvedVersion + " to " + ready + " or later for ML-KEM.",
                 ready, entry.libraryKey()));
+    }
+
+    /** A full Git hash, or an abbreviated one that mixes digits and a-f. It has no order, so no minimum version applies to it. */
+    static boolean isCommitHash(String version) {
+        return COMMIT_HASH.matcher(version.trim()).matches();
     }
 
     /** A PQC-ready override is plain, or PQC-ready only from the tenant's own minimum version. */
@@ -264,6 +306,10 @@ public class CryptoLibraryCatalogService {
             return new Assessment(name, null, LibraryStatus.UNKNOWN,
                     "The version is not recorded; your workspace marks " + name + " PQC-ready from " + ready + ".", ready, null);
         }
+        if (isCommitHash(version)) {
+            return new Assessment(name, version, LibraryStatus.UNKNOWN, "The recorded version is a source commit, not a release; your workspace marks "
+                    + name + " PQC-ready from " + ready + ".", ready, null);
+        }
         if (VersionUtil.compare(version, ready) >= 0) {
             return new Assessment(name, version, LibraryStatus.OK,
                     "Your workspace marks " + name + " " + version + " PQC-ready (from " + ready + ").", ready, null);
@@ -274,7 +320,8 @@ public class CryptoLibraryCatalogService {
     }
 
     private static boolean sameContent(Entry a, Entry b) {
-        return java.util.Objects.equals(a.displayName(), b.displayName()) && java.util.Objects.equals(a.purlType(), lower(b.purlType()))
+        return a.assessmentScope() == b.assessmentScope()
+                && java.util.Objects.equals(a.displayName(), b.displayName()) && java.util.Objects.equals(a.purlType(), lower(b.purlType()))
                 && java.util.Objects.equals(a.purlName(), lower(b.purlName())) && java.util.Objects.equals(a.cpeVendor(), lower(b.cpeVendor()))
                 && java.util.Objects.equals(a.cpeProduct(), lower(b.cpeProduct())) && a.versionScheme() == b.versionScheme()
                 && java.util.Objects.equals(a.mlKemMinVersion(), blank(b.mlKemMinVersion()))

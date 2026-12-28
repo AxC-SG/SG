@@ -1,5 +1,7 @@
+import { allBomComponents } from './componentIdentity';
+import { BomComponents } from './BomComponents';
+import { ApplicationReassessment } from './ApplicationReassessment';
 import { PackageScopeRefreshPanel } from '../package-intelligence/PackageScopeRefreshPanel';
-import { isVulnerableComponent } from './componentSecurity';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { Pager } from '../../components/QueueControls';
@@ -13,16 +15,15 @@ import { BomComponentDetailPanel } from './BomComponentDetailPanel';
 import { CbomComponentDetailPanel } from '../cbom/CbomComponentDetailPanel';
 import { ApplicationPqcTab } from '../cbom/ApplicationPqcTab';
 
-async function allBomComponents() {
-  const rows: BomComponentSummaryItem[] = [];
-  for (let page = 0; ; page++) {
-    const batch = await api.listBomComponents(page, 2000);
-    rows.push(...batch);
-    if (batch.length < 2000) return rows;
-  }
+function componentsForApplication(components: BomComponentSummaryItem[], assetId: string): BomComponentSummaryItem[] {
+  return Array.from(new Map(
+    components
+      .filter(component => component.assetId === assetId)
+      .map(component => [component.componentId, component] as const),
+  ).values());
 }
 
-type DependencyFilter = 'all' | 'vulnerable' | 'eol';
+type DependencyFilter = 'all' | 'vulnerable' | 'eol' | 'expired-certificates';
 export function ColumnFilter({ label, options, selected, onChange }: {
   label: string; options: string[]; selected: string[]; onChange: (values: string[]) => void;
 }) {
@@ -238,6 +239,9 @@ function OverviewTab({ app, components, showDependencies }: { app: ApplicationRi
         <DetailRow label="EOL components">
           <button type="button" className="application-drilldown" onClick={() => showDependencies('eol')}>{app.eolComponents}</button>
         </DetailRow>
+        <DetailRow label="Expired certificates">
+          <button type="button" className="application-drilldown" onClick={() => showDependencies('expired-certificates')}>{app.expiredCertificates ?? 0}</button>
+        </DetailRow>
         <DetailRow label="Critical CVEs">
           {app.criticalCveCount > 0
             ? <span style={{ fontWeight: 700, color: 'var(--dp-critical)' }}>{app.criticalCveCount}</span>
@@ -259,136 +263,20 @@ function OverviewTab({ app, components, showDependencies }: { app: ApplicationRi
 
 function DependsOnTab({ app, initialFilter, initialBomType, onSelectComponent }: {
   app: ApplicationRiskSummary; initialFilter: DependencyFilter; initialBomType: string;
-  onSelectComponent: (component: BomComponentSummaryItem) => void;
+  onSelectComponent: (component: BomComponentSummaryItem, initialVersion?: string) => void;
 }) {
-  const [query, setQuery] = React.useState('');
-  const [quickFilter, setQuickFilter] = React.useState<DependencyFilter>(initialFilter);
-  const [classifiers, setClassifiers] = React.useState<string[]>([]);
-  const [licenses, setLicenses] = React.useState<string[]>([]);
-  const [risks, setRisks] = React.useState<string[]>([]);
-  const [eolStates, setEolStates] = React.useState<string[]>([]);
-  const [bomType, setBomType] = React.useState(initialBomType);
-  const { data, isPending, isError } = useQuery({ queryKey: ['bom-components'], queryFn: allBomComponents, staleTime: 60_000 });
-  const appComponents = (data ?? []).filter(c => c.assetId === app.assetId);
-  const classifier = (c: BomComponentSummaryItem) => c.ecosystem?.toUpperCase() || 'Unknown';
-  const license = (c: BomComponentSummaryItem) => c.license?.trim() || 'Not declared';
-  const eol = (c: BomComponentSummaryItem) => c.isEol ? 'EOL' : c.eolDate ? 'Not EOL' : 'Unknown';
-  const options = (read: (c: BomComponentSummaryItem) => string) => [...new Set(appComponents.map(read))].sort();
-  const filtered = appComponents.filter(c => {
-    if (query && !c.packageName.toLowerCase().includes(query.toLowerCase())) return false;
-    if (quickFilter === 'vulnerable' && !isVulnerableComponent(c)) return false;
-    if (quickFilter === 'eol' && !c.isEol) return false;
-    if (bomType && !c.bomTypes.includes(bomType)) return false;
-    if (classifiers.length && !classifiers.includes(classifier(c))) return false;
-    if (licenses.length && !licenses.includes(license(c))) return false;
-    if (risks.length && !risks.includes(c.riskLevel || 'UNKNOWN')) return false;
-    if (eolStates.length && !eolStates.includes(eol(c))) return false;
-    return true;
-  });
-  const vulnerableCount = appComponents.filter(isVulnerableComponent).length;
-  const eolCount = appComponents.filter(c => c.isEol).length;
-  const reset = (quick: DependencyFilter = 'all') => {
-    setQuery(''); setClassifiers([]); setLicenses([]); setRisks([]); setEolStates([]); setBomType(''); setQuickFilter(quick);
-  };
-
-  if (isPending) {
-    return (
-      <div className="panel" style={{ padding: 40, textAlign: 'center' }}>
-        <div className="loading-spinner" />
-        <p className="panel-caption" style={{ marginTop: 12 }}>Loading components…</p>
-      </div>
-    );
-  }
-  if (isError) {
-    return <div className="panel" style={{ padding: 32 }}><p style={{ color: 'var(--dp-critical)' }}>Failed to load components.</p></div>;
-  }
-
+  const [showAssessment, setShowAssessment] = React.useState(false);
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {/* Summary bar */}
-      <div style={{ display: 'flex', gap: 12 }}>
-        <StatCard label="Total" value={appComponents.length} onClick={() => reset()} />
-        <StatCard label="Vulnerable" value={vulnerableCount} color={vulnerableCount > 0 ? 'var(--dp-high)' : undefined} onClick={() => reset(quickFilter === 'vulnerable' ? 'all' : 'vulnerable')} />
-        <StatCard label="EOL" value={eolCount} color={eolCount > 0 ? '#d88f3d' : undefined} onClick={() => reset(quickFilter === 'eol' ? 'all' : 'eol')} />
+      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+        <button type="button" className="btn btn-secondary btn-sm" aria-expanded={showAssessment}
+          onClick={() => setShowAssessment(value => !value)}>
+          {showAssessment ? 'Hide application assessment' : 'Reassess application'}
+        </button>
       </div>
-
-      {/* Filters */}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-        <input
-          type="text"
-          className="filter-input"
-          placeholder="Filter component…"
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          style={{ flex: '1 1 180px', minWidth: 140 }}
-        />
-        <label>BOM type <select aria-label="BOM type filter" className="filter-input" value={bomType} onChange={event => setBomType(event.target.value)}>
-          <option value="">All BOM types</option><option value="SBOM">SBOM</option><option value="AI_BOM">AI BOM</option><option value="CBOM">CBOM</option><option value="VENDOR">Vendor BOM</option>
-        </select></label>
-        {quickFilter !== 'all' && <span className="panel-caption">{quickFilter === 'vulnerable' ? 'Vulnerable components only' : 'EOL components only'}</span>}
-        {(query || bomType || quickFilter !== 'all' || classifiers.length || licenses.length || risks.length || eolStates.length) ? <button type="button" className="btn btn-secondary btn-sm" onClick={() => reset()}>Clear filters</button> : null}
-      </div>
-
-      <div className="panel-caption" style={{ fontSize: 11 }}>
-        Showing {filtered.length} of {appComponents.length} components
-      </div>
-
-      {appComponents.length === 0 ? (
-        <div className="empty-state"><p>No components found for this application.</p></div>
-      ) : (
-        <div className="panel">
-          <div className="table-scroll">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Component</th>
-                  <th><ColumnFilter label="Classifier" options={options(classifier)} selected={classifiers} onChange={setClassifiers} /></th>
-                  <th>Version</th>
-                  <th><ColumnFilter label="License" options={options(license)} selected={licenses} onChange={setLicenses} /></th>
-                  <th>PURL</th>
-                      <th><ColumnFilter label="Risk" options={['CRITICAL','HIGH','MEDIUM','LOW','NONE','UNKNOWN']} selected={risks} onChange={setRisks} /></th>
-                  <th><ColumnFilter label="EOL" options={['EOL','Not EOL','Unknown']} selected={eolStates} onChange={setEolStates} /></th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.length === 0 && <tr><td colSpan={8}><p className="panel-caption">No components match the current filters.</p></td></tr>}
-                {filtered.map(c => (
-                  <tr key={c.componentId}>
-                    <td style={{ fontWeight: 600 }}><button type="button" className="application-drilldown" onClick={() => onSelectComponent(c)}>{c.packageName}</button></td>
-                    <td>
-                      {c.ecosystem
-                        ? <span className="status-pill status-auto_closed">{c.ecosystem}</span>
-                        : <span className="panel-caption">—</span>}
-                    </td>
-                    <td className="mono">{c.version ?? '—'}</td>
-                    <td>{c.license ?? '—'}</td>
-                    <td>
-                      {c.purl
-                        ? <span className="mono panel-caption" style={{ fontSize: 10 }}>{c.purl}</span>
-                        : '—'}
-                    </td>
-                    <td>
-                      {c.totalCveCount > 0 ? (
-                        <div style={{ display: 'flex', gap: 4 }}>
-                          <span style={{ fontWeight: 600 }}>{c.totalCveCount}</span>
-                          {c.criticalCveCount > 0 && <span style={{ color: 'var(--dp-critical)', fontSize: 11 }}>{c.criticalCveCount}C</span>}
-                          {c.highCveCount > 0 && <span style={{ color: 'var(--dp-high)', fontSize: 11 }}>{c.highCveCount}H</span>}
-                        </div>
-                      ) : <span className="panel-caption">—</span>}
-                    </td>
-                    <td><RiskPill level={c.riskLevel} /></td>
-                    <td>
-                      {c.isEol
-                        ? <span className="status-pill status-failure">EOL</span>
-                        : <span className="panel-caption">—</span>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      {showAssessment && <ApplicationReassessment applicationId={app.assetId} />}
+      <BomComponents applicationId={app.assetId} initialFilter={initialFilter} initialBomType={initialBomType}
+        onSelectComponent={onSelectComponent} />
     </div>
   );
 }
@@ -401,8 +289,21 @@ function VulnerabilitiesTab({ app }: { app: ApplicationRiskSummary }) {
     queryFn: () => api.getApplicationCves(app.assetId),
   });
 
+  const grouped = new Map<string, ApplicationCveItem & { matchedSoftware: string; matchedVersion: string | null }>();
+  for (const cve of cves ?? []) {
+    const existing = grouped.get(cve.vulnerabilityId);
+    if (!existing) {
+      grouped.set(cve.vulnerabilityId, { ...cve, matchedSoftware: cve.packageName, matchedVersion: cve.version });
+      continue;
+    }
+    const packages = new Set(existing.matchedSoftware.split(', ').filter(Boolean));
+    packages.add(cve.packageName);
+    const versions = new Set([existing.matchedVersion, cve.version].filter((value): value is string => !!value));
+    existing.matchedSoftware = [...packages].join(', ');
+    existing.matchedVersion = versions.size > 0 ? [...versions].join(', ') : null;
+  }
   const severityOrder: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
-  const sorted = [...(cves ?? [])].sort((a, b) =>
+  const sorted = [...grouped.values()].sort((a, b) =>
     (severityOrder[a.severity ?? ''] ?? 9) - (severityOrder[b.severity ?? ''] ?? 9)
   );
 
@@ -465,8 +366,8 @@ function VulnerabilitiesTab({ app }: { app: ApplicationRiskSummary }) {
                   <td><SeverityPill severity={c.severity ?? 'UNKNOWN'} /></td>
                   <td>{c.cvssScore != null ? c.cvssScore.toFixed(1) : '—'}</td>
                   <td>{c.epssScore != null ? `${(c.epssScore * 100).toFixed(2)}%` : '—'}</td>
-                  <td style={{ fontWeight: 500 }}>{c.packageName}</td>
-                  <td className="mono">{c.version ?? '—'}</td>
+                  <td style={{ fontWeight: 500 }}>{c.matchedSoftware}</td>
+                  <td className="mono">{c.matchedVersion ?? '—'}</td>
                   <td className="panel-caption">{c.lastEvaluatedAt ? timeAgo(c.lastEvaluatedAt) : '—'}</td>
                 </tr>
               ))}
@@ -567,6 +468,7 @@ export function ApplicationDetailPanel({
 }) {
   const [activeTab, setActiveTab] = React.useState<Tab>('overview');
   const [selectedComponent, setSelectedComponent] = React.useState<BomComponentSummaryItem | null>(null);
+  const [selectedComponentVersion, setSelectedComponentVersion] = React.useState<string | undefined>();
   const [dependencySeed, setDependencySeed] = React.useState({ filter: 'all' as DependencyFilter, bomType: '', revision: 0 });
   const showDependencies = (filter: DependencyFilter = 'all', bomType = '') => {
     setDependencySeed(previous => ({ filter, bomType, revision: previous.revision + 1 })); setActiveTab('depends-on');
@@ -576,11 +478,11 @@ export function ApplicationDetailPanel({
 
   // Pre-fetch component count from cached query
   const { data: components } = useQuery({
-    queryKey: ['bom-components'],
-    queryFn: allBomComponents,
+    queryKey: ['bom-components', app.assetId],
+    queryFn: () => allBomComponents(app.assetId),
     staleTime: 60_000,
   });
-  const appComponents = (components ?? []).filter((c: BomComponentSummaryItem) => c.assetId === app.assetId);
+  const appComponents = componentsForApplication(components ?? [], app.assetId);
 
   // Pre-fetch CVEs (also used by VulnerabilitiesTab via same queryKey)
   const { data: appCves } = useQuery<ApplicationCveItem[]>({
@@ -588,6 +490,9 @@ export function ApplicationDetailPanel({
     queryFn: () => api.getApplicationCves(app.assetId),
     staleTime: 60_000,
   });
+  const applicationCveCount = appCves
+    ? new Set(appCves.map(cve => cve.vulnerabilityId)).size
+    : app.totalCveCount;
 
   const createFindingsMutation = useMutation({
     mutationFn: async () => {
@@ -636,14 +541,14 @@ export function ApplicationDetailPanel({
   const tabs: { key: Tab; label: string }[] = [
     { key: 'overview',        label: 'Overview' },
     { key: 'depends-on',      label: `Depends on (${appComponents.length || app.totalComponents})` },
-    { key: 'vulnerabilities', label: `Vulnerabilities (${app.totalCveCount})` },
+    { key: 'vulnerabilities', label: `Vulnerabilities (${applicationCveCount})` },
     { key: 'findings',        label: `Software findings (${app.findingCount})` },
     { key: 'pqc',             label: 'PQC readiness' },
   ];
 
   const componentDetail = selectedComponent ? (selectedComponent.ecosystem?.toLowerCase() === 'crypto'
     ? <CbomComponentDetailPanel componentId={selectedComponent.componentId} applicationName={app.assetName} backLabel="← Back to application dependencies" onClose={() => setSelectedComponent(null)} />
-    : <BomComponentDetailPanel componentId={selectedComponent.componentId} seed={selectedComponent} backLabel="← Back to application dependencies" onClose={() => setSelectedComponent(null)} />) : null;
+    : <BomComponentDetailPanel componentId={selectedComponent.componentId} seed={selectedComponent} initialVersion={selectedComponentVersion} backLabel="← Back to application dependencies" onClose={() => setSelectedComponent(null)} />) : null;
   return (<>{componentDetail}
     <div className="page-grid" style={{ gap: 0, display: selectedComponent ? 'none' : undefined }}>
       {/* Back nav */}
@@ -684,10 +589,11 @@ export function ApplicationDetailPanel({
               <StatCard label="Components"  value={app.totalComponents} onClick={() => showDependencies()} />
               <StatCard label="Vulnerable"  value={app.vulnerableComponents} onClick={() => showDependencies('vulnerable')} color={app.vulnerableComponents > 0 ? 'var(--dp-high)' : undefined} />
               <StatCard label="EOL"         value={app.eolComponents} onClick={() => showDependencies('eol')} color={app.eolComponents > 0 ? '#d88f3d' : undefined} />
-              <StatCard label="CVEs"        value={app.totalCveCount} onClick={() => setActiveTab('vulnerabilities')} color={app.totalCveCount > 0 ? 'var(--dp-critical)' : undefined} />
+              <StatCard label="Expired certificates" value={app.expiredCertificates ?? 0} onClick={() => showDependencies('expired-certificates')} color={(app.expiredCertificates ?? 0) > 0 ? 'var(--dp-critical)' : undefined} />
+              <StatCard label="CVEs"        value={applicationCveCount} onClick={() => setActiveTab('vulnerabilities')} color={applicationCveCount > 0 ? 'var(--dp-critical)' : undefined} />
               <StatCard label="Software findings" value={app.findingCount} onClick={() => setActiveTab('findings')} />
             </div>
-            {app.totalCveCount > 0 && (
+            {applicationCveCount > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
                 <button
                   type="button"
@@ -711,7 +617,7 @@ export function ApplicationDetailPanel({
       <TabBar active={activeTab} tabs={tabs} onSelect={setActiveTab} />
 
       {activeTab === 'overview' && <><OverviewTab app={app} components={appComponents} showDependencies={showDependencies} /><PackageScopeRefreshPanel kind="application" targetId={app.assetId} /></>}
-      {activeTab === 'depends-on'      && <DependsOnTab key={dependencySeed.revision} app={app} initialFilter={dependencySeed.filter} initialBomType={dependencySeed.bomType} onSelectComponent={setSelectedComponent} />}
+      {activeTab === 'depends-on'      && <DependsOnTab key={dependencySeed.revision} app={app} initialFilter={dependencySeed.filter} initialBomType={dependencySeed.bomType} onSelectComponent={(component, version) => { setSelectedComponentVersion(version); setSelectedComponent(component); }} />}
       {activeTab === 'vulnerabilities' && <VulnerabilitiesTab app={app} />}
       {activeTab === 'findings'        && <FindingsTab app={app} />}
       {activeTab === 'pqc'             && <ApplicationPqcTab assetId={app.assetId} />}

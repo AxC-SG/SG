@@ -49,7 +49,8 @@ public record CbomParsedComponent(
         String implementationPlatform,
         List<String> certificationLevels,
         String materialId,
-        String serialNumber
+        String serialNumber,
+        String sourceLocations
 ) {
     public CbomParsedComponent {
         cryptoFunctions = cryptoFunctions == null ? List.of() : List.copyOf(cryptoFunctions);

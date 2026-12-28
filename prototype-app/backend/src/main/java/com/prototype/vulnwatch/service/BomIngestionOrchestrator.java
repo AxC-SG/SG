@@ -991,13 +991,14 @@ public class BomIngestionOrchestrator {
         if (record.getAssetId() == null || component.getName() == null || component.getName().isBlank()) {
             return List.of();
         }
-        return inventoryComponentRepository.findActiveByTenantAssetAndComponentNameVersion(
-                tenant.getId(),
-                record.getAssetId(),
-                InventoryComponentStatus.ACTIVE,
-                component.getName().trim(),
-                blankToNull(component.getVersion())
-        );
+        if(!categorizationService.entersSoftwareInventory(component.getComponentType())) return List.of();
+        String purl=blankToNull(component.getPurl());
+        if(purl!=null) return inventoryComponentRepository.findActiveByTenantAssetAndPurl(tenant.getId(),record.getAssetId(),purl);
+        var candidates=inventoryComponentRepository.findActiveByTenantAssetAndComponentNameVersion(
+                tenant.getId(),record.getAssetId(),InventoryComponentStatus.ACTIVE,
+                component.getName().trim(),blankToNull(component.getVersion()));
+        // Names alone cannot distinguish multiple namespaces or native distributions.
+        return candidates.size()==1 ? candidates : List.of();
     }
 
     private List<BomComponentEvidence> buildEvidenceRows(BomIngestionRecord record, Tenant tenant, BomComponent component) {

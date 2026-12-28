@@ -18,7 +18,7 @@ it('shares component recommendations for exact finding versions and combines fix
   ] } as Finding;
   const details=vi.spyOn(api,'getBomComponentDetail').mockImplementation(async id => ({componentId:id, assetId:'app', version:id, isEol:id==='one', cves:[{ externalId:id==='one'?'CVE-1':'CVE-2', applicabilityState:'APPLICABLE' }, {externalId:'UNRELATED',applicabilityState:'APPLICABLE'}]} as BomComponentDetail));
   const evidence=vi.spyOn(packageIntelligence,'read').mockImplementation(async (_kind,id) => [{componentId:id,purl:`pkg:npm/glob@${id}`,reason:'',checkedAt:null,snapshotId:'snapshot',state:'PUBLISHED',evidence:{version:{isDeprecated:id==='one',deprecatedReason:'Use a maintained release.',attestations:[]},project:{scorecard:{checks:[{name:"Code-Review",score:0}]}},upgradeCandidates:[{versionKey:{system:'NPM',name:'glob',version:'14.0.6'}}]}} as PackageEvidence]);
-  const fixes=vi.spyOn(fixIntelligenceApi,'context').mockImplementation(async ({cveId}) => ({cveId:cveId??null,assetId:'app',fixes:[{fixId:'shared',displayId:'FIX-1',title:'Upgrade glob',fixType:'PATCH',status:'ACTIVE',severity:'MEDIUM',cveIds:['CVE-1','CVE-2'],assetStatus:null,assetProvider:null,scheduledAt:null,deadlineAt:null,installedAt:null,coveragePercent:null}]}));
+  const fixes=vi.spyOn(fixIntelligenceApi,'contextBatch').mockImplementation(async () => ({cveId:null,assetId:'app',fixes:[{fixId:'shared',displayId:'FIX-1',title:'Upgrade glob',fixType:'PATCH',status:'ACTIVE',severity:'MEDIUM',cveIds:['CVE-1','CVE-2'],assetStatus:null,assetProvider:null,scheduledAt:null,deadlineAt:null,installedAt:null,coveragePercent:null}]}));
   renderWithProviders(<ActorContextState.Provider value={{tenantId:'tenant'} as ActorContext}><FindingComponentRemediation finding={finding} assetId="app" /></ActorContextState.Provider>);
   const recommendations=await screen.findByRole('region',{name:'Remediation options'});
   expect(await within(recommendations).findByRole('link',{name:'Investigate glob@14.0.6'})).toBeInTheDocument();
@@ -31,8 +31,6 @@ it('shares component recommendations for exact finding versions and combines fix
   expect(within(recommendations).queryByRole('button',{name:'Address applicable vulnerabilities'})).not.toBeInTheDocument();
   expect(screen.queryByRole('region',{name:'Needs Attention'})).not.toBeInTheDocument();
   expect(await screen.findAllByRole('link',{name:'Upgrade glob'})).toHaveLength(1);
-  await waitFor(() => expect(fixes).toHaveBeenCalledWith({cveId:'CVE-2',assetId:'app'}));
-  expect(fixes).toHaveBeenCalledWith({cveId:'CVE-1',assetId:'app'});
-  expect(fixes).not.toHaveBeenCalledWith(expect.objectContaining({cveId:'CVE-3'}));
+  await waitFor(() => expect(fixes).toHaveBeenCalledExactlyOnceWith({cveIds:['CVE-1','CVE-2'],assetId:'app'}));
   expect(details).toHaveBeenCalledTimes(2);expect(evidence).not.toHaveBeenCalledWith('components','cleared');
 });

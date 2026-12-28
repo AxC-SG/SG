@@ -10,6 +10,16 @@
       "rolloutStage": "GENERAL",
       "deprecatedAt": null,
       "retiresAt": null
+    },
+    {
+      "packageId": "scoutgrid-baseline",
+      "version": "2.1.0",
+      "resource": "scoutgrid-baseline/2.1.0.json",
+      "digest": "sha256:a5742a8e45933bd9bf9cf1f73a38fbf8c15a9b48a315d33db91bea9e433afdb0",
+      "releasedAt": "2026-12-25T00:00:00Z",
+      "rolloutStage": "GENERAL",
+      "deprecatedAt": null,
+      "retiresAt": null
     }
   ]
 }

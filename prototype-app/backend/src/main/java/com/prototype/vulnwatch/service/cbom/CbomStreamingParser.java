@@ -296,11 +296,16 @@ public final class CbomStreamingParser {
             return null;
         }
         JsonNode crypto = component.path("cryptoProperties");
-        boolean library = "library".equals(type) && bomRef != null && providers.contains(bomRef);
+        Map<String, String> props = properties(component.path("properties"));
+        // A declared crypto library can have unknown implementations. Do not invent a provides edge
+        // just to retain it in the crypto inventory. Other tools do not write ScoutGrid's marker, so a library
+        // whose package name is cryptographic counts too; ordinary SBOM libraries still require a provider edge.
+        boolean library = "library".equals(type) && bomRef != null && (providers.contains(bomRef)
+                || declaredCryptoLibrary(component.path("properties"))
+                || CryptoLibraryNames.looksCryptographic(text(component, "purl"), name));
         if (!library && !"cryptographic-asset".equals(type) && crypto.isMissingNode()) {
             return null;
         }
-        Map<String, String> props = properties(component.path("properties"));
         if (library) {
             return new CbomParsedComponent(
                     bomRef,
@@ -336,7 +341,7 @@ public final class CbomStreamingParser {
                     /* algorithmRefBomRef */ null,
                     text(component, "purl"),
                     text(component, "version"),
-                    null, null, List.of(), null, null);
+                    null, null, List.of(), null, null, CbomSourceLocations.extract(component));
         }
         CbomAssetType assetType = assetType(text(crypto, "assetType"));
         JsonNode algorithm = crypto.path("algorithmProperties");
@@ -387,7 +392,8 @@ public final class CbomStreamingParser {
                 text(algorithm, "implementationPlatform"),
                 strings(algorithm, "certificationLevel", "certificationLevels"),
                 text(material, "id"),
-                text(certificate, "serialNumber"));
+                text(certificate, "serialNumber"),
+                CbomSourceLocations.extract(component));
     }
 
     static CbomAssetType assetType(String raw) {
@@ -422,6 +428,14 @@ public final class CbomStreamingParser {
         ArrayNode array = JsonNodeFactory.instance.arrayNode();
         values.forEach(array::add);
         return array;
+    }
+
+    private static boolean declaredCryptoLibrary(JsonNode properties) {
+        for (JsonNode property : items(properties, null, "property")) {
+            if ("scoutgrid:cbom:crypto-library".equals(text(property, "name"))
+                    && "true".equals(text(property, "value"))) return true;
+        }
+        return false;
     }
 
     private static Map<String, String> properties(JsonNode properties) {

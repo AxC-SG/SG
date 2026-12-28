@@ -46,7 +46,7 @@ const BLIND: CbomApplicationReadiness = {
   vulnerableKeyEstablishment: 0, vulnerableSignature: 0, hndlExposed: false, confidence: 0, nextDeadline: null, libraryStatus: 'NONE',
 };
 const SUMMARY: CbomReadinessSummary = {
-  applications: 2, states: { QUANTUM_VULNERABLE: 1, NO_CRYPTO_EVIDENCE: 1, IN_TRANSITION: 0, PQC_READY: 0 }, hndlExposed: 1,
+  applications: 2, states: { CLASSICALLY_WEAK: 0, QUANTUM_VULNERABLE: 1, NO_CRYPTO_EVIDENCE: 1, IN_TRANSITION: 0, INSUFFICIENT_EVIDENCE: 0, PQC_READY: 0 }, hndlExposed: 1,
   nextDeadline: '2030-12-31', averageConfidence: 36, departments: [],
 };
 const DETAIL: CbomApplicationDetail = {
@@ -107,6 +107,31 @@ describe('ApplicationReadinessPanel', () => {
 describe('ApplicationPqcTab', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it('shows classical weakness separately from quantum vulnerability', async () => {
+    vi.spyOn(api, 'getCbomPolicyProfile').mockResolvedValue(SELECTION);
+    vi.spyOn(api, 'getCbomApplication').mockResolvedValue({ ...DETAIL, application: { ...VULNERABLE, state: 'CLASSICALLY_WEAK', weakAlgorithms: 1,
+      vulnerableKeyEstablishment: 0, vulnerableSignature: 0 },
+      functionCounts: { HASH_MAC: { CLASSICALLY_WEAK: 1 } },
+      blockers: [{ kind: 'WEAK_ALGORITHM', detail: '1 classically weak algorithm to replace now.' }] });
+    renderAs(ADMIN, <ApplicationPqcTab assetId="weak-app" />);
+    expect(await screen.findByText('Classically weak', { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText('Quantum-vulnerable', { exact: true })).not.toBeInTheDocument();
+    expect(screen.getByText('1 classically weak algorithm to replace now.')).toBeInTheDocument();
+    expect(screen.getByText('0 quantum-vulnerable uses · 1 classically weak · 0 hybrid · 0 PQC')).toBeInTheDocument();
+    expect(screen.queryByText(/classical public-key uses/)).not.toBeInTheDocument();
+  });
+  it('does not present hybrid halves as uses or pre-standard algorithms as finished', async () => {
+    vi.spyOn(api, 'getCbomPolicyProfile').mockResolvedValue(SELECTION);
+    vi.spyOn(api, 'getCbomApplication').mockResolvedValue({ ...DETAIL,
+      functionCounts: { KEY_ESTABLISHMENT: { NOT_COUNTED: 2 }, SIGNATURE: { PQC: 1 } },
+      blockers: [{ kind: 'PRE_STANDARD_PQC', detail: '1 post-quantum asset from before the final NIST standards.' }] });
+    renderAs(ADMIN, <ApplicationPqcTab assetId="hybrid-app" />);
+    expect(await screen.findByText('Library offer or hybrid part 2')).toBeInTheDocument();
+    expect(screen.getByText('0 quantum-vulnerable uses · 0 classically weak · 0 hybrid · 1 PQC')).toBeInTheDocument();
+    expect(screen.getByText('No use found')).toBeInTheDocument();
+    expect(screen.getByText('Check for pre-standard algorithms (see Blockers)')).toBeInTheDocument();
+    expect(screen.queryByText('No change needed')).not.toBeInTheDocument();
+  });
   it('shows a vulnerable application with blockers, replacements, libraries and stale evidence, and saves the data lifetime', async () => {
     vi.spyOn(api, 'getCbomApplication').mockResolvedValue(DETAIL);
     vi.spyOn(api, 'getCbomPolicyProfile').mockResolvedValue(SELECTION);
@@ -124,6 +149,40 @@ describe('ApplicationPqcTab', () => {
     fireEvent.change(years, { target: { value: '20' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(put).toHaveBeenCalledWith('a-1', 20));
+  });
+
+  it('shows incomplete classifications as insufficient evidence with a blocker and function details', async () => {
+    vi.spyOn(api, 'getCbomApplication').mockResolvedValue({
+      ...DETAIL, application: { ...VULNERABLE, state: 'INSUFFICIENT_EVIDENCE', confidence: 60, blockerCount: 1 },
+      completeness: 20, freshnessDays: 8, coverage: 100,
+      functionCounts: { KEY_ESTABLISHMENT: { UNKNOWN: 2 }, OTHER: { UNKNOWN: 2 }, HASH_MAC: { QUANTUM_SAFE_SYMMETRIC: 1 } },
+      blockers: [{ kind: 'UNKNOWN_CRYPTO_CLASSIFICATIONS', detail: '4 of 5 cryptographic assets have unknown classifications; readiness cannot be confirmed.' }],
+      libraries: [],
+    });
+    vi.spyOn(api, 'getCbomPolicyProfile').mockResolvedValue(SELECTION);
+    renderAs(AUDITOR, <ApplicationPqcTab assetId="a-1" />);
+    expect(await screen.findByText('Insufficient evidence')).toBeInTheDocument();
+    expect(screen.queryByText('PQC-ready')).not.toBeInTheDocument();
+    expect(screen.getByText('Unknown crypto classifications:', { exact: false }).closest('li')).toHaveTextContent('4 of 5');
+    expect(screen.getByRole('heading', { name: 'By function' })).toBeInTheDocument();
+    expect(screen.getByText('Completeness 20% · Fresh (8 d) · Coverage 100%', { exact: true })).toBeInTheDocument();
+    expect(screen.getAllByText('Classification required')).toHaveLength(2);
+  });
+
+  it('shows unassessed crypto libraries and why readiness cannot be confirmed', async () => {
+    vi.spyOn(api, 'getCbomApplication').mockResolvedValue({
+      ...DETAIL, application: { ...VULNERABLE, state: 'INSUFFICIENT_EVIDENCE', libraryStatus: 'UNKNOWN' },
+      completeness: 50, libraries: [{ library: 'Crypto library', version: '1.2.3', status: 'UNKNOWN',
+        reason: 'No catalog assessment is available.', readyVersion: null, libraryKey: null }],
+      blockers: [{ kind: 'UNASSESSED_CRYPTO_LIBRARY', detail: 'Crypto library: No catalog assessment is available.' }],
+    });
+    vi.spyOn(api, 'getCbomPolicyProfile').mockResolvedValue(SELECTION);
+    renderAs(AUDITOR, <ApplicationPqcTab assetId="a-1" />);
+    expect(await screen.findByText('Insufficient evidence')).toBeVisible();
+    expect(screen.getByText('Unassessed cryptographic library:', { exact: false })).toBeVisible();
+    expect(screen.getByText('Crypto library')).toBeVisible();
+    expect(screen.getByText(/Library assessment incomplete/)).toBeVisible();
+    expect(screen.queryByText('PQC-ready', { exact: true })).not.toBeInTheDocument();
   });
 
   it('shows a ready application without blockers and keeps the lifetime read-only for an auditor', async () => {
@@ -157,7 +216,25 @@ describe('ApplicationPqcTab', () => {
 
 describe('ReadinessBar', () => {
   it('labels each state count for screen readers', () => {
-    render(<ReadinessBar states={{ QUANTUM_VULNERABLE: 3, PQC_READY: 1 }} />);
-    expect(screen.getByRole('img')).toHaveAccessibleName('Quantum-vulnerable 3, No crypto evidence 0, In transition 0, PQC-ready 1');
+    render(<ReadinessBar states={{ QUANTUM_VULNERABLE: 3, CLASSICALLY_WEAK: 1, INSUFFICIENT_EVIDENCE: 2, PQC_READY: 1 }} />);
+    expect(screen.getByRole('img')).toHaveAccessibleName('Quantum-vulnerable 3, Classically weak 1, No crypto evidence 0, Insufficient evidence 2, In transition 0, PQC-ready 1');
+  });
+});
+
+
+describe('source-reviewed library usage', () => {
+  afterEach(() => vi.restoreAllMocks());
+  it('shows reviewed usage and source citations without claiming PQC support', async () => {
+    vi.spyOn(api, 'getCbomPolicyProfile').mockResolvedValue(SELECTION);
+    vi.spyOn(api, 'getCbomApplication').mockResolvedValue({ ...DETAIL, libraries: [{
+      library: 'JWS', version: '0.2.6', status: 'USAGE_ASSESSED', libraryKey: 'npm-jws', readyVersion: null,
+      reason: 'Classical public-key usage assessed; migration remains required. Sources: lib/insecurity.ts:54',
+    }] });
+    renderAs(ADMIN, <ApplicationPqcTab assetId="a-1" />);
+    const label = await screen.findByText('Source usage assessed');
+    const row = label.closest('tr')!;
+    expect(within(row).getByText(/Sources: lib\/insecurity.ts:54/)).toBeVisible();
+    expect(within(row).queryByText('PQC-capable libraries')).not.toBeInTheDocument();
+    expect(screen.getByText('Quantum-vulnerable')).toBeInTheDocument();
   });
 });

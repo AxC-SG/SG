@@ -543,7 +543,7 @@ export function BomComponentDetailPanel({ componentId, seed, initialVersion, onC
   const [activeTab, setActiveTab] = React.useState<Tab>('overview');
   const [dependency, setDependency] = React.useState<BomComponentSummaryItem | null>(null);
   const [dependencyMessage, setDependencyMessage] = React.useState('');
-  const inventory = useQuery({ queryKey: ['bom-components'], queryFn: allBomComponents, staleTime: 60_000 });
+  const inventory = useQuery({ queryKey: ['bom-components'], queryFn: () => allBomComponents(), staleTime: 60_000 });
   const family = (inventory.data ?? []).filter(item => componentIdentity(item) === componentIdentity(seed));
   const versions = [...new Set(family.map(item => item.version).filter((value): value is string => value !== null))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const scoped = family.filter(item => !versionFilter || item.version === versionFilter);

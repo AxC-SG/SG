@@ -541,7 +541,7 @@ public class FindingProjectionQueryService {
     }
 
     private String encodeCursor(PageRow row) {
-        String payload = row.riskScore() + "|" + row.dueAt().toEpochMilli() + "|" + row.updatedAt().toEpochMilli() + "|" + row.findingId();
+        String payload = row.riskScore() + "|" + row.dueAt().toString() + "|" + row.updatedAt().toString() + "|" + row.findingId();
         return Base64.getUrlEncoder().withoutPadding().encodeToString(payload.getBytes(StandardCharsets.UTF_8));
     }
 
@@ -556,10 +556,15 @@ public class FindingProjectionQueryService {
         }
         return new CursorState(
                 Double.parseDouble(parts[0]),
-                Instant.ofEpochMilli(Long.parseLong(parts[1])),
-                Instant.ofEpochMilli(Long.parseLong(parts[2])),
+                cursorInstant(parts[1]),
+                cursorInstant(parts[2]),
                 UUID.fromString(parts[3])
         );
+    }
+
+    private static Instant cursorInstant(String value) {
+        // Keep existing millisecond cursors readable; new cursors retain PostgreSQL microseconds.
+        return value.matches("-?\\d+") ? Instant.ofEpochMilli(Long.parseLong(value)) : Instant.parse(value);
     }
 
     private record SqlFilter(String whereClause, MapSqlParameterSource params) {

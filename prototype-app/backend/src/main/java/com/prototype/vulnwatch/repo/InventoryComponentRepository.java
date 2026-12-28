@@ -83,6 +83,19 @@ public interface InventoryComponentRepository extends JpaRepository<InventoryCom
             @Param("status") InventoryComponentStatus status
     );
 
+    @Query("""
+            select c from InventoryComponent c join fetch c.asset a
+            where c.tenant.id=:tenantId and c.componentStatus=:status and a.id=:applicationId
+              and a.type=com.prototype.vulnwatch.domain.AssetType.APPLICATION
+            order by a.name asc, c.packageName asc, c.id asc
+            """)
+    List<InventoryComponent> findActiveApplicationComponentsWithAsset(
+            @Param("tenantId") UUID tenantId, @Param("status") InventoryComponentStatus status,
+            @Param("applicationId") UUID applicationId);
+
+    @Query("select c from InventoryComponent c where c.tenant.id=:tenantId and c.asset.id=:assetId and c.componentStatus=com.prototype.vulnwatch.domain.InventoryComponentStatus.ACTIVE and c.purl=:purl")
+    List<InventoryComponent> findActiveByTenantAssetAndPurl(@Param("tenantId") UUID tenantId,@Param("assetId") UUID assetId,@Param("purl") String purl);
+
     List<InventoryComponent> findByAsset(Asset asset);
 
     List<InventoryComponent> findByAssetId(UUID assetId);
