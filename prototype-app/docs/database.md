@@ -17,7 +17,7 @@ The frontend presentation migration introduced no schema migration or new persis
 - **Database name (local):** `vulnwatch`
 - **JDBC URL default:** `jdbc:postgresql://localhost:5432/vulnwatch`
 - **Migration directories:** `backend/src/main/resources/db/migration/postgres_reset/` (platform/`public` schema) and `backend/src/main/resources/db/migration/tenant/` (per-tenant schema, applied by the tenant schema control plane, not by the application's own startup Flyway run)
-- **Flyway baselines:** `postgres_reset/V1__platform_schema.sql` and `tenant/V1__tenant_schema.sql`; current heads are platform V16 (`V16__tenant_data_keys_and_ownership_authority.sql`) and tenant V23 (`V23__ownership_projection_columns.sql`); next platform change is V17, next tenant change is V24
+- **Flyway baselines:** `postgres_reset/V1__platform_schema.sql` and `tenant/V1__tenant_schema.sql`; current packaged heads are platform V56 (`V56__crypto_library_catalog_ssh_and_encryption_libraries.sql`) and tenant V117 (`V117__cbom_classically_weak_readiness.sql`). Main's AgentCore V53 is unchanged; new crypto catalog reference migrations follow at V54–V56.
 - **Replay rule:** V1 baselines bootstrap fresh databases only; all applied files are immutable and no baseline or later migration may be replayed manually against existing state
 - **`ddl-auto`:** `none` (Flyway owns all DDL; Hibernate never creates or alters tables)
 
@@ -1920,3 +1920,9 @@ Current latest: platform `V53__ai_grid_agentcore_coverage.sql` and tenant `V114_
 - **Cache name:** `dashboard`
 - **Maximum size:** 100 entries
 - **TTL:** 60 seconds after write (`expireAfterWrite=60s`)
+
+## CBOM/PQC forward migrations
+
+Platform V54–V56 extend public cryptographic-library reference identities and capability/version metadata; they do not import tenant findings, rules, inventory, or source-review records. Tenant V115–V117 add the insufficient-evidence state, optional CBOM source locations and the separate classically-weak readiness state. No existing evidence or history is backfilled or discarded. Library source reviews append corroborated claims to the existing assurance history and require no new table. Certificate expiry summaries are read-only projections of active certificate `not_after` dates.
+
+Preserve applied migration histories. A local lab that previously applied unpublished catalog SQL with different labels requires a separately reviewed preserving reconciliation before running these packaged migrations; do not reset the database or repair/replay migration history automatically.

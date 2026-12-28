@@ -1051,3 +1051,9 @@ Finding Automation uses server policies and durable runs through `/api/finding-a
 
 
 The New Auto Investigation Rule form restores independent Run investigation/Create findings controls, a typed CVE condition builder, software and asset selectors, and additional application/SBOM source selectors. The form uses server-provided tenant scope options and blocks saving selected scopes with no selected IDs. Inventory scopes can be combined; turning a scope off clears its hidden selections. Rules show scope/condition summaries and preview typed asset or application groups. Execution still queues backend jobs; investigation-only runs retain evidence in run history without creating work items.
+
+## BOM Grid evidence and certificate expiry
+
+Inventory and application Depends on share BOM component facets, active source memberships, evidence indicators and scoped drilldowns. Source files/lines remain optional in component evidence and associated finding views. Application reassessment exposes progress, last assessment time and grouped warning details. PQC state labels distinguish classical weakness from quantum-vulnerable usage; source usage assessments display separately from provider capability with their evidence reasons.
+
+An Expired Certificates widget follows EOL Components in the shared inventory/Depends on view. Application headers expose the same scoped count; Risk Summary places Expired certificates immediately after EOL components. Clicking a count opens the expired-certificate dependency subset and clears stale secondary facets. Counts come from server lifecycle projections; absent expiry dates are not inferred.
