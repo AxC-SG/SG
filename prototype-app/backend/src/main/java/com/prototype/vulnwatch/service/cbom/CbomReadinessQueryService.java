@@ -26,12 +26,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class CbomReadinessQueryService {
 
     public static final int MAX_PAGE = 200;
-    private static final Set<String> STATES = Set.of("NO_CRYPTO_EVIDENCE", "QUANTUM_VULNERABLE", "IN_TRANSITION", "PQC_READY");
+    private static final Set<String> STATES = Set.of("NO_CRYPTO_EVIDENCE", "QUANTUM_VULNERABLE", "CLASSICALLY_WEAK", "IN_TRANSITION", "INSUFFICIENT_EVIDENCE", "PQC_READY");
     private static final Set<String> CRITICALITIES = Set.of("LOW", "MEDIUM", "HIGH", "CRITICAL");
     /** Worst first: what needs work leads the list. */
     private static final String RANK = """
-            case r.state when 'QUANTUM_VULNERABLE' then 0 when 'NO_CRYPTO_EVIDENCE' then 1
-                         when 'IN_TRANSITION' then 2 else 3 end""";
+            case r.state when 'QUANTUM_VULNERABLE' then 0 when 'CLASSICALLY_WEAK' then 1 when 'NO_CRYPTO_EVIDENCE' then 2
+                         when 'INSUFFICIENT_EVIDENCE' then 2 when 'IN_TRANSITION' then 3 else 4 end""";
 
     public record Filter(String state, String department, String environment, String criticality, UUID ownerTeamId,
                          Boolean hndl, String q) {
@@ -151,7 +151,7 @@ public class CbomReadinessQueryService {
         where(filter, sql, args);
         sql.append(") x group by 1, 2 order by 1, 2");
         Map<String, Integer> states = new LinkedHashMap<>();
-        for (String state : List.of("QUANTUM_VULNERABLE", "NO_CRYPTO_EVIDENCE", "IN_TRANSITION", "PQC_READY")) states.put(state, 0);
+        for (String state : List.of("QUANTUM_VULNERABLE", "CLASSICALLY_WEAK", "NO_CRYPTO_EVIDENCE", "IN_TRANSITION", "INSUFFICIENT_EVIDENCE", "PQC_READY")) states.put(state, 0);
         Map<String, DepartmentCount> departments = new LinkedHashMap<>();
         int[] totals = {0, 0, 0};
         LocalDate[] deadline = {null};

@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '../../test/test-utils';
 import { fixIntelligenceApi } from './api';
@@ -49,4 +49,17 @@ describe('FixContextPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry remediation options' }));
     expect(await screen.findByText(/recorded for this asset/)).toBeInTheDocument();
   });
+  it('batches grouped CVEs, keeps all chunks and waits for asset context', async () => {
+    const batch = vi.spyOn(fixIntelligenceApi, 'contextBatch').mockResolvedValue({cveId:null, assetId:'app', fixes:[]});
+    const single = vi.spyOn(fixIntelligenceApi, 'context');
+    const ids = Array.from({length:205}, (_, i) => `CVE-2024-${10000+i}`);
+    const {rerender} = renderWithProviders(<FixContextPanel cveIds={ids} assetId="app" enabled={false} />);
+    expect(batch).not.toHaveBeenCalled();
+    rerender(<FixContextPanel cveIds={ids} assetId="app" enabled />);
+    await waitFor(() => expect(batch).toHaveBeenCalledTimes(3));
+    expect(batch.mock.calls.flatMap(([params]) => params.cveIds)).toEqual(ids);
+    expect(batch.mock.calls.every(([params]) => params.cveIds.length <= 100 && params.assetId === 'app')).toBe(true);
+    expect(single).not.toHaveBeenCalled();
+  });
+
 });

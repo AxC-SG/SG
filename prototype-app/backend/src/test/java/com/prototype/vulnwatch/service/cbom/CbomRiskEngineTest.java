@@ -19,7 +19,7 @@ class CbomRiskEngineTest {
 
     @Test
     void baselineIsPackageTwoWithItsRenamedRules() {
-        assertThat(baseline.rulePackage().version()).isEqualTo("2.0.0");
+        assertThat(baseline.rulePackage().version()).isEqualTo("2.1.0");
         assertThat(baseline.rulePackage().rules()).extracting(CbomRulePackageRegistry.Rule::id)
                 .contains("CBOM-WEAK-ALGORITHM", "CBOM-WEAK-KEY", "CBOM-PQC-TRANSITION", "CBOM-MATERIAL-EXPIRED")
                 .doesNotContain("CBOM-WEAK-ALGO", "CBOM-RSA-SMALL-KEY", "CBOM-WEAK-CRYPTO");
@@ -37,6 +37,17 @@ class CbomRiskEngineTest {
                 .isEqualTo(CbomRiskSeverity.MEDIUM);
         assertThat(quantum.getRuleVersion()).isEqualTo("2");
         assertThat(quantum.getTitle()).isEqualTo("Quantum-vulnerable public-key cryptography");
+    }
+
+    @Test
+    void theClassicalHalfOfAHybridRaisesNoQuantumFindingOfItsOwn() {
+        CbomComponent hybrid = algorithm("X25519MLKEM768", null), half = algorithm("X25519", null);
+        for (CbomComponent c : List.of(hybrid, half)) org.springframework.test.util.ReflectionTestUtils.setField(c, "id", java.util.UUID.randomUUID());
+        for (String type : List.of(CbomRelationshipExtractor.HYBRID_PART, CbomRelationshipExtractor.DEPENDS_ON)) {
+            var graph = new CbomComponentGraph(List.of(hybrid, half), java.util.Map.of(hybrid.getId(),
+                    List.of(new CbomComponentGraph.Edge(half.getId(), type))));
+            assertThat(engine.evaluate(half, graph, baseline).findings()).hasSize(CbomRelationshipExtractor.HYBRID_PART.equals(type) ? 0 : 1);
+        }
     }
 
     @Test
@@ -103,6 +114,26 @@ class CbomRiskEngineTest {
         g.edge(tls, classical, CbomRelationshipExtractor.USES_ALGORITHM);
         assertThat(engine.evaluate(tls, g.build(), baseline).findings()).extracting(CbomRiskFinding::getRuleId)
                 .containsExactly("CBOM-PQC-TRANSITION");
+    }
+
+    @Test
+    void anAlgorithmALibraryMerelyOffersRaisesNoFindingUntilItIsUsed() {
+        CbomComponent offered = algorithm("RSA-2048", null);
+        org.springframework.test.util.ReflectionTestUtils.setField(offered, "id", java.util.UUID.randomUUID());
+        var edge = new com.prototype.vulnwatch.domain.CbomRelationship();
+        edge.setSourceType("ASSET");
+        edge.setSourceId(java.util.UUID.randomUUID());
+        edge.setTargetType("COMPONENT");
+        edge.setTargetId(offered.getId());
+
+        edge.setRelationshipType(CbomRelationshipExtractor.LIBRARY_CAPABILITY);
+        var result = engine.evaluate(offered, CbomComponentGraph.of(List.of(offered), List.of(edge)), baseline);
+        assertThat(result.findings()).isEmpty();
+        assertThat(result.classification().quantumClass()).isEqualTo(com.prototype.vulnwatch.domain.CbomQuantumClass.QUANTUM_VULNERABLE);
+
+        edge.setRelationshipType(CbomRelationshipExtractor.APPLICATION_USES);
+        assertThat(engine.evaluate(offered, CbomComponentGraph.of(List.of(offered), List.of(edge)), baseline).findings())
+                .extracting(CbomRiskFinding::getRuleId).containsExactly("CBOM-QUANTUM-VULNERABLE");
     }
 
     @Test

@@ -1,8 +1,13 @@
 # CLAUDE.md
 
+## CBOM/PQC forward integration
+
+The packaged heads are platform V56 and tenant V117. Main's applied AgentCore V53 remains unchanged; new crypto catalog migrations follow it at V54–V56, and tenant CBOM migrations are V115–V117. The migration catalog test verifies both heads. Local lab databases that received unpublished SQL-preserving upgrades under different version labels need a separately reviewed preserving reconciliation before using the merged migration runner. Do not reset, rebuild, or rewrite an existing database to align those labels. This source integration does not qualify deployment or lift any release block.
+
+
 ## Ownership Release 2 integration — November 17, 2026
 
-The combined ownership/AWS/CI/CD candidate is **lab-only and release-blocked**. Packaged heads are now platform V53 and tenant V114 (V16/V27 at this integration); base and prod
+The combined ownership/AWS/CI/CD candidate is **lab-only and release-blocked**. Packaged heads are now platform V56 and tenant V117 (V16/V27 at this integration); base and prod
 schema bounds must agree with `TenantSchemaCompatibility` and the packaged catalog. Preserve Spring injection of the
 runtime-role guard in AWS and GCP discovery: API and schema-migrator nodes must not sweep scheduled discovery.
 `CloudDiscoveryRuntimeRoleTest` covers the wiring for both providers and all three roles.

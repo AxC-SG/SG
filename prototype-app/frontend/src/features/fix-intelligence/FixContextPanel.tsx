@@ -11,17 +11,24 @@ type Props = {
   cveIds?: string[];
   assetId?: string | null;
   embedded?: boolean;
+  enabled?: boolean;
 };
 
 /**
  * Patches, workarounds and controls that apply to a CVE and/or an asset, with the asset's
  * deployment state. Context only: nothing here changes a finding's status.
  */
-export function FixContextPanel({ cveId, cveIds, assetId, embedded = false }: Props): React.ReactElement | null {
+export function FixContextPanel({ cveId, cveIds, assetId, embedded = false, enabled = true }: Props): React.ReactElement | null {
   const ids = cveIds ? [...new Set(cveIds)].sort() : cveId ? [cveId] : assetId ? [null] : [];
-  const queries = useQueries({ queries: ids.map(id => ({
-    queryKey: ['fix-intelligence', 'context', id, assetId ?? null],
-    queryFn: () => fixIntelligenceApi.context({ cveId: id, assetId }),
+  const batches: Array<Array<string | null>> = [];
+  for (let i = 0; i < ids.length; i += 100) batches.push(ids.slice(i, i + 100));
+  const queries = useQueries({ queries: batches.map(batch => ({
+    queryKey: ['fix-intelligence', 'context', batch, assetId ?? null],
+    queryFn: () => batch.length > 1
+      ? fixIntelligenceApi.contextBatch({ cveIds: batch.filter((id): id is string => id !== null), assetId })
+      : fixIntelligenceApi.context({ cveId: batch[0], assetId }),
+    enabled,
+    staleTime: 60_000,
   })) });
   if (!ids.length) return null;
   const fixes = [...new Map(queries.flatMap(query => query.data?.fixes ?? []).map(fix => [fix.fixId, fix])).values()];

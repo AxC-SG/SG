@@ -1,3 +1,4 @@
+import { SourceLocations } from '../features/cbom/SourceLocations';
 import { FindingComponentRemediation } from '../features/findings/FindingComponentRemediation';
 import { SUPPRESSION_KIND_LABEL, hasExpiry, suppressionKind } from '../features/findings/suppressionKind';
 import { CryptoTicketAttempts } from '../features/findings/CryptoTicketAttempts';
@@ -263,6 +264,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
   const [loadingCveDetail, setLoadingCveDetail] = React.useState(false);
   const [loadingAiSolution, setLoadingAiSolution] = React.useState(false);
   const [loadingHostContext, setLoadingHostContext] = React.useState(false);
+  const [resolvedAssetIdentifier, setResolvedAssetIdentifier] = React.useState<string | null>(null);
 
   const lookedUpFinding = lookupQuery.data;
   React.useEffect(() => {
@@ -344,6 +346,7 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
       setHostAsset(null);
     }).finally(() => {
       setLoadingHostContext(false);
+      setResolvedAssetIdentifier(findingAssetIdentifier);
     });
   }, [findingAssetIdentifier, findingAssetName, findingAssetType]);
 
@@ -866,10 +869,18 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
                     <span className={`risk-score-badge risk-score-badge--${riskScoreLabel(currentFinding.riskScore).toLowerCase()}`}
                       style={{ alignSelf: 'flex-start' }}>
-                      {currentFinding.riskScore.toFixed(1)}
+                      {currentFinding.riskScore.toFixed(1)}/10 — {riskScoreLabel(currentFinding.riskScore)}
                     </span>
-                    <RiskReasonsList reasons={currentFinding.riskReasons} />
+                    <details>
+                      <summary style={{ cursor: 'pointer' }}>Score calculation</summary>
+                      <RiskReasonsList reasons={currentFinding.riskReasons} />
+                    </details>
                   </div>
+                </KVRow>
+                <KVRow label={isCryptoFinding ? 'Policy severity' : 'Vulnerability severity'}>
+                  <span className={`severity-pill severity-${currentFinding.severity.toLowerCase()}`}>
+                    {currentFinding.severity}
+                  </span>
                 </KVRow>
                 {(() => {
                   const p = computeFindingPriorityScore(currentFinding, policyQuery.data);
@@ -1120,6 +1131,9 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
                   {currentFinding.verificationEvidence && <KVRow label="Verification evidence">{currentFinding.verificationEvidence}</KVRow>}
                 </div>
               </Panel>
+              <Panel title="Source locations">
+                <SourceLocations value={evidencePayload.sourceLocations} />
+              </Panel>
               {typeof evidencePayload.cbomFindingId === 'string' && (
                 <Panel title="Migration">
                   <CryptoMigrationBlock cbomFindingId={evidencePayload.cbomFindingId} findingId={currentFinding.id} />
@@ -1131,9 +1145,9 @@ export function FindingDetailPage({ findingRef }: { findingRef?: string } = {}) 
               <MaliciousPackagePanel finding={currentFinding} canAttest={canMutateFinding} onClosed={setCurrentFinding}
                 onTicketCreated={() => void api.getFinding(currentFinding.id).then(setCurrentFinding)} />
             ) : isComponentFinding ? (
-              <FindingComponentRemediation finding={currentFinding} assetId={hostAssetId} />
+              <FindingComponentRemediation finding={currentFinding} assetId={hostAssetId} contextReady={!findingAssetIdentifier || resolvedAssetIdentifier === findingAssetIdentifier} />
             ) : (
-              <FixContextPanel cveId={currentFinding.vulnerabilityId} assetId={hostAssetId} />
+              <FixContextPanel cveId={currentFinding.vulnerabilityId} assetId={hostAssetId} enabled={!findingAssetIdentifier || resolvedAssetIdentifier === findingAssetIdentifier} />
             )}
 
             {isComponentFinding && <Panel title="Version / CVE exposures"><div className="table-scroll"><table className="data-table"><thead><tr><th>Version</th><th>CVE</th><th>Severity</th><th>Status</th></tr></thead><tbody>{componentExposures.map(e => <tr key={`${e.componentId}:${e.vulnerabilityId}`}><td>{e.version || '—'}</td><td><button type="button" className="btn-link" onClick={() => navigate(pathForVulnRepoView('org-cves', e.externalId))}>{e.externalId}</button></td><td>{e.severity}</td><td>{e.state}</td></tr>)}</tbody></table></div></Panel>}

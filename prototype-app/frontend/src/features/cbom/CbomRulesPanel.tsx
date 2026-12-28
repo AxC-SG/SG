@@ -12,7 +12,8 @@ export function CbomRulesPanel() {
   const isTenantAdmin = hasRole(actor, 'TENANT_ADMIN');
   const client = useQueryClient();
   const query = useQuery({ queryKey: ['cbom-rule-configuration'], queryFn: () => api.getCbomRuleConfiguration() });
-  const config = query.data;
+  const requiresBackendUpgrade = query.isSuccess && !Array.isArray(query.data?.disabledRuleIds);
+  const config = requiresBackendUpgrade ? undefined : query.data;
   const [draft, setDraft] = React.useState<CbomRuleConfigurationRequest | null>(null);
   const [preview, setPreview] = React.useState<{ key: string; result: CbomRuleImpactPreview } | null>(null);
   const [busy, setBusy] = React.useState(false);
@@ -56,8 +57,10 @@ export function CbomRulesPanel() {
         <h3>CBOM rule package</h3>
         {config && <span className="panel-caption">{config.packageId} · effective {config.effectiveVersion ?? 'unavailable'} · {titleCase(config.pinState)}</span>}
       </div>
-      <AsyncSection state={query.isPending ? 'pending' : query.isError ? 'error' : 'ready'} loadingLabel="Loading rule configuration…"
-        errorMessage="The CBOM rule configuration could not be loaded." onRetry={() => void query.refetch()} retryLabel="Retry rule configuration">
+      <AsyncSection state={query.isPending ? 'pending' : query.isError || requiresBackendUpgrade ? 'error' : 'ready'} loadingLabel="Loading rule configuration…"
+        errorMessage={requiresBackendUpgrade
+          ? 'The running backend needs an upgrade before CBOM policy settings can be viewed or changed. Your saved settings have not been changed.'
+          : 'The CBOM rule configuration could not be loaded.'} onRetry={() => void query.refetch()} retryLabel="Retry rule configuration">
         {config && draft && (
           <>
             {config.remediation && <div className={`notice ${config.pinState === 'UNSUPPORTED' ? 'error' : 'warning'}`} role="status">{config.remediation}</div>}

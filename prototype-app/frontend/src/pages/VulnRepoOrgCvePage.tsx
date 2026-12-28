@@ -167,8 +167,8 @@ export function VulnRepoOrgCvePage({
   const jvndbContextId = searchParams.get('jvndbId') ?? undefined;
   const queryClient = useQueryClient();
   const [page, setPage] = React.useState(0);
-  const [queryInput, setQueryInput] = React.useState('');
-  const [query, setQuery] = React.useState('');
+  const [queryInput, setQueryInput] = React.useState(initialCveId ?? '');
+  const [query, setQuery] = React.useState(initialCveId ?? '');
   const [evidenceFilter, setEvidenceFilter] = React.useState<'ALL' | 'VEX_BACKED' | 'RESOLVED_BY_VEX' | 'AWAITING_VEX'>('ALL');
   const [kevFilter, setKevFilter] = React.useState<'ALL' | 'KEV_ONLY' | 'NON_KEV'>('ALL');
   const [selectedRecord, setSelectedRecord] = React.useState<OrgSpecificCveExposureRecord | null>(null);

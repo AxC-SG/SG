@@ -19,6 +19,16 @@ public class BomEvaluationController {
     @PostMapping("/scope/preview") public BomEvaluationService.ScopePreview preview(@RequestBody BomEvaluationService.ScopeRequest request) { return service.preview(workspace.getWorkspace(),request); }
     @PostMapping("/scope") @ResponseStatus(HttpStatus.ACCEPTED)
     public List<BomEvaluationService.Accepted> startScope(@RequestBody BomEvaluationService.ScopeRequest request) { return service.enqueueScope(workspace.getWorkspace(),request,actors.currentActor().userId()); }
+    @GetMapping("/application/{applicationId}")
+    @PreAuthorize("hasAnyRole('SECURITY_ANALYST','INVENTORY_ADMIN','TENANT_ADMIN','CREATOR','OPERATOR','READ_ONLY_AUDITOR')")
+    public BomEvaluationService.ApplicationStatus applicationStatus(@PathVariable UUID applicationId) {
+        return service.applicationStatus(workspace.getWorkspace(),applicationId);
+    }
+    @GetMapping("/application/{applicationId}/warnings")
+    @PreAuthorize("hasAnyRole('SECURITY_ANALYST','INVENTORY_ADMIN','TENANT_ADMIN','CREATOR','OPERATOR','READ_ONLY_AUDITOR')")
+    public List<BomEvaluationService.ApplicationWarning> applicationWarnings(@PathVariable UUID applicationId) {
+        return service.applicationWarnings(workspace.getWorkspace(),applicationId);
+    }
     @GetMapping("/applications") public List<Map<String,Object>> applications() { return service.applications(workspace.getWorkspace()); }
     @GetMapping public List<Map<String,Object>> recent() { return service.recent(workspace.getWorkspace()); }
     @PostMapping("/bom/{bomId}") @ResponseStatus(HttpStatus.ACCEPTED)

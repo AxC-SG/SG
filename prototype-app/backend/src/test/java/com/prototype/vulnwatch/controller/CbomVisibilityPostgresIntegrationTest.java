@@ -6,6 +6,7 @@ import static com.prototype.vulnwatch.support.AuthRequest.authedPost;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -65,6 +66,35 @@ class CbomVisibilityPostgresIntegrationTest {
     @Autowired private TenantService tenantService;
     @Autowired private TransactionTemplate transactions;
     @Autowired private JdbcTemplate jdbc;
+
+    @Test
+    void sourceLocationsSurviveIngestAndReachComponentFindingAndExport() throws Exception {
+        ObjectNode document = (ObjectNode) objectMapper.readTree(fixture("source-locations-" + UUID.randomUUID(), false));
+        for (JsonNode component : document.path("components")) {
+            ((ObjectNode) component).putObject("evidence").putArray("occurrences")
+                    .addObject().put("location", "src/Example.java").put("line", 12).put("offset", 0);
+        }
+        String bomId = push(objectMapper.writeValueAsBytes(document));
+        awaitAssessment(bomId);drainDeltas();
+        JsonNode inventory = get("/api/bom/cbom/inventory?bomId=" + bomId);
+        JsonNode chosen = null;
+        for (JsonNode item : inventory.path("items")) if (item.path("openFindings").asInt() > 0) {chosen = item;break;}
+        assertNotNull(chosen);
+        JsonNode detail = get("/api/bom/cbom/components/" + chosen.path("id").asText());
+        JsonNode occurrence = detail.path("properties").path("sourceLocations").get(0);
+        assertEquals("src/Example.java", occurrence.path("location").asText());
+        assertEquals(12, occurrence.path("line").asInt());
+        assertEquals(0, occurrence.path("offset").asInt());
+        String findingId = detail.path("findings").get(0).path("canonical").path("id").asText();
+        JsonNode finding = get("/api/findings/" + findingId);
+        JsonNode evidence = objectMapper.readTree(finding.path("evidence").asText());
+        assertEquals(occurrence, evidence.path("sourceLocations").get(0));
+        assertEquals(bomId, evidence.path("sourceBomId").asText());
+        JsonNode exported = get("/api/bom/cbom/applications/" + chosen.path("assetId").asText() + "/cbom");
+        assertEquals("src/Example.java", exported.path("components").get(0).path("evidence").path("occurrences").get(0).path("location").asText());
+        drainDeltas();
+        assertEquals(findingId, get("/api/bom/cbom/components/" + chosen.path("id").asText()).path("findings").get(0).path("canonical").path("id").asText());
+    }
 
     @Test
     void overviewTrendsInventoryAndEvidenceDrawerReflectAnAssessedCbom() throws Exception {

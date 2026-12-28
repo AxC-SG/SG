@@ -15,12 +15,7 @@ export function componentIdentity(component: BomComponentSummaryItem): string {
   return JSON.stringify([component.ecosystem, component.packageName, component.componentId]);
 }
 
-export async function allBomComponents(): Promise<BomComponentSummaryItem[]> {
+export async function allBomComponents(applicationId?: string): Promise<BomComponentSummaryItem[]> {
   const { api } = await import('../../api/client');
-  const rows: BomComponentSummaryItem[] = [];
-  for (let page = 0; ; page++) {
-    const batch = await api.listBomComponents(page, 2000);
-    rows.push(...batch);
-    if (batch.length < 2000) return rows;
-  }
+  return api.listBomComponentSummaries(applicationId);
 }

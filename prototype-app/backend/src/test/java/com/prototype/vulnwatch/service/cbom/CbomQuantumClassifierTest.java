@@ -34,6 +34,46 @@ class CbomQuantumClassifierTest {
             "Ed25519,        -,            -,          QUANTUM_VULNERABLE",
             // Hybrid and post-quantum.
             "X25519MLKEM768, -,            -,          HYBRID",
+            // The same hybrids as other tools spell them, whichever half comes first.
+            "Kyber768-X25519,     -,       -,          HYBRID",
+            "mldsa44_ed25519,     -,       -,          HYBRID",
+            "x25519_mlkem512,     -,       -,          HYBRID",
+            "x448_mlkem768,       -,       -,          HYBRID",
+            "Ed25519-Dilithium2,  -,       -,          HYBRID",
+            "X-Wing,              -,       -,          HYBRID",
+            "P256Kyber768Draft00, -,       -,          HYBRID",
+            "p384_mlkem768,       -,       -,          HYBRID",
+            "SecP256r1MLKEM512,   -,       -,          HYBRID",
+            "p521_mlkem1024,      -,       -,          HYBRID",
+            "bp256_mlkem512,      -,       -,          HYBRID",
+            "bp512_mlkem1024,     -,       -,          HYBRID",
+            "x25519_bikel1,       -,       -,          HYBRID",
+            "x448_bikel3,         -,       -,          HYBRID",
+            "p256_bikel1,         -,       -,          HYBRID",
+            "bikel1,              -,       -,          UNKNOWN",
+            "rsa3072_mldsa44,     -,       -,          HYBRID",
+            // One half alone is not a hybrid, and digest names are not a classical half.
+            "SPHINCS+-SHA2-256f,  -,       -,          PQC",
+            "SLH-DSA-SHAKE-256s,  -,       -,          PQC",
+            "HashML-DSA-65-with-SHA512, -, -,          UNKNOWN",
+            "Dilithium3,          -,       -,          PQC",
+            // Spellings of OpenSSL providers and liboqs.
+            "slhdsasha2128s,      -,       -,          PQC",
+            "slhdsashake256f,     -,       -,          PQC",
+            "falconpadded512,     -,       -,          PQC",
+            "frodo640aes,         -,       -,          PQC",
+            "efrodo1344shake,     -,       -,          PQC",
+            "FrodoKEM-976-SHAKE,  -,       -,          PQC",
+            "p256_frodo640aes,    -,       -,          HYBRID",
+            // Candidates without a standard, and generators that name no algorithm, stay undecided.
+            "mayo1,               -,       -,          UNKNOWN",
+            "CROSSrsdp128balanced, -,      -,          UNKNOWN",
+            "PRNG,                -,       -,          UNKNOWN",
+            "NATIVEPRNG,          -,       -,          UNKNOWN",
+            "RIPEMD-128,          -,       -,          CLASSICALLY_WEAK",
+            "RIPEMD-160,          -,       -,          QUANTUM_SAFE_SYMMETRIC",
+            "Fernet,              -,       -,          QUANTUM_SAFE_SYMMETRIC",
+            "ECDH-P256,           -,       -,          QUANTUM_VULNERABLE",
             "ML-KEM-768,     -,            -,          PQC",
             "ML-DSA-87,      -,            -,          PQC",
             "SLH-DSA,        -,            -,          PQC",
@@ -57,6 +97,29 @@ class CbomQuantumClassifierTest {
         c.setKeySize(keySize);
         c.setCurve(curve);
         assertThat(CbomQuantumClassifier.classifyOwn(c, TABLE).quantumClass()).isEqualTo(expected);
+    }
+
+    @Test
+    void aHybridNameTakesTheFunctionAndFamilyOfItsPostQuantumHalf() {
+        var kem = CbomQuantumClassifier.classifyOwn(algorithm("x25519_mlkem512"), TABLE);
+        assertThat(kem.function()).isEqualTo(CbomCryptoFunctionClass.KEY_ESTABLISHMENT);
+        assertThat(kem.identity().family()).isEqualTo("Hybrid ML-KEM");
+        var signature = CbomQuantumClassifier.classifyOwn(algorithm("mldsa44_ed25519"), TABLE);
+        assertThat(signature.function()).isEqualTo(CbomCryptoFunctionClass.SIGNATURE);
+        assertThat(signature.identity().family()).isEqualTo("Hybrid ML-DSA");
+    }
+
+    @Test
+    void draftAndLatticeAlgorithmsAreNamedAsWhatTheyAre() {
+        assertThat(TABLE.resolveName("Kyber768").orElseThrow().family()).isEqualTo("Kyber (pre-standard ML-KEM)");
+        assertThat(TABLE.resolveName("Dilithium3").orElseThrow().family()).isEqualTo("Dilithium (pre-standard ML-DSA)");
+        assertThat(TABLE.resolveName("ML-KEM-768").orElseThrow().family()).isEqualTo("ML-KEM");
+        assertThat(TABLE.resolveName("X25519Kyber768Draft00").orElseThrow().family()).isEqualTo("Hybrid Kyber (pre-standard ML-KEM)");
+        assertThat(TABLE.resolveName("FrodoKEM-640-AES").orElseThrow().family()).isEqualTo("FrodoKEM");
+        assertThat(TABLE.resolveName("HQC-128").orElseThrow().family()).isEqualTo("Code-based KEM");
+        CbomComponent ripemd = algorithm("RIPEMD-128");
+        ripemd.setAlgorithmFamily("RIPEMD");
+        assertThat(CbomQuantumClassifier.classifyOwn(ripemd, TABLE).quantumClass()).isEqualTo(CbomQuantumClass.CLASSICALLY_WEAK);
     }
 
     @Test

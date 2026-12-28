@@ -24,6 +24,8 @@ public class CbomAssessmentService {
     @org.springframework.beans.factory.annotation.Autowired(required=false) public void setMirror(CbomFindingMirrorService value){mirror=value;}
     private com.prototype.vulnwatch.service.FindingDeltaQueueService deltaQueue;
     private CbomContradictionService contradictions;
+    private CbomIngestionService ingestion;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) public void setIngestion(CbomIngestionService value){ingestion=value;}
     @org.springframework.beans.factory.annotation.Autowired(required=false) public void setContradictions(CbomContradictionService value){contradictions=value;}
     @org.springframework.beans.factory.annotation.Autowired(required=false) public void setDeltaQueue(com.prototype.vulnwatch.service.FindingDeltaQueueService value){deltaQueue=value;}
 
@@ -44,6 +46,11 @@ public class CbomAssessmentService {
         Optional<CbomAssessmentRun> prior=runs.findFirstByBom_IdAndRulePackageDigestAndEvaluatorVersionAndStatusOrderByCreatedAtDesc(
                 bomId,pkg.digest(),pkg.evaluatorVersion(),"SUCCEEDED");
         if(prior.isPresent()) return response(prior.get());
+        // A rule-package rollout only queues this job, so the stored classes, findings and readiness still follow the
+        // package of the last run; they are brought to the package this run records.
+        if(ingestion!=null&&bom.getStatus()==com.prototype.vulnwatch.domain.BomStatus.ACTIVE
+                &&runs.findByTenant_IdAndBom_IdOrderByCreatedAtDesc(tenant.getId(),bomId,PageRequest.of(0,1)).stream()
+                        .anyMatch(last->!pkg.digest().equals(last.getRulePackageDigest())))ingestion.reevaluate(tenant,bom);
 
         CbomAssessmentRun run=new CbomAssessmentRun(); run.setTenant(tenant);run.setBom(bom);
         run.setArtifactChecksum(Objects.requireNonNullElse(bom.getChecksumSha256(),"unknown"));
@@ -57,14 +64,14 @@ public class CbomAssessmentService {
         for(int index=0;index<items.size();index++){
             CbomComponent component=items.get(index);
             String base="/cryptoProperties/"+index;
-            if(component.getAssetType()==null)
+            if(component.getAssetType()==null || component.getAssetType()==com.prototype.vulnwatch.domain.CbomAssetType.UNKNOWN)
                 validation.add(issue(tenant,run,"CBOM_ASSET_TYPE_UNKNOWN","WARNING",base+"/assetType","Cryptographic asset type is missing or unsupported."));
             expected++; present+=claim(tenant,run,claims,component,base+"/name",component.getName(),"Component identity is declared.");
             if(component.getAssetType()!=null) switch(component.getAssetType()){
                 case ALGORITHM,PROTOCOL -> {expected++;present+=claim(tenant,run,claims,component,base+"/primitive",component.getPrimitive(),"Cryptographic primitive is declared.");}
                 case CERTIFICATE -> {expected++;present+=claim(tenant,run,claims,component,base+"/notAfter",component.getNotAfter(),"Certificate expiry is declared.");}
                 case RELATED_CRYPTO_MATERIAL -> {expected++;present+=claim(tenant,run,claims,component,base+"/usedIn",component.getUsedIn(),"Material usage is declared.");}
-                case LIBRARY -> { }
+                case LIBRARY,UNKNOWN -> { }
             }
         }
         if(items.isEmpty()) validation.add(issue(tenant,run,"CBOM_EMPTY","ERROR","/cryptoProperties","No cryptographic assets were available for assessment."));

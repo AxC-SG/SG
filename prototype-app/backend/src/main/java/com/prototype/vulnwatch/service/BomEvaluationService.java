@@ -17,6 +17,8 @@ public class BomEvaluationService {
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.prototype.vulnwatch.automation.FindingAutomationStore findingAutomation;
     private final JdbcTemplate jdbc;
+    private final BomSourceMappingRepairService sourceMappings;
+    private final SourcePackageResolutionService sourcePackages;
     private final BomIngestionRecordRepository boms;
     private final FindingComponentRecomputeService software;
     private final RiskPolicyService riskPolicies;
@@ -30,7 +32,8 @@ public class BomEvaluationService {
     public BomEvaluationService(JdbcTemplate jdbc, BomIngestionRecordRepository boms,
             FindingComponentRecomputeService software, RiskPolicyService riskPolicies, CbomIngestionService crypto,
             AiBomCorrelationReconciler ai, PlatformTransactionManager manager,
-            com.prototype.vulnwatch.service.cbom.CbomRulePackageService rulePackages) {
+            com.prototype.vulnwatch.service.cbom.CbomRulePackageService rulePackages, BomSourceMappingRepairService sourceMappings, SourcePackageResolutionService sourcePackages) {
+        this.sourceMappings=sourceMappings;this.sourcePackages=sourcePackages;
         this.jdbc=jdbc; this.boms=boms; this.software=software; this.riskPolicies=riskPolicies; this.crypto=crypto; this.ai=ai; this.rulePackages=rulePackages;
         this.tx=new TransactionTemplate(manager);
         this.tx.setTimeout(120);
@@ -53,27 +56,34 @@ public class BomEvaluationService {
     private Accepted enqueue(Tenant tenant,UUID bomId,String requestedMode,String actor,String trigger,UUID component) {
         String mode=mode(requestedMode);
         return tx.execute(status -> {
-            activeBom(tenant,bomId);
+            var sourceBom=activeBom(tenant,bomId);
             // Serialize enqueue with worker/cancellation for this document. A second request returns its active job.
             jdbc.queryForObject("select pg_advisory_xact_lock(hashtextextended(?,0))",Object.class,tenant.getId()+":"+bomId);
             var existing=jdbc.queryForList("select id,scope_component_id from bom_evaluation_jobs where tenant_id=? and bom_id=? and status in ('QUEUED','RUNNING')",tenant.getId(),bomId);
             if(!existing.isEmpty()) {
                 if(!Objects.equals(component,existing.get(0).get("scope_component_id"))) throw new ResponseStatusException(HttpStatus.CONFLICT,"An evaluation with a different component scope is already active for this BOM");
+                crypto.refreshSoftwareReadiness(tenant,sourceBom.getAssetId());
                 return new Accepted((UUID)existing.get(0).get("id"),bomId);
             }
+            // Refresh catalog-based PQC evidence even for SBOM-only apps; queued vulnerability work is separate.
+            crypto.refreshSoftwareReadiness(tenant,sourceBom.getAssetId());
+            int repaired=component==null ? sourceMappings.repairExactMappings(tenant,bomId) : 0;
             riskPolicies.getOrCreate(tenant);
             UUID id=UUID.randomUUID();
             jdbc.update("insert into bom_evaluation_jobs(id,tenant_id,bom_id,mode,status,requested_by,trigger_kind,context_fingerprint,scope_component_id) values(?,?,?,?,'QUEUED',?,?,?,?)",
                     id,tenant.getId(),bomId,mode,actor==null?"system":actor,trigger,context(tenant),component);
+            if(repaired>0) event(tenant,id,"INFO","SOURCE_MAPPINGS_REPAIRED",repaired+" source mappings repaired using exact same-application package URLs.");
             // Use persisted source contributions; never correlate an unrelated application by package name.
             jdbc.update("""
                 insert into bom_evaluation_items(tenant_id,job_id,unit_kind,unit_id,input_fingerprint)
                 select distinct ?,?,'SOFTWARE',c.id,%s
-                from inventory_components c where c.tenant_id=? and c.component_status='ACTIVE' and (
+                from inventory_components c where c.tenant_id=?
+                    and c.asset_id=(select asset_id from bom_ingestion_records where id=? and tenant_id=c.tenant_id)
+                    and c.component_status='ACTIVE' and (
                     c.sbom_upload_id=(select sbom_upload_id from bom_ingestion_records where id=? and tenant_id=?)
                     or exists(select 1 from bom_component_contributions x where x.tenant_id=? and x.bom_id=?
                         and x.inventory_component_id=c.id and x.contribution_state='SUPPORTED'))
-                """.formatted(BomCorrelationStatus.fingerprintSql("c")),tenant.getId(),id,tenant.getId(),bomId,tenant.getId(),tenant.getId(),bomId);
+                """.formatted(BomCorrelationStatus.fingerprintSql("c")),tenant.getId(),id,tenant.getId(),bomId,bomId,tenant.getId(),tenant.getId(),bomId);
             jdbc.update("""
                 insert into bom_evaluation_items(tenant_id,job_id,unit_kind,unit_id,input_fingerprint)
                 select ?,?,'CRYPTO',id,component_fingerprint from cbom_components
@@ -86,10 +96,13 @@ public class BomEvaluationService {
                 """,tenant.getId(),id,tenant.getId(),bomId);
             if(component!=null) jdbc.update("""
                 delete from bom_evaluation_items i where i.job_id=? and not (
-                    (i.unit_kind='SOFTWARE' and (i.unit_id=? or exists(select 1 from bom_component_contributions x where x.tenant_id=i.tenant_id and x.bom_component_id=? and x.inventory_component_id=i.unit_id and x.contribution_state='SUPPORTED')))
+                    (i.unit_kind='SOFTWARE' and (i.unit_id=? or exists(select 1 from bom_components selected
+                        where selected.tenant_id=i.tenant_id and selected.id=?
+                        and selected.bom_id=(select bom_id from bom_evaluation_jobs where id=i.job_id and tenant_id=i.tenant_id)
+                        and i.unit_id in (%s))))
                     or (i.unit_kind='CRYPTO' and i.unit_id=?)
                     or (i.unit_kind='AI' and (i.unit_id=? or exists(select 1 from ai_bom_declared_resources r where r.tenant_id=i.tenant_id and r.id=i.unit_id and r.bom_component_id=?))))
-                """,id,component,component,component,component,component);
+                """.formatted(BomSourceOccurrenceMapping.inventoryIdsSql("selected")),id,component,component,component,component,component);
             if(!"ALL".equals(mode)) {
                 int skipped=jdbc.update("""
                     update bom_evaluation_items i set status='SKIPPED',outcome='UNCHANGED',evaluated_at=clock_timestamp()
@@ -106,11 +119,10 @@ public class BomEvaluationService {
             }
             // Unmapped document entries are evidence gaps, not clean security evaluations.
             Integer gaps=jdbc.queryForObject("""
-                select count(*) from bom_components c where c.tenant_id=? and c.bom_id=? and c.is_active=true and (?::uuid is null or c.id=?::uuid)
-                and not exists(select 1 from bom_component_contributions x where x.tenant_id=c.tenant_id
-                    and x.bom_component_id=c.id and x.contribution_state='SUPPORTED')
+                select count(*) from bom_components c where c.tenant_id=? and c.bom_id=? and c.is_active=true and %s and (?::uuid is null or c.id=?::uuid)
+                and not (%s)
                 and not exists(select 1 from ai_bom_declared_resources r where r.tenant_id=c.tenant_id and r.bom_component_id=c.id)
-                """,Integer.class,tenant.getId(),bomId,component,component);
+                """.formatted(BomComponentCategorizationService.softwareTypeSql("c"),BomSourceOccurrenceMapping.supportedSql("c")),Integer.class,tenant.getId(),bomId,component,component);
             jdbc.update("update bom_evaluation_jobs set total=(select count(*) from bom_evaluation_items where job_id=?),warnings=? where id=?",id,gaps,id);
             event(tenant,id,"INFO","QUEUED","Evaluation queued; source evidence and analyst decisions are preserved.");
             if(gaps!=null && gaps>0) event(tenant,id,"WARNING","UNMAPPED_COMPONENTS",gaps+" document entries have no resolved inventory identity; applicability remains unknown.");
@@ -155,8 +167,8 @@ public class BomEvaluationService {
         if("COMPONENT".equals(request.scope()) && request.targetId()!=null) return jdbc.queryForList("""
             select distinct b.id from bom_ingestion_records b where b.tenant_id=? and b.status='ACTIVE' and (
                 exists(select 1 from bom_components c where c.bom_id=b.id and c.tenant_id=b.tenant_id and c.id=?)
-                or exists(select 1 from bom_component_contributions x where x.bom_id=b.id and x.tenant_id=b.tenant_id and x.inventory_component_id=? and x.contribution_state='SUPPORTED')
-                or exists(select 1 from inventory_components c where c.sbom_upload_id=b.sbom_upload_id and c.tenant_id=b.tenant_id and c.id=?)
+                or exists(select 1 from bom_component_contributions x join inventory_components owned on owned.id=x.inventory_component_id and owned.tenant_id=x.tenant_id and owned.asset_id=b.asset_id where x.bom_id=b.id and x.tenant_id=b.tenant_id and x.source_id=b.source_id and x.inventory_component_id=? and x.contribution_state='SUPPORTED')
+                or exists(select 1 from inventory_components c where c.sbom_upload_id=b.sbom_upload_id and c.tenant_id=b.tenant_id and c.asset_id=b.asset_id and c.id=?)
                 or exists(select 1 from cbom_components c where c.source_bom_id=b.id and c.tenant_id=b.tenant_id and c.id=?)) order by b.id limit 101
             """,UUID.class,tenant.getId(),request.targetId(),request.targetId(),request.targetId(),request.targetId());
         if("TENANT".equals(request.scope())) return jdbc.queryForList("select id from bom_ingestion_records where tenant_id=? and status='ACTIVE' order by id limit 101",UUID.class,tenant.getId());
@@ -167,6 +179,81 @@ public class BomEvaluationService {
     public List<Map<String,Object>> applications(Tenant tenant) {
         return jdbc.queryForList("select distinct a.id,a.name from assets a join bom_ingestion_records b on b.asset_id=a.id and b.tenant_id=a.tenant_id where a.tenant_id=? and b.status='ACTIVE' order by a.name,a.id limit 1000",tenant.getId());
     }
+    public record ApplicationStatus(int activeBomCount,List<Map<String,Object>> jobs,String lastAssessedAt) { }
+    public ApplicationStatus applicationStatus(Tenant tenant,UUID applicationId) {
+        Integer exists=jdbc.queryForObject("select count(*) from assets where tenant_id=? and id=? and type='APPLICATION'",Integer.class,tenant.getId(),applicationId);
+        if(exists==null || exists==0) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Application not found");
+        var ids=jdbc.queryForList("select id from bom_ingestion_records where tenant_id=? and asset_id=? and status='ACTIVE'",UUID.class,tenant.getId(),applicationId);
+        var jobs=jdbc.queryForList("""
+            select distinct on (j.bom_id) j.id,j.bom_id,j.scope_component_id,j.mode,j.status,j.phase,j.failure_code,
+                j.total,j.processed,j.warnings,j.attempts,j.findings_created,j.findings_updated,
+                j.created_at,j.updated_at,j.started_at,j.completed_at
+            from bom_evaluation_jobs j join bom_ingestion_records b on b.id=j.bom_id and b.tenant_id=j.tenant_id
+            where j.tenant_id=? and b.asset_id=? and b.status='ACTIVE' and j.scope_component_id is null
+            order by j.bom_id,j.created_at desc,j.id desc
+            """,tenant.getId(),applicationId);
+        // A partial or component-only evaluation must not claim full application coverage.
+        var completed=jdbc.queryForList("""
+            select max(j.completed_at) as completed_at from bom_evaluation_jobs j
+            join bom_ingestion_records b on b.id=j.bom_id and b.tenant_id=j.tenant_id
+            where j.tenant_id=? and b.asset_id=? and b.status='ACTIVE' and j.scope_component_id is null
+                and j.mode='ALL' and j.status='SUCCEEDED' and j.completed_at is not null
+            group by j.bom_id
+            """,tenant.getId(),applicationId);
+        String last=null;
+        if(!ids.isEmpty() && completed.size()==ids.size()) {
+            last=completed.stream().map(row -> ((java.sql.Timestamp)row.get("completed_at")).toInstant())
+                .min(java.time.Instant::compareTo).orElseThrow().toString();
+        }
+        return new ApplicationStatus(ids.size(),jobs,last);
+    }
+
+    public record ApplicationWarning(String component,String version,String identity,String reasonCode,
+                                     String reason,List<String> bomTypes,long occurrences) { }
+    public List<ApplicationWarning> applicationWarnings(Tenant tenant,UUID applicationId) {
+        applicationStatus(tenant,applicationId); // Validate workspace ownership before exposing component evidence.
+        var rows=jdbc.queryForList("""
+            with latest as (
+                select distinct on (j.bom_id) j.id,j.bom_id,b.bom_type
+                from bom_evaluation_jobs j join bom_ingestion_records b on b.id=j.bom_id and b.tenant_id=j.tenant_id
+                where j.tenant_id=? and b.asset_id=? and b.status='ACTIVE' and j.scope_component_id is null
+                order by j.bom_id,j.created_at desc,j.id desc
+            ), warnings as (
+                select c.name,c.version,coalesce(nullif(c.purl,''),nullif(c.cpe,''),
+                    concat('document:',c.group_name,':',c.name,':',c.version)) as identity,
+                    'UNMAPPED_COMPONENTS' as reason_code,l.bom_type
+                from latest l join bom_components c on c.bom_id=l.bom_id and c.tenant_id=?
+                where c.is_active=true and %s
+                    and exists(select 1 from bom_evaluation_events e where e.job_id=l.id and e.tenant_id=c.tenant_id and e.code='UNMAPPED_COMPONENTS')
+                    and not (%s)
+                    and not exists(select 1 from ai_bom_declared_resources r where r.tenant_id=c.tenant_id and r.bom_component_id=c.id)
+                union all
+                select coalesce(c.package_name,a.name,k.name,'Unavailable component'),
+                    coalesce(c.version,a.version,k.library_version),
+                    coalesce(nullif(c.purl,''),a.identity_value,k.component_fingerprint,concat(i.unit_kind,':',i.unit_id)),
+                    case when i.outcome='NOT_EVALUATED' then 'NOT_EVALUATED' else 'UNKNOWN_APPLICABILITY' end,l.bom_type
+                from latest l join bom_evaluation_items i on i.job_id=l.id and i.tenant_id=?
+                left join inventory_components c on i.unit_kind='SOFTWARE' and c.id=i.unit_id and c.tenant_id=i.tenant_id
+                left join ai_bom_declared_resources a on i.unit_kind='AI' and a.id=i.unit_id and a.tenant_id=i.tenant_id
+                left join cbom_components k on i.unit_kind='CRYPTO' and k.id=i.unit_id and k.tenant_id=i.tenant_id
+                where i.outcome in ('UNKNOWN','NOT_EVALUATED')
+            )
+            select min(name) as name,version,identity,reason_code,
+                string_agg(distinct bom_type,',' order by bom_type) as bom_types,count(*) as occurrences
+            from warnings group by identity,version,reason_code order by min(name),version,identity,reason_code
+            """.formatted(BomComponentCategorizationService.softwareTypeSql("c"),BomSourceOccurrenceMapping.supportedSql("c")),tenant.getId(),applicationId,tenant.getId(),tenant.getId());
+        return rows.stream().map(row -> {
+            String code=(String)row.get("reason_code");
+            String reason=switch(code) {
+                case "UNMAPPED_COMPONENTS" -> "Document entry has no resolved inventory identity.";
+                case "NOT_EVALUATED" -> "Evaluation was not performed for this component.";
+                default -> "Applicability could not be determined conclusively from available identity or vulnerability evidence.";
+            };
+            return new ApplicationWarning((String)row.get("name"),(String)row.get("version"),(String)row.get("identity"),code,reason,
+                List.of(((String)row.get("bom_types")).split(",")),((Number)row.get("occurrences")).longValue());
+        }).toList();
+    }
+
     public List<Map<String,Object>> recent(Tenant tenant) {
         return jdbc.queryForList("select id,bom_id,scope_component_id,mode,status,phase,failure_code,total,processed,warnings,attempts,findings_created,findings_updated,created_at,updated_at,started_at,completed_at from bom_evaluation_jobs where tenant_id=? order by created_at desc,id limit 100",tenant.getId());
     }
@@ -300,6 +387,13 @@ public class BomEvaluationService {
                 if(!items.isEmpty()) event(tenant,id,"SUCCESS","BATCH_COMMITTED",items.size()+" work units evaluated; checkpoint saved.");
                 Integer pending=jdbc.queryForObject("select count(*) from bom_evaluation_items where job_id=? and status='PENDING'",Integer.class,id);
                 if(pending!=null && pending==0) {
+                    var resolved=sourcePackages.resolveCompletedSources(tenant,id);
+                    if(!resolved.isEmpty()) {
+                        jdbc.update("update bom_evaluation_jobs set warnings=greatest(0,warnings-?) where tenant_id=? and id=?",resolved.size(),tenant.getId(),id);
+                        for(var source:resolved) event(tenant,id,"INFO","SOURCE_PACKAGE_RESOLVED",
+                            "Source component "+source.componentId()+" belongs to "+source.owningPackage()+"; "+source.dependencies()+" retained BOM dependency identities were evaluated. Dependency findings are retained; this is not a source-code security clearance.");
+                    }
+                    crypto.refreshSoftwareReadiness(tenant,bom.getAssetId());
                     jdbc.update("update bom_evaluation_jobs set status='SUCCEEDED',phase='COMPLETED',completed_at=clock_timestamp(),updated_at=clock_timestamp() where id=?",id);
                     event(tenant,id,"SUCCESS","COMPLETED","Evaluation completed. Unknown applicability and evidence gaps are not a clean security result.");
                     if(findingAutomation!=null)findingAutomation.triggered(tenant,com.prototype.vulnwatch.automation.FindingAutomationPolicy.Trigger.SBOM_EVALUATED);

@@ -30,6 +30,10 @@ public class CbomRelationshipExtractor {
     public static final String CERTIFIES_KEY = "CERTIFIES_KEY";
     public static final String APPLICATION_USES = "APPLICATION_USES";
     public static final String PROVIDES = "PROVIDES";
+    /** Asset to component: the CBOM shows only that a library provides the component, not that the application uses it. */
+    public static final String LIBRARY_CAPABILITY = "LIBRARY_CAPABILITY";
+    /** Hybrid algorithm to component: the CBOM shows the component only as one half of that hybrid. */
+    public static final String HYBRID_PART = "HYBRID_PART";
 
     private final ObjectMapper mapper;
     public CbomRelationshipExtractor(ObjectMapper mapper){this.mapper=mapper;}
@@ -74,6 +78,50 @@ public class CbomRelationshipExtractor {
             String sourceRef=source.getAttribute("ref");for(Node child=source.getFirstChild();child!=null;child=child.getNextSibling())if(child instanceof Element target&&"dependency".equals(target.getLocalName())){
                 String targetRef=target.getAttribute("ref");if(!sourceRef.isBlank()&&!targetRef.isBlank())result.add(new DeclaredRelationship(sourceRef,targetRef,DEPENDS_ON,"Declared by CycloneDX dependency graph"));}}
         return result;
+    }
+
+    /**
+     * The cryptographic assets a document shows only as library capability: a library {@code provides} them and nothing
+     * that is itself used refers to them. An asset counts as used when anything other than another cryptographic asset
+     * depends on it, when a used asset refers to it, or when nothing in the document refers to it at all.
+     */
+    static Set<String> capabilityOnly(Set<String> assetRefs, List<DeclaredRelationship> relationships) {
+        Set<String> provided = new HashSet<>(), referenced = new HashSet<>(), used = new HashSet<>();
+        Map<String, List<String>> targets = new HashMap<>();
+        for (DeclaredRelationship edge : relationships) {
+            if (!assetRefs.contains(edge.targetRef()) || edge.targetRef().equals(edge.sourceRef())) continue;
+            if (PROVIDES.equals(edge.relationshipType())) provided.add(edge.targetRef());
+            else if (!assetRefs.contains(edge.sourceRef())) used.add(edge.targetRef());
+            else {
+                referenced.add(edge.targetRef());
+                targets.computeIfAbsent(edge.sourceRef(), key -> new ArrayList<>()).add(edge.targetRef());
+            }
+        }
+        if (provided.isEmpty()) return Set.of();
+        for (String ref : assetRefs) if (!provided.contains(ref) && !referenced.contains(ref)) used.add(ref);
+        Deque<String> open = new ArrayDeque<>(used);
+        while (!open.isEmpty()) for (String target : targets.getOrDefault(open.pop(), List.of())) if (used.add(target)) open.push(target);
+        Set<String> result = new HashSet<>(assetRefs);
+        result.removeAll(used);
+        return result;
+    }
+
+    /**
+     * Assets that a document refers to only from hybrid algorithms, each with one of those hybrids. An asset that
+     * anything else depends on (the application, a protocol, a key) is used in its own right and is not listed.
+     */
+    static Map<String, String> hybridParts(Set<String> assetRefs, Set<String> hybridRefs, List<DeclaredRelationship> relationships) {
+        Map<String, String> parts = new HashMap<>();
+        Set<String> elsewhere = new HashSet<>();
+        for (DeclaredRelationship edge : relationships) {
+            String target = edge.targetRef();
+            if (!assetRefs.contains(target) || target.equals(edge.sourceRef()) || PROVIDES.equals(edge.relationshipType())) continue;
+            if (hybridRefs.contains(edge.sourceRef())) parts.putIfAbsent(target, edge.sourceRef());
+            else elsewhere.add(target);
+        }
+        parts.keySet().removeAll(elsewhere);
+        parts.keySet().removeAll(hybridRefs);
+        return parts;
     }
 
     private static void add(Set<DeclaredRelationship> out,String source,String target,String type,String summary){

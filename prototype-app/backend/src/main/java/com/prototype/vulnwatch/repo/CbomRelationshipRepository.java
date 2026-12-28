@@ -12,11 +12,11 @@ import org.springframework.data.repository.query.Param;
 public interface CbomRelationshipRepository extends JpaRepository<CbomRelationship, UUID> {
     @Modifying
     void deleteBySourceBom_Id(UUID sourceBomId);
-    /** Component-to-component relationships one CBOM document declares, for classification. */
+    /** Component-to-component relationships one CBOM document declares, and what its libraries merely offer, for evaluation. */
     @Query("""
             select r from CbomRelationship r
             where r.tenant.id = :tenantId and r.sourceBom.id = :sourceBomId
-              and r.sourceType = 'COMPONENT' and r.targetType = 'COMPONENT'
+              and r.targetType = 'COMPONENT' and (r.sourceType = 'COMPONENT' or r.relationshipType = 'LIBRARY_CAPABILITY')
             order by r.id
             """)
     List<CbomRelationship> findComponentEdges(@Param("tenantId") UUID tenantId, @Param("sourceBomId") UUID sourceBomId);

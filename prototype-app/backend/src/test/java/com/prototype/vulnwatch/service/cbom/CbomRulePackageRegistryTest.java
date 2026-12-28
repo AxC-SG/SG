@@ -21,8 +21,10 @@ class CbomRulePackageRegistryTest {
     @Test
     void packagedBaselineIsPackageTwoWithItsIdentityTableAndSeverityMatrix() {
         var production = new CbomRulePackageRegistry(MAPPER, "classpath:cbom-rules/index.json", "");
-        assertThat(production.all()).extracting(CbomRulePackageRegistry.RulePackage::version).containsExactly("2.0.0");
-        var baseline = production.find("scoutgrid-baseline", "2.0.0").orElseThrow();
+        assertThat(production.all()).extracting(CbomRulePackageRegistry.RulePackage::version).containsExactly("2.0.0", "2.1.0");
+        assertThat(production.generalDefault("scoutgrid-baseline", Instant.parse("2027-01-01T00:00:00Z")).orElseThrow().version()).isEqualTo("2.1.0");
+        var baseline = production.find("scoutgrid-baseline", "2.1.0").orElseThrow();
+        assertThat(baseline.rules()).isEqualTo(production.find("scoutgrid-baseline", "2.0.0").orElseThrow().rules());
         assertThat(baseline.evaluatorMajor()).isEqualTo(2);
         assertThat(baseline.stage()).isEqualTo(CbomRulePackageRegistry.Stage.GENERAL);
         assertThat(baseline.mandatoryRuleIds()).contains("CBOM-WEAK-ALGORITHM", "CBOM-WEAK-KEY", "CBOM-QUANTUM-VULNERABLE")

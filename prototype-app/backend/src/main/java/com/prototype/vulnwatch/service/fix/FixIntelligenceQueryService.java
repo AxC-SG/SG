@@ -58,6 +58,16 @@ public class FixIntelligenceQueryService {
                 and a.status in ('INSTALLED', 'APPLIED')) as remediated
             """;
 
+    /** A single scan preserves distinct coverage counts and the provider-row detail total. */
+    private static final String COVERAGE_JOIN = """
+            left join lateral (
+                select count(*) as asset_total,
+                       count(distinct a.asset_id) filter (where a.status not in ('NOT_APPLICABLE', 'SUPERSEDED')) as applicable,
+                       count(distinct a.asset_id) filter (where a.status in ('INSTALLED', 'APPLIED')) as remediated
+                from fix_assets a where a.fix_id = f.id and a.tenant_id = f.tenant_id
+            ) coverage on true
+            """;
+
     private static final String HIGH_PRIORITY = """
             f.severity in ('CRITICAL', 'HIGH')
             and (exists (select 1 from fix_record_cves c join platform.vulnerabilities v on v.external_id = c.cve_id
@@ -77,15 +87,27 @@ public class FixIntelligenceQueryService {
     @Transactional(readOnly = true)
     public FixSummaryResponse summary(Tenant tenant, String view) {
         MapSqlParameterSource params = base(tenant, view);
-        String where = " where f.tenant_id = :tenantId and f.fix_type in (:types) and f.status <> 'RETIRED' ";
-        long total = count("select count(*) from fix_records f" + where, params);
-        long critical = count("select count(*) from fix_records f" + where + " and f.severity = 'CRITICAL'", params);
-        long highPriority = count("select count(*) from fix_records f" + where + " and " + HIGH_PRIORITY, params);
-        List<FixSummaryResponse.Bucket> severity = buckets(
-                "select coalesce(f.severity, 'UNKNOWN') as k, count(*) as n from fix_records f" + where + " group by 1", params, total);
-        List<FixSummaryResponse.Bucket> ecosystems = buckets(
-                "select coalesce(f.ecosystem, 'CROSS_PLATFORM') as k, count(*) as n from fix_records f" + where + " group by 1", params, total);
-        return new FixSummaryResponse(total, critical, highPriority, ecosystems.size(), severity, ecosystems);
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                with scoped as materialized (
+                    select f.severity, f.ecosystem,
+                """ + "(" + HIGH_PRIORITY + ") as high_priority from fix_records f " + """
+                    where f.tenant_id=:tenantId and f.fix_type in (:types) and f.status <> 'RETIRED'
+                )
+                select case when grouping(severity)=0 then 'SEVERITY'
+                            when grouping(ecosystem)=0 then 'ECOSYSTEM' else 'TOTAL' end as kind,
+                       case when grouping(severity)=0 then coalesce(severity,'UNKNOWN')
+                            when grouping(ecosystem)=0 then coalesce(ecosystem,'CROSS_PLATFORM') end as key,
+                       count(*) as total,
+                       count(*) filter (where severity='CRITICAL') as critical,
+                       count(*) filter (where high_priority) as high_priority
+                from scoped group by grouping sets ((), (severity), (ecosystem))
+                """, params);
+        Map<String, Object> totals = rows.stream().filter(row -> "TOTAL".equals(row.get("kind"))).findFirst().orElseThrow();
+        long total = ((Number) totals.get("total")).longValue();
+        List<FixSummaryResponse.Bucket> severity = summaryBuckets(rows, "SEVERITY", total);
+        List<FixSummaryResponse.Bucket> ecosystems = summaryBuckets(rows, "ECOSYSTEM", total);
+        return new FixSummaryResponse(total, ((Number) totals.get("critical")).longValue(),
+                ((Number) totals.get("high_priority")).longValue(), ecosystems.size(), severity, ecosystems);
     }
 
     @Transactional(readOnly = true)
@@ -128,17 +150,22 @@ public class FixIntelligenceQueryService {
         }
         long total = count("select count(*) from fix_records f" + where, params);
         params.addValue("limit", safeSize).addValue("offset", (long) safePage * safeSize);
+        String order = " order by case f.severity when 'CRITICAL' then 0 when 'HIGH' then 1 when 'MEDIUM' then 2 when 'LOW' then 3 else 4 end, f.updated_at desc, f.id ";
         List<FixListItemResponse> items = jdbc.query("""
-                select f.id, f.external_key, coalesce(f.title, f.summary) as title, f.fix_type, f.severity, f.ecosystem,
+                with page as materialized (
+                    select f.id, f.tenant_id, f.external_key, coalesce(f.title, f.summary) as title,
+                           f.fix_type, f.severity, f.ecosystem, f.status, f.recommendation_source, f.updated_at
+                    from fix_records f
+                """ + where
+                + order + " limit :limit offset :offset) " + """
+                select f.id, f.external_key, f.title, f.fix_type, f.severity, f.ecosystem,
                        f.status, f.recommendation_source, f.updated_at,
                        array(select distinct p.provider from fix_patch_details p
                               where p.fix_id = f.id and p.tenant_id = f.tenant_id order by 1) as providers,
                        (select count(*) from fix_record_cves c where c.fix_id = f.id and c.tenant_id = f.tenant_id) as cve_count,
-                """ + COVERAGE + " from fix_records f" + where + """
-                 order by case f.severity when 'CRITICAL' then 0 when 'HIGH' then 1 when 'MEDIUM' then 2
-                                          when 'LOW' then 3 else 4 end, f.updated_at desc, f.id
-                 limit :limit offset :offset
-                """, params, (rs, row) -> listItem(rs));
+                       coverage.applicable, coverage.remediated
+                from page f
+                """ + COVERAGE_JOIN + order, params, (rs, row) -> listItem(rs));
         int pages = (int) ((total + safeSize - 1) / safeSize);
         return new FixListPageResponse(items, safePage, safeSize, total, pages);
     }
@@ -148,12 +175,10 @@ public class FixIntelligenceQueryService {
         MapSqlParameterSource params = new MapSqlParameterSource("tenantId", tenant.getId()).addValue("fixId", fixId);
         List<FixDetailResponse> found = jdbc.query("""
                 select f.*, cd.control_type, cd.scope_description, cd.verification_method, cd.residual_risk,
-                       (select count(*) from fix_assets a where a.fix_id = f.id and a.tenant_id = f.tenant_id) as asset_total,
-                """ + COVERAGE + """
+                       coverage.asset_total, coverage.applicable, coverage.remediated
                   from fix_records f
                   left join fix_control_details cd on cd.fix_id = f.id and cd.tenant_id = f.tenant_id
-                 where f.id = :fixId and f.tenant_id = :tenantId
-                """, params, (rs, row) -> detailRow(rs, params));
+                """ + COVERAGE_JOIN + " where f.id = :fixId and f.tenant_id = :tenantId ", params, (rs, row) -> detailRow(rs, params));
         if (found.isEmpty()) {
             throw new ResponseStatusException(NOT_FOUND, "Fix not found");
         }
@@ -170,16 +195,46 @@ public class FixIntelligenceQueryService {
         if (cve != null && !cve.matches("^CVE-\\d{4}-\\d{4,}$")) {
             throw new ResponseStatusException(BAD_REQUEST, "Invalid CVE id");
         }
+        return contextItems(tenant, cve == null ? List.of() : List.of(cve), assetId, false);
+    }
+
+    /** One read for grouped findings, preserving the existing 100-fix limit for each CVE. */
+    @Transactional(readOnly = true)
+    public FixContextResponse contextBatch(Tenant tenant, List<String> cveIds, UUID assetId) {
+        if (cveIds == null || cveIds.isEmpty() || cveIds.size() > 100)
+            throw new ResponseStatusException(BAD_REQUEST, "Supply 1 to 100 CVE ids");
+        var normalized = cveIds.stream().map(id -> id == null ? "" : id.trim().toUpperCase(Locale.ROOT)).distinct().sorted().toList();
+        if (normalized.stream().anyMatch(id -> !id.matches("^CVE-\\d{4}-\\d{4,}$")))
+            throw new ResponseStatusException(BAD_REQUEST, "Invalid CVE id");
+        return contextItems(tenant, normalized, assetId, true);
+    }
+
+    private FixContextResponse contextItems(Tenant tenant, List<String> cves, UUID assetId, boolean batch) {
+        String cve = cves.size() == 1 ? cves.get(0) : null;
         MapSqlParameterSource params = new MapSqlParameterSource("tenantId", tenant.getId())
-                .addValue("cveId", cve).addValue("assetId", assetId == null ? null : assetId.toString());
+                .addValue("cveId", cve).addValue("cveIds", cves).addValue("assetId", assetId == null ? null : assetId.toString());
         StringBuilder where = new StringBuilder(" where f.tenant_id = :tenantId and f.status not in ('RETIRED', 'DRAFT') ");
-        if (cve != null) {
-            where.append(" and exists (select 1 from fix_record_cves c where c.fix_id = f.id and c.tenant_id = f.tenant_id and c.cve_id = :cveId) ");
-        }
         if (assetId != null) {
             where.append(" and exists (select 1 from fix_assets a where a.fix_id = f.id and a.tenant_id = f.tenant_id and a.asset_id = cast(:assetId as uuid)) ");
         }
-        List<FixContextResponse.Item> items = jdbc.query("""
+        String prefix = "";
+        if (batch) {
+            prefix = """
+                    with candidates as (
+                        select distinct f.id, c.cve_id, f.severity, f.updated_at
+                        from fix_records f join fix_record_cves c on c.fix_id=f.id and c.tenant_id=f.tenant_id
+                    """ + where + " and c.cve_id in (:cveIds) " + """
+                    ), ranked as (
+                        select id, row_number() over (partition by cve_id order by
+                            case severity when 'CRITICAL' then 0 when 'HIGH' then 1 when 'MEDIUM' then 2 else 3 end,
+                            updated_at desc) as position from candidates
+                    )
+                    """;
+            where.append(" and f.id in (select id from ranked where position <= 100) ");
+        } else if (cve != null) {
+            where.append(" and exists (select 1 from fix_record_cves c where c.fix_id = f.id and c.tenant_id = f.tenant_id and c.cve_id = :cveId) ");
+        }
+        List<FixContextResponse.Item> items = jdbc.query(prefix + """
                 select f.id, f.external_key, coalesce(f.title, f.summary) as title, f.fix_type, f.status, f.severity,
                        array(select c.cve_id from fix_record_cves c where c.fix_id = f.id and c.tenant_id = f.tenant_id
                               order by c.cve_id limit 20) as cves,
@@ -193,8 +248,7 @@ public class FixIntelligenceQueryService {
                          order by a.last_reported_at desc limit 1) st on true
                 """ + where + """
                  order by case f.severity when 'CRITICAL' then 0 when 'HIGH' then 1 when 'MEDIUM' then 2 else 3 end, f.updated_at desc
-                 limit 100
-                """, params, (rs, row) -> new FixContextResponse.Item(
+                """ + (batch ? "" : " limit 100"), params, (rs, row) -> new FixContextResponse.Item(
                 rs.getObject("id", UUID.class),
                 displayId(rs.getString("external_key"), rs.getObject("id", UUID.class)),
                 rs.getString("title"),
@@ -336,11 +390,12 @@ public class FixIntelligenceQueryService {
         return value == null ? 0 : value;
     }
 
-    private List<FixSummaryResponse.Bucket> buckets(String sql, MapSqlParameterSource params, long total) {
-        List<FixSummaryResponse.Bucket> result = new ArrayList<>(jdbc.query(sql, params,
-                (rs, row) -> new FixSummaryResponse.Bucket(rs.getString("k"), rs.getLong("n"), percent(rs.getLong("n"), total))));
-        result.sort((a, b) -> Long.compare(b.count(), a.count()));
-        return result;
+    private List<FixSummaryResponse.Bucket> summaryBuckets(List<Map<String, Object>> rows, String kind, long total) {
+        return rows.stream().filter(row -> kind.equals(row.get("kind")))
+                .map(row -> new FixSummaryResponse.Bucket((String) row.get("key"),
+                        ((Number) row.get("total")).longValue(), percent(((Number) row.get("total")).longValue(), total)))
+                .sorted(java.util.Comparator.comparingLong(FixSummaryResponse.Bucket::count).reversed()
+                        .thenComparing(FixSummaryResponse.Bucket::key)).toList();
     }
 
     static int percent(long count, long total) {

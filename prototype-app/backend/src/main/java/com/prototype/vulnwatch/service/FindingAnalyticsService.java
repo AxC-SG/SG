@@ -45,7 +45,7 @@ public class FindingAnalyticsService {
                 .filter(FindingListProjectionService.ProjectionRecord::isOpen)
                 .filter(row -> row.assigneePrincipalId() == null)
                 .count();
-        FindingBacklogHealthResponse backlog = getBacklogHealth(tenant, filter);
+        FindingBacklogHealthResponse backlog = backlogHealth(rows);
         return new FindingSummaryResponse(
                 openCount,
                 criticalOpenCount,
@@ -86,7 +86,10 @@ public class FindingAnalyticsService {
     }
 
     public FindingBacklogHealthResponse getBacklogHealth(Tenant tenant, FindingsFilter filter) {
-        List<FindingListProjectionService.ProjectionRecord> rows = findingListProjectionService.loadRows(tenant, filter);
+        return backlogHealth(findingListProjectionService.loadRows(tenant, filter));
+    }
+
+    private FindingBacklogHealthResponse backlogHealth(List<FindingListProjectionService.ProjectionRecord> rows) {
         long overdue = 0;
         long dueSoon = 0;
         long onTrack = 0;

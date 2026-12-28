@@ -58,12 +58,14 @@ export function newIdempotencyKey(prefix: string): string {
 /** Application PQC readiness copy. The state is always shown as text beside its dot, never colour alone. */
 export const PQC_STATE_LABELS: Record<string, string> = {
   QUANTUM_VULNERABLE: 'Quantum-vulnerable',
+  CLASSICALLY_WEAK: 'Classically weak',
   IN_TRANSITION: 'In transition',
   PQC_READY: 'PQC-ready',
+  INSUFFICIENT_EVIDENCE: 'Insufficient evidence',
   NO_CRYPTO_EVIDENCE: 'No crypto evidence',
 };
 
-export const PQC_STATE_ORDER = ['QUANTUM_VULNERABLE', 'NO_CRYPTO_EVIDENCE', 'IN_TRANSITION', 'PQC_READY'] as const;
+export const PQC_STATE_ORDER = ['QUANTUM_VULNERABLE', 'CLASSICALLY_WEAK', 'NO_CRYPTO_EVIDENCE', 'INSUFFICIENT_EVIDENCE', 'IN_TRANSITION', 'PQC_READY'] as const;
 
 export const NO_EVIDENCE_REASONS: Record<string, string> = {
   NO_CBOM: 'No CBOM has been ingested for this application.',
@@ -76,7 +78,15 @@ export const BLOCKER_LABELS: Record<string, string> = {
   WEAK_ALGORITHM: 'Classically weak algorithm',
   LIBRARY_UPGRADE_NEEDED: 'Library upgrade needed',
   LIBRARY_VERSION_UNKNOWN: 'Library version unknown',
+  UNASSESSED_CRYPTO_LIBRARY: 'Unassessed cryptographic library',
   STALE_EVIDENCE: 'Stale evidence',
+  UNKNOWN_CRYPTO_CLASSIFICATIONS: 'Unknown crypto classifications',
+  EMPTY_CRYPTO_EVIDENCE: 'Empty crypto evidence',
+  CAPABILITY_ONLY_EVIDENCE: 'Library capability only',
+  EVIDENCE_AGE_UNKNOWN: 'Evidence age unknown',
+  INCOMPLETE_LIBRARY_COVERAGE: 'Incomplete library coverage',
+  LIBRARY_COVERAGE_UNKNOWN: 'Library coverage not known',
+  PRE_STANDARD_PQC: 'Pre-standard post-quantum algorithm',
 };
 
 export const HNDL_COPY = 'Harvest now, decrypt later: data protected by quantum-vulnerable key establishment must stay secret '

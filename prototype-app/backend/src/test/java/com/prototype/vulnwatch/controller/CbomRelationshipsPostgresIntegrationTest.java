@@ -83,6 +83,32 @@ class CbomRelationshipsPostgresIntegrationTest {
     }
 
     @Test
+    void theHalvesOfAHybridDoNotCountOnTheirOwnAndDraftsAreNotReady() throws Exception {
+        for (String used : new String[] {"X25519MLKEM768", "X25519", "Kyber768"}) {
+            boolean halfUsed = "X25519".equals(used);
+            String document = "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\",\"serialNumber\":\"urn:uuid:" + UUID.randomUUID()
+                    + "\",\"version\":1,\"metadata\":{\"component\":{\"type\":\"application\",\"name\":\"hybrid-parts-" + UUID.randomUUID()
+                    + "\",\"bom-ref\":\"app\"}},\"components\":[" + alg("X25519MLKEM768", "kem") + "," + alg("X25519", "key-agree")
+                    + "," + alg("ML-KEM-768", "kem") + ("Kyber768".equals(used) ? "," + alg("Kyber768", "kem") : "")
+                    + "],\"dependencies\":[{\"ref\":\"app\",\"dependsOn\":[\"" + used
+                    + "\"]},{\"ref\":\"X25519MLKEM768\",\"dependsOn\":[\"X25519\",\"ML-KEM-768\"]}]}";
+            String bom = json(mockMvc.perform(asPlatformOwner(authedPost("/api/bom/ingest?bomType=CBOM")).contentType("application/json")
+                    .content(document)).andExpect(status().is2xxSuccessful()).andReturn()).path("bomId").asText();
+            Map<String, Object> readiness = inTenant(() -> jdbc.queryForMap("select r.state, r.vulnerable_key_establishment from"
+                    + " cbom_application_readiness r join bom_ingestion_records b on b.asset_id = r.asset_id where b.id = ?::uuid", bom));
+            assertEquals("X25519MLKEM768".equals(used) ? "PQC_READY" : "IN_TRANSITION", readiness.get("state"));
+            assertEquals(halfUsed ? 1 : 0, readiness.get("vulnerable_key_establishment"));
+            assertEquals(halfUsed ? 1 : 0, inTenant(() -> jdbc.queryForObject("select count(*) from cbom_risk_findings r join cbom_components c"
+                    + " on c.id = r.cbom_component_id where c.source_bom_id = ?::uuid and r.status = 'OPEN'", Integer.class, bom)));
+        }
+    }
+
+    private static String alg(String name, String primitive) {
+        return "{\"type\":\"cryptographic-asset\",\"bom-ref\":\"" + name + "\",\"name\":\"" + name
+                + "\",\"cryptoProperties\":{\"assetType\":\"algorithm\",\"algorithmProperties\":{\"primitive\":\"" + primitive + "\"}}}";
+    }
+
+    @Test
     void contradictoryDocumentsAreDetectedAndReviewedWithOptimisticConcurrency() throws Exception {
         String bomId = push("contradiction-" + UUID.randomUUID());
         String rival = UUID.randomUUID().toString();

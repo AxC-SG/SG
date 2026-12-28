@@ -14,6 +14,7 @@ import com.prototype.vulnwatch.service.fix.FixIntelligenceQueryService;
 import com.prototype.vulnwatch.service.fix.FixIntelligenceQueryService.ListFilter;
 import com.prototype.vulnwatch.service.fix.FixManagementService;
 import java.util.UUID;
+import java.util.List;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -81,6 +82,12 @@ public class FixIntelligenceController {
     public FixContextResponse context(@RequestParam(required = false) String cveId,
                                       @RequestParam(required = false) UUID assetId) {
         return queryService.context(workspaceService.getWorkspace(), cveId, assetId);
+    }
+
+    @GetMapping("/context/batch")
+    public FixContextResponse contextBatch(@RequestParam List<String> cveIds,
+                                           @RequestParam(required = false) UUID assetId) {
+        return queryService.contextBatch(workspaceService.getWorkspace(), cveIds, assetId);
     }
 
     @PostMapping("/fixes")

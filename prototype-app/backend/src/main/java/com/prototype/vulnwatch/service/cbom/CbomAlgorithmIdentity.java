@@ -19,7 +19,9 @@ import java.util.regex.Pattern;
  * component name, then {@code parameterSetIdentifier}. A name matches exactly first (lowercase,
  * letters and digits only: {@code sha256WithRSAEncryption}, {@code X25519MLKEM768}), then by its
  * longest leading run of tokens ({@code AES-256-GCM} → {@code aes256gcm}, {@code aes256},
- * {@code aes}), each also tried without trailing digits ({@code rsa2048} → {@code rsa}). Nothing
+ * {@code aes}), each also tried without trailing digits ({@code rsa2048} → {@code rsa}). A name that
+ * spells both a post-quantum and a classical public-key algorithm ({@code x25519_mlkem512},
+ * {@code mldsa44_ed25519}) is a hybrid, whichever half comes first. Nothing
  * else is guessed: an algorithm the table does not know has no identity.
  */
 public final class CbomAlgorithmIdentity {
@@ -59,6 +61,14 @@ public final class CbomAlgorithmIdentity {
     /** Modulus sizes as names write them (RSA-2048, ffdhe3072). */
     private static final Pattern FACTORING_SIZE_IN_NAME = Pattern.compile("(?<![0-9])(\\d{3,5})(?![0-9])");
     private static final Pattern CURVE_NAME = Pattern.compile("(?:secp|sect|prime|brainpoolp|p-?|nistp)(\\d{3})|(25519|448)");
+
+    /** The classical half of a hybrid name, matched against the normalised name. */
+    private static final Pattern CLASSICAL_HALF = Pattern.compile(
+            "x25519|x448|curve25519|curve448|ed25519|ed448|p(?:224|256|384|521)|bp(?:256|384|512)|prime256v1|brainpoolp\\d{3}|ecdsa|ecdhe?|eddsa|rsa|ffdhe?");
+    /** Hybrids whose name spells neither half: X-Wing is X25519 with ML-KEM-768. */
+    private static final Map<String, String> NAMED_HYBRIDS = Map.of("xwing", "mlkem");
+    /** BIKE is not in the table, so alone it stays unknown; it is code-based like HQC, which types its hybrids. */
+    private static final Map<String, String> UNLISTED_PQC = Map.of("bike", "hqc");
 
     private final List<Entry> entries;
     private final Map<String, Entry> byOid = new HashMap<>();
@@ -119,6 +129,8 @@ public final class CbomAlgorithmIdentity {
         String collapsed = normalise(raw);
         Entry exact = byName.get(collapsed);
         if (exact != null) return Optional.of(identity(exact, "name", raw, declaredSize(c, lower, exact), c, raw));
+        Entry hybrid = hybrid(collapsed);
+        if (hybrid != null) return Optional.of(identity(hybrid, "name", raw, null, c, raw));
         List<String> tokens = new ArrayList<>();
         Matcher matcher = TOKEN.matcher(lower);
         while (matcher.find()) tokens.add(matcher.group());
@@ -132,6 +144,31 @@ public final class CbomAlgorithmIdentity {
             if (entry != null) return Optional.of(identity(entry, "name", raw, declaredSize(c, lower, entry), c, raw));
         }
         return Optional.empty();
+    }
+
+    /** The hybrid a normalised name spells: one post-quantum name of the table next to a classical public-key name. */
+    private Entry hybrid(String collapsed) {
+        Entry pqc = byName.get(NAMED_HYBRIDS.getOrDefault(collapsed, ""));
+        if (pqc == null) {
+            String pqcName = "";
+            for (Map.Entry<String, Entry> candidate : byName.entrySet()) {
+                if (candidate.getValue().quantumClass() == CbomQuantumClass.PQC && candidate.getKey().length() > pqcName.length()
+                        && collapsed.contains(candidate.getKey())) {
+                    pqcName = candidate.getKey();
+                    pqc = candidate.getValue();
+                }
+            }
+            for (Map.Entry<String, String> unlisted : UNLISTED_PQC.entrySet()) {
+                if (pqc == null && collapsed.contains(unlisted.getKey())) {
+                    pqcName = unlisted.getKey();
+                    pqc = byName.get(unlisted.getValue());
+                }
+            }
+            // The separator keeps the text on either side of the post-quantum name from joining into a classical one.
+            if (pqc == null || !CLASSICAL_HALF.matcher(collapsed.replace(pqcName, "|")).find()) return null;
+        }
+        return new Entry("Hybrid " + pqc.family(), CbomQuantumClass.HYBRID, pqc.function(), null, null,
+                List.of(), List.of(), List.of(), Map.of());
     }
 
     /** The declared key size, else the size the name states for algorithms whose strength depends on it. */

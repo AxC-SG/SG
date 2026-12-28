@@ -904,3 +904,14 @@ html[data-ui='2'] .ui2-inventory-family .cbom-pqc-bar-segment--quantum_vulnerabl
 html[data-ui='2'] .ui2-inventory-family .cbom-pqc-bar-segment--in_transition { background: var(--dp-warning); }
 html[data-ui='2'] .ui2-inventory-family .cbom-pqc-bar-segment--pqc_ready { background: var(--dp-success); }
 html[data-ui='2'] .ui2-inventory-family .cbom-pqc-bar-segment--no_crypto_evidence { background: var(--dp-text-2); opacity: 0.45; }
+
+html[data-ui='2'] .ui2-inventory-family .cbom-pqc-dot--insufficient_evidence { color: var(--dp-warning); background: transparent; }
+html[data-ui='2'] .ui2-inventory-family .cbom-pqc-bar-segment--insufficient_evidence { background: var(--dp-warning); }
+
+html[data-ui='2'] .ui2-inventory-family .cbom-pqc-dot--classically_weak { color: var(--dp-warning); background: var(--dp-warning); }
+html[data-ui='2'] .ui2-inventory-family .cbom-pqc-bar-segment--classically_weak { background: var(--dp-warning); }
+
+/* Keep long readiness labels inside their column; scroll the grid on narrow screens. */
+html[data-ui='2'] .ui2-inventory-family .applications-list-table { table-layout: auto; min-width: 1900px; }
+html[data-ui='2'] .ui2-inventory-family .applications-list-table .application-readiness-cell { min-width: 240px; white-space: nowrap; }
+html[data-ui='2'] .ui2-inventory-family .applications-list-table .application-confidence-cell { min-width: 100px; white-space: nowrap; }

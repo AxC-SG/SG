@@ -184,7 +184,7 @@ For saved-source and standalone repository runs, `assetsIngested` counts reposit
 | GET | `/api/bom/cbom/applications/summary` | Counts per state, HNDL and crypto-blind counts |
 | GET | `/api/bom/cbom/applications/{assetId}` | Readiness detail (404 when the asset has none) |
 | PUT | `/api/bom/cbom/applications/{assetId}/data-secrecy` | `{dataSecrecyYears}` 0–100 (`TENANT_ADMIN`/`INVENTORY_ADMIN`, `@SensitiveTenantAction`) |
-| GET | `/api/bom/cbom/applications/{assetId}/cbom?specVersion=1.6\|1.7` | Merged CycloneDX CBOM download, schema-validated (500 `CBOM_EXPORT_INVALID`), audited |
+| GET | `/api/bom/cbom/applications/{assetId}/cbom?specVersion=1.6\|1.7` | Merged CycloneDX CBOM download with the declared relationships (`dependencies` and typed references), schema-validated (500 `CBOM_EXPORT_INVALID`), audited |
 | GET | `/api/bom/cbom/applications/{assetId}/report?format=json\|csv\|html` | Readiness report with `X-Report-Checksum`, audited |
 | GET | `/api/bom/cbom/portfolio/readiness?groupBy=` | Heatmap by `department`, `environment`, `businessCriticality` or `ownerTeam` |
 | GET | `/api/bom/cbom/portfolio/readiness/trend?days=` | Daily snapshots, 1–730 days |
@@ -1268,3 +1268,11 @@ Automation previews filter applicability, confidence, CVE conditions, suppressio
 
 
 Automation CVE conditions also support Description, Exploit Available, Patch Available, Attack Vector and Attack Complexity. Description uses canonical stored text with snippet fallback. Exploit availability uses KEV membership or an exploit-tagged reference (EPSS remains a separate probability score). Patch availability means at least one advisory target records a nonblank fixed version; it does not assert that a particular replacement version resolves every finding. Attack metrics normalize CVSS letter aliases and use equals/not-equals; absent metrics do not satisfy either comparison. The parameterized SQL preview filters and per-group hydrated rechecks use the same definitions, including malformed-reference handling.
+
+## CBOM evidence and scoped source usage reviews
+
+Application reassessment reuses the durable BOM evaluation workflow; its status and warning endpoints expose progress and evidence gaps separately from readiness. CBOM ingestion retains optional source occurrences and distinguishes capability-only offers, hybrid parts and independent use. Merged 1.6/1.7 exports retain dependency/provides and typed algorithm relationships.
+
+`PUT /api/bom/cbom/applications/{assetId}/libraries/{componentId}/source-review` accepts authorized tenant/inventory-admin source reviews bound to the active tenant/application/library, BOM ID/checksum, pinned source references and supporting classified algorithms. Reviews append assurance history; identical submissions are idempotent. `USAGE_ASSESSED` describes reviewed source usage, not provider PQC capability, and cannot override a catalog upgrade requirement. Superseded/changed sources, conflicting claims or an unreviewed active copy retain the gap.
+
+Component summary responses include `expiredCertificate`; application risk responses include `expiredCertificates`. Both use active certificate assets from active tenant CBOMs, with a known date strictly before the current UTC day. Missing dates and non-certificate assets are excluded, and no lifecycle records are rewritten.

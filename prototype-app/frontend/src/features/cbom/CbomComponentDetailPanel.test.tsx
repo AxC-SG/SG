@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
 import { renderWithProviders } from '../../test/test-utils';
@@ -21,6 +21,22 @@ async function overview() {
 
 describe('CbomComponentDetailPanel cryptographic properties', () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it('shows declared source files and optional line numbers in the evidence view', async () => {
+    vi.spyOn(api, 'getCbomComponentDetail').mockResolvedValue(detail('ALGORITHM', 'SHA-256', {}, {
+      sourceLocations: [{ location: 'src/Crypto.java', line: 7, offset: 0 }, { location: 'src/Other.java' }],
+    }));
+    renderWithProviders(<CbomComponentDetailPanel componentId="c-1" onClose={() => undefined} />);
+    await screen.findByRole('heading', { name: 'Cryptographic properties' });
+    fireEvent.click(screen.getByRole('tab', { name: /Evidence/ }));
+    const table = await screen.findByRole('table', { name: 'CBOM source locations' });
+    expect(within(table).getByText('src/Crypto.java')).toBeVisible();
+    expect(within(table).getByText('7')).toBeVisible();
+    expect(within(table).getByText('0')).toBeVisible();
+    expect(within(table).getByText('src/Other.java')).toBeVisible();
+    expect(within(table).getAllByText('Not supplied').length).toBeGreaterThan(0);
+    expect(within(table).queryByRole('link')).not.toBeInTheDocument();
+  });
 
   it('shows what an algorithm declares and hides fields it cannot carry', async () => {
     vi.spyOn(api, 'getCbomComponentDetail').mockResolvedValue(detail('ALGORITHM', 'AES-256-GCM', { primitive: 'ae' }, {

@@ -7,6 +7,11 @@ import com.prototype.vulnwatch.client.http.OutboundHttpClient;
 import com.prototype.vulnwatch.client.http.OutboundPolicy;
 import com.prototype.vulnwatch.client.http.OutboundPolicyFactory;
 import java.time.Instant;
+import java.time.Duration;
+import java.util.Optional;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Expiry;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -34,6 +39,23 @@ public class EpssTrendService {
     private final OutboundPolicyFactory outboundPolicyFactory;
     private final ObjectMapper objectMapper;
 
+    private record HistoryKey(String baseUrl, String cveId, LocalDate date) { }
+
+    // Only public historical scores are shared. Recompute the delta from each caller's current score.
+    private final Cache<HistoryKey, Optional<Double>> history = Caffeine.newBuilder()
+            .maximumSize(2000)
+            .expireAfter(new Expiry<HistoryKey, Optional<Double>>() {
+                public long expireAfterCreate(HistoryKey key, Optional<Double> value, long now) {
+                    return (value.isPresent() ? Duration.ofHours(6) : Duration.ofMinutes(1)).toNanos();
+                }
+                public long expireAfterUpdate(HistoryKey key, Optional<Double> value, long now, long remaining) {
+                    return expireAfterCreate(key, value, now);
+                }
+                public long expireAfterRead(HistoryKey key, Optional<Double> value, long now, long remaining) {
+                    return remaining;
+                }
+            }).build();
+
     public EpssTrendService(
             OutboundHttpClient outboundHttpClient,
             OutboundPolicyFactory outboundPolicyFactory,
@@ -51,7 +73,8 @@ public class EpssTrendService {
         LocalDate currentScoreDate = scoreUpdatedAt == null
                 ? LocalDate.now(ZoneOffset.UTC)
                 : LocalDate.ofInstant(scoreUpdatedAt, ZoneOffset.UTC);
-        Double historicalScore = fetchScoreForDate(cveId, currentScoreDate.minusDays(7));
+        HistoryKey key = new HistoryKey(epssBaseUrl, cveId.trim().toUpperCase(Locale.ROOT), currentScoreDate.minusDays(7));
+        Double historicalScore = history.get(key, request -> Optional.ofNullable(fetchScoreForDate(request.cveId(), request.date()))).orElse(null);
         if (historicalScore == null) {
             return null;
         }

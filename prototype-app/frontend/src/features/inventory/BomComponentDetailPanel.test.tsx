@@ -63,7 +63,7 @@ const APP = {
 
 describe('BomComponentDetailPanel', () => {
   beforeEach(() => {
-    vi.spyOn(api, 'listBomComponents').mockResolvedValue([SEED]);
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([SEED]);
     vi.spyOn(api, 'getBomComponentFindings').mockResolvedValue([]);
     vi.spyOn(api, 'previewComponentFindings').mockImplementation(async scope => ({ packageName: 'left-pad', findingCount: scope.applicationIds.length, exposureCount: 3, applications: scope.applicationIds.map(id => ({ applicationId: id, applicationName: id === 'asset-2' ? 'billing' : 'kanra-mobile', observedVersions: ['1.0.0', '2.0.0'], affectedVersions: ['1.0.0', '2.0.0'], cves: ['CVE-2026-0001'], exposureCount: 2, existingFindingId: null, skippedReason: null })) }));
   });
@@ -77,7 +77,7 @@ describe('BomComponentDetailPanel', () => {
     const third: BomComponentDetail = { ...second, componentId: 'comp-3', assetId: 'asset-2', assetName: 'billing',
       cves: [{ ...DETAIL.cves[0], applicabilityState: 'APPLICABLE' }, { ...second.cves[1], applicabilityState: 'UNKNOWN' }] };
     const unrelated = { ...SEED, componentId: 'unrelated', purl: 'pkg:npm/%40other/left-pad@1.0.0' };
-    vi.mocked(api.listBomComponents).mockResolvedValue([DETAIL, second, third, unrelated]);
+    vi.mocked(api.listBomComponentSummaries).mockResolvedValue([DETAIL, second, third, unrelated]);
     const records = [DETAIL, second, third];
     vi.spyOn(api, 'getBomComponentDetail').mockImplementation(async id => records.find(item => item.componentId === id)!);
     vi.spyOn(api, 'getApplicationRisk').mockResolvedValue([APP, { ...APP, assetId: 'asset-2', assetName: 'billing' }]);

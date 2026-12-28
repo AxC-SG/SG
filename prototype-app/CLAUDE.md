@@ -1,5 +1,10 @@
 # CLAUDE.md
 
+## CBOM/PQC forward integration
+
+The packaged heads are platform V56 and tenant V117. Main's applied AgentCore V53 remains unchanged; new crypto catalog migrations follow it at V54–V56, and tenant CBOM migrations are V115–V117. The migration catalog test verifies both heads. Local lab databases that received unpublished SQL-preserving upgrades under different version labels need a separately reviewed preserving reconciliation before using the merged migration runner. Do not reset, rebuild, or rewrite an existing database to align those labels. This source integration does not qualify deployment or lift any release block.
+
+
 The December 16 BOM/findings integration had renumbered migrations that main had already applied; the December 17 repair restored main's platform V35–V44 and tenant V97–V103 and moved the integration's new migrations after them, as platform V45–V51 and tenant V104–V109. Databases migrated with the December 16 numbering must be rebuilt (all data is disposable). Migration bodies are unchanged, except that platform V46 gained its platform-only header.
 
 ## Ownership Release 2 integration — November 17, 2026
@@ -8,7 +13,7 @@ Integration branch: `codex/ownership-release-2-integration` combines baseline ma
 `1282d2a9`. **Lab-only integration accepted; release blocked.**
 [PR #136](https://github.com/AxC-SG/SG/pull/136) is the authoritative merge/check record; code integration never lifts
 the retained deployment and tenant-enablement block.
-Packaged heads are now platform V53 and tenant V114, and the default tenant compatibility bounds are V114 (they were V16/V27 at this integration). Keep the AWS API/worker/schema-migrator role
+Packaged heads are now platform V56 and tenant V117, and the default tenant compatibility bounds are V117 (they were V16/V27 at this integration). Keep the AWS API/worker/schema-migrator role
 split and all current CI/CD qualification gates. Both discovery services must receive `BackgroundTaskExecutionPolicy`
 through Spring; `CloudDiscoveryRuntimeRoleTest` tests actual injection, not manual setter calls.
 Ownership has one model (cleanup, November 25, 2026); campaign writes and reconciliation always run;

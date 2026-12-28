@@ -79,8 +79,9 @@ public class CveDetailController {
      */
     @GetMapping("/{cveId}")
     public ResponseEntity<CveDetailResponse> getCveDetail(
-            @PathVariable String cveId) {
-        return queryFacade.getCveDetail(cveId);
+            @PathVariable String cveId,
+            @RequestParam(defaultValue = "true") boolean includeEpssTrend) {
+        return queryFacade.getCveDetail(cveId, includeEpssTrend);
     }
 
     /**

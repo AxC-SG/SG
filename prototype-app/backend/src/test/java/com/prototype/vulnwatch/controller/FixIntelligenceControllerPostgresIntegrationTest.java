@@ -53,6 +53,10 @@ class FixIntelligenceControllerPostgresIntegrationTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.items").isArray());
         }
+        mockMvc.perform(authedGet("/api/fix-intelligence/context/batch?cveIds=CVE-2024-1234,CVE-2024-5678"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.fixes").isArray());
+        mockMvc.perform(authedGet("/api/fix-intelligence/context/batch?cveIds=invalid"))
+                .andExpect(status().isBadRequest());
         mockMvc.perform(authedGet("/api/fix-intelligence/fixes/{id}", UUID.randomUUID()))
                 .andExpect(status().isNotFound());
         mockMvc.perform(authedGet("/api/fix-intelligence/fixes?view=bogus"))
@@ -81,6 +85,8 @@ class FixIntelligenceControllerPostgresIntegrationTest {
         mockMvc.perform(authedGet("/api/fix-intelligence/context?cveId=CVE-2017-0144"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.fixes.length()").value(1));
+        mockMvc.perform(authedGet("/api/fix-intelligence/context/batch?cveIds=CVE-2017-0144,CVE-2017-0144,CVE-2024-5678"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.fixes.length()").value(1));
     }
 
     @Test

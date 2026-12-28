@@ -148,6 +148,10 @@ public class CveDetailQueryFacade {
     }
 
     public ResponseEntity<CveDetailController.CveDetailResponse> getCveDetail(String cveId) {
+        return getCveDetail(cveId, true);
+    }
+
+    public ResponseEntity<CveDetailController.CveDetailResponse> getCveDetail(String cveId, boolean includeEpssTrend) {
         RequestActor actor = requestActorService.currentActor();
         UUID tenantId = actor.tenantId();
         Tenant tenant = tenantService.resolveTenantUuid(tenantId);
@@ -175,7 +179,7 @@ public class CveDetailQueryFacade {
         matchedSoftware.addAll(buildBomCorrelatedMatchedSoftware(tenant, vulnerability.getExternalId(), matchedSoftware));
 
         CveDetailController.CveDetailResponse response = new CveDetailController.CveDetailResponse();
-        response.summary = buildSummary(vulnerability);
+        response.summary = buildSummary(vulnerability, includeEpssTrend);
 
         List<VulnerabilityTarget> targets = vulnerabilityTargetRepository.findByVulnerability(vulnerability);
         response.signals = buildSignals(vulnerability, orgCveRecord, matchedSoftware, targets);
@@ -316,7 +320,7 @@ public class CveDetailQueryFacade {
         }
     }
 
-    private CveDetailController.CveSummary buildSummary(Vulnerability vulnerability) {
+    private CveDetailController.CveSummary buildSummary(Vulnerability vulnerability, boolean includeEpssTrend) {
         CveDetailController.CveSummary summary = new CveDetailController.CveSummary();
         String description = vulnerabilityIntelQueryService.resolveDetailDescription(vulnerability);
         summary.externalId = vulnerability.getExternalId();
@@ -326,12 +330,12 @@ public class CveDetailQueryFacade {
         summary.cvssScore = vulnerability.getCvssScore();
         summary.cvssVector = vulnerability.getCvssVector();
         summary.epssScore = vulnerability.getEpssScore();
-        summary.epssSevenDayDelta =
-                epssTrendService.fetchSevenDayDelta(
+        summary.epssSevenDayDelta = includeEpssTrend
+                ? epssTrendService.fetchSevenDayDelta(
                         vulnerability.getExternalId(),
                         vulnerability.getEpssScore(),
                         vulnerability.getEpssUpdatedAt()
-                );
+                ) : null;
         summary.epssUpdatedAt = vulnerability.getEpssUpdatedAt();
         summary.cweIds = vulnerability.getCweIds();
         summary.source = vulnerability.getSource();

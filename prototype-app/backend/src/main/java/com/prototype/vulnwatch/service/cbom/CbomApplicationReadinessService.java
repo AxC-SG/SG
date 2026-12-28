@@ -28,10 +28,11 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>An application's state comes from the classified cryptography of its active CBOMs:
  * <ul>
  *   <li>no active CBOM: {@code NO_CRYPTO_EVIDENCE} (crypto libraries in its SBOM make it crypto-blind);</li>
- *   <li>classically weak algorithms, or quantum-vulnerable key establishment or signatures with no hybrid or
+ *   <li>quantum-vulnerable key establishment or signatures with no hybrid or
  *       post-quantum alternative in that function: {@code QUANTUM_VULNERABLE};</li>
+ *   <li>classically weak algorithms without quantum-vulnerable assets: {@code CLASSICALLY_WEAK};</li>
  *   <li>quantum-vulnerable algorithms whose functions already have an alternative: {@code IN_TRANSITION};</li>
- *   <li>otherwise {@code PQC_READY}.</li>
+ *   <li>incomplete evidence: {@code INSUFFICIENT_EVIDENCE}; otherwise {@code PQC_READY}.</li>
  * </ul>
  * Confidence weighs completeness (share of classified assets the classifier decided), freshness (newest CBOM
  * against the tenant's maximum evidence age) and coverage (SBOM crypto libraries the CBOM also declares).
@@ -39,9 +40,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class CbomApplicationReadinessService {
 
-    public enum State { NO_CRYPTO_EVIDENCE, QUANTUM_VULNERABLE, IN_TRANSITION, PQC_READY }
+    public enum State { NO_CRYPTO_EVIDENCE, QUANTUM_VULNERABLE, CLASSICALLY_WEAK, IN_TRANSITION, INSUFFICIENT_EVIDENCE, PQC_READY }
 
     public static final int RECONCILE_BATCH = 500;
+    /** Submissions that NIST changed before standardising them; they do not interoperate with the final standards. */
+    private static final String PRE_STANDARD_NAMES = "kyber|dilithium|sphincs";
+    private static final int NAMES_SHOWN = 5;
     private static final Set<String> HIGH_SENSITIVITY = Set.of("high", "critical", "confidential", "secret", "restricted", "top-secret");
 
     /** What the CBOMs of one application say, gathered before the pure decision. */
@@ -49,7 +53,57 @@ public class CbomApplicationReadinessService {
                            Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> counts,
                            boolean sensitiveMaterial, Integer dataSecrecyYears,
                            List<CryptoLibraryCatalogService.Assessment> sbomLibraries,
-                           Set<String> cbomLibraryKeys, LocalDate nextDeadline) { }
+                           Set<String> cbomLibraryKeys, LocalDate nextDeadline,
+                           List<CryptoLibraryCatalogService.Assessment> cbomLibraries,
+                           List<CryptoLibraryCatalogService.Assessment> unassessedSbomLibraries,
+                           int capabilityOnlyAssets,
+                           Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> notUsed,
+                           int preStandardAssets, List<String> unknownNames) {
+        public Evidence {
+            notUsed = notUsed == null ? Map.of() : notUsed;
+            unknownNames = unknownNames == null ? List.of() : List.copyOf(unknownNames);
+            cbomLibraries = cbomLibraries == null ? List.of() : List.copyOf(cbomLibraries);
+            unassessedSbomLibraries = unassessedSbomLibraries == null ? List.of() : List.copyOf(unassessedSbomLibraries);
+        }
+        public Evidence(List<UUID> sourceBomIds, Instant newestCbomAt,
+                        Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> counts,
+                        boolean sensitiveMaterial, Integer dataSecrecyYears,
+                        List<CryptoLibraryCatalogService.Assessment> sbomLibraries,
+                        Set<String> cbomLibraryKeys, LocalDate nextDeadline,
+                        List<CryptoLibraryCatalogService.Assessment> cbomLibraries,
+                        List<CryptoLibraryCatalogService.Assessment> unassessedSbomLibraries) {
+            this(sourceBomIds, newestCbomAt, counts, sensitiveMaterial, dataSecrecyYears,
+                    sbomLibraries, cbomLibraryKeys, nextDeadline, cbomLibraries, unassessedSbomLibraries, 0);
+        }
+        public Evidence(List<UUID> sourceBomIds, Instant newestCbomAt,
+                        Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> counts,
+                        boolean sensitiveMaterial, Integer dataSecrecyYears,
+                        List<CryptoLibraryCatalogService.Assessment> sbomLibraries,
+                        Set<String> cbomLibraryKeys, LocalDate nextDeadline,
+                        List<CryptoLibraryCatalogService.Assessment> cbomLibraries,
+                        List<CryptoLibraryCatalogService.Assessment> unassessedSbomLibraries,
+                        int capabilityOnlyAssets) {
+            this(sourceBomIds, newestCbomAt, counts, sensitiveMaterial, dataSecrecyYears, sbomLibraries, cbomLibraryKeys,
+                    nextDeadline, cbomLibraries, unassessedSbomLibraries, capabilityOnlyAssets, Map.of(), 0, List.of());
+        }
+        public Evidence(List<UUID> sourceBomIds, Instant newestCbomAt,
+                        Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> counts,
+                        boolean sensitiveMaterial, Integer dataSecrecyYears,
+                        List<CryptoLibraryCatalogService.Assessment> sbomLibraries,
+                        Set<String> cbomLibraryKeys, LocalDate nextDeadline,
+                        List<CryptoLibraryCatalogService.Assessment> cbomLibraries) {
+            this(sourceBomIds, newestCbomAt, counts, sensitiveMaterial, dataSecrecyYears,
+                    sbomLibraries, cbomLibraryKeys, nextDeadline, cbomLibraries, List.of());
+        }
+        public Evidence(List<UUID> sourceBomIds, Instant newestCbomAt,
+                        Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> counts,
+                        boolean sensitiveMaterial, Integer dataSecrecyYears,
+                        List<CryptoLibraryCatalogService.Assessment> sbomLibraries,
+                        Set<String> cbomLibraryKeys, LocalDate nextDeadline) {
+            this(sourceBomIds, newestCbomAt, counts, sensitiveMaterial, dataSecrecyYears,
+                    sbomLibraries, cbomLibraryKeys, nextDeadline, List.of());
+        }
+    }
 
     public record Blocker(String kind, String detail) { }
 
@@ -157,26 +211,76 @@ public class CbomApplicationReadinessService {
         Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> counts = new EnumMap<>(CbomCryptoFunctionClass.class);
         boolean[] sensitive = {false};
         Set<String> cbomLibraryKeys = new HashSet<>();
+        Map<String, CryptoLibraryCatalogService.Assessment> declaredLibraries = new LinkedHashMap<>();
+        var usageReviews = new CbomLibraryUsageReviewService(jdbc, mapper).current(tenant, assetId);
         LocalDate[] deadline = {null};
+        int capabilityOnly = 0;
+        Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> notUsed = new EnumMap<>(CbomCryptoFunctionClass.class);
+        int preStandard = 0;
+        List<String> unknownNames = List.of();
         if (!boms.isEmpty()) {
             UUID[] ids = boms.toArray(new UUID[0]);
             jdbc.query("""
                     select coalesce(crypto_function_class, 'OTHER'), quantum_class, count(*),
                            bool_or(lower(coalesce(sensitivity, '')) = any (?))
                       from cbom_components
-                     where tenant_id = ? and active and source_bom_id = any (?) and quantum_class is not null
+                     where tenant_id = ? and active and source_bom_id = any (?) and quantum_class is not null and asset_type <> 'LIBRARY'
                      group by 1, 2
                     """, rs -> {
                 counts.computeIfAbsent(CbomCryptoFunctionClass.valueOf(rs.getString(1)), key -> new EnumMap<>(CbomQuantumClass.class))
                         .put(CbomQuantumClass.valueOf(rs.getString(2)), rs.getInt(3));
                 sensitive[0] |= rs.getBoolean(4);
             }, HIGH_SENSITIVITY.toArray(new String[0]), tenant.getId(), ids);
+            Integer unused = jdbc.queryForObject("""
+                    select count(*) from cbom_components c
+                     where c.tenant_id = ? and c.active and c.source_bom_id = any (?) and c.quantum_class is not null
+                       and c.asset_type <> 'LIBRARY'
+                       and exists (select 1 from cbom_relationships r where r.tenant_id = c.tenant_id
+                            and r.source_bom_id = c.source_bom_id and r.target_type = 'COMPONENT' and r.target_id = c.id
+                            and r.relationship_type = ?)
+                    """, Integer.class, tenant.getId(), ids, CbomRelationshipExtractor.LIBRARY_CAPABILITY);
+            capabilityOnly = unused == null ? 0 : unused;
             jdbc.query("""
-                    select library_purl, name, library_version from cbom_components
+                    select coalesce(c.crypto_function_class, 'OTHER'), c.quantum_class, count(*) from cbom_components c
+                     where c.tenant_id = ? and c.active and c.source_bom_id = any (?) and c.quantum_class is not null
+                       and c.asset_type <> 'LIBRARY' and exists (select 1 from cbom_relationships r where r.tenant_id = c.tenant_id
+                            and r.source_bom_id = c.source_bom_id and r.target_type = 'COMPONENT' and r.target_id = c.id
+                            and r.relationship_type in (?, ?))
+                     group by 1, 2
+                    """, rs -> {
+                notUsed.computeIfAbsent(CbomCryptoFunctionClass.valueOf(rs.getString(1)), key -> new EnumMap<>(CbomQuantumClass.class))
+                        .put(CbomQuantumClass.valueOf(rs.getString(2)), rs.getInt(3));
+            }, tenant.getId(), ids, CbomRelationshipExtractor.LIBRARY_CAPABILITY, CbomRelationshipExtractor.HYBRID_PART);
+            Integer drafts = jdbc.queryForObject("""
+                    select count(*) from cbom_components c
+                     where c.tenant_id = ? and c.active and c.source_bom_id = any (?) and c.asset_type = 'ALGORITHM'
+                       and c.quantum_class in ('PQC', 'HYBRID') and lower(c.name) ~ ?
+                       and not exists (select 1 from cbom_relationships r where r.tenant_id = c.tenant_id
+                            and r.source_bom_id = c.source_bom_id and r.target_type = 'COMPONENT' and r.target_id = c.id
+                            and r.relationship_type = ?)
+                    """, Integer.class, tenant.getId(), ids, PRE_STANDARD_NAMES, CbomRelationshipExtractor.LIBRARY_CAPABILITY);
+            preStandard = drafts == null ? 0 : drafts;
+            unknownNames = jdbc.queryForList("""
+                    select distinct name from cbom_components
+                     where tenant_id = ? and active and source_bom_id = any (?) and quantum_class = 'UNKNOWN' and asset_type <> 'LIBRARY'
+                     order by name
+                    """, String.class, tenant.getId(), ids);
+            jdbc.query("""
+                    select library_purl, name, library_version, id from cbom_components
                      where tenant_id = ? and active and source_bom_id = any (?) and asset_type = 'LIBRARY'
                     """, rs -> {
-                CryptoLibraryCatalogService.assess(rs.getString(1), rs.getString(2), rs.getString(3), catalog, overrides)
-                        .ifPresent(assessment -> cbomLibraryKeys.add(key(assessment)));
+                String purl = rs.getString(1), name = rs.getString(2), version = rs.getString(3);
+                if (CryptoLibraryCatalogService.excludedByOverride(purl, name, overrides)) return;
+                var assessment = CryptoLibraryCatalogService.assess(purl, name, version, catalog, overrides)
+                        .orElseGet(() -> unassessed(purl, name, version,
+                                "No catalog assessment or tenant override is available for this declared cryptographic library."));
+                String assessedKey = assessment.libraryKey();
+                if (catalog.stream().anyMatch(entry -> entry.libraryKey().equals(assessedKey)
+                        && entry.assessmentScope() == CryptoLibraryCatalogService.AssessmentScope.CONTEXT_REQUIRED)) {
+                    assessment = CbomLibraryUsageReviewService.apply(assessment, usageReviews.get(rs.getObject(4, UUID.class)));
+                }
+                cbomLibraryKeys.add(key(assessment));
+                declaredLibraries.merge(key(assessment) + "@" + assessment.version(), assessment, CbomLibraryUsageReviewService::combineSources);
             }, tenant.getId(), ids);
             jdbc.query("""
                     select min(r.due_date) from cbom_risk_findings r join cbom_components c on c.id = r.cbom_component_id
@@ -187,48 +291,68 @@ public class CbomApplicationReadinessService {
             }, tenant.getId(), ids);
         }
         List<CryptoLibraryCatalogService.Assessment> sbom = new ArrayList<>();
+        Map<String, CryptoLibraryCatalogService.Assessment> unassessed = new LinkedHashMap<>();
         Set<String> seen = new HashSet<>();
         jdbc.query("""
                 select purl, package_name, version from inventory_components
                  where tenant_id = ? and asset_id = ? and component_status = 'ACTIVE'
                 """, rs -> {
-            CryptoLibraryCatalogService.assess(rs.getString(1), rs.getString(2), rs.getString(3), catalog, overrides)
-                    .filter(assessment -> seen.add(key(assessment) + "@" + assessment.version()))
-                    .ifPresent(sbom::add);
+            String purl = rs.getString(1), name = rs.getString(2), version = rs.getString(3);
+            var assessed = CryptoLibraryCatalogService.assess(purl, name, version, catalog, overrides);
+            if (assessed.isPresent()) {
+                assessed.filter(assessment -> seen.add(key(assessment) + "@" + assessment.version())).ifPresent(sbom::add);
+            } else if (!CryptoLibraryCatalogService.excludedByOverride(purl, name, overrides)
+                    && CryptoLibraryNames.looksCryptographic(purl, name)) {
+                var library = unassessed(purl, name, version, "The SBOM lists this package, whose name indicates cryptography,"
+                        + " but no catalog assessment or tenant override is available for it.");
+                unassessed.putIfAbsent(key(library) + "@" + library.version(), library);
+            }
         }, tenant.getId(), assetId);
         Integer secrecy = jdbc.query("select data_secrecy_years from assets where tenant_id = ? and id = ?",
                 rs -> rs.next() ? (Integer) rs.getObject(1) : null, tenant.getId(), assetId);
         return new Evidence(List.copyOf(boms), newest[0], counts, sensitive[0], secrecy, List.copyOf(sbom),
-                Set.copyOf(cbomLibraryKeys), deadline[0]);
+                Set.copyOf(cbomLibraryKeys), deadline[0], List.copyOf(declaredLibraries.values()), List.copyOf(unassessed.values()),
+                capabilityOnly, notUsed, preStandard, unknownNames);
     }
 
     /** The pure decision over gathered evidence. */
     static Readiness decide(Evidence evidence, PqcPolicyProfileService.Profile profile, int maxEvidenceAgeDays, Instant now) {
         List<Blocker> blockers = new ArrayList<>();
-        CryptoLibraryCatalogService.LibraryStatus libraryStatus = libraryStatus(evidence.sbomLibraries());
-        for (CryptoLibraryCatalogService.Assessment library : evidence.sbomLibraries()) {
+        Map<String, CryptoLibraryCatalogService.Assessment> mergedLibraries = new LinkedHashMap<>();
+        for (var library : evidence.sbomLibraries()) mergedLibraries.putIfAbsent(key(library) + "@" + library.version(), library);
+        for (var library : evidence.cbomLibraries()) {
+            String libraryKey = key(library) + "@" + library.version();
+            var previous = mergedLibraries.get(libraryKey);
+            if (previous == null || (previous.status() == CryptoLibraryCatalogService.LibraryStatus.UNKNOWN
+                    && library.status() == CryptoLibraryCatalogService.LibraryStatus.USAGE_ASSESSED)) mergedLibraries.put(libraryKey, library);
+        }
+        for (var library : evidence.unassessedSbomLibraries()) mergedLibraries.putIfAbsent(key(library) + "@" + library.version(), library);
+        List<CryptoLibraryCatalogService.Assessment> allLibraries = List.copyOf(mergedLibraries.values());
+        CryptoLibraryCatalogService.LibraryStatus libraryStatus = libraryStatus(allLibraries);
+        for (CryptoLibraryCatalogService.Assessment library : allLibraries) {
             if (library.status() == CryptoLibraryCatalogService.LibraryStatus.UPGRADE_NEEDED) {
                 blockers.add(new Blocker("LIBRARY_UPGRADE_NEEDED", library.reason()));
             } else if (library.status() == CryptoLibraryCatalogService.LibraryStatus.UNKNOWN) {
-                blockers.add(new Blocker("LIBRARY_VERSION_UNKNOWN", library.reason()));
+                blockers.add(new Blocker("UNASSESSED_CRYPTO_LIBRARY", library.library() + ": " + library.reason()));
             }
         }
-        String libraryName = evidence.sbomLibraries().isEmpty() ? "NONE" : libraryStatus.name();
+        String libraryName = allLibraries.isEmpty() ? "NONE" : libraryStatus.name();
         if (evidence.sourceBomIds().isEmpty()) {
-            String reason = evidence.sbomLibraries().isEmpty() ? "NO_CBOM" : "CRYPTO_LIBRARIES_WITHOUT_CBOM";
+            String reason = evidence.sbomLibraries().isEmpty() && evidence.unassessedSbomLibraries().isEmpty() ? "NO_CBOM" : "CRYPTO_LIBRARIES_WITHOUT_CBOM";
             return new Readiness(State.NO_CRYPTO_EVIDENCE, reason, Map.of(), 0, 0, 0, false, 0, 0, null, 0, null,
-                    List.copyOf(blockers), libraryStatus, libraryName, evidence.sbomLibraries());
+                    List.copyOf(blockers), libraryStatus, libraryName, allLibraries);
         }
         int ke = count(evidence, CbomCryptoFunctionClass.KEY_ESTABLISHMENT, CbomQuantumClass.QUANTUM_VULNERABLE)
                 + count(evidence, CbomCryptoFunctionClass.ENCRYPTION, CbomQuantumClass.QUANTUM_VULNERABLE);
         int signature = count(evidence, CbomCryptoFunctionClass.SIGNATURE, CbomQuantumClass.QUANTUM_VULNERABLE);
         int weak = 0, decided = 0, total = 0;
-        for (Map<CbomQuantumClass, Integer> byClass : evidence.counts().values()) {
+        for (CbomCryptoFunctionClass function : evidence.counts().keySet()) {
+            Map<CbomQuantumClass, Integer> byClass = evidence.counts().get(function);
             for (Map.Entry<CbomQuantumClass, Integer> entry : byClass.entrySet()) {
                 total += entry.getValue();
                 if (entry.getKey() != CbomQuantumClass.UNKNOWN) decided += entry.getValue();
-                if (entry.getKey() == CbomQuantumClass.CLASSICALLY_WEAK) weak += entry.getValue();
             }
+            weak += count(evidence, function, CbomQuantumClass.CLASSICALLY_WEAK);
         }
         int otherVulnerable = 0;
         for (CbomCryptoFunctionClass function : List.of(CbomCryptoFunctionClass.HASH_MAC, CbomCryptoFunctionClass.OTHER)) {
@@ -238,19 +362,38 @@ public class CbomApplicationReadinessService {
                 || alternative(evidence, CbomCryptoFunctionClass.ENCRYPTION);
         boolean signatureAlternative = alternative(evidence, CbomCryptoFunctionClass.SIGNATURE);
         if (ke > 0) blockers.add(new Blocker("VULNERABLE_KEY_ESTABLISHMENT", ke + " quantum-vulnerable key-establishment "
-                + (ke == 1 ? "algorithm" : "algorithms") + (keAlternative ? ", with a post-quantum alternative in place." : " with no post-quantum alternative.")));
+                + assets(ke) + alternativeText(keAlternative)));
         if (signature > 0) blockers.add(new Blocker("VULNERABLE_SIGNATURE", signature + " quantum-vulnerable signature "
-                + (signature == 1 ? "algorithm" : "algorithms") + (signatureAlternative ? ", with a post-quantum alternative in place." : " with no post-quantum alternative.")));
-        if (weak > 0) blockers.add(new Blocker("WEAK_ALGORITHM", weak + " classically weak " + (weak == 1 ? "algorithm" : "algorithms") + " to replace now."));
+                + assets(signature) + alternativeText(signatureAlternative)));
+        if (weak > 0) blockers.add(new Blocker("WEAK_ALGORITHM", weak + " classically weak " + assets(weak) + " to replace now."));
 
         State state;
-        if (weak > 0 || (ke > 0 && !keAlternative) || (signature > 0 && !signatureAlternative)) state = State.QUANTUM_VULNERABLE;
+        if ((ke > 0 && !keAlternative) || (signature > 0 && !signatureAlternative)) state = State.QUANTUM_VULNERABLE;
+        else if (weak > 0 && ke == 0 && signature == 0 && otherVulnerable == 0) state = State.CLASSICALLY_WEAK;
+        else if (weak > 0) state = State.QUANTUM_VULNERABLE;
         else if (ke > 0 || signature > 0 || otherVulnerable > 0) state = State.IN_TRANSITION;
         else state = State.PQC_READY;
 
-        int completeness = total == 0 ? 0 : Math.round(100f * decided / total);
+        long assessedDeclaredLibraries = evidence.cbomLibraries().stream()
+                .filter(library -> library.status() != CryptoLibraryCatalogService.LibraryStatus.UNKNOWN).count();
+        int evidenceTotal = total + evidence.cbomLibraries().size();
+        int completeness = evidenceTotal == 0 ? 0 : Math.round(100f * (decided + assessedDeclaredLibraries) / evidenceTotal);
+        if (total == 0) {
+            blockers.add(new Blocker("EMPTY_CRYPTO_EVIDENCE", "The active CBOM contains no classified cryptographic assets; readiness cannot be confirmed."));
+        } else if (decided < total) {
+            blockers.add(new Blocker("UNKNOWN_CRYPTO_CLASSIFICATIONS", (total - decided)
+                    + " of " + total + " cryptographic assets have unknown classifications" + (evidence.unknownNames().isEmpty() ? ""
+                    : " (" + names(evidence.unknownNames()) + ")") + "; readiness cannot be confirmed."));
+        }
+        if (total > 0 && evidence.capabilityOnlyAssets() >= total) {
+            blockers.add(new Blocker("CAPABILITY_ONLY_EVIDENCE", "The CBOM lists only algorithms its libraries can provide; "
+                    + "it does not show which of them the application uses."));
+        }
         Integer freshnessDays = evidence.newestCbomAt() == null ? null
                 : (int) Math.max(0, ChronoUnit.DAYS.between(evidence.newestCbomAt(), now));
+        if (freshnessDays == null) {
+            blockers.add(new Blocker("EVIDENCE_AGE_UNKNOWN", "The CBOM evidence timestamp is missing; freshness cannot be confirmed."));
+        }
         double freshness = freshnessDays == null ? 0 : freshnessDays <= maxEvidenceAgeDays ? 1
                 : Math.max(0, 1 - (double) (freshnessDays - maxEvidenceAgeDays) / maxEvidenceAgeDays);
         if (freshnessDays != null && freshnessDays > maxEvidenceAgeDays) {
@@ -261,12 +404,27 @@ public class CbomApplicationReadinessService {
         long explained = evidence.sbomLibraries().stream().map(CbomApplicationReadinessService::key).distinct()
                 .filter(evidence.cbomLibraryKeys()::contains).count();
         int coverage = sbomCryptoLibraries == 0 ? 100 : Math.round(100f * explained / sbomCryptoLibraries);
+        if (explained < sbomCryptoLibraries) {
+            String missing = names(evidence.sbomLibraries().stream().filter(library -> !evidence.cbomLibraryKeys().contains(key(library)))
+                    .map(CryptoLibraryCatalogService.Assessment::library).distinct().toList());
+            blockers.add(evidence.cbomLibraryKeys().isEmpty()
+                    ? new Blocker("LIBRARY_COVERAGE_UNKNOWN", "The CBOM names no cryptographic library, so it cannot be checked against those in the SBOM: "
+                            + missing + ".")
+                    : new Blocker("INCOMPLETE_LIBRARY_COVERAGE", "The CBOM does not cover all cryptographic libraries declared in the SBOM. Missing: "
+                            + missing + "."));
+        }
+        if (state == State.PQC_READY && !blockers.isEmpty()) state = State.INSUFFICIENT_EVIDENCE;
+        if (evidence.preStandardAssets() > 0) {
+            blockers.add(new Blocker("PRE_STANDARD_PQC", evidence.preStandardAssets() + " post-quantum " + assets(evidence.preStandardAssets())
+                    + " from before the final NIST standards (Kyber, Dilithium or SPHINCS+) to move to ML-KEM, ML-DSA or SLH-DSA."));
+            if (state == State.PQC_READY) state = State.IN_TRANSITION;
+        }
         int confidence = (int) Math.round(0.5 * completeness + 30 * freshness + 0.2 * coverage);
         boolean hndl = ke > 0 && (evidence.sensitiveMaterial()
                 || (evidence.dataSecrecyYears() != null && evidence.dataSecrecyYears() >= profile.hndlSecrecyYears()));
         return new Readiness(state, null, evidence.counts(), ke, signature, weak, hndl, Math.min(100, confidence), completeness,
                 freshnessDays, coverage, evidence.nextDeadline(), List.copyOf(blockers), libraryStatus, libraryName,
-                evidence.sbomLibraries());
+                allLibraries);
     }
 
     private void write(Tenant tenant, UUID assetId, Evidence evidence, Readiness readiness,
@@ -286,7 +444,7 @@ public class CbomApplicationReadinessService {
                     blocker_count = excluded.blocker_count, blockers = excluded.blockers, library_status = excluded.library_status,
                     libraries = excluded.libraries, source_bom_ids = excluded.source_bom_ids, newest_cbom_at = excluded.newest_cbom_at,
                     profile_id = excluded.profile_id, profile_version = excluded.profile_version, computed_at = excluded.computed_at
-                """, tenant.getId(), assetId, readiness.state().name(), readiness.noEvidenceReason(), json(countsJson(readiness.counts())),
+                """, tenant.getId(), assetId, readiness.state().name(), readiness.noEvidenceReason(), json(countsJson(readiness.counts(), evidence.notUsed())),
                 readiness.vulnerableKeyEstablishment(), readiness.vulnerableSignature(), readiness.weakAlgorithms(),
                 readiness.hndlExposed(), readiness.confidence(), readiness.completeness(), readiness.freshnessDays(),
                 readiness.coverage(), readiness.nextDeadline() == null ? null : java.sql.Date.valueOf(readiness.nextDeadline()),
@@ -296,31 +454,63 @@ public class CbomApplicationReadinessService {
                 selection.profileId(), selection.profileVersion());
     }
 
-    private static Map<String, Map<String, Integer>> countsJson(Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> counts) {
+    /** Assets that are not a use of their own (a library's offer, a half of a hybrid) are reported as NOT_COUNTED, not under their class. */
+    static Map<String, Map<String, Integer>> countsJson(Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> counts,
+                                                        Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> notUsed) {
         Map<String, Map<String, Integer>> out = new LinkedHashMap<>();
         counts.forEach((function, byClass) -> {
             Map<String, Integer> row = new LinkedHashMap<>();
-            byClass.forEach((quantumClass, count) -> row.put(quantumClass.name(), count));
+            int notCounted = 0;
+            for (Map.Entry<CbomQuantumClass, Integer> entry : byClass.entrySet()) {
+                int unused = entry.getKey() == CbomQuantumClass.UNKNOWN ? 0
+                        : notUsed.getOrDefault(function, Map.of()).getOrDefault(entry.getKey(), 0);
+                if (entry.getValue() > unused) row.put(entry.getKey().name(), entry.getValue() - unused);
+                notCounted += unused;
+            }
+            if (notCounted > 0) row.put("NOT_COUNTED", notCounted);
             out.put(function.name(), row);
         });
         return out;
     }
 
     private static CryptoLibraryCatalogService.LibraryStatus libraryStatus(List<CryptoLibraryCatalogService.Assessment> libraries) {
-        boolean unknown = false;
+        boolean unknown = false, usageAssessed = false;
         for (CryptoLibraryCatalogService.Assessment library : libraries) {
             if (library.status() == CryptoLibraryCatalogService.LibraryStatus.UPGRADE_NEEDED) return CryptoLibraryCatalogService.LibraryStatus.UPGRADE_NEEDED;
             unknown |= library.status() == CryptoLibraryCatalogService.LibraryStatus.UNKNOWN;
+            usageAssessed |= library.status() == CryptoLibraryCatalogService.LibraryStatus.USAGE_ASSESSED;
         }
-        return unknown ? CryptoLibraryCatalogService.LibraryStatus.UNKNOWN : CryptoLibraryCatalogService.LibraryStatus.OK;
+        // A source usage review is not a platform provider-capability attestation.
+        return unknown || usageAssessed ? CryptoLibraryCatalogService.LibraryStatus.UNKNOWN : CryptoLibraryCatalogService.LibraryStatus.OK;
     }
 
+    /** Assets the application uses: without those a library merely offers and the halves of a hybrid. */
     private static int count(Evidence evidence, CbomCryptoFunctionClass function, CbomQuantumClass quantumClass) {
-        return evidence.counts().getOrDefault(function, Map.of()).getOrDefault(quantumClass, 0);
+        return evidence.counts().getOrDefault(function, Map.of()).getOrDefault(quantumClass, 0)
+                - evidence.notUsed().getOrDefault(function, Map.of()).getOrDefault(quantumClass, 0);
+    }
+
+    /** The counts cover algorithms and the keys, certificates and protocols that take their class from them. */
+    private static String assets(int count) {
+        return count == 1 ? "asset" : "assets";
+    }
+
+    private static String alternativeText(boolean alternative) {
+        return alternative ? "; post-quantum assets for the same purpose are also present." : " with no post-quantum alternative.";
+    }
+
+    private static String names(List<String> values) {
+        return String.join(", ", values.subList(0, Math.min(NAMES_SHOWN, values.size())))
+                + (values.size() > NAMES_SHOWN ? " and " + (values.size() - NAMES_SHOWN) + " more" : "");
     }
 
     private static boolean alternative(Evidence evidence, CbomCryptoFunctionClass function) {
         return count(evidence, function, CbomQuantumClass.HYBRID) > 0 || count(evidence, function, CbomQuantumClass.PQC) > 0;
+    }
+
+    private static CryptoLibraryCatalogService.Assessment unassessed(String purl, String name, String version, String reason) {
+        return new CryptoLibraryCatalogService.Assessment(name, version, CryptoLibraryCatalogService.LibraryStatus.UNKNOWN, reason,
+                null, CryptoLibraryCatalogService.Purl.parse(purl).map(CryptoLibraryCatalogService.Purl::name).orElse(null));
     }
 
     private static String key(CryptoLibraryCatalogService.Assessment assessment) {

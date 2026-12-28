@@ -82,6 +82,22 @@ class FindingProjectionQueryServiceTest {
         verify(findingProjectionRefreshService, never()).refreshTenant(tenant);
     }
 
+    @Test
+    void cursorDecoderRetainsMicrosecondsAndAcceptsLegacyMilliseconds() {
+        var due = Instant.parse("2027-01-23T10:54:30.014335Z");
+        var updated = Instant.parse("2026-12-24T16:33:10.733837Z");
+        var id = UUID.randomUUID();
+        for (boolean legacy : java.util.List.of(false, true)) {
+            String payload = "5.0|" + (legacy ? due.toEpochMilli() : due) + "|" + (legacy ? updated.toEpochMilli() : updated) + "|" + id;
+            String cursor = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            Object state = org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "decodeCursor", cursor);
+            org.junit.jupiter.api.Assertions.assertEquals(legacy ? Instant.ofEpochMilli(due.toEpochMilli()) : due,
+                    org.springframework.test.util.ReflectionTestUtils.getField(state, "dueAt"));
+            org.junit.jupiter.api.Assertions.assertEquals(legacy ? Instant.ofEpochMilli(updated.toEpochMilli()) : updated,
+                    org.springframework.test.util.ReflectionTestUtils.getField(state, "updatedAt"));
+        }
+    }
+
     private Tenant tenant(String name) {
         Tenant tenant = new Tenant();
         tenant.setId(UUID.randomUUID());

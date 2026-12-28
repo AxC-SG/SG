@@ -1,3 +1,4 @@
+import { SourceLocations } from './SourceLocations';
 import { useQuery } from '@tanstack/react-query';
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -108,7 +109,7 @@ export function CbomComponentDetailPanel({ componentId, applicationName, onClose
     { key: 'relationships', label: `Relationships (${d?.relationships.length ?? 0})` },
   ];
 
-  return (
+  const content = (
     <div className="cbom-component-page">
       <div><button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>{backLabel}</button></div>
       <AsyncSection state={query.isPending ? 'pending' : query.isError && !d ? 'error' : 'ready'} loadingLabel="Loading cryptographic asset…"
@@ -212,6 +213,10 @@ export function CbomComponentDetailPanel({ componentId, applicationName, onClose
 
               {tab === 'evidence' && (
                 <div className="cbom-component-grid">
+                  <section className="panel" aria-labelledby="cbom-source-locations-heading">
+                    <h4 id="cbom-source-locations-heading">Source locations</h4>
+                    <SourceLocations value={d.properties.sourceLocations} />
+                  </section>
                   <section className="panel" aria-labelledby="cbom-provenance-heading">
                     <h4 id="cbom-provenance-heading">Source provenance</h4>
                     {d.provenance ? (
@@ -286,4 +291,6 @@ export function CbomComponentDetailPanel({ componentId, applicationName, onClose
       </AsyncSection>
     </div>
   );
+  // The panel also opens inline from applications, outside the inventory route wrapper.
+  return <div className="ui2-inventory-family">{content}</div>;
 }

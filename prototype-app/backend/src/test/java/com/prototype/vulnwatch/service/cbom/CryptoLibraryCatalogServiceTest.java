@@ -27,6 +27,51 @@ class CryptoLibraryCatalogServiceTest {
             entry("libsodium", "generic", "libsodium", VersionScheme.SEMVER, null, null, false));
 
     @Test
+    void contextRequiredLibrariesAreRecognizedWithoutInventingPqcSupportOrUpgradeRequirements() {
+        Entry context = new Entry("crypto-js", "CryptoJS", "npm", "crypto-js", null, null,
+                VersionScheme.SEMVER, null, null, null, null, false, "https://github.com/brix/crypto-js",
+                LocalDate.of(2026, 12, 24), 1, "Symmetric, hash and KDF utilities.",
+                CryptoLibraryCatalogService.AssessmentScope.CONTEXT_REQUIRED);
+        for (String version : List.of("3.3.0", "99.0.0")) {
+            var assessment = CryptoLibraryCatalogService.assess("pkg:npm/crypto-js@" + version, null, null,
+                    List.of(context), List.of()).orElseThrow();
+            assertThat(assessment.status()).isEqualTo(LibraryStatus.UNKNOWN);
+            assertThat(assessment.reason()).contains("usage evidence", "Symmetric");
+            assertThat(assessment.readyVersion()).isNull();
+        }
+        assertThat(CryptoLibraryCatalogService.assess("pkg:npm/unrelated/crypto-js@3.3.0", null, null, List.of(context), List.of())).isEmpty();
+        assertThat(CryptoLibraryCatalogService.assess("pkg:maven/crypto-js@3.3.0", null, null, List.of(context), List.of())).isEmpty();
+        var exclusion = List.of(new Override("crypto-js", OverrideStatus.NOT_CRYPTO, "Tenant-specific", null, null));
+        assertThat(CryptoLibraryCatalogService.assess("pkg:npm/crypto-js@3.3.0", null, null, List.of(context), exclusion)).isEmpty();
+        assertThat(CryptoLibraryCatalogService.assess("pkg:npm/crypto-js@3.3.0", null, null, List.of(context), List.of())).isPresent();
+    }
+
+    @Test
+    void aSourceCommitIsNotComparedAsAVersion() {
+        for (String commit : List.of("45b7043723da6ae132e2a96432d1eaa44e1ccda6", "0b7043723da6ae132e2a96432d1eaa44e1ccda6a", "45b7043", "abc7043")) {
+            var assessment = CryptoLibraryCatalogService.assess("pkg:maven/org.bouncycastle/bcprov-jdk18on@" + commit, null, null, CATALOG, List.of()).orElseThrow();
+            assertThat(assessment.status()).as(commit).isEqualTo(LibraryStatus.UNKNOWN);
+            assertThat(assessment.reason()).contains("source commit").contains("1.79");
+        }
+        for (String release : List.of("1.79", "1.80.1", "20261216", "2.0-beta1")) {
+            assertThat(CryptoLibraryCatalogService.assess("pkg:maven/org.bouncycastle/bcprov-jdk18on@" + release, null, null, CATALOG, List.of())
+                    .orElseThrow().status()).as(release).isEqualTo(LibraryStatus.OK);
+        }
+        var fork = List.of(new Override("team/fork", OverrideStatus.PQC_READY, null, null, null, "2.0", null, null, null));
+        assertThat(CryptoLibraryCatalogService.assess("pkg:maven/team/fork@45b7043", null, null, CATALOG, fork).orElseThrow().status())
+                .isEqualTo(LibraryStatus.UNKNOWN);
+    }
+
+    @Test
+    void explicitExclusionsAreNotConfusedWithUncataloguedLibraries() {
+        var overrides = List.of(new CryptoLibraryCatalogService.Override("team/non-crypto", OverrideStatus.NOT_CRYPTO,
+                "Reviewed by this tenant", "tester", java.time.Instant.now()));
+        assertThat(CryptoLibraryCatalogService.excludedByOverride("pkg:maven/team/non-crypto@1.0", "non-crypto", overrides)).isTrue();
+        assertThat(CryptoLibraryCatalogService.excludedByOverride("pkg:maven/other/non-crypto@1.0", "non-crypto", overrides)).isFalse();
+        assertThat(CryptoLibraryCatalogService.excludedByOverride("pkg:maven/team/non-crypto@1.0", "non-crypto", List.of())).isFalse();
+    }
+
+    @Test
     void purlsSplitIntoTypeNameAndVersion() {
         assertThat(CryptoLibraryCatalogService.Purl.parse("pkg:maven/org.bouncycastle/bcprov-jdk18on@1.78.1?type=jar"))
                 .contains(new CryptoLibraryCatalogService.Purl("maven", "org.bouncycastle/bcprov-jdk18on", "1.78.1"));
@@ -49,7 +94,7 @@ class CryptoLibraryCatalogServiceTest {
         assertThat(assess("pkg:generic/boringssl", null).status()).isEqualTo(LibraryStatus.UNKNOWN);
         var sodium = assess("pkg:generic/libsodium@1.0.20", null);
         assertThat(sodium.status()).isEqualTo(LibraryStatus.UPGRADE_NEEDED);
-        assertThat(sodium.reason()).contains("no post-quantum algorithms");
+        assertThat(sodium.reason()).contains("no catalogued post-quantum public-key support");
         assertThat(CryptoLibraryCatalogService.assess("pkg:npm/left-pad@1.0.0", null, null, CATALOG, List.of())).isEmpty();
         assertThat(CryptoLibraryCatalogService.assess(null, "Go", "1.24.1", CATALOG, List.of()).orElseThrow().status())
                 .isEqualTo(LibraryStatus.OK);

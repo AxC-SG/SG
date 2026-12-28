@@ -37,8 +37,44 @@ describe('BomComponents', () => {
     vi.restoreAllMocks();
   });
 
+  it('counts and drills into expired certificates without including current or undated certificates', async () => {
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
+      buildComponent({ componentId: 'expired', packageName: 'expired-tls', ecosystem: 'crypto', bomTypes: ['CBOM'], expiredCertificate: true }),
+      buildComponent({ componentId: 'current', packageName: 'current-tls', ecosystem: 'crypto', bomTypes: ['CBOM'], expiredCertificate: false }),
+      buildComponent({ componentId: 'unknown', packageName: 'undated-tls', ecosystem: 'crypto', bomTypes: ['CBOM'] }),
+    ]);
+    renderWithProviders(<BomComponents />);
+    const label = await screen.findByText('Expired Certificates', { exact: true });
+    expect(label.parentElement).toHaveTextContent('1');
+    fireEvent.click(label);
+    expect(screen.getByRole('button', { name: 'expired-tls' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'current-tls' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'undated-tls' })).not.toBeInTheDocument();
+    fireEvent.click(label);
+    expect(screen.getByRole('button', { name: 'current-tls' })).toBeInTheDocument();
+  });
+
+  it('counts shared components in every BOM type while keeping the mapped total unique', async () => {
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
+      buildComponent({ componentId: 'shared', packageName: 'shared-package', bomTypes: ['AI_BOM', 'SBOM'] }),
+      buildComponent({ componentId: 'crypto', packageName: 'crypto-package', ecosystem: 'crypto', bomTypes: ['CBOM'] }),
+    ]);
+    renderWithProviders(<BomComponents />);
+    const heading = await screen.findByRole('heading', { name: 'BOM Type Distribution' });
+    const distribution = heading.closest('.panel')! as HTMLElement;
+    expect(within(distribution).getByText(/2 mapped · 0 unmapped inventory rows/)).toBeInTheDocument();
+    expect(within(distribution).getByText(/Components shared by multiple BOM types are counted in each type/)).toBeInTheDocument();
+    for (const type of ['SBOM', 'AI BOM', 'CBOM']) {
+      const label = within(distribution).getByText(type, { exact: true });
+      expect(label.parentElement?.parentElement).toHaveTextContent('1');
+    }
+    fireEvent.click(within(distribution).getByText('SBOM', { exact: true }));
+    expect(within(screen.getByRole('table')).getByRole('button', { name: 'shared-package' })).toBeInTheDocument();
+    expect(within(screen.getByRole('table')).queryByRole('button', { name: 'crypto-package' })).not.toBeInTheDocument();
+  });
+
   it('simplifies scorecards and applies combined correlation, BOM evidence and EOL column filters', async () => {
-    vi.spyOn(api,'listBomComponents').mockResolvedValue([
+    vi.spyOn(api,'listBomComponentSummaries').mockResolvedValue([
       buildComponent({componentId:'one',packageName:'selected-package',correlationState:'NO_MATCH',bomEvidenceState:'SUPPORTED',isEol:true,eolDate:'2025-01-01'}),
       buildComponent({componentId:'two',packageName:'ruled-out-package',correlationState:'NOT_APPLICABLE',bomEvidenceState:'CONFLICTING',isEol:false,eolDate:'2028-01-01'}),
       buildComponent({componentId:'three',packageName:'pending-package',correlationState:'NOT_EVALUATED',bomEvidenceState:null,isEol:false,eolDate:null}),
@@ -67,7 +103,7 @@ describe('BomComponents', () => {
   });
 
   it('labels completed no-match checks separately from unevaluated and inconclusive components', async () => {
-    vi.spyOn(api, 'listBomComponents').mockResolvedValue([
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
       buildComponent({ componentId: 'a', packageName: 'evaluated-empty', correlationState: 'NO_MATCH' }),
       buildComponent({ componentId: 'b', packageName: 'not-evaluated', correlationState: 'NOT_EVALUATED' }),
       buildComponent({ componentId: 'c', packageName: 'inconclusive', correlationState: 'UNKNOWN' }),
@@ -87,7 +123,7 @@ describe('BomComponents', () => {
     // `ecosystemFilter` (set independently via the Ecosystem Breakdown panel) active. Once an
     // ecosystem facet was selected, every subsequent widget-card click got silently AND-ed with
     // it, so the table never changed and the cards appeared unresponsive ("not opening the list").
-    vi.spyOn(api, 'listBomComponents').mockResolvedValue([
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
       buildComponent({ componentId: 'comp-1', packageName: 'left-pad', ecosystem: 'npm', bomTypes: ['SBOM'] }),
       buildComponent({ componentId: 'comp-2', packageName: 'gpt-4.1-mini', ecosystem: 'generic', bomTypes: ['AI_BOM'] }),
     ]);
@@ -115,7 +151,7 @@ describe('BomComponents', () => {
   });
 
   it('a license bar clears stale widget filters and selects matching components', async () => {
-    vi.spyOn(api, 'listBomComponents').mockResolvedValue([
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
       buildComponent({ componentId: 'comp-1', packageName: 'left-pad', totalCveCount: 2, criticalCveCount: 1 }),
       buildComponent({ componentId: 'comp-2', packageName: 'right-pad' }),
     ]);
@@ -140,7 +176,7 @@ describe('BomComponents', () => {
   });
 
   it('filters by exact license, includes undeclared components, and clears the selection', async () => {
-    vi.spyOn(api, 'listBomComponents').mockResolvedValue([
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
       buildComponent({ componentId: 'mit-1', packageName: 'mit-first', license: 'MIT' }),
       buildComponent({ componentId: 'mit-2', packageName: 'mit-second', license: ' MIT ' }),
       buildComponent({ componentId: 'apache', packageName: 'apache-only', license: 'Apache-2.0' }),
@@ -164,7 +200,7 @@ describe('BomComponents', () => {
   });
 
   it('renders the Findings column as critical/high/other severity chips', async () => {
-    vi.spyOn(api, 'listBomComponents').mockResolvedValue([
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
       buildComponent({
         componentId: 'comp-1',
         packageName: 'left-pad',
@@ -184,7 +220,7 @@ describe('BomComponents', () => {
   });
 
   it('still allows the Vulnerable card to filter the table', async () => {
-    vi.spyOn(api, 'listBomComponents').mockResolvedValue([
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
       buildComponent({ componentId: 'comp-1', packageName: 'left-pad', totalCveCount: 0 }),
       buildComponent({ componentId: 'comp-2', packageName: 'right-pad', totalCveCount: 2, criticalCveCount: 1 }),
     ]);
@@ -225,7 +261,7 @@ describe('BomComponents', () => {
     });
     vi.spyOn(api, 'getCbomBlastRadius').mockResolvedValue({ componentId: 'crypto-1', graph: { nodes: [], edges: [], truncated: false, depth: 3 },
       applications: [], affectedComponents: 1, openFindings: 0, openFindingsBySeverity: {} });
-    vi.spyOn(api, 'listBomComponents').mockResolvedValue([
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
       buildComponent({ componentId: 'crypto-1', packageName: 'AES-GCM', version: null, purl: null, ecosystem: 'crypto', bomTypes: ['CBOM'], bomEvidenceState: null, correlationState: 'UNCHECKED' }),
       buildComponent({ componentId: 'comp-1', packageName: 'left-pad' }),
     ]);
@@ -261,8 +297,23 @@ describe('BomComponents', () => {
     expect(await screen.findByText('left-pad')).toBeInTheDocument();
   });
 
+  it('loads a complete grid snapshot once instead of recomputing each 2000-row batch', async () => {
+    const rows = Array.from({ length: 2001 }, (_, i) => buildComponent({
+      componentId: `snapshot-${i}`, packageName: `snapshot-${String(i).padStart(4, '0')}`,
+    }));
+    const summary = vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue(rows);
+    const pages = vi.spyOn(api, 'listBomComponents');
+    renderWithProviders(<BomComponents />);
+    expect(await screen.findByText(/Showing 1–100 of 2001 components/)).toBeInTheDocument();
+    expect(summary).toHaveBeenCalledTimes(1);
+    expect(pages).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByPlaceholderText('Filter component name…'), { target: { value: 'snapshot-2000' } });
+    expect(await screen.findByText('snapshot-2000')).toBeInTheDocument();
+    expect(summary).toHaveBeenCalledTimes(1);
+  });
+
   it('reports a failed component load with retry', async () => {
-    const list = vi.spyOn(api, 'listBomComponents')
+    const list = vi.spyOn(api, 'listBomComponentSummaries')
       .mockRejectedValueOnce(new Error('boom'))
       .mockResolvedValue([buildComponent()]);
 
@@ -279,7 +330,7 @@ describe('BomComponents', () => {
     // box used to keep page 2, so a one-row result rendered an empty table.
     const rows = Array.from({ length: 101 }, (_, i) =>
       buildComponent({ componentId: `comp-${i}`, packageName: i === 0 ? 'needle' : `pkg-${String(i).padStart(3, '0')}` }));
-    vi.spyOn(api, 'listBomComponents').mockResolvedValue(rows);
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue(rows);
 
     renderWithProviders(<BomComponents />);
     await screen.findByText('needle');
@@ -294,7 +345,7 @@ describe('BomComponents', () => {
   });
 
   it('opens scoped application and dependency lists from counts and filters them independently', async () => {
-    vi.spyOn(api, 'listBomComponents').mockResolvedValue([
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
       buildComponent({ componentId: 'parent-a', assetId: 'app-a', assetName: 'Checkout', directDependencyKeys: ['pkg:npm/child@2.0.0'] }),
       buildComponent({ componentId: 'parent-b', assetId: 'app-b', assetName: 'Billing', directDependencyKeys: ['pkg:npm/child@2.0.0'] }),
       buildComponent({ componentId: 'child-a', assetId: 'app-a', packageName: 'child', version: '2.0.0', purl: 'pkg:npm/child@2.0.0', directDependencyKeys: [] }),
@@ -331,7 +382,7 @@ describe('BomComponents', () => {
 
   it('opens the exact dependency component and preserves its inline list and search on return', async () => {
     const child = buildComponent({ componentId: 'child-exact', packageName: 'child', version: '2.0.0', purl: 'pkg:npm/child@2.0.0', directDependencyKeys: [] });
-    vi.spyOn(api, 'listBomComponents').mockResolvedValue([
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
       buildComponent({ directDependencyKeys: ['pkg:npm/child@2.0.0', 'pkg:npm/other@1.0.0'] }), child,
       buildComponent({ componentId: 'other', packageName: 'other', purl: 'pkg:npm/other@1.0.0', directDependencyKeys: [] }),
     ]);
@@ -359,7 +410,7 @@ describe('BomComponents', () => {
   });
 
   it('opens the selected application details and returns to the filtered inline list', async () => {
-    vi.spyOn(api, 'listBomComponents').mockResolvedValue([
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
       buildComponent({ componentId: 'parent-a', assetId: 'app-a', assetName: 'Checkout' }),
       buildComponent({ componentId: 'parent-b', assetId: 'app-b', assetName: 'Billing' }),
     ]);
@@ -387,7 +438,7 @@ describe('BomComponents', () => {
   });
 
   it('keeps the list open with an error when the selected application is unavailable', async () => {
-    vi.spyOn(api, 'listBomComponents').mockResolvedValue([buildComponent()]);
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([buildComponent()]);
     vi.spyOn(api, 'getApplicationRisk').mockResolvedValue([]);
     renderWithProviders(<BomComponents />);
     fireEvent.click(await screen.findByRole('button', { name: 'Show 1 applications for left-pad' }));
@@ -398,7 +449,7 @@ describe('BomComponents', () => {
   });
 
   it('groups package versions and counts distinct applications and direct dependencies', async () => {
-    vi.spyOn(api, 'listBomComponents').mockResolvedValue([
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
       buildComponent({ componentId: 'comp-1', assetId: 'asset-1', assetName: 'kanra-mobile', directDependencyKeys: ['dep-a', 'dep-b'] }),
       buildComponent({ componentId: 'comp-2', assetId: 'asset-2', assetName: 'billing-api', version: '2.0.0', purl: 'pkg:npm/left-pad@2.0.0', directDependencyKeys: ['dep-b', 'dep-c'] }),
       buildComponent({ componentId: 'comp-4', assetId: 'asset-2', assetName: 'billing-api', directDependencyKeys: ['dep-b'] }),

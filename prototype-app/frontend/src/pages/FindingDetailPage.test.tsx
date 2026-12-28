@@ -86,10 +86,29 @@ describe('FindingDetailPage', () => {
     expect(screen.getByRole('button', { name: /Back to Findings/ })).toBeInTheDocument();
   });
 
+  it('waits for application context before loading grouped remediation once', async () => {
+    let resolveAssets!: (assets: Awaited<ReturnType<typeof api.listAssets>>) => void;
+    vi.spyOn(api, 'listAssets').mockImplementation(() => new Promise(resolve => { resolveAssets = resolve; }));
+    vi.spyOn(api, 'getBomComponentDetail').mockResolvedValue({componentId:'cmp-1',assetId:'app',packageName:'glob',version:'1.0',cves:[],isEol:false} as unknown as apiClient.BomComponentDetail);
+    vi.spyOn(packageIntelligence, 'read').mockResolvedValue([]);
+    const single = vi.spyOn(fixIntelligenceApi, 'context');
+    const batch = vi.spyOn(fixIntelligenceApi, 'contextBatch').mockResolvedValue({cveId:null,assetId:'app',fixes:[]});
+    renderWithFinding({...FINDING, assetType:'APPLICATION', scope:'APPLICATION_COMPONENT', exposures:[
+      {componentId:'cmp-1',version:'1.0',purl:null,vulnerabilityId:'v1',externalId:'CVE-2026-1234',severity:'HIGH',state:'AFFECTED',lastEvaluatedAt:null},
+      {componentId:'cmp-1',version:'1.0',purl:null,vulnerabilityId:'v2',externalId:'CVE-2026-5678',severity:'HIGH',state:'AFFECTED',lastEvaluatedAt:null},
+    ]});
+    await screen.findByText('Version / CVE exposures', {exact:true});
+    expect(batch).not.toHaveBeenCalled();
+    resolveAssets([{id:'app', name:FINDING.assetName, identifier:FINDING.assetIdentifier, type:'APPLICATION', businessCriticality:'MEDIUM', state:'ACTIVE'}]);
+    await waitFor(() => expect(batch).toHaveBeenCalledExactlyOnceWith({cveIds:['CVE-2026-1234','CVE-2026-5678'],assetId:'app'}));
+    expect(single).not.toHaveBeenCalled();
+  });
+
   it('uses component intelligence and the full exposure list instead of a representative CVE panel for grouped findings', async () => {
     vi.spyOn(api,'listAssets').mockResolvedValue([]);
     vi.spyOn(api,'getBomComponentDetail').mockResolvedValue({componentId:'cmp-1',assetId:'app',packageName:'glob',version:'1.0',cves:[],isEol:false} as unknown as apiClient.BomComponentDetail);
     vi.spyOn(fixIntelligenceApi,'context').mockResolvedValue({cveId:null,assetId:null,fixes:[]});
+    vi.spyOn(fixIntelligenceApi,'contextBatch').mockResolvedValue({cveId:null,assetId:null,fixes:[]});
     vi.spyOn(packageIntelligence,'read').mockResolvedValue([]);
     const cve=vi.spyOn(cveWorkbenchApi,'getCveDetail');
     const ai=vi.spyOn(cveWorkbenchApi,'getSavedAiSolution');
@@ -188,11 +207,35 @@ describe('FindingDetailPage', () => {
       ],
     });
     const reasons = screen.getByLabelText('Risk reasons');
-    expect(screen.getAllByText('9.5').length).toBeGreaterThan(0);
+    expect(screen.getByText('9.5/10 — Critical')).toBeInTheDocument();
     expect(within(reasons).getByText('Severity HIGH')).toBeInTheDocument();
     expect(within(reasons).getByText('Secret access')).toBeInTheDocument();
     expect(within(reasons).getByText('+1.5')).toBeInTheDocument();
     expect(screen.queryByText('Findings Score')).not.toBeInTheDocument();
+  });
+
+  it.each([[3, 'Low'], [4, 'Medium'], [7, 'High'], [9, 'Critical']])(
+    'separates Critical vulnerability severity from risk %s/10 — %s', (score, band) => {
+      renderWithFinding({ ...FINDING, riskScore: score as number, severity: 'CRITICAL' });
+      expect(screen.getByText(`${Number(score).toFixed(1)}/10 — ${band}`)).toBeVisible();
+      const severityRow = screen.getByText('Vulnerability severity').parentElement!;
+      expect(within(severityRow).getByText('CRITICAL')).toBeVisible();
+      const calculation = screen.getByText('Score calculation').closest('details')!;
+      expect(calculation).not.toHaveAttribute('open');
+      fireEvent.click(screen.getByText('Score calculation'));
+      expect(calculation).toHaveAttribute('open');
+    },
+  );
+
+  it('displays the source evidence persisted on a crypto finding', async () => {
+    vi.spyOn(api, 'listAssets').mockResolvedValue([]);
+    vi.spyOn(api, 'listFindingSuppressionRequests').mockResolvedValue([]);
+    renderWithFinding({ ...FINDING, findingKind: 'CRYPTO', vulnerabilityId: 'CBOM-TEST',
+      evidence: JSON.stringify({ sourceLocations: [{ location: 'src/LegacyCrypto.java', line: 23, offset: 4 }] }) });
+    const table = await screen.findByRole('table', { name: 'CBOM source locations' });
+    expect(within(table).getByText('src/LegacyCrypto.java')).toBeVisible();
+    expect(within(table).getByText('23')).toBeVisible();
+    expect(within(table).getByText('4')).toBeVisible();
   });
 
   it('says so when no Findings Score rule matched', () => {

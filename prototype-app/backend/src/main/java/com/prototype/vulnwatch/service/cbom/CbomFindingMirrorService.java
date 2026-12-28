@@ -260,7 +260,14 @@ public class CbomFindingMirrorService implements com.prototype.vulnwatch.service
         payload.put("cbomFindingId", source.getId().toString());
         payload.put("cbomComponentId", asset.getId().toString());
         payload.put("assetName", asset.getName());
+        var locations = CbomSourceLocations.read(asset.getSourceLocations());
+        if (!locations.isEmpty()) payload.put("sourceLocations", locations);
         payload.put("assetType", asset.getAssetType() == null ? null : asset.getAssetType().name());
+        if (asset.getSourceBom() != null) {
+            payload.put("sourceBomId", asset.getSourceBom().getId());
+            payload.put("sourceDocument", asset.getSourceBom().getDocumentName());
+            payload.put("sourceDocumentChecksum", asset.getSourceBom().getChecksumSha256());
+        }
         payload.put("ruleId", source.getRuleId());
         payload.put("detail", source.getDetail());
         payload.put("recommendation", source.getRecommendation());

@@ -9,5 +9,7 @@ public enum CbomAssetType {
     CERTIFICATE,
     PROTOCOL,
     RELATED_CRYPTO_MATERIAL,
-    LIBRARY
+    LIBRARY,
+    /** Read-only compatibility for historical inventory; new imports still reject unsupported types. */
+    UNKNOWN
 }

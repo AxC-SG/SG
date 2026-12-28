@@ -25,23 +25,19 @@ public class VulnRepoDashboardService {
     private static final int LIST_LIMIT = 5;
     private static final int IMPACTED_ASSET_LIMIT = 9;
 
-    private final SoftwareIdentitySummaryProjectionService softwareIdentitySummaryProjectionService;
     private final NamedParameterJdbcTemplate jdbcTemplate;
     private final TenantSchemaExecutionService tenantSchemaExecutionService;
 
     public VulnRepoDashboardService(
-            SoftwareIdentitySummaryProjectionService softwareIdentitySummaryProjectionService,
             NamedParameterJdbcTemplate jdbcTemplate,
             TenantSchemaExecutionService tenantSchemaExecutionService
     ) {
-        this.softwareIdentitySummaryProjectionService = softwareIdentitySummaryProjectionService;
         this.jdbcTemplate = jdbcTemplate;
         this.tenantSchemaExecutionService = tenantSchemaExecutionService;
     }
 
     public VulnRepoDashboardResponse get(Tenant tenant) {
         return tenantSchemaExecutionService.run(tenant, () -> {
-            softwareIdentitySummaryProjectionService.ensureTenantProjection(tenant);
             UUID tenantId = tenant.getId();
             Instant now = Instant.now();
             SummarySnapshot summarySnapshot = loadSummarySnapshot(now.minus(7, ChronoUnit.DAYS));
@@ -116,7 +112,6 @@ public class VulnRepoDashboardService {
 
     public VulnRepoSoftwareAssetsResponse getSoftwareAssets(Tenant tenant, UUID softwareIdentityId) {
         return tenantSchemaExecutionService.run(tenant, () -> {
-            softwareIdentitySummaryProjectionService.ensureTenantProjection(tenant);
             UUID tenantId = tenant.getId();
             MapSqlParameterSource params = new MapSqlParameterSource()
                     .addValue("tenantId", tenantId)
@@ -404,61 +399,25 @@ public class VulnRepoDashboardService {
     private List<VulnRepoDashboardResponse.TopAffectedSoftwareItem> loadTopAffectedSoftware(UUID tenantId) {
         return jdbcTemplate.query(
                 """
-                with severity_rank as (
-                  select
-                    ic.software_identity_id as software_identity_id,
-                    min(
-                      case upper(coalesce(o.severity, 'UNKNOWN'))
-                        when 'CRITICAL' then 0
-                        when 'HIGH' then 1
-                        when 'MEDIUM' then 2
-                        when 'LOW' then 3
-                        else 4
-                      end
-                    ) as min_rank
-                  from component_vulnerability_states cvs
-                  join inventory_components ic on ic.id = cvs.component_id
-                  join org_cve_records o
-                    on o.vulnerability_id = cvs.vulnerability_id
-                  where ic.software_identity_id is not null
-                  group by ic.software_identity_id
-                ), severity_counts as (
-                  select
-                    ic.software_identity_id as software_identity_id,
-                    count(distinct case when upper(coalesce(o.severity, 'UNKNOWN')) = 'CRITICAL' then cvs.vulnerability_id end) as critical_count,
-                    count(distinct case when upper(coalesce(o.severity, 'UNKNOWN')) = 'HIGH' then cvs.vulnerability_id end) as high_count
-                  from component_vulnerability_states cvs
-                  join inventory_components ic on ic.id = cvs.component_id
-                  join org_cve_records o
-                    on o.vulnerability_id = cvs.vulnerability_id
-                  where ic.software_identity_id is not null
-                  group by ic.software_identity_id
+                with software_counts as (
+                 select ic.software_identity_id,
+                 min(case upper(coalesce(o.severity,'UNKNOWN')) when 'CRITICAL' then 0 when 'HIGH' then 1 when 'MEDIUM' then 2 when 'LOW' then 3 else 4 end) as min_rank,
+                 count(distinct cvs.vulnerability_id) filter(where upper(coalesce(o.severity,'UNKNOWN'))='CRITICAL') as critical_count,
+                 count(distinct cvs.vulnerability_id) filter(where upper(coalesce(o.severity,'UNKNOWN'))='HIGH') as high_count,
+                 count(distinct cvs.vulnerability_id) filter(where ic.component_status='ACTIVE') as cve_count,
+                 count(distinct ic.asset_id) filter(where ic.component_status='ACTIVE') as impacted_asset_count
+                 from component_vulnerability_states cvs
+                 join inventory_components ic on ic.id=cvs.component_id and ic.tenant_id=cvs.tenant_id
+                 join org_cve_records o on o.vulnerability_id=cvs.vulnerability_id and o.tenant_id=cvs.tenant_id
+                 where cvs.tenant_id=:tenantId and ic.software_identity_id is not null
+                 group by ic.software_identity_id
                 )
-                select
-                  cast(sid.id as text) as software_identity_id,
-                  sid.display_name,
-                  coalesce(nullif(sid.vendor, ''), nullif(sid.product, ''), 'Unknown') as vendor,
-                  count(distinct cvs.vulnerability_id) as cve_count,
-                  coalesce(sc.critical_count, 0) as critical_count,
-                  coalesce(sc.high_count, 0) as high_count,
-                  count(distinct ic.asset_id) as impacted_asset_count,
-                  coalesce(sr.min_rank, 4) as min_rank
-                from inventory_components ic
-                join software_identities sid on sid.id = ic.software_identity_id
-                join component_vulnerability_states cvs
-                  on cvs.component_id = ic.id
-                join org_cve_records o
-                  on o.vulnerability_id = cvs.vulnerability_id
-                left join severity_rank sr on sr.software_identity_id = sid.id
-                left join severity_counts sc on sc.software_identity_id = sid.id
-                where ic.component_status = 'ACTIVE'
-                group by sid.id, sid.display_name, sid.vendor, sid.product, sr.min_rank, sc.critical_count, sc.high_count
-                having count(distinct cvs.vulnerability_id) > 0
-                order by coalesce(sc.critical_count, 0) desc,
-                         coalesce(sc.high_count, 0) desc,
-                         count(distinct cvs.vulnerability_id) desc,
-                         sid.display_name asc
-                limit :limit
+                select cast(sid.id as text) as software_identity_id,sid.display_name,
+                 coalesce(nullif(sid.vendor,''),nullif(sid.product,''),'Unknown') as vendor,
+                 sc.cve_count,sc.critical_count,sc.high_count,sc.impacted_asset_count,sc.min_rank
+                from software_counts sc join software_identities sid on sid.id=sc.software_identity_id
+                where sc.cve_count>0
+                order by sc.critical_count desc,sc.high_count desc,sc.cve_count desc,sid.display_name asc limit :limit
                 """,
                 new MapSqlParameterSource()
                         .addValue("tenantId", tenantId)

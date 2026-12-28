@@ -208,7 +208,7 @@ public class CbomIngestionService {
             entry.getKey().setAlgorithmRef(savedByRef.get(entry.getValue()));
         }
         List<com.prototype.vulnwatch.domain.CbomRelationship> edges =
-                persistDeclaredRelationships(tenant,sourceBom,asset,content.relationships());
+                persistDeclaredRelationships(tenant,sourceBom,asset,content.relationships(),ruleContext.identity());
         // Classification follows the references, so the rules run once the whole graph is stored.
         int findingCount = evaluate(tenant, saved, CbomComponentGraph.of(saved, edges), ruleContext, touchedComponents);
         postureService.rollUp(tenant, asset, sourceBom);
@@ -260,7 +260,7 @@ public class CbomIngestionService {
     }
 
     private List<com.prototype.vulnwatch.domain.CbomRelationship> persistDeclaredRelationships(Tenant tenant,BomIngestionRecord sourceBom,Asset asset,
-            List<CbomRelationshipExtractor.DeclaredRelationship> relationships){
+            List<CbomRelationshipExtractor.DeclaredRelationship> relationships,CbomAlgorithmIdentity identity){
         if(relationshipExtractor==null||relationshipRepository==null)return List.of();
         java.util.Map<String,CbomComponent> byRef=new java.util.HashMap<>();
         List<CbomComponent> active=componentRepository.findByTenant_IdAndSourceBom_IdAndActiveTrue(tenant.getId(),sourceBom.getId());
@@ -277,10 +277,25 @@ public class CbomIngestionService {
             if(source==null||target==null)continue;
             if(!seen.add(source.getId()+"|"+target.getId()+"|"+pair.relationshipType()))continue;
             declared.add(relationship(tenant,sourceBom,"COMPONENT",source.getId(),"COMPONENT",target.getId(),pair.relationshipType(),pair.evidenceSummary()));}
-        // Application relationship: the owning asset uses every cryptographic asset its CBOM declares.
-        if(asset!=null&&asset.getId()!=null)for(CbomComponent component:active)
+        // Application relationship: the owning asset uses every cryptographic asset its CBOM declares, except those the
+        // CBOM shows only as something a library could provide.
+        java.util.Set<String> assetRefs=new java.util.HashSet<>();
+        for(CbomComponent component:byRef.values())if(component.getAssetType()!=com.prototype.vulnwatch.domain.CbomAssetType.LIBRARY)assetRefs.add(component.getBomRef());
+        java.util.Set<String> capability=CbomRelationshipExtractor.capabilityOnly(assetRefs,relationships);
+        java.util.Set<String> hybrids=new java.util.HashSet<>();
+        for(String ref:assetRefs)if(CbomQuantumClassifier.classifyOwn(byRef.get(ref),identity).quantumClass()==com.prototype.vulnwatch.domain.CbomQuantumClass.HYBRID)hybrids.add(ref);
+        CbomRelationshipExtractor.hybridParts(assetRefs,hybrids,relationships).forEach((part,hybrid)->{
+            CbomComponent half=byRef.get(part),whole=byRef.get(hybrid);
+            // A half found somewhere the hybrid is not found may be used there on its own.
+            if(CbomSourceLocations.within(half.getSourceLocations(),whole.getSourceLocations()))
+                declared.add(relationship(tenant,sourceBom,"COMPONENT",whole.getId(),"COMPONENT",half.getId(),
+                        CbomRelationshipExtractor.HYBRID_PART,"The CBOM refers to this algorithm only as one half of the hybrid"));});
+        if(asset!=null&&asset.getId()!=null)for(CbomComponent component:active){
+            boolean unused=component.getBomRef()!=null&&capability.contains(component.getBomRef());
             declared.add(relationship(tenant,sourceBom,"ASSET",asset.getId(),"COMPONENT",component.getId(),
-                    CbomRelationshipExtractor.APPLICATION_USES,"The application's CBOM declares this cryptographic asset"));
+                    unused?CbomRelationshipExtractor.LIBRARY_CAPABILITY:CbomRelationshipExtractor.APPLICATION_USES,
+                    unused?"A library in the application's CBOM provides this asset; the CBOM shows no use of it"
+                            :"The application's CBOM declares this cryptographic asset"));}
         return relationshipRepository.saveAll(declared);
     }
 
@@ -382,6 +397,7 @@ public class CbomIngestionService {
         component.setAlgorithmFamily(parsed.algorithmFamily());
         component.setCertificateFormat(parsed.certificateFormat());
         component.setCipherSuites(parsed.cipherSuitesJson());
+        component.setSourceLocations(parsed.sourceLocations());
         component.setLibraryPurl(parsed.libraryPurl());
         component.setLibraryVersion(parsed.libraryVersion());
         component.setExecutionEnvironment(parsed.executionEnvironment());
@@ -424,7 +440,7 @@ public class CbomIngestionService {
             persisted.setSeverity(incoming.getSeverity());
             persisted.setTitle(incoming.getTitle());
             persisted.setDetail(incoming.getDetail());
-            persisted.setEvidence(incoming.getEvidence());
+            persisted.setEvidence(CbomSourceLocations.appendEvidence(incoming.getEvidence(), component.getSourceLocations()));
             persisted.setRecommendation(incoming.getRecommendation());
             persisted.setDueDate(incoming.getDueDate());
             persisted.setProfileId(incoming.getProfileId());

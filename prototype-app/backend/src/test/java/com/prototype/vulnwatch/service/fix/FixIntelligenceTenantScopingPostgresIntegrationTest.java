@@ -49,6 +49,7 @@ class FixIntelligenceTenantScopingPostgresIntegrationTest {
     @Autowired private FixManagementService management;
     @Autowired private PatchIngestionService ingestion;
     @Autowired private AssetRepository assets;
+    @Autowired private com.prototype.vulnwatch.repo.FixAssetRepository fixAssets;
 
     @Test
     void controlsAreInvisibleAndImmutableFromAnotherTenant() {
@@ -115,13 +116,76 @@ class FixIntelligenceTenantScopingPostgresIntegrationTest {
         assertEquals(1, patches.totalItems());
         assertEquals(1, tenantExecution.run(first, () -> queries.context(first, null, firstAsset)).fixes().size());
         assertEquals(0, tenantExecution.run(second, () -> queries.context(second, null, firstAsset)).fixes().size());
+        assertEquals(1, tenantExecution.run(first, () -> queries.contextBatch(first, List.of("CVE-2024-20666"), firstAsset)).fixes().size());
+        assertEquals(0, tenantExecution.run(second, () -> queries.contextBatch(second, List.of("CVE-2024-20666"), firstAsset)).fixes().size());
+        assertEquals(0, tenantExecution.run(first, () -> queries.contextBatch(first, List.of("CVE-2024-20666"), secondAsset)).fixes().size());
 
         // Patch-tool records are read-only to analysts.
         UUID patchId = patches.items().get(0).id();
+        tenantExecution.run(first, () -> {
+            var duplicate = new com.prototype.vulnwatch.domain.FixAsset();
+            duplicate.setTenant(first); duplicate.setFixId(patchId); duplicate.setAssetId(firstAsset);
+            duplicate.setProvider("INTUNE"); duplicate.setStatus(FixAssetStatus.INSTALLED); fixAssets.save(duplicate);
+            var excluded = new com.prototype.vulnwatch.domain.Asset();
+            excluded.setTenant(first); excluded.setType(com.prototype.vulnwatch.domain.AssetType.HOST);
+            excluded.setName("Not applicable host"); excluded.setIdentifier("excluded-" + UUID.randomUUID()); excluded = assets.save(excluded);
+            var excludedState = new com.prototype.vulnwatch.domain.FixAsset();
+            excludedState.setTenant(first); excludedState.setFixId(patchId); excludedState.setAssetId(excluded.getId());
+            excludedState.setProvider("SCCM"); excludedState.setStatus(FixAssetStatus.NOT_APPLICABLE); fixAssets.save(excludedState);
+            var detail = queries.detail(first, patchId);
+            assertEquals(1, detail.applicableAssets()); assertEquals(1, detail.remediatedAssets());
+            assertEquals(100, detail.coveragePercent()); assertEquals(3, detail.assetTotal()); assertEquals(3, detail.assets().size());
+            var listed = queries.list(first, filter("patches"), 0, 50).items().get(0);
+            assertEquals(detail.applicableAssets(), listed.applicableAssets());
+            assertEquals(detail.remediatedAssets(), listed.remediatedAssets());
+            assertEquals(detail.coveragePercent(), listed.coveragePercent());
+            var summary = queries.summary(first, "patches");
+            assertEquals(1, summary.totalFixes()); assertEquals(1, summary.criticalSeverity()); assertEquals(0, summary.highPriority());
+            assertEquals(1, summary.ecosystemsCovered()); assertEquals(100, summary.severityDistribution().get(0).percent());
+            assertEquals(0, queries.summary(first, "workarounds").totalFixes());
+            return null;
+        });
+        assertEquals(1, tenantExecution.run(second, () -> queries.summary(second, "patches")).highPriority());
+
         assertEquals(HttpStatus.CONFLICT, status(() -> tenantExecution.run(first, () -> {
             management.retire(first, patchId);
             return null;
         })));
+    }
+
+    @Test
+    void batchContextPreservesPerCveLimitsDeduplicatesFixesAndRejectsForeignTenants() {
+        Tenant first = tenant();
+        Tenant second = tenant();
+        List<String> cves = List.of("CVE-2024-90001", "CVE-2024-90002");
+        tenantExecution.run(first, () -> {
+            for (int i = 0; i < 103; i++) {
+                management.create(first, "alice", new FixControlRequest(
+                        "WORKAROUND", "Batch context " + i, null, "HIGH", "WINDOWS", null, null, null, null,
+                        null, null, null, null, null, i == 0 ? cves : List.of(cves.get(i == 102 ? 1 : 0)), List.of(), true, null));
+            }
+            var summary = queries.summary(first, "all");
+            assertEquals(103, summary.totalFixes()); assertEquals(103, summary.highPriority());
+            assertEquals(0, summary.criticalSeverity()); assertEquals(100, summary.severityDistribution().get(0).percent());
+            var listedIds = new java.util.HashSet<UUID>();
+            for (int page = 0; page < 3; page++) {
+                var result = queries.list(first, new ListFilter("all", "HIGH", "WINDOWS", "PROPOSED", "Batch context"), page, 50);
+                assertEquals(103, result.totalItems()); assertEquals(3, result.totalPages());
+                for (var item : result.items()) org.junit.jupiter.api.Assertions.assertTrue(listedIds.add(item.id()));
+            }
+            assertEquals(103, listedIds.size());
+            var expected = cves.stream().flatMap(cve -> queries.context(first, cve, null).fixes().stream())
+                    .map(item -> item.fixId()).collect(java.util.stream.Collectors.toSet());
+            var batch = queries.contextBatch(first, List.of(cves.get(1), cves.get(0), cves.get(0).toLowerCase()), null);
+            assertEquals(102, expected.size());
+            assertEquals(expected, batch.fixes().stream().map(item -> item.fixId()).collect(java.util.stream.Collectors.toSet()));
+            assertEquals(expected.size(), batch.fixes().size());
+            assertEquals(HttpStatus.BAD_REQUEST, status(() -> queries.contextBatch(first, List.of("not-a-cve"), null)));
+            assertEquals(HttpStatus.BAD_REQUEST, status(() -> queries.contextBatch(first, List.of(), null)));
+            assertEquals(HttpStatus.BAD_REQUEST, status(() -> queries.contextBatch(first, java.util.Collections.nCopies(101, cves.get(0)), null)));
+            return null;
+        });
+        assertEquals(0, tenantExecution.run(second, () -> queries.contextBatch(second, cves, null)).fixes().size());
     }
 
     private Tenant tenant() {

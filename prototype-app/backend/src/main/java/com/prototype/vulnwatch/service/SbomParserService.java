@@ -99,7 +99,7 @@ public class SbomParserService {
         String supportLevel = "UNKNOWN";
         boolean supported = false;
         if ("CYCLONEDX".equals(normalizedSpec)) {
-            supportLevel = evaluateSupportLevel(formatVersion, List.of("1.6"), List.of("1.5"), List.of("1.4"));
+            supportLevel = evaluateSupportLevel(formatVersion, List.of("1.6", "1.7"), List.of("1.5"), List.of("1.4"));
             supported = !"UNKNOWN".equals(supportLevel);
         } else if ("SPDX".equals(normalizedSpec)) {
             supportLevel = evaluateSupportLevel(formatVersion, List.of("2.3"), List.of("2.2"), List.of("2.1"));
@@ -121,6 +121,7 @@ public class SbomParserService {
 
     public BomSupportMatrixResponse supportMatrix() {
         return new BomSupportMatrixResponse(List.of(
+                new BomSupportEntryResponse("CYCLONEDX", "JSON", "1.7", "CURRENT", true, "Supported CycloneDX JSON version"),
                 new BomSupportEntryResponse("CYCLONEDX", "JSON", "1.6", "CURRENT", true, "Preferred CycloneDX JSON support"),
                 new BomSupportEntryResponse("CYCLONEDX", "XML", "1.6", "CURRENT", true, "Preferred CycloneDX XML support"),
                 new BomSupportEntryResponse("CYCLONEDX", "JSON", "1.5", "PREVIOUS", true, "Supported previous version"),

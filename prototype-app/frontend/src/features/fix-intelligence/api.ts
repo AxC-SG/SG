@@ -51,6 +51,13 @@ export const fixIntelligenceApi = {
     return apiRequest<FixContext>(`/fix-intelligence/context?${query.toString()}`);
   },
 
+  contextBatch: (params: { cveIds: string[]; assetId?: string | null }) => {
+    const query = new URLSearchParams();
+    query.set('cveIds', params.cveIds.join(','));
+    if (params.assetId) query.set('assetId', params.assetId);
+    return apiRequest<FixContext>(`/fix-intelligence/context/batch?${query.toString()}`);
+  },
+
   getPatchConnector: (provider: PatchProvider) =>
     apiRequest<PatchConnectorConfig>(`/connectors/patch/${provider}`),
   savePatchConnector: (provider: PatchProvider, payload: PatchConnectorConfigRequest) =>

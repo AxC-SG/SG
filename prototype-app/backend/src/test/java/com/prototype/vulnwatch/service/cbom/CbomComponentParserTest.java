@@ -123,7 +123,7 @@ class CbomComponentParserTest {
                 {
                   "type": "library",
                   "bom-ref": "lib:unused",
-                  "name": "Not a crypto provider",
+                  "name": "Ordinary library",
                   "version": "1.0.0"
                 }
               ],
@@ -140,6 +140,36 @@ class CbomComponentParserTest {
 
     private static CbomParsedComponent byRef(List<CbomParsedComponent> components, String bomRef) {
         return components.stream().filter(c -> bomRef.equals(c.bomRef())).findFirst().orElseThrow();
+    }
+
+    @Test
+    void explicitlyDeclaredCryptoLibraryIsRetainedWithoutInventingAnAlgorithmProvider() throws Exception {
+        String document = """
+                {"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[
+                  {"type":"library","bom-ref":"lib:declared","name":"pgcrypto",
+                   "properties":[{"name":"scoutgrid:cbom:crypto-library","value":"true"}]},
+                  {"type":"library","bom-ref":"lib:ordinary","name":"ordinary dependency"},
+                  {"type":"library","bom-ref":"lib:false","name":"unconfirmed",
+                   "properties":[{"name":"scoutgrid:cbom:crypto-library","value":"false"}]}]}
+                """;
+        var components = parser.parse(document.getBytes(StandardCharsets.UTF_8));
+        assertThat(components).hasSize(1);
+        assertThat(components.get(0).assetType()).isEqualTo(CbomAssetType.LIBRARY);
+        assertThat(components.get(0).bomRef()).isEqualTo("lib:declared");
+        assertThat(components.get(0).algorithmRefBomRef()).isNull();
+    }
+
+    @Test
+    void aLibraryWithACryptographicPackageNameIsRetainedWithoutTheScoutGridMarker() throws Exception {
+        String document = """
+                {"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[
+                  {"type":"library","bom-ref":"lib:pyca","name":"cryptography","version":"51.0.0",
+                   "purl":"pkg:pypi/cryptography@51.0.0"},
+                  {"type":"library","bom-ref":"lib:cffi","name":"cffi","version":"2.1.1","purl":"pkg:pypi/cffi@2.1.1"}]}
+                """;
+        var components = parser.parse(document.getBytes(StandardCharsets.UTF_8));
+        assertThat(components).extracting(CbomParsedComponent::bomRef).containsExactly("lib:pyca");
+        assertThat(components.get(0).assetType()).isEqualTo(CbomAssetType.LIBRARY);
     }
 
     @Test

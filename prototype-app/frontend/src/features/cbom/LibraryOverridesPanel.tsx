@@ -32,6 +32,7 @@ function versionOrNull(row: Row, key: typeof VERSION_FIELDS[number]['key']): str
 }
 
 function support(entry: CryptoLibraryCatalogEntry, version: string | null): string {
+  if (entry.assessmentScope === 'CONTEXT_REQUIRED') return 'Usage evidence required';
   if (!entry.pqcSupported) return 'No support';
   if (entry.versionScheme === 'NONE') return version ? 'Supported (unversioned)' : '—';
   return version ? `${version}+` : '—';

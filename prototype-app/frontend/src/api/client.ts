@@ -366,7 +366,7 @@ export type CryptoLibraryCatalogEntry = {
   cpeVendor: string | null; cpeProduct: string | null; versionScheme: 'SEMVER' | 'NONE';
   mlKemMinVersion: string | null; mlDsaMinVersion: string | null; slhDsaMinVersion: string | null;
   hybridTlsMinVersion: string | null; pqcSupported: boolean; sourceUrl: string; reviewedAt: string;
-  catalogVersion: number; note: string | null;
+  catalogVersion: number; note: string | null; assessmentScope?: 'PUBLIC_KEY_PROVIDER' | 'CONTEXT_REQUIRED';
 };
 export type CryptoLibraryOverrideStatus = 'PQC_READY' | 'UPGRADE_NEEDED' | 'NOT_CRYPTO';
 export type CryptoLibraryOverride = {
@@ -375,8 +375,8 @@ export type CryptoLibraryOverride = {
 };
 export type CryptoLibraryOverrides = { catalog: CryptoLibraryCatalogEntry[]; overrides: CryptoLibraryOverride[] };
 
-export type PqcState = 'NO_CRYPTO_EVIDENCE' | 'QUANTUM_VULNERABLE' | 'IN_TRANSITION' | 'PQC_READY';
-export type CryptoLibraryStatus = 'OK' | 'UPGRADE_NEEDED' | 'UNKNOWN' | 'NONE';
+export type PqcState = 'NO_CRYPTO_EVIDENCE' | 'QUANTUM_VULNERABLE' | 'CLASSICALLY_WEAK' | 'IN_TRANSITION' | 'INSUFFICIENT_EVIDENCE' | 'PQC_READY';
+export type CryptoLibraryStatus = 'OK' | 'UPGRADE_NEEDED' | 'UNKNOWN' | 'NONE' | 'USAGE_ASSESSED';
 export type CbomApplicationReadiness = {
   assetId: string; name: string; identifier: string; type: string; department: string | null; environment: string | null;
   criticality: string | null; ownerTeamId: string | null; ownerTeamName: string | null; state: PqcState;
@@ -386,7 +386,7 @@ export type CbomApplicationReadiness = {
 };
 export type CbomReadinessBlocker = { kind: string; detail: string };
 export type CbomReadinessLibrary = {
-  library: string; version: string | null; status: 'OK' | 'UPGRADE_NEEDED' | 'UNKNOWN'; reason: string;
+  library: string; version: string | null; status: 'OK' | 'UPGRADE_NEEDED' | 'UNKNOWN' | 'USAGE_ASSESSED'; reason: string;
   readyVersion: string | null; libraryKey: string | null;
 };
 export type CbomApplicationDetail = {
@@ -494,6 +494,7 @@ export type BomComponentSummaryItem = {
   assetName: string;
   bomTypes: string[];
   isEol: boolean;
+  expiredCertificate?: boolean;
   eolDate: string | null;
   criticalCveCount: number;
   highCveCount: number;
@@ -599,6 +600,7 @@ export type ApplicationRiskSummary = {
   totalComponents: number;
   vulnerableComponents: number;
   eolComponents: number;
+  expiredCertificates?: number;
   criticalCveCount: number;
   highCveCount: number;
   mediumCveCount: number;
@@ -2908,8 +2910,14 @@ export const api = {
     request<BomSource[]>(`/bom/sources${assetId ? `?assetId=${encodeURIComponent(assetId)}` : ''}`),
   getApplicationRisk: () =>
     request<ApplicationRiskSummary[]>('/bom/application-risk'),
+  listBomComponentSummaries: (applicationId?: string) =>
+    request<BomComponentSummaryItem[]>(`/bom/components/summary${applicationId ? `?applicationId=${encodeURIComponent(applicationId)}` : ''}`),
   listBomComponents: (page = 0, size = 2000) =>
     request<BomComponentSummaryItem[]>(`/bom/components?page=${page}&size=${size}`),
+  getApplicationEvaluationWarnings: (applicationId: string) =>
+    request<ApplicationEvaluationWarning[]>(`/bom/evaluations/application/${encodeURIComponent(applicationId)}/warnings`),
+  getApplicationEvaluationStatus: (applicationId: string) =>
+    request<{ activeBomCount: number; jobs: BomEvaluationJob[]; lastAssessedAt: string | null }>(`/bom/evaluations/application/${encodeURIComponent(applicationId)}`),
   listBomEvaluationApplications: () => request<Array<{id: string; name: string}>>('/bom/evaluations/applications'),
   previewBomEvaluationScope: (payload: { scope: string; targetId?: string; mode: string }) => request<{ bomCount: number; componentCount: number }>('/bom/evaluations/scope/preview', { method: 'POST', body: JSON.stringify(payload) }),
   startBomEvaluationScope: (payload: { scope: string; targetId?: string; mode: string }) => request<Array<{ id: string; bomId: string }>>('/bom/evaluations/scope', { method: 'POST', body: JSON.stringify(payload) }),
@@ -3193,3 +3201,13 @@ export interface BomEvaluationJob {
   created_at: string; updated_at: string; started_at: string | null; completed_at: string | null;
 }
 export interface BomEvaluationEvent { id: number; level: 'INFO' | 'SUCCESS' | 'WARNING' | 'ERROR'; code: string; message: string; created_at: string; }
+
+export interface ApplicationEvaluationWarning {
+  component: string;
+  version: string | null;
+  identity: string;
+  reasonCode: string;
+  reason: string;
+  bomTypes: string[];
+  occurrences: number;
+}

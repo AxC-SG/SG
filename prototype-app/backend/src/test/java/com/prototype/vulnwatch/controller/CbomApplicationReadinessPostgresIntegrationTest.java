@@ -63,6 +63,176 @@ class CbomApplicationReadinessPostgresIntegrationTest {
     @Autowired private TenantMembershipRepository memberships;
     @Autowired private TenantService tenantService;
     @Autowired private CbomReadinessReconcileJob reconcile;
+    @Autowired private com.prototype.vulnwatch.service.cbom.CryptoLibraryCatalogService libraryCatalog;
+    @Autowired private com.prototype.vulnwatch.service.cbom.CbomIngestionService ingestion;
+    @Autowired private com.prototype.vulnwatch.repo.BomIngestionRecordRepository boms;
+    @Autowired private org.springframework.transaction.support.TransactionTemplate transactions;
+
+    @Test
+    void seededSbomLibraryAssessmentsSeparateLegacyProvidersFromContextRequiredUtilities() throws Exception {
+        String admin = tokenFor("TENANT_ADMIN");
+        String name = "seeded-sbom-catalog-" + UUID.randomUUID().toString().substring(0, 8);
+        String body = cbom(name,
+                "{\"type\":\"library\",\"bom-ref\":\"crypto-js\",\"name\":\"crypto-js\",\"version\":\"3.3.0\",\"purl\":\"pkg:npm/crypto-js@3.3.0\"}",
+                "{\"type\":\"library\",\"bom-ref\":\"bcprov\",\"name\":\"bcprov-jdk15on\",\"version\":\"1.62\",\"purl\":\"pkg:maven/org.bouncycastle/bcprov-jdk15on@1.62?type=jar\"}");
+        String bom = json(mockMvc.perform(post("/api/bom/ingest?bomType=SBOM").header("Authorization", "Bearer " + admin)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().is2xxSuccessful()).andReturn()).path("bomId").asText();
+        JsonNode detail = json(mockMvc.perform(get("/api/bom/cbom/applications/" + assetOf(bom))
+                .header("Authorization", "Bearer " + admin)).andExpect(status().isOk()).andReturn());
+        assertEquals("NO_CRYPTO_EVIDENCE", detail.path("application").path("state").asText());
+        assertEquals(2, detail.path("libraries").size());
+        java.util.Map<String,JsonNode> libraries = new java.util.HashMap<>();
+        detail.path("libraries").forEach(l -> libraries.put(l.path("libraryKey").asText(), l));
+        assertEquals("UNKNOWN", libraries.get("npm-crypto-js").path("status").asText());
+        assertTrue(libraries.get("npm-crypto-js").path("reason").asText().contains("usage evidence"));
+        assertEquals("UPGRADE_NEEDED", libraries.get("bouncy-castle-bcprov-jdk15on").path("status").asText());
+        assertTrue(libraries.get("bouncy-castle-bcprov-jdk15on").path("reason").asText().contains("jdk18on"));
+        assertEquals(0, detail.path("application").path("confidence").asInt());
+    }
+
+    @Test
+    void sbomReassessmentRefreshesLibraryCatalogEvenWhenAnEvaluationIsAlreadyQueued() throws Exception {
+        String admin = tokenFor("TENANT_ADMIN");
+        String name = "sbom-catalog-" + UUID.randomUUID().toString().substring(0, 8);
+        String body = cbom(name, "{\"type\":\"library\",\"bom-ref\":\"pkg:npm/scoutgrid-test-provider@1.0.0\",\"name\":\"scoutgrid-test-provider\",\"version\":\"1.0.0\",\"purl\":\"pkg:npm/scoutgrid-test-provider@1.0.0\"}");
+        String bom = json(mockMvc.perform(post("/api/bom/ingest?bomType=SBOM").header("Authorization", "Bearer " + admin)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().is2xxSuccessful()).andReturn()).path("bomId").asText();
+        UUID asset = assetOf(bom);
+        inTenant(() -> jdbc.update("""
+                insert into platform.crypto_library_catalog(library_key,display_name,purl_type,purl_name,
+                    version_scheme,pqc_supported,source_url,reviewed_at,note)
+                values('scoutgrid-test-provider','Test provider','npm','scoutgrid-test-provider',
+                    'SEMVER',false,'https://example.test/provider',current_date,'Test-only provider metadata')
+                """));
+        JsonNode first = json(mockMvc.perform(post("/api/bom/evaluations/bom/" + bom).header("Authorization", "Bearer " + admin)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"mode\":\"ALL\"}")).andExpect(status().is2xxSuccessful()).andReturn());
+        JsonNode second = json(mockMvc.perform(post("/api/bom/evaluations/bom/" + bom).header("Authorization", "Bearer " + admin)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"mode\":\"ALL\"}")).andExpect(status().is2xxSuccessful()).andReturn());
+        assertEquals(first.path("id"), second.path("id"));
+        JsonNode detail = json(mockMvc.perform(get("/api/bom/cbom/applications/" + asset)
+                .header("Authorization", "Bearer " + admin)).andExpect(status().isOk()).andReturn());
+        assertEquals("NO_CRYPTO_EVIDENCE", detail.path("application").path("state").asText());
+        assertEquals("CRYPTO_LIBRARIES_WITHOUT_CBOM", detail.path("application").path("noEvidenceReason").asText());
+        assertEquals("UPGRADE_NEEDED", detail.path("application").path("libraryStatus").asText());
+        assertEquals(0, detail.path("application").path("confidence").asInt());
+        assertEquals(1, detail.path("libraries").size());
+        assertEquals("1.0.0", detail.path("libraries").get(0).path("version").asText());
+    }
+
+    @Test
+    void classicalWeaknessHasItsOwnPersistedStateFilterAndSummary() throws Exception {
+        String admin = tokenFor("TENANT_ADMIN");
+        String name = "classically-weak-" + UUID.randomUUID().toString().substring(0, 8);
+        String bom = pushed(admin, cbom(name, alg("MD5", "hash")));
+        UUID asset = assetOf(bom);
+        JsonNode detail = json(mockMvc.perform(get("/api/bom/cbom/applications/" + asset)
+                .header("Authorization", "Bearer " + admin)).andExpect(status().isOk()).andReturn());
+        assertEquals("CLASSICALLY_WEAK", detail.path("application").path("state").asText());
+        assertEquals(1, detail.path("application").path("weakAlgorithms").asInt());
+        assertEquals(0, detail.path("application").path("vulnerableKeyEstablishment").asInt());
+        assertEquals("WEAK_ALGORITHM", detail.path("blockers").get(0).path("kind").asText());
+        JsonNode filtered = json(mockMvc.perform(get("/api/bom/cbom/applications?state=CLASSICALLY_WEAK&q=" + name)
+                .header("Authorization", "Bearer " + admin)).andExpect(status().isOk()).andReturn());
+        assertEquals(1, filtered.path("items").size());
+        JsonNode summary = json(mockMvc.perform(get("/api/bom/cbom/applications/summary?q=" + name)
+                .header("Authorization", "Bearer " + admin)).andExpect(status().isOk()).andReturn());
+        assertEquals(1, summary.path("states").path("CLASSICALLY_WEAK").asInt());
+        assertEquals(0, summary.path("states").path("QUANTUM_VULNERABLE").asInt());
+    }
+
+    @Test
+    void anUncataloguedDeclaredCryptoLibraryRemainsVisibleAndBlocksReadiness() throws Exception {
+        String admin = tokenFor("TENANT_ADMIN");
+        String name = "unassessed-library-" + UUID.randomUUID().toString().substring(0, 8);
+        String library = """
+                {"type":"library","bom-ref":"lib:unassessed","name":"unassessed-test-library",
+                 "version":"1.2.3","purl":"pkg:generic/unassessed-test-library@1.2.3",
+                 "properties":[{"name":"scoutgrid:cbom:crypto-library","value":"true"}]}
+                """;
+        String bom = pushed(admin, cbom(name, alg("AES-256-GCM", "ae"), library));
+        UUID asset = assetOf(bom);
+        JsonNode detail = json(mockMvc.perform(get("/api/bom/cbom/applications/" + asset)
+                .header("Authorization", "Bearer " + admin)).andExpect(status().isOk()).andReturn());
+        assertEquals("INSUFFICIENT_EVIDENCE", detail.path("application").path("state").asText());
+        assertEquals("UNKNOWN", detail.path("application").path("libraryStatus").asText());
+        assertEquals(50, detail.path("completeness").asInt());
+        assertEquals("unassessed-test-library", detail.path("libraries").get(0).path("library").asText());
+        assertEquals("UNASSESSED_CRYPTO_LIBRARY", detail.path("blockers").get(0).path("kind").asText());
+        assertEquals(2, inTenant(() -> jdbc.queryForObject("select count(*) from cbom_components where source_bom_id=?::uuid and active", Integer.class, bom)));
+    }
+
+    @Test
+    void seededCatalogEntriesSettleProvidersByVersionAndKeepWrappersOpen() {
+        var catalog = libraryCatalog.catalog();
+        java.util.Map<String, String> expected = java.util.Map.ofEntries(
+                java.util.Map.entry("pkg:pypi/cryptography@51.0.0", "OK"),
+                java.util.Map.entry("pkg:pypi/cryptography@47.0.0", "UPGRADE_NEEDED"),
+                java.util.Map.entry("pkg:golang/github.com/cloudflare/circl@v1.6.5", "OK"),
+                java.util.Map.entry("pkg:golang/github.com/cloudflare/circl@v1.3.9", "UPGRADE_NEEDED"),
+                java.util.Map.entry("pkg:github/open-quantum-safe/oqs-provider@0.12.0", "OK"),
+                java.util.Map.entry("pkg:maven/io.netty/netty-tcnative-boringssl-static@2.0.84.Final?classifier=linux-x86_64&type=jar", "OK"),
+                java.util.Map.entry("pkg:maven/io.netty/netty-tcnative-boringssl-static@2.0.66.Final?type=jar", "UPGRADE_NEEDED"),
+                java.util.Map.entry("pkg:maven/org.bouncycastle/bcpkix-jdk18on@1.79?type=jar", "OK"),
+                java.util.Map.entry("pkg:npm/node-forge@1.4.0", "UPGRADE_NEEDED"),
+                java.util.Map.entry("pkg:maven/org.apache.sshd/sshd-core@2.14.0?type=jar", "UPGRADE_NEEDED"),
+                java.util.Map.entry("pkg:maven/org.apache.sshd/sshd-core@2.15.0?type=jar", "OK"),
+                java.util.Map.entry("pkg:maven/com.jcraft/jsch@0.1.54?type=jar", "UPGRADE_NEEDED"),
+                java.util.Map.entry("pkg:maven/org.apache.sshd/sshd-common@2.2.0?type=jar", "UNKNOWN"),
+                java.util.Map.entry("pkg:maven/org.jasypt/jasypt@1.9.2?type=jar", "UNKNOWN"),
+                java.util.Map.entry("pkg:maven/org.sonatype.plexus/plexus-cipher@1.7?type=jar", "UNKNOWN"),
+                java.util.Map.entry("pkg:npm/%40peculiar/asn1-x509-post-quantum@2.11.0", "UNKNOWN"),
+                java.util.Map.entry("pkg:golang/golang.org/x/crypto@v0.54.0", "UNKNOWN"),
+                java.util.Map.entry("pkg:maven/com.nimbusds/nimbus-jose-jwt@10.9.1?type=jar", "UNKNOWN"));
+        expected.forEach((purl, status) -> assertEquals(status, com.prototype.vulnwatch.service.cbom.CryptoLibraryCatalogService
+                .assess(purl, null, null, catalog, java.util.List.of()).orElseThrow().status().name(), purl));
+    }
+
+    @Test
+    void algorithmsALibraryOnlyProvidesBlockReadinessUntilSomethingUsesThem() throws Exception {
+        String admin = tokenFor("TENANT_ADMIN");
+        String library = """
+                {"type":"library","bom-ref":"lib:oqs","name":"liboqs","version":"0.16.0",
+                 "purl":"pkg:github/open-quantum-safe/liboqs@0.16.0"}
+                """;
+        String provides = "{\"ref\":\"lib:oqs\",\"provides\":[\"ML-KEM-768\",\"ML-DSA-65\",\"X25519\"]}";
+        for (boolean used : new boolean[] {false, true}) {
+            String name = "capability-" + used + "-" + UUID.randomUUID().toString().substring(0, 8);
+            String root = "{\"ref\":\"app\",\"dependsOn\":[\"" + (used ? "ML-KEM-768" : "lib:oqs") + "\"]}";
+            String document = cbom(name, alg("ML-KEM-768", "kem"), alg("ML-DSA-65", "signature"), alg("X25519", "key-agree"), library);
+            String bom = pushed(admin, document.substring(0, document.length() - 1) + ",\"dependencies\":[" + root + "," + provides + "]}");
+            JsonNode detail = json(mockMvc.perform(get("/api/bom/cbom/applications/" + assetOf(bom))
+                    .header("Authorization", "Bearer " + admin)).andExpect(status().isOk()).andReturn());
+            assertEquals(used ? "PQC_READY" : "INSUFFICIENT_EVIDENCE", detail.path("application").path("state").asText());
+            assertEquals(used ? "" : "CAPABILITY_ONLY_EVIDENCE", detail.path("blockers").path(0).path("kind").asText());
+            assertEquals(used ? 2 : 3, inTenant(() -> jdbc.queryForObject("select count(*) from cbom_relationships"
+                    + " where source_bom_id = ?::uuid and relationship_type = 'LIBRARY_CAPABILITY'", Integer.class, bom)));
+            // The offered X25519 is not a use, at upload and when the stored rows are evaluated again.
+            assertEquals(0, inTenant(() -> openCryptoFindings(bom)));
+            inTenant(() -> transactions.execute(tx -> ingestion.reevaluate(tenantService.getDefaultTenant(),
+                    boms.findById(UUID.fromString(bom)).orElseThrow())));
+            assertEquals(0, inTenant(() -> openCryptoFindings(bom)));
+            assertEquals(used ? 2 : 3, detail.path("functionCounts").findValues("NOT_COUNTED").stream().mapToInt(JsonNode::asInt).sum());
+        }
+    }
+
+    @Test
+    void incompleteEvidenceIsPersistedAndFilterableWithoutChangingSourceRecords() throws Exception {
+        String admin = tokenFor("TENANT_ADMIN");
+        String name = "incomplete-" + UUID.randomUUID().toString().substring(0, 8);
+        String bom = pushed(admin, cbom(name, alg("unclassified-test-asset", "other")));
+        UUID asset = assetOf(bom);
+        JsonNode detail = json(mockMvc.perform(get("/api/bom/cbom/applications/" + asset)
+                .header("Authorization", "Bearer " + admin)).andExpect(status().isOk()).andReturn());
+        assertEquals("INSUFFICIENT_EVIDENCE", detail.path("application").path("state").asText());
+        assertEquals("UNKNOWN_CRYPTO_CLASSIFICATIONS", detail.path("blockers").get(0).path("kind").asText());
+        assertEquals(1, detail.path("sourceBomIds").size());
+        JsonNode filtered = json(mockMvc.perform(get("/api/bom/cbom/applications?state=INSUFFICIENT_EVIDENCE&q=" + name)
+                .header("Authorization", "Bearer " + admin)).andExpect(status().isOk()).andReturn());
+        assertEquals(1, filtered.path("items").size());
+        JsonNode summary = json(mockMvc.perform(get("/api/bom/cbom/applications/summary?q=" + name)
+                .header("Authorization", "Bearer " + admin)).andExpect(status().isOk()).andReturn());
+        assertEquals(1, summary.path("states").path("INSUFFICIENT_EVIDENCE").asInt());
+    }
 
     @Test
     void readinessFollowsTheCbomFromIngestToDeletionAndIsListedWorstFirst() throws Exception {
@@ -288,6 +458,11 @@ class CbomApplicationReadinessPostgresIntegrationTest {
                         .content(objectMapper.writeValueAsString(Map.of("email", user.getEmail(), "password", PASSWORD))))
                 .andExpect(status().isOk()).andReturn();
         return com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(), "$.token");
+    }
+
+    private Integer openCryptoFindings(String bom) {
+        return jdbc.queryForObject("select count(*) from cbom_risk_findings r join cbom_components c on c.id = r.cbom_component_id"
+                + " where c.source_bom_id = ?::uuid and r.status = 'OPEN'", Integer.class, bom);
     }
 
     private <T> T inTenant(Supplier<T> work) {

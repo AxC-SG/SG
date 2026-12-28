@@ -10,6 +10,7 @@ import {
   type BomLineageItem,
   type BomWorkflowSummary,
 } from '../api/client';
+import { ApplicationReadinessPanel } from '../features/cbom/ApplicationReadinessPanel';
 import { CbomDocumentPanel } from '../features/cbom/CbomDocumentPanel';
 import { CbomOverviewPanel } from '../features/cbom/CbomOverviewPanel';
 import { CryptoRemediationPanel } from '../features/cbom/CryptoRemediationPanel';
@@ -510,8 +511,8 @@ function OnDemandPanel({ items, onRunTriggered }: {
   );
 }
 
-type BomInventoryView = 'documents' | 'crypto-posture' | 'crypto-remediation' | 'crypto-portfolio';
-const BOM_INVENTORY_VIEWS: BomInventoryView[] = ['documents', 'crypto-posture', 'crypto-remediation', 'crypto-portfolio'];
+type BomInventoryView = 'documents' | 'crypto-posture' | 'crypto-remediation' | 'crypto-portfolio' | 'app-readiness';
+const BOM_INVENTORY_VIEWS: BomInventoryView[] = ['documents', 'crypto-posture', 'crypto-remediation', 'crypto-portfolio', 'app-readiness'];
 
 export function BomInventoryPage() {
   const [selectedBomId, setSelectedBomId] = React.useState<string | null>(null);
@@ -580,6 +581,7 @@ export function BomInventoryPage() {
         { value: 'crypto-posture', label: 'Cryptographic posture' },
         { value: 'crypto-remediation', label: 'Crypto remediation' },
         { value: 'crypto-portfolio', label: 'Portfolio & PQC' },
+        { value: 'app-readiness', label: 'Application readiness' },
       ]}
     />
   );
@@ -589,6 +591,7 @@ export function BomInventoryPage() {
       <div className="bom-inventory-page ui2-inventory-family">
         {viewSwitch}
         {view === 'crypto-posture' && <CbomOverviewPanel />}
+        {view === 'app-readiness' && <ApplicationReadinessPanel canChangeProfile={hasRole(actor, 'TENANT_ADMIN')} />}
         {view === 'crypto-portfolio' && (
           <CbomPortfolioPanel canManage={hasRole(actor, 'TENANT_ADMIN') || hasRole(actor, 'SECURITY_ANALYST')} />
         )}

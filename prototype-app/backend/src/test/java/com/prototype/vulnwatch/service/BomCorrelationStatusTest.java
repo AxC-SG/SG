@@ -11,5 +11,7 @@ class BomCorrelationStatusTest {
   @Test void missingExactIdentityStaysUnknown(){assertEquals("UNKNOWN",BomCorrelationStatus.resolve(List.of(),"UNKNOWN",null));}
   @Test void inconclusiveAssessmentIsNotMaskedByRuledOutCandidate(){assertEquals("UNKNOWN",BomCorrelationStatus.resolve(List.of(ApplicabilityState.NOT_APPLICABLE,ApplicabilityState.UNKNOWN),"UNKNOWN",purl));}
   @Test void applicableCandidateTakesPrecedence(){assertEquals("APPLICABLE",BomCorrelationStatus.resolve(List.of(ApplicabilityState.APPLICABLE,ApplicabilityState.UNKNOWN),"UNKNOWN",purl));}
+  @Test void reviewedSourceWrapperIsNotAnIndependentRegistryPackage(){assertEquals("NOT_APPLICABLE",BomCorrelationStatus.resolve(List.of(),"SOURCE_PACKAGE_RESOLVED","pkg:generic/example/integration@source"));}
+  @Test void sourceReviewCannotOverrideInconclusiveAdvisoryEvidence(){assertEquals("UNKNOWN",BomCorrelationStatus.resolve(List.of(ApplicabilityState.UNKNOWN),"SOURCE_PACKAGE_RESOLVED",purl));}
   @Test void explicitRuledOutCandidatesRemainNotApplicable(){assertEquals("NOT_APPLICABLE",BomCorrelationStatus.resolve(List.of(ApplicabilityState.NOT_APPLICABLE),null,purl));}
 }

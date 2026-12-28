@@ -1,5 +1,5 @@
 import type { CbomApplicationDetail, CryptoLibraryStatus, PqcState } from '../../../api/client';
-import { HNDL_COPY, NO_EVIDENCE_REASONS, PQC_STATE_LABELS } from '../labels';
+import { HNDL_COPY, NO_EVIDENCE_REASONS, PQC_STATE_LABELS, PQC_STATE_ORDER } from '../labels';
 
 /** Readiness state as a dot plus its label; the dot is hollow when there is no evidence. */
 export function PqcStatePill({ state, reason }: { state: PqcState | null | undefined; reason?: string | null }) {
@@ -23,7 +23,8 @@ export function HndlTag({ exposed }: { exposed: boolean | null | undefined }) {
 const LIBRARY_MARKS: Record<CryptoLibraryStatus, { mark: string; label: string }> = {
   OK: { mark: '✓', label: 'PQC-capable libraries' },
   UPGRADE_NEEDED: { mark: '✗', label: 'Upgrade needed' },
-  UNKNOWN: { mark: '?', label: 'Version unknown' },
+  UNKNOWN: { mark: '?', label: 'Library assessment incomplete' },
+  USAGE_ASSESSED: { mark: '✓', label: 'Source usage assessed' },
   NONE: { mark: '—', label: 'No crypto libraries in the SBOM' },
 };
 
@@ -75,7 +76,7 @@ export function NoCryptoEvidenceState({ reason, onUpload }: { reason: string | n
 
 /** Counts per state as a segmented bar; each segment is labelled for screen readers and in its tooltip. */
 export function ReadinessBar({ states }: { states: Partial<Record<PqcState, number>> }) {
-  const order: PqcState[] = ['QUANTUM_VULNERABLE', 'NO_CRYPTO_EVIDENCE', 'IN_TRANSITION', 'PQC_READY'];
+  const order = PQC_STATE_ORDER;
   const total = order.reduce((sum, state) => sum + (states[state] ?? 0), 0);
   if (total === 0) return null;
   return (

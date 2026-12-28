@@ -69,6 +69,8 @@ public final class CbomQuantumClassifier {
             case RELATED_CRYPTO_MATERIAL -> material(c);
             case LIBRARY -> Result.unknown(CbomCryptoFunctionClass.OTHER,
                     "A crypto library is judged by the library catalog, not by its own fields");
+            case UNKNOWN -> Result.unknown(CbomCryptoFunctionClass.OTHER,
+                    "This historical asset has no recognized cryptographic type");
         };
     }
 
