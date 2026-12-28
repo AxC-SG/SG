@@ -148,4 +148,4 @@ Backend: `mvn -q verify` — Surefire units + JaCoCo coverage floor + SpotBugs. 
 
 Frontend: `npm run lint` → `npm run typecheck` → `npm run build` → `npm run test:coverage`.
 
-On pull requests, browser CI builds and checks the UI 2 artifact and runs the fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full responsive route and accessibility sweep plus screenshot comparison.
+On pull requests, browser CI builds and checks the UI 2 artifact and runs the fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full responsive route and accessibility sweep.

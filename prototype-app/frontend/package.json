@@ -14,7 +14,6 @@
     "e2e:build": "node e2e/build-artifacts.mjs",
     "e2e:journeys": "node e2e/run.mjs journeys",
     "e2e:sweep": "node e2e/run.mjs sweep",
-    "e2e:visual": "node e2e/run.mjs visual",
     "e2e:update": "node e2e/run.mjs update",
     "e2e:affected": "node e2e/run.mjs affected",
     "e2e:live": "node e2e/live-journeys.mjs",

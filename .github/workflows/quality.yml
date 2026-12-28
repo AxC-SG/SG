@@ -204,7 +204,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # Fixture-backed user journeys for UI 2. Visual and route/accessibility sweeps run
+  # Fixture-backed user journeys for UI 2. Route and accessibility sweeps run
   # nightly in frontend-e2e-sweep.yml. The image tag must equal the pinned
   # @playwright/test version; check-playwright-image.mjs fails the job otherwise.
   frontend-e2e:

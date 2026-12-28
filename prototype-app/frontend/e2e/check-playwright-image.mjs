@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Visual baselines are only comparable when they are rendered by the same browser build and
+// Browser results are only comparable when they are rendered by the same browser build and
 // system fonts. This check requires the run to be inside mcr.microsoft.com/playwright:v<X.Y.Z>
 // with X.Y.Z equal to the pinned @playwright/test version. The container command or CI job
 // declares the image through E2E_PLAYWRIGHT_IMAGE.
@@ -12,7 +12,7 @@ const image = process.env.E2E_PLAYWRIGHT_IMAGE ?? '';
 const match = /^mcr\.microsoft\.com\/playwright:v(\d+\.\d+\.\d+)(?:-[a-z]+)?(?:@sha256:[a-f0-9]{64})?$/.exec(image);
 
 if (!match) {
-  console.error(`Visual runs need the Playwright container. Set E2E_PLAYWRIGHT_IMAGE to mcr.microsoft.com/playwright:v${pinned}-noble `
+  console.error(`These browser checks need the Playwright container. Set E2E_PLAYWRIGHT_IMAGE to mcr.microsoft.com/playwright:v${pinned}-noble `
     + `and run inside that image (got ${JSON.stringify(image)}).`);
   process.exit(1);
 }
