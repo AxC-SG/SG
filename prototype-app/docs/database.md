@@ -17,7 +17,7 @@ The frontend presentation migration introduced no schema migration or new persis
 - **Database name (local):** `vulnwatch`
 - **JDBC URL default:** `jdbc:postgresql://localhost:5432/vulnwatch`
 - **Migration directories:** `backend/src/main/resources/db/migration/postgres_reset/` (platform/`public` schema) and `backend/src/main/resources/db/migration/tenant/` (per-tenant schema, applied by the tenant schema control plane, not by the application's own startup Flyway run)
-- **Flyway baselines:** `postgres_reset/V1__platform_schema.sql` and `tenant/V1__tenant_schema.sql`; current packaged heads are platform V57 (`V57__simple_ai_policy_flow.sql`) and tenant V120 (`V120__cbom_protocol_details.sql`). Main's AgentCore V53 is unchanged; new crypto catalog reference migrations follow at V54–V56.
+- **Flyway baselines:** `postgres_reset/V1__platform_schema.sql` and `tenant/V1__tenant_schema.sql`; current packaged heads are platform V58 (`V58__crypto_library_function_support.sql`) and tenant V120 (`V120__cbom_protocol_details.sql`). Main's AgentCore V53 is unchanged; new crypto catalog reference migrations follow at V54–V56 and V58.
 - **Replay rule:** V1 baselines bootstrap fresh databases only; all applied files are immutable and no baseline or later migration may be replayed manually against existing state
 - **`ddl-auto`:** `none` (Flyway owns all DDL; Hibernate never creates or alters tables)
 
@@ -1488,7 +1488,7 @@ Tables below were added after the sections above were written and are documented
 - Columns: `profile_id` text*, `name` text*, `profile_version` integer*, `citation_url` text, `description` text, `deadlines` jsonb* (per function `deprecateAfter`/`disallowAfter`), `minimum_classical_bits` integer* (1024–16384), `hndl_secrecy_years` integer*, `custom` boolean* = false
 - PK: `profile_id`
 
-**`platform.crypto_library_catalog`** (platform schema) — First release of each common cryptographic library with ML-KEM, ML-DSA, SLH-DSA and hybrid TLS. Edited by platform owners (`/api/platform/crypto-library-catalog`); never holds tenant data.
+**`platform.crypto_library_catalog`** (platform schema) — First release of each common cryptographic library with ML-KEM, ML-DSA, SLH-DSA and hybrid TLS. Edited by platform owners (`/api/platform/crypto-library-catalog`); never holds tenant data. Platform V58 records support per function: `key_establishment_support` and `signature_support` (`SUPPORTED`, `UNSUPPORTED`, `UNKNOWN`, `NOT_APPLICABLE`; a first version requires `SUPPORTED`, and unknown is never read as no), `parameter_sets` (comma-separated limits), and `build_condition` with `build_condition_status` (`MET`, `NOT_MET`, `UNKNOWN`, `NOT_APPLICABLE`) and `build_condition_evidence` (required for `MET`).
 
 - Columns: `library_key` text*, `display_name` text*, `purl_type` text, `purl_name` text, `cpe_vendor` text, `cpe_product` text, `version_scheme` varchar(16)* (`SEMVER`, `NONE`), `ml_kem_min_version` text, `ml_dsa_min_version` text, `slh_dsa_min_version` text, `hybrid_tls_min_version` text, `pqc_supported` boolean*, `source_url` text* (https), `reviewed_at` date*, `catalog_version` integer* = 1, `note` text, `updated_at` timestamptz*
 - PK: `library_key`; checks: purl type and name together, a purl name or CPE product, no minimum versions when unsupported
@@ -1748,7 +1748,7 @@ There are **two independent Flyway migration lines**, never applied by the same 
 
 Platform V35–V44 and tenant V97–V103 keep the numbers main first applied them under. The BOM/findings integration's migrations follow as platform V45–V51 (feed recovery, candidate evidence, full source fields) and tenant V104–V109 (BOM evaluation jobs, application component findings, finding automation). A December 16 merge had renumbered the applied ones; databases migrated with that numbering must be rebuilt.
 
-Current latest: platform `V57__simple_ai_policy_flow.sql` and tenant `V120__cbom_protocol_details.sql`, each following its own immutable V1 baseline. The next platform migration is V58 and the next tenant migration is V121. Tenant request compatibility is V120–V120. Startup/readiness also require the retained platform work structures, the V6 waiting-state constraint, the schedule-occurrence index and the reviewed-intelligence structures; this structural check does not certify deployed migration history or rollback compatibility.
+Current latest: platform `V58__crypto_library_function_support.sql` and tenant `V120__cbom_protocol_details.sql`, each following its own immutable V1 baseline. The next platform migration is V59 and the next tenant migration is V121. Tenant request compatibility is V120–V120. Startup/readiness also require the retained platform work structures, the V6 waiting-state constraint, the schedule-occurrence index and the reviewed-intelligence structures; this structural check does not certify deployed migration history or rollback compatibility.
 
 **Rollout mechanics** (`TenantSchemaMigrationService.migrateAll()`, mirrored by `ProductionBootstrapCli` for the standalone production bootstrap path):
 1. Hold a Postgres advisory lock (`scout-tenant-schema-migrator` / `scout-production-bootstrap`, 30s timeout) so only one migration run proceeds at a time.

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import React from 'react';
-import { api, type CryptoLibraryCatalogEntry, type CryptoLibraryConditionStatus, type CryptoLibraryOverrideEvidence, type CryptoLibraryOverrideStatus } from '../../api/client';
+import { api, type CryptoLibraryCatalogEntry, type CryptoLibraryConditionStatus, type CryptoLibraryFunctionSupport, type CryptoLibraryOverrideEvidence, type CryptoLibraryOverrideStatus } from '../../api/client';
 import { AsyncSection } from '../../components/AsyncSection';
 import { useActor } from '../auth/context';
 import { hasRole } from '../auth/roles';
@@ -50,7 +50,7 @@ function evidenceOf(row: Row): CryptoLibraryOverrideEvidence | null {
 /** What a PQC-ready row still misses before readiness counts it. The backend applies the same rule. */
 function missingEvidence(row: Row): string[] {
   const missing: string[] = [];
-  if (!row.mlKemMinVersion.trim() && !row.hybridTlsMinVersion.trim()) missing.push('a first ML-KEM or hybrid TLS version');
+  if (!VERSION_FIELDS.some(({ key }) => row[key].trim())) missing.push('a first supporting version');
   if (!/^https:\/\/\S/i.test(row.sourceUrl.trim())) missing.push('an https source');
   if (!row.scope.trim()) missing.push('the algorithms and operations');
   if (!row.reviewedAt) missing.push('a review date');
@@ -59,11 +59,23 @@ function missingEvidence(row: Row): string[] {
   return missing;
 }
 
-function support(entry: CryptoLibraryCatalogEntry, version: string | null): string {
+/** Without a first version, the catalog still says whether the function is missing, not relevant or unchecked. */
+const NO_VERSION: Record<CryptoLibraryFunctionSupport, string> = {
+  SUPPORTED: '—', UNSUPPORTED: 'No support', UNKNOWN: 'Not known', NOT_APPLICABLE: 'Not applicable',
+};
+
+function limits({ capabilities }: CryptoLibraryCatalogEntry): string | null {
+  if (!capabilities) return null;
+  return [capabilities.parameterSets && `Limited to ${capabilities.parameterSets}.`,
+    capabilities.condition && `${CONDITION_LABELS[capabilities.conditionStatus]}: ${capabilities.condition}.`].filter(Boolean).join(' ') || null;
+}
+
+function support(entry: CryptoLibraryCatalogEntry, version: string | null, use: 'keyEstablishment' | 'signature'): string {
   if (entry.assessmentScope === 'CONTEXT_REQUIRED') return 'Usage evidence required';
   if (!entry.pqcSupported) return 'No support';
   if (entry.versionScheme === 'NONE') return version ? 'Supported (unversioned)' : '—';
-  return version ? `${version}+` : '—';
+  if (version) return `${version}+`;
+  return NO_VERSION[entry.capabilities?.[use] ?? 'SUPPORTED'];
 }
 
 /** The platform's crypto library catalog (read-only) and this workspace's overrides for in-house forks. */
@@ -137,12 +149,12 @@ export function LibraryOverridesPanel() {
               <tbody>
                 {query.data.catalog.map((entry) => (
                   <tr key={entry.libraryKey}>
-                    <td><a href={entry.sourceUrl} target="_blank" rel="noreferrer">{entry.displayName}</a>{entry.note && <div className="panel-caption">{entry.note}</div>}</td>
+                    <td><a href={entry.sourceUrl} target="_blank" rel="noreferrer">{entry.displayName}</a>{entry.note && <div className="panel-caption">{entry.note}</div>}{limits(entry) && <div className="panel-caption">{limits(entry)}</div>}</td>
                     <td><code>{entry.purlType ? `${entry.purlType}/${entry.purlName}` : entry.cpeProduct}</code></td>
-                    <td>{support(entry, entry.mlKemMinVersion)}</td>
-                    <td>{support(entry, entry.mlDsaMinVersion)}</td>
-                    <td>{support(entry, entry.slhDsaMinVersion)}</td>
-                    <td>{support(entry, entry.hybridTlsMinVersion)}</td>
+                    <td>{support(entry, entry.mlKemMinVersion, 'keyEstablishment')}</td>
+                    <td>{support(entry, entry.mlDsaMinVersion, 'signature')}</td>
+                    <td>{support(entry, entry.slhDsaMinVersion, 'signature')}</td>
+                    <td>{support(entry, entry.hybridTlsMinVersion, 'keyEstablishment')}</td>
                     <td>{formatDate(entry.reviewedAt)}</td>
                     {isTenantAdmin && (
                       <td>
@@ -156,7 +168,7 @@ export function LibraryOverridesPanel() {
             </table>
             <h4 style={{ marginBottom: 4 }}>Your overrides</h4>
             <p className="panel-caption" style={{ marginTop: 0 }}>
-              For in-house forks, or a catalog library you ship differently (use Override in the table above). The package is the purl namespace and name, for example <code>org.example/crypto-fork</code>. With minimum versions, the library counts as PQC-ready only from the key-establishment version (ML-KEM, else hybrid TLS).
+              For in-house forks, or a catalog library you ship differently (use Override in the table above). The package is the purl namespace and name, for example <code>org.example/crypto-fork</code>. Key exchange (ML-KEM or hybrid TLS) and signatures (ML-DSA or SLH-DSA) count separately, each from its own first version.
               A PQC-ready override counts towards readiness only with its evidence: where the claim comes from, what it covers, when you checked it and any build condition.
             </p>
             {rows && rows.length === 0 && <p className="panel-caption">No overrides.</p>}
@@ -237,8 +249,8 @@ export function LibraryOverridesPanel() {
                   )}
                   {match && (
                     <p className="panel-caption" style={{ margin: 0 }}>
-                      Catalog: {match.displayName} — ML-KEM {support(match, match.mlKemMinVersion)}, ML-DSA {support(match, match.mlDsaMinVersion)},
-                      SLH-DSA {support(match, match.slhDsaMinVersion)}, Hybrid TLS {support(match, match.hybridTlsMinVersion)}.
+                      Catalog: {match.displayName} — ML-KEM {support(match, match.mlKemMinVersion, 'keyEstablishment')}, ML-DSA {support(match, match.mlDsaMinVersion, 'signature')},
+                      SLH-DSA {support(match, match.slhDsaMinVersion, 'signature')}, Hybrid TLS {support(match, match.hybridTlsMinVersion, 'keyEstablishment')}.
                     </p>
                   )}
                 </div>

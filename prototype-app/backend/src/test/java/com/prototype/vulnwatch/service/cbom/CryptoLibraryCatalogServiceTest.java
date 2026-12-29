@@ -193,4 +193,103 @@ class CryptoLibraryCatalogServiceTest {
     private static CryptoLibraryCatalogService.Assessment assess(String purl, String version) {
         return CryptoLibraryCatalogService.assess(purl, null, version, CATALOG, List.of()).orElseThrow();
     }
+
+    private static Entry library(String mlKem, String mlDsa, CryptoLibraryCatalogService.Capabilities capabilities) {
+        return new Entry("lib", "Lib", "maven", "acme/lib", null, null, VersionScheme.SEMVER, mlKem, mlDsa, null, null, true,
+                "https://example.test/lib", LocalDate.of(2026, 12, 20), 1, null, null, capabilities);
+    }
+
+    private static CryptoLibraryCatalogService.Capabilities can(CryptoLibraryCatalogService.FunctionSupport key,
+            CryptoLibraryCatalogService.FunctionSupport sign, String sets, String condition, ConditionStatus status, String evidence) {
+        return new CryptoLibraryCatalogService.Capabilities(key, sign, sets, condition, status, evidence);
+    }
+
+    private static CryptoLibraryCatalogService.Use use(com.prototype.vulnwatch.domain.CbomCryptoFunctionClass function, String name) {
+        return new CryptoLibraryCatalogService.Use(function, name);
+    }
+
+    private static CryptoLibraryCatalogService.Assessment used(Entry entry, String version, CryptoLibraryCatalogService.Use... uses) {
+        var catalog = List.of(entry);
+        return CryptoLibraryCatalogService.forUse(CryptoLibraryCatalogService.assess("pkg:maven/acme/lib@" + version, null, null, catalog, List.of())
+                .orElseThrow(), List.of(uses), catalog);
+    }
+
+    private static final com.prototype.vulnwatch.domain.CbomCryptoFunctionClass KEY = com.prototype.vulnwatch.domain.CbomCryptoFunctionClass.KEY_ESTABLISHMENT;
+    private static final com.prototype.vulnwatch.domain.CbomCryptoFunctionClass SIGN = com.prototype.vulnwatch.domain.CbomCryptoFunctionClass.SIGNATURE;
+
+    @Test
+    void keyExchangeSupportDoesNotAnswerForSignatures() {
+        Entry later = library("1.0", "2.0", null);
+        assertThat(used(later, "1.5").status()).isEqualTo(LibraryStatus.OK);
+        assertThat(used(later, "1.5", use(KEY, "ML-KEM-768")).status()).isEqualTo(LibraryStatus.OK);
+        var signing = used(later, "1.5", use(KEY, "ML-KEM-768"), use(SIGN, "ML-DSA-65"));
+        assertThat(signing.status()).isEqualTo(LibraryStatus.UPGRADE_NEEDED);
+        assertThat(signing.reason()).contains("2.0").contains("ML-DSA");
+        assertThat(signing.usedFor()).containsExactly("KEY_ESTABLISHMENT", "SIGNATURE");
+        assertThat(used(later, "2.0", use(SIGN, "ML-DSA-65")).status()).isEqualTo(LibraryStatus.OK);
+        // No recorded first version means unknown; only a reviewed "no" means unsupported.
+        assertThat(used(library("1.0", null, null), "9.0", use(SIGN, "ML-DSA-65")).status()).isEqualTo(LibraryStatus.UNKNOWN);
+        var none = can(CryptoLibraryCatalogService.FunctionSupport.SUPPORTED, CryptoLibraryCatalogService.FunctionSupport.UNSUPPORTED, null, null, ConditionStatus.NOT_APPLICABLE, null);
+        assertThat(used(library("1.0", null, none), "9.0", use(SIGN, "Ed25519")).status()).isEqualTo(LibraryStatus.UPGRADE_NEEDED);
+        var notApplicable = can(CryptoLibraryCatalogService.FunctionSupport.SUPPORTED, CryptoLibraryCatalogService.FunctionSupport.NOT_APPLICABLE, null, null, ConditionStatus.NOT_APPLICABLE, null);
+        assertThat(used(library("1.0", null, notApplicable), "9.0").signature()).isNull();
+        assertThat(used(library("1.0", null, notApplicable), "9.0", use(SIGN, "Ed25519")).status()).isEqualTo(LibraryStatus.UNKNOWN);
+    }
+
+    @Test
+    void aSignatureOnlyLibraryIsReadyForSignaturesOnly() {
+        Entry signer = library(null, "1.0", null);
+        assertThat(used(signer, "1.2").status()).isEqualTo(LibraryStatus.UNKNOWN);
+        assertThat(used(signer, "1.2", use(SIGN, "ML-DSA-65")).status()).isEqualTo(LibraryStatus.OK);
+        assertThat(used(signer, "1.2", use(KEY, "ML-KEM-768")).status()).isEqualTo(LibraryStatus.UNKNOWN);
+        var evidence = new OverrideEvidence("https://example.test/fork", "ML-DSA-65 signing", LocalDate.of(2026, 12, 20), null, ConditionStatus.NOT_APPLICABLE);
+        var fork = List.of(new Override("acme/fork", OverrideStatus.PQC_READY, null, null, null, null, "1.0", null, null, evidence));
+        var assessed = CryptoLibraryCatalogService.assess("pkg:maven/acme/fork@1.1", null, null, List.of(), fork).orElseThrow();
+        assertThat(assessed.status()).isEqualTo(LibraryStatus.UNKNOWN);
+        assertThat(CryptoLibraryCatalogService.forUse(assessed, List.of(use(SIGN, "ML-DSA-65")), List.of()).status()).isEqualTo(LibraryStatus.OK);
+        assertThat(CryptoLibraryCatalogService.forUse(assessed, List.of(use(KEY, "ML-KEM-768")), List.of()).status()).isEqualTo(LibraryStatus.UNKNOWN);
+    }
+
+    @Test
+    void anOpenBuildConditionOrAnUnlistedParameterSetIsNotSupport() {
+        var supported = CryptoLibraryCatalogService.FunctionSupport.SUPPORTED;
+        for (ConditionStatus open : List.of(ConditionStatus.UNKNOWN, ConditionStatus.NOT_MET)) {
+            var library = library("1.0", "1.0", can(supported, supported, null, "Needs the provider", open, null));
+            assertThat(used(library, "1.0").status()).isEqualTo(LibraryStatus.UNKNOWN);
+            assertThat(used(library, "1.0").reason()).contains("Needs the provider");
+            assertThat(used(library, "1.0", use(SIGN, "ML-DSA-65")).status()).isEqualTo(LibraryStatus.UNKNOWN);
+            assertThat(used(library, "0.9").status()).isEqualTo(LibraryStatus.UPGRADE_NEEDED);
+        }
+        assertThat(used(library("1.0", "1.0", can(supported, supported, null, "Needs the provider", ConditionStatus.MET, "Bundled")), "1.0").status())
+                .isEqualTo(LibraryStatus.OK);
+        var limited = library("1.0", "1.0", can(supported, supported, "ML-DSA-44, SLH-DSA-SHA2-128s", null, ConditionStatus.NOT_APPLICABLE, null));
+        assertThat(used(limited, "1.0", use(SIGN, "ML-DSA-44")).status()).isEqualTo(LibraryStatus.OK);
+        assertThat(used(limited, "1.0", use(SIGN, "ML-DSA-87")).status()).isEqualTo(LibraryStatus.UNKNOWN);
+        assertThat(used(limited, "1.0", use(SIGN, "SLH-DSA-SHAKE-128s")).status()).isEqualTo(LibraryStatus.UNKNOWN);
+        assertThat(used(limited, "1.0", use(KEY, "ML-KEM-1024")).status()).as("no ML-KEM limit is recorded").isEqualTo(LibraryStatus.OK);
+        assertThat(used(limited, "1.0", use(SIGN, "Ed25519")).status()).isEqualTo(LibraryStatus.OK);
+    }
+
+    @Test
+    void capabilitiesMustAgreeWithTheVersionsAndTheirCondition() {
+        var supported = CryptoLibraryCatalogService.FunctionSupport.SUPPORTED;
+        var unknown = CryptoLibraryCatalogService.FunctionSupport.UNKNOWN;
+        assertThatThrownBy(() -> CryptoLibraryCatalogService.validate(List.of(library("1.0", "1.0", can(unknown, unknown, null, null, ConditionStatus.NOT_APPLICABLE, null)))))
+                .hasMessageContaining("needs key-exchange support").hasMessageContaining("needs signature support");
+        assertThatThrownBy(() -> CryptoLibraryCatalogService.validate(List.of(library("1.0", null, can(supported, unknown, null, "Option", ConditionStatus.MET, null)))))
+                .hasMessageContaining("needs its evidence");
+        assertThatThrownBy(() -> CryptoLibraryCatalogService.validate(List.of(library("1.0", null, can(supported, unknown, null, null, ConditionStatus.UNKNOWN, null)))))
+                .hasMessageContaining("build condition and its status");
+        assertThatCode(() -> CryptoLibraryCatalogService.validate(List.of(library("1.0", null, null)))).doesNotThrowAnyException();
+    }
+
+    @Test
+    void anotherVendorsJdkIsNotRatedAsOpenJdk() {
+        var jdk = List.of(new Entry("openjdk", "OpenJDK", "generic", "openjdk", "oracle", "openjdk", VersionScheme.SEMVER, "24", "24", null, "27", true,
+                "https://openjdk.org/jeps/496", LocalDate.of(2026, 12, 20), 1, null));
+        assertThat(CryptoLibraryCatalogService.assess("pkg:generic/openjdk@24.0.1", null, null, jdk, List.of())).isPresent();
+        for (String other : List.of("pkg:generic/oracle-jdk@24.0.1", "pkg:generic/temurin@24.0.1", "pkg:generic/azul/zulu@24.0.1")) {
+            assertThat(CryptoLibraryCatalogService.assess(other, null, null, jdk, List.of())).as(other).isEmpty();
+        }
+    }
 }

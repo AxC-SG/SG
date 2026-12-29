@@ -1,6 +1,6 @@
 import React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError, type CbomApplicationDetail, type CbomCryptoFunctionClass } from '../../api/client';
+import { api, ApiError, type CbomApplicationDetail, type CbomCryptoFunctionClass, type CbomReadinessLibrary } from '../../api/client';
 import { AsyncSection } from '../../components/AsyncSection';
 import { StatCard } from '../../components/StatCard';
 import { useActor } from '../auth/context';
@@ -34,6 +34,16 @@ function replacement(fn: CbomCryptoFunctionClass, counts: Record<string, number>
   if (preStandard && (counts.PQC ?? 0) + (counts.HYBRID ?? 0) > 0) return 'Check for pre-standard algorithms (see Blockers)';
   if (Object.keys(counts).every((cls) => cls === 'NOT_COUNTED')) return 'No use found';
   return 'No change needed';
+}
+
+/** Key exchange and signatures side by side, so support for one is not read as support for the other. */
+function LibraryFunctions({ library }: { library: CbomReadinessLibrary }) {
+  const rows = [['Key exchange', library.keyEstablishment, 'KEY_ESTABLISHMENT'], ['Signatures', library.signature, 'SIGNATURE']] as const;
+  return (
+    <ul className="panel-caption" style={{ margin: '4px 0 0', paddingLeft: 16, maxWidth: '65ch' }}>
+      {rows.map(([label, rating, use]) => rating && <li key={use}>{label}{library.usedFor?.includes(use) ? ' (used here)' : ''}: {rating.reason}</li>)}
+    </ul>
+  );
 }
 
 /** One application's PQC readiness (mock screen 3): state, confidence inputs, functions, libraries, blockers, data lifetime. */
@@ -167,7 +177,7 @@ export function ApplicationPqcTab({ assetId }: { assetId: string }) {
                     {detail.libraries.map((library) => (
                       <tr key={`${library.library}-${library.version}`}>
                         <td>{library.library}</td><td>{library.version ?? '—'}</td>
-                        <td title={library.reason}><LibraryStatusCell status={library.status} />{library.readyVersion && <> · PQC-ready from <span>{library.readyVersion}</span></>}{library.status === 'USAGE_ASSESSED' && <p className="panel-caption" style={{ maxWidth: '65ch', overflowWrap: 'anywhere' }}>{library.reason}</p>}</td>
+                        <td title={library.reason}><LibraryStatusCell status={library.status} />{library.readyVersion && <> · PQC-ready from <span>{library.readyVersion}</span></>}{(library.keyEstablishment || library.signature) && <LibraryFunctions library={library} />}{library.status === 'USAGE_ASSESSED' && <p className="panel-caption" style={{ maxWidth: '65ch', overflowWrap: 'anywhere' }}>{library.reason}</p>}</td>
                       </tr>
                     ))}
                   </tbody>
