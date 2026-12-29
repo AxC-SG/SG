@@ -37,6 +37,20 @@ class PqcPolicyProfileServiceTest {
     }
 
     @Test
+    void theStricterValueAppliesWhenALaterProfileVersionOvertakesAStoredOverride() {
+        var stored = new PqcPolicyProfileService.Overrides(
+                Map.of(CbomCryptoFunctionClass.KEY_ESTABLISHMENT, deadline("2029-06-30", "2032-12-31")), 2560, 8);
+        var later = new PqcPolicyProfileService.Profile("NIST-IR-8547", "NIST IR 8547", 2, null, null,
+                Map.of(CbomCryptoFunctionClass.KEY_ESTABLISHMENT, deadline("2028-12-31", "2034-12-31")), 3072, 5, false);
+
+        var effective = PqcPolicyProfileService.apply(later, stored);
+
+        assertThat(effective.deadlines()).containsExactly(Map.entry(CbomCryptoFunctionClass.KEY_ESTABLISHMENT, deadline("2028-12-31", "2032-12-31")));
+        assertThat(effective.minimumClassicalBits()).isEqualTo(3072);
+        assertThat(effective.hndlSecrecyYears()).isEqualTo(5);
+    }
+
+    @Test
     void anyLooseningIsRejectedWithEveryProblemNamed() {
         var overrides = new PqcPolicyProfileService.Overrides(Map.of(
                 CbomCryptoFunctionClass.KEY_ESTABLISHMENT, deadline("2031-01-01", "2036-01-01"),

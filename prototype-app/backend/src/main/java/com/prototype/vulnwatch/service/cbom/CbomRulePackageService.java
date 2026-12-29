@@ -1,82 +1,62 @@
 package com.prototype.vulnwatch.service.cbom;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.CbomRuleConfiguration;
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.repo.CbomRuleConfigurationRepository;
-import java.time.Clock;
-import java.time.Instant;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
- * Resolves the tenant's effective application rule package.
- *
- * <ul>
- *   <li>{@code FOLLOW_LATEST}: the version the rollout reconciler last made effective for this
- *       tenant, or the newest GENERAL-stage version when the rollout has not reached it yet.</li>
- *   <li>{@code PINNED}: the pinned version. An {@code UNSUPPORTED} pin fails closed: assessment stops and the last assessment
- *       is retained, without resetting the tenant's parameters.</li>
- * </ul>
+ * What a tenant's CBOMs are checked with: the live rule package, the same for every tenant, with the tenant's own
+ * thresholds and without the rules it switched off or the platform paused.
  */
 @Service
 public class CbomRulePackageService {
     public static final String PACKAGE_ID = "scoutgrid-baseline";
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final CbomRuleConfigurationRepository repository;
     private final CbomRulePackageRegistry registry;
-    private Clock clock = Clock.systemUTC();
+    private CbomRulePauseService pauses;
 
     public CbomRulePackageService(CbomRuleConfigurationRepository repository, CbomRulePackageRegistry registry) {
         this.repository = repository;
         this.registry = registry;
     }
 
-    void setClock(Clock value) { clock = value; }
+    @Autowired(required = false)
+    public void setPauses(CbomRulePauseService value) { pauses = value; }
 
-    /** Fail-closed signal: no supported package can evaluate this tenant's pinned configuration. */
-    public static class UnsupportedRulePackageException extends IllegalStateException {
-        public UnsupportedRulePackageException(String message) { super(message); }
-    }
+    public Set<String> pausedRuleIds() { return pauses == null ? Set.of() : pauses.pausedRuleIds(); }
+
+    public CbomRulePackageRegistry.RulePackage live() { return registry.live(PACKAGE_ID); }
 
     public EffectivePackage effective(Tenant tenant) {
-        CbomRuleConfiguration config = repository.findById(tenant.getId()).orElse(null);
-        CbomRulePackageRegistry.RulePackage resolved = resolve(config, Instant.now(clock));
-        return new EffectivePackage(resolved.packageId(), resolved.version(), resolved.digest(),
-                resolved.evaluatorVersion(), config == null ? "{}" : config.getParametersJson());
-    }
-
-    CbomRulePackageRegistry.RulePackage resolve(CbomRuleConfiguration config, Instant now) {
-        String packageId = config == null ? PACKAGE_ID : config.getPackageId();
-        if (config != null && "PINNED".equals(config.getVersionPolicy())) {
-            if ("UNSUPPORTED".equals(config.getPinState())) {
-                throw new UnsupportedRulePackageException("Pinned CBOM rule package " + packageId + "@" + config.getPinnedVersion()
-                        + " is retired and no compatible supported package exists; update the rule configuration");
-            }
-            return registry.find(packageId, config.getPinnedVersion())
-                    .orElseThrow(() -> new UnsupportedRulePackageException("Pinned CBOM rule package is unavailable: " + config.getPinnedVersion()));
-        }
-        if (config != null && config.getEffectiveVersion() != null) {
-            var recorded = registry.find(packageId, config.getEffectiveVersion()).filter(p -> !p.retired(now));
-            if (recorded.isPresent()) return recorded.get();
-        }
-        return registry.generalDefault(packageId, now)
-                .orElseThrow(() -> new UnsupportedRulePackageException("No GENERAL-stage CBOM rule package is available for " + packageId));
+        CbomRulePackageRegistry.RulePackage live = live();
+        return new EffectivePackage(live.packageId(), live.version(), live.digest(), live.evaluatorVersion(),
+                repository.findById(tenant.getId()).map(CbomRuleConfiguration::getParametersJson).orElse("{}"));
     }
 
     /**
-     * The tenant's rule thresholds: the effective package's defaults overlaid with the tenant's
-     * stored parameters, each kept inside the package's hard bounds. Out-of-bounds or unknown
-     * stored values are ignored rather than trusted.
+     * The tenant's rule thresholds: the package's defaults overlaid with the tenant's stored
+     * parameters, each kept inside the package's hard bounds. Out-of-bounds or unknown stored
+     * values are ignored rather than trusted.
      */
     public CbomRiskEngine.RuleParameters parameters(Tenant tenant) {
-        CbomRuleConfiguration config = repository.findById(tenant.getId()).orElse(null);
-        CbomRulePackageRegistry.RulePackage pkg;
-        try { pkg = resolve(config, Instant.now(clock)); }
-        catch (UnsupportedRulePackageException unsupported) { return CbomRiskEngine.DEFAULTS; }
-        java.util.Map<String, Integer> values = pkg.defaults();
+        return parameters(live(), repository.findById(tenant.getId()).orElse(null));
+    }
+
+    private static CbomRiskEngine.RuleParameters parameters(CbomRulePackageRegistry.RulePackage pkg, CbomRuleConfiguration config) {
+        Map<String, Integer> values = pkg.defaults();
         if (config != null && config.getParametersJson() != null) {
             try {
-                java.util.Map<String, Integer> stored = MAPPER.readValue(config.getParametersJson(),
-                        new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, Integer>>() { });
+                Map<String, Integer> stored = MAPPER.readValue(config.getParametersJson(), new TypeReference<Map<String, Integer>>() { });
                 stored.forEach((name, value) -> {
                     var bounds = pkg.parameters().get(name);
                     if (bounds != null && value != null && value >= bounds.min() && value <= bounds.max()) values.put(name, value);
@@ -88,27 +68,24 @@ public class CbomRulePackageService {
         return CbomRiskEngine.RuleParameters.from(values);
     }
 
-    /**
-     * What the engine evaluates this tenant with: the effective package, the tenant's parameters and
-     * the optional rules it disabled. A tenant whose pin is unsupported is evaluated with the packaged
-     * baseline, as its parameters already are.
-     */
+    /** What the engine evaluates this tenant with. */
     public CbomRiskEngine.RuleContext context(Tenant tenant) {
         CbomRuleConfiguration config = repository.findById(tenant.getId()).orElse(null);
-        CbomRulePackageRegistry.RulePackage pkg;
-        try { pkg = resolve(config, Instant.now(clock)); }
-        catch (UnsupportedRulePackageException unsupported) { return CbomRiskEngine.baseline(); }
-        java.util.Set<String> disabled = new java.util.LinkedHashSet<>();
-        if (config != null && config.getDisabledRuleIds() != null) {
-            for (String id : config.getDisabledRuleIds()) {
-                // Only optional rules of the effective package can be switched off.
-                if (pkg.rule(id).filter(CbomRulePackageRegistry.Rule::optional).isPresent()) disabled.add(id);
-            }
-        }
-        return new CbomRiskEngine.RuleContext(parameters(tenant), pkg, disabled);
+        CbomRulePackageRegistry.RulePackage pkg = live();
+        Set<String> notRunning = new LinkedHashSet<>(switchedOff(config));
+        notRunning.addAll(pausedRuleIds());
+        notRunning.removeIf(id -> pkg.rule(id).isEmpty());
+        return new CbomRiskEngine.RuleContext(parameters(pkg, config), pkg, notRunning);
     }
 
-    private static final com.fasterxml.jackson.databind.ObjectMapper MAPPER = new com.fasterxml.jackson.databind.ObjectMapper();
+    /** The rules the tenant itself switched off, without the ones the platform paused. */
+    public List<String> switchedOffRuleIds(Tenant tenant) {
+        return switchedOff(repository.findById(tenant.getId()).orElse(null)).stream().sorted().toList();
+    }
+
+    private static List<String> switchedOff(CbomRuleConfiguration config) {
+        return config == null || config.getDisabledRuleIds() == null ? List.of() : List.of(config.getDisabledRuleIds());
+    }
 
     public record EffectivePackage(String id, String version, String digest, String evaluatorVersion, String parametersJson) { }
 }

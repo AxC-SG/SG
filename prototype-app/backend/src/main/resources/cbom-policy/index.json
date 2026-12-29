@@ -1,0 +1,42 @@
+{
+  "description": "PQC policy profiles and the crypto library catalog shipped with this release. A listed file never changes: add a version instead; 'digest' is the SHA-256 of the file and is checked at startup. 'status' is draft (not used yet), released or retired. The highest released version is used for every tenant, and every released or retired version needs release notes.",
+  "libraryCatalog": [
+    {
+      "version": 1,
+      "resource": "library-catalog/1.json",
+      "digest": "sha256:f013ca6f24f204139ae3bee3f7079c0f0046260afb9ca3c8f8d1c16451ad9955",
+      "releasedAt": "2026-12-29T00:00:00Z",
+      "status": "released",
+      "releaseNotes": "First version: 66 common cryptographic libraries, with key exchange and signature support, parameter sets and build conditions recorded separately."
+    }
+  ],
+  "profiles": [
+    {
+      "profileId": "CNSA-2.0",
+      "version": 1,
+      "resource": "pqc-profiles/cnsa-2.0/1.json",
+      "digest": "sha256:83358d053f2078058091bea668e355de6e4b42346909858365e512ec90dd8e5b",
+      "releasedAt": "2026-12-29T00:00:00Z",
+      "status": "released",
+      "releaseNotes": "First version: the CNSA 2.0 dates, a 3072-bit minimum classical key size and a five-year secrecy threshold."
+    },
+    {
+      "profileId": "NIST-IR-8547",
+      "version": 1,
+      "resource": "pqc-profiles/nist-ir-8547/1.json",
+      "digest": "sha256:10cc839b9ce6b52dd92b04a4851efb9b865caac4795a5cc4bb82832ccb9fd00a",
+      "releasedAt": "2026-12-29T00:00:00Z",
+      "status": "released",
+      "releaseNotes": "First version: the NIST IR 8547 dates. Quantum-vulnerable key establishment and signatures are deprecated after 2030 and disallowed after 2035."
+    },
+    {
+      "profileId": "CUSTOM",
+      "version": 1,
+      "resource": "pqc-profiles/custom/1.json",
+      "digest": "sha256:9e4abe9ff3c37cd0afcda049be0d12417e2dc5a3dade15245e07b3b269f6b3f6",
+      "releasedAt": "2026-12-29T00:00:00Z",
+      "status": "released",
+      "releaseNotes": "First version: a starting point for a workspace that sets its own dates."
+    }
+  ]
+}

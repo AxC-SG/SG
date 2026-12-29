@@ -17,7 +17,7 @@ The frontend presentation migration introduced no schema migration or new persis
 - **Database name (local):** `vulnwatch`
 - **JDBC URL default:** `jdbc:postgresql://localhost:5432/vulnwatch`
 - **Migration directories:** `backend/src/main/resources/db/migration/postgres_reset/` (platform/`public` schema) and `backend/src/main/resources/db/migration/tenant/` (per-tenant schema, applied by the tenant schema control plane, not by the application's own startup Flyway run)
-- **Flyway baselines:** `postgres_reset/V1__platform_schema.sql` and `tenant/V1__tenant_schema.sql`; current packaged heads are platform V58 (`V58__crypto_library_function_support.sql`) and tenant V120 (`V120__cbom_protocol_details.sql`). Main's AgentCore V53 is unchanged; new crypto catalog reference migrations follow at V54–V56 and V58.
+- **Flyway baselines:** `postgres_reset/V1__platform_schema.sql` and `tenant/V1__tenant_schema.sql`; current packaged heads are platform V59 (`V59__cbom_policy_shipping.sql`) and tenant V121 (`V121__cbom_policy_shipping.sql`). Main's AgentCore V53 is unchanged; crypto catalog reference migrations follow at V54–V56 and V58; V59 replaces that table and the PQC profile table with versioned release files.
 - **Replay rule:** V1 baselines bootstrap fresh databases only; all applied files are immutable and no baseline or later migration may be replayed manually against existing state
 - **`ddl-auto`:** `none` (Flyway owns all DDL; Hibernate never creates or alters tables)
 
@@ -1481,17 +1481,21 @@ Tables below were added after the sections above were written and are documented
 - Unique: `tenant_id, asset_id`
 - FK: `asset_id` → `assets.id`, `last_source_bom_id` → `bom_ingestion_records.id`, `tenant_id` → `tenants.id`
 
-### CBOM PQC readiness (platform V52, tenant V111–V112)
+### CBOM policy and PQC readiness (platform V52 and V59, tenant V111–V112 and V121)
 
-**`platform.pqc_policy_profiles`** (platform schema) — PQC policy profiles: NIST IR 8547, CNSA 2.0 and a custom profile. Read by every tenant, written by migrations only.
+The PQC profiles and the crypto library catalog are not tables. Platform V59 dropped `platform.pqc_policy_profiles` and `platform.crypto_library_catalog`; their content is version 1 of the files in `resources/cbom-policy/` (see "Crypto library catalog" in [business-logic-guide.md](business-logic-guide.md#pqc-readiness-december-2026)). V59 also dropped `platform.cbom_rule_rollout_leases`.
 
-- Columns: `profile_id` text*, `name` text*, `profile_version` integer*, `citation_url` text, `description` text, `deadlines` jsonb* (per function `deprecateAfter`/`disallowAfter`), `minimum_classical_bits` integer* (1024–16384), `hndl_secrecy_years` integer*, `custom` boolean* = false
-- PK: `profile_id`
+**`platform.cbom_rule_pauses`** (platform schema, V59) — CBOM rules a platform owner paused for every tenant. A resumed rule keeps its row with `paused = false`.
 
-**`platform.crypto_library_catalog`** (platform schema) — First release of each common cryptographic library with ML-KEM, ML-DSA, SLH-DSA and hybrid TLS. Edited by platform owners (`/api/platform/crypto-library-catalog`); never holds tenant data. Platform V58 records support per function: `key_establishment_support` and `signature_support` (`SUPPORTED`, `UNSUPPORTED`, `UNKNOWN`, `NOT_APPLICABLE`; a first version requires `SUPPORTED`, and unknown is never read as no), `parameter_sets` (comma-separated limits), and `build_condition` with `build_condition_status` (`MET`, `NOT_MET`, `UNKNOWN`, `NOT_APPLICABLE`) and `build_condition_evidence` (required for `MET`).
+- Columns: `rule_id` varchar(100)*, `paused` boolean*, `reason` varchar(500)*, `changed_by` varchar(255)*, `changed_at` timestamptz*
+- PK: `rule_id`
 
-- Columns: `library_key` text*, `display_name` text*, `purl_type` text, `purl_name` text, `cpe_vendor` text, `cpe_product` text, `version_scheme` varchar(16)* (`SEMVER`, `NONE`), `ml_kem_min_version` text, `ml_dsa_min_version` text, `slh_dsa_min_version` text, `hybrid_tls_min_version` text, `pqc_supported` boolean*, `source_url` text* (https), `reviewed_at` date*, `catalog_version` integer* = 1, `note` text, `updated_at` timestamptz*
-- PK: `library_key`; checks: purl type and name together, a purl name or CPE product, no minimum versions when unsupported
+**`cbom_policy_state`** (tenant schema, V121) — What the tenant's CBOMs were last checked with. `CbomPolicyRefreshJob` compares it with what is live.
+
+- Columns: `tenant_id` uuid*, `package_version` varchar(40)*, `package_digest` varchar(128)*, `paused_rules` text* = '', `profile_versions` text* (every profile, for example `CNSA-2.0@1,CUSTOM@1`), `library_version` integer* = 1, `claimed_until` timestamptz, `updated_at` timestamptz*
+- PK: `tenant_id`; FORCE RLS, `tenant_isolation`
+
+V121 also drops the pinning columns of `cbom_rule_configurations` (`version_policy`, `pinned_version`, `effective_version`, `pin_state`, `deprecation_notice_at`, `upgrade_required_at`) and the table `cbom_rule_availability`; `cbom_rule_selection_history` stays, with `version_policy` now optional.
 
 **`cbom_policy_selection`** (tenant schema, V111) — The tenant's PQC profile, tighten-only overrides and maximum evidence age. No FK to the platform profile; the selection is validated in code.
 
@@ -1504,11 +1508,12 @@ Tables below were added after the sections above were written and are documented
 - V114 adds `ml_kem_min_version`, `ml_dsa_min_version`, `slh_dsa_min_version`, `hybrid_tls_min_version` varchar(64)
 - V119 adds the evidence behind a `PQC_READY` status: `evidence_url` varchar(500), `evidence_scope` varchar(500) (algorithms, parameter sets and operations), `evidence_reviewed_at` date, `evidence_condition` varchar(500), `evidence_condition_status` varchar(20) (`MET`, `NOT_MET`, `UNKNOWN`, `NOT_APPLICABLE`). Existing rows keep null: they are statements without evidence, so readiness no longer counts them.
 - V120 adds `cbom_assessment_runs.cbom_extractor_version` and includes it in the unique index `uk_cbom_assessment_reproducible`, so a document that was read again is assessed again.
+- V121 adds `profile_id`, `profile_version`, `library_catalog_version` and `policy_inputs` jsonb (the tenant settings used) to `cbom_assessment_runs`, and the profile and its version to that unique index. A run from before V121 has none of them; it used version 1.
 - PK: `tenant_id, purl_name`; FORCE RLS, `tenant_isolation`
 
 **`cbom_application_readiness`** (tenant schema, V112) — One PQC readiness row per application, written only by `CbomApplicationReadinessService`.
 
-- Columns: `tenant_id` uuid*, `asset_id` uuid* (→ `assets.id`, ON DELETE CASCADE), `state` varchar(24)* (`NO_CRYPTO_EVIDENCE`, `QUANTUM_VULNERABLE`, `IN_TRANSITION`, `PQC_READY`), `no_evidence_reason` varchar(40) (`NO_CBOM`, `CRYPTO_LIBRARIES_WITHOUT_CBOM`), `function_counts` jsonb* (function class → quantum class → count), `vulnerable_key_establishment` integer*, `vulnerable_signature` integer*, `weak_algorithms` integer*, `hndl_exposed` boolean*, `confidence`/`completeness`/`coverage` smallint* (0–100), `freshness_days` integer, `next_deadline` date, `blocker_count` integer*, `blockers` jsonb*, `library_status` varchar(16)* (`OK`, `UPGRADE_NEEDED`, `UNKNOWN`, `NONE`), `libraries` jsonb*, `source_bom_ids` uuid[]*, `newest_cbom_at` timestamptz, `profile_id` varchar(64), `profile_version` integer, `computed_at` timestamptz*
+- Columns: `tenant_id` uuid*, `asset_id` uuid* (→ `assets.id`, ON DELETE CASCADE), `state` varchar(24)* (`NO_CRYPTO_EVIDENCE`, `QUANTUM_VULNERABLE`, `IN_TRANSITION`, `PQC_READY`), `no_evidence_reason` varchar(40) (`NO_CBOM`, `CRYPTO_LIBRARIES_WITHOUT_CBOM`), `function_counts` jsonb* (function class → quantum class → count), `vulnerable_key_establishment` integer*, `vulnerable_signature` integer*, `weak_algorithms` integer*, `hndl_exposed` boolean*, `confidence`/`completeness`/`coverage` smallint* (0–100), `freshness_days` integer, `next_deadline` date, `blocker_count` integer*, `blockers` jsonb*, `library_status` varchar(16)* (`OK`, `UPGRADE_NEEDED`, `UNKNOWN`, `NONE`), `libraries` jsonb*, `source_bom_ids` uuid[]*, `newest_cbom_at` timestamptz, `profile_id` varchar(64), `profile_version` integer, `rule_package_version` varchar(40), `library_catalog_version` integer, `policy_inputs` jsonb (V121: what produced the row; null on older rows), `computed_at` timestamptz*
 - PK: `tenant_id, asset_id`; indexes on state, next deadline, HNDL (partial) and `computed_at`; FORCE RLS, `tenant_isolation`
 
 **`cbom_readiness_snapshots`** (tenant schema, V112) — Daily readiness counts per department and state for the trend, replaced each day by `CbomReadinessReconcileJob`.
@@ -1748,7 +1753,7 @@ There are **two independent Flyway migration lines**, never applied by the same 
 
 Platform V35–V44 and tenant V97–V103 keep the numbers main first applied them under. The BOM/findings integration's migrations follow as platform V45–V51 (feed recovery, candidate evidence, full source fields) and tenant V104–V109 (BOM evaluation jobs, application component findings, finding automation). A December 16 merge had renumbered the applied ones; databases migrated with that numbering must be rebuilt.
 
-Current latest: platform `V58__crypto_library_function_support.sql` and tenant `V120__cbom_protocol_details.sql`, each following its own immutable V1 baseline. The next platform migration is V59 and the next tenant migration is V121. Tenant request compatibility is V120–V120. Startup/readiness also require the retained platform work structures, the V6 waiting-state constraint, the schedule-occurrence index and the reviewed-intelligence structures; this structural check does not certify deployed migration history or rollback compatibility.
+Current latest: platform `V59__cbom_policy_shipping.sql` and tenant `V121__cbom_policy_shipping.sql`, each following its own immutable V1 baseline. The next platform migration is V60 and the next tenant migration is V122. Tenant request compatibility is V121–V121. Startup/readiness also require the retained platform work structures, the V6 waiting-state constraint, the schedule-occurrence index and the reviewed-intelligence structures; this structural check does not certify deployed migration history or rollback compatibility.
 
 **Rollout mechanics** (`TenantSchemaMigrationService.migrateAll()`, mirrored by `ProductionBootstrapCli` for the standalone production bootstrap path):
 1. Hold a Postgres advisory lock (`scout-tenant-schema-migrator` / `scout-production-bootstrap`, 30s timeout) so only one migration run proceeds at a time.
@@ -1783,6 +1788,6 @@ Current latest: platform `V58__crypto_library_function_support.sql` and tenant `
 
 ## CBOM/PQC forward migrations
 
-Platform V54–V56 extend public cryptographic-library reference identities and capability/version metadata; they do not import tenant findings, rules, inventory, or source-review records. Tenant V115–V117 add the insufficient-evidence state, optional CBOM source locations and the separate classically-weak readiness state. No existing evidence or history is backfilled or discarded. Library source reviews append corroborated claims to the existing assurance history and require no new table. Certificate expiry summaries are read-only projections of active certificate `not_after` dates.
+Platform V54–V56 extend public cryptographic-library reference identities and capability/version metadata; they do not import tenant findings, rules, inventory, or source-review records. Tenant V115–V117 add the insufficient-evidence state, optional CBOM source locations and the separate classically-weak readiness state. No existing evidence or history is backfilled or discarded. Platform V59 and tenant V121 ship CBOM policies as versioned release files: see "CBOM policy and PQC readiness" above. V121 changes no finding or readiness state; a tenant that was pinned to an older rule package moves to the live one at the next refresh. Library source reviews append corroborated claims to the existing assurance history and require no new table. Certificate expiry summaries are read-only projections of active certificate `not_after` dates.
 
 Preserve applied migration histories. A local lab that previously applied unpublished catalog SQL with different labels requires a separately reviewed preserving reconciliation before running these packaged migrations; do not reset the database or repair/replay migration history automatically.

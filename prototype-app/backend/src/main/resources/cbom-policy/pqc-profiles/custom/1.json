@@ -1,0 +1,11 @@
+{
+  "profileId": "CUSTOM",
+  "version": 1,
+  "name": "Custom",
+  "citationUrl": null,
+  "description": "No published timeline: set your own deadlines.",
+  "deadlines": {},
+  "minimumClassicalBits": 2048,
+  "hndlSecrecyYears": 10,
+  "custom": true
+}

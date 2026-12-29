@@ -1,5 +1,5 @@
 {
-  "description": "Application release configuration for packaged CBOM rule packages. Package files are immutable once released; 'digest' pins the canonical rules, severity matrix and algorithm identity table and is verified at startup. 'rolloutStage' advances OBSERVE -> CANARY -> BATCHED -> GENERAL.",
+  "description": "Rule packages shipped with this release. A listed package never changes: add a version instead; 'digest' pins its rules, severity matrix, identity table and, from format 2, evaluator and eligibility, and is checked at startup. 'status' is draft (not used yet), released or retired. The highest released version runs for every tenant, and every released or retired version needs release notes.",
   "packages": [
     {
       "packageId": "scoutgrid-baseline",
@@ -7,9 +7,8 @@
       "resource": "scoutgrid-baseline/2.0.0.json",
       "digest": "sha256:54323e1880d035297d7af5ab65d3ed0fd3110677d0496b8c1d8b63e36ca1b368",
       "releasedAt": "2026-12-20T00:00:00Z",
-      "rolloutStage": "GENERAL",
-      "deprecatedAt": null,
-      "retiresAt": null
+      "status": "released",
+      "releaseNotes": "First package that classifies by algorithm identity (OID, algorithm family, name, parameter set). Twelve rules cover quantum-vulnerable and weak algorithms, weak keys, certificates, protocols, key material and missing usage, with severity by cryptographic function."
     },
     {
       "packageId": "scoutgrid-baseline",
@@ -17,9 +16,8 @@
       "resource": "scoutgrid-baseline/2.1.0.json",
       "digest": "sha256:a5742a8e45933bd9bf9cf1f73a38fbf8c15a9b48a315d33db91bea9e433afdb0",
       "releasedAt": "2026-12-25T00:00:00Z",
-      "rolloutStage": "GENERAL",
-      "deprecatedAt": null,
-      "retiresAt": null
+      "status": "released",
+      "releaseNotes": "Recognises the OpenSSL provider and liboqs spellings of SLH-DSA, Falcon and FrodoKEM, and Fernet. RIPEMD-128 and RIPEMD-256 count as weak. Pre-standard Kyber, Dilithium and SPHINCS+ are kept apart from the final standards. The rules are unchanged."
     },
     {
       "packageId": "scoutgrid-baseline",
@@ -27,9 +25,8 @@
       "resource": "scoutgrid-baseline/2.2.0.json",
       "digest": "sha256:2cf60195cfe4859d7e66788e6d7fffc62963c6456a736b6968b201cc3d7f26b1",
       "releasedAt": "2026-12-28T00:00:00Z",
-      "rolloutStage": "GENERAL",
-      "deprecatedAt": null,
-      "retiresAt": null
+      "status": "released",
+      "releaseNotes": "Checks post-quantum algorithms and parameter sets against the selected PQC profile. Adds HashML-DSA, HashSLH-DSA, LMS, HSS, XMSS and XMSSMT, the OpenSSH algorithm names and bare curves. An asset whose OID, family, name and parameter set contradict each other is reported as unknown. The rules are unchanged."
     },
     {
       "packageId": "scoutgrid-baseline",
@@ -37,9 +34,8 @@
       "resource": "scoutgrid-baseline/2.3.0.json",
       "digest": "sha256:9b8b5ebe25812f572167b91e625d9cac8d926da9e321ffa589fcd65f3b913696",
       "releasedAt": "2026-12-29T00:00:00Z",
-      "rolloutStage": "GENERAL",
-      "deprecatedAt": null,
-      "retiresAt": null
+      "status": "released",
+      "releaseNotes": "Reads TLS groups, TLS signature schemes and IKEv2 transforms, and judges key exchange and authentication separately, so a hybrid key exchange no longer makes classical authentication look post-quantum. The rules are unchanged."
     }
   ]
 }

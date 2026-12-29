@@ -125,7 +125,13 @@ public class CbomIngestionService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setRulePackages(CbomRulePackageService value) { this.rulePackages = value; }
 
+    private CbomRuleLifecycleStore ruleLifecycle;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRuleLifecycle(CbomRuleLifecycleStore value) { this.ruleLifecycle = value; }
+
     private CbomRiskEngine.RuleContext context(Tenant tenant) {
+        if (ruleLifecycle != null) ruleLifecycle.lockRulesForEvaluation(tenant.getId());
         return rulePackages == null ? CbomRiskEngine.baseline() : rulePackages.context(tenant);
     }
 
@@ -255,7 +261,8 @@ public class CbomIngestionService {
             component.touch();
             CbomDeadlineService.stamp(evaluation.findings(), evaluation.classification().function(), profile);
             reconcileFindings(tenant, component, evaluation.findings(),
-                    stored.getOrDefault(component.getId(), List.of()), writes, evaluation.classification().conflicting());
+                    stored.getOrDefault(component.getId(), List.of()), writes, evaluation.classification().conflicting(),
+                    ruleContext.disabledRuleIds());
             touched.add(component.getId());
             findings += evaluation.findings().size();
         }
@@ -428,7 +435,7 @@ public class CbomIngestionService {
     }
 
     private void reconcileFindings(Tenant tenant, CbomComponent component, List<CbomRiskFinding> evaluated,
-            List<CbomRiskFinding> stored, List<CbomRiskFinding> writes, boolean conflicting) {
+            List<CbomRiskFinding> stored, List<CbomRiskFinding> writes, boolean conflicting, Set<String> rulesOff) {
         java.util.Map<String, CbomRiskFinding> byFingerprint = new java.util.HashMap<>();
         for (CbomRiskFinding finding : stored) byFingerprint.put(finding.getFindingFingerprint(), finding);
         Set<String> currentFingerprints = new HashSet<>();
@@ -436,7 +443,9 @@ public class CbomIngestionService {
         for (CbomRiskFinding incoming : evaluated) {
             currentFingerprints.add(incoming.getFindingFingerprint());
             CbomRiskFinding persisted = byFingerprint.getOrDefault(incoming.getFindingFingerprint(), incoming);
-            if (persisted.getId() != null && persisted.getStatus() == CbomFindingStatus.RESOLVED) {
+            // Switching a rule on again is not a new observation, so a finding a person closed stays closed.
+            boolean switchedOn = persisted.getStatus() == CbomFindingStatus.RULE_OFF;
+            if (switchedOn || persisted.getId() != null && persisted.getStatus() == CbomFindingStatus.RESOLVED) {
                 persisted.setStatus(CbomFindingStatus.OPEN);
                 persisted.setResolvedAt(null);
             }
@@ -454,18 +463,27 @@ public class CbomIngestionService {
             persisted.setProfileId(incoming.getProfileId());
             persisted.setRecommendedReplacement(incoming.getRecommendedReplacement());
             persisted.setFindingFingerprint(incoming.getFindingFingerprint());
-            persisted.setLastSeenAt(now);
+            if (!switchedOn) persisted.setLastSeenAt(now);
             // Reported again by a live document, so any earlier withdrawal is retracted.
             persisted.setEvidenceState(BomEvidenceState.SUPPORTED);
             persisted.setWithdrawnAt(null);
             writes.add(persisted);
         }
 
-        // Evidence that contradicts itself does not show that a risk was fixed, so its open findings stay open.
-        if (conflicting) return;
         for (CbomRiskFinding existing : stored) {
-            if (!currentFingerprints.contains(existing.getFindingFingerprint())
-                    && existing.getStatus() == CbomFindingStatus.OPEN) {
+            boolean switchedOff = existing.getStatus() == CbomFindingStatus.RULE_OFF;
+            if (currentFingerprints.contains(existing.getFindingFingerprint())
+                    || !switchedOff && existing.getStatus() != CbomFindingStatus.OPEN) continue;
+            if (rulesOff.contains(existing.getRuleId())) {
+                if (switchedOff) continue;
+                existing.setStatus(CbomFindingStatus.RULE_OFF);
+                writes.add(existing);
+            } else if (conflicting) {
+                // Evidence that contradicts itself does not show that a risk was fixed, so its findings stay open.
+                if (!switchedOff) continue;
+                existing.setStatus(CbomFindingStatus.OPEN);
+                writes.add(existing);
+            } else {
                 existing.setStatus(CbomFindingStatus.RESOLVED);
                 existing.setResolvedAt(now);
                 existing.setLastSeenAt(now);

@@ -18,6 +18,11 @@ class CbomAssessmentServiceTest {
     @Mock CbomRiskFindingRepository findings; @Mock CbomAssessmentRunRepository runs;
     @Mock CbomValidationIssueRepository issues; @Mock CbomClaimAssuranceRepository assurances;
     @Mock CbomRulePackageService packages;
+    @Mock CbomPolicySnapshotService policy;
+
+    @org.junit.jupiter.api.BeforeEach void liveProfile(){
+        lenient().when(policy.current(any())).thenReturn(new CbomPolicySnapshotService.Snapshot("1.0.0","NIST-IR-8547",1,1,"{}"));
+    }
 
     @Test void persistsReproducibleProvenanceAndTreatsMissingEvidenceAsUnknownNotFailure(){
         Tenant tenant=new Tenant();UUID tenantId=UUID.randomUUID();tenant.setId(tenantId);
@@ -27,12 +32,12 @@ class CbomAssessmentServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(component,"id",UUID.randomUUID());
         when(boms.findById(bom.getId())).thenReturn(Optional.of(bom));
         when(packages.effective(tenant)).thenReturn(new CbomRulePackageService.EffectivePackage("scoutgrid-baseline","1.0.0","sha256:rules","1.0","{}"));
-        when(runs.findFirstByBom_IdAndRulePackageDigestAndEvaluatorVersionAndStatusOrderByCreatedAtDesc(any(),any(),any(),any())).thenReturn(Optional.empty());
+        when(runs.findCurrent(any(),any(),any(),any(),anyInt())).thenReturn(Optional.empty());
         when(runs.save(any())).thenAnswer(call->call.getArgument(0));
         when(components.findByTenant_IdAndSourceBom_IdAndActiveTrueOrderByRiskScoreDescNameAsc(tenantId,bom.getId())).thenReturn(List.of(component));
         when(findings.findIdsBySourceBomId(bom.getId())).thenReturn(List.of());
 
-        CbomAssessmentService service=new CbomAssessmentService(boms,components,findings,runs,issues,assurances,packages);
+        CbomAssessmentService service=new CbomAssessmentService(boms,components,findings,runs,issues,assurances,packages,policy);
         var response=service.assess(tenant,bom.getId());
 
         assertThat(response.status()).isEqualTo("SUCCEEDED");
@@ -51,10 +56,10 @@ class CbomAssessmentServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(bom,"id",UUID.randomUUID());
         when(boms.findById(bom.getId())).thenReturn(Optional.of(bom));
         when(packages.effective(tenant)).thenReturn(new CbomRulePackageService.EffectivePackage("scoutgrid-baseline","2.1.0","sha256:new","2.0","{}"));
-        when(runs.findFirstByBom_IdAndRulePackageDigestAndEvaluatorVersionAndStatusOrderByCreatedAtDesc(any(),any(),any(),any())).thenReturn(Optional.empty());
+        when(runs.findCurrent(any(),any(),any(),any(),anyInt())).thenReturn(Optional.empty());
         when(runs.save(any())).thenAnswer(call->call.getArgument(0));
         CbomIngestionService ingestion=mock(CbomIngestionService.class);
-        CbomAssessmentService service=new CbomAssessmentService(boms,components,findings,runs,issues,assurances,packages);
+        CbomAssessmentService service=new CbomAssessmentService(boms,components,findings,runs,issues,assurances,packages,policy);
         service.setIngestion(ingestion);
 
         when(runs.findByTenant_IdAndBom_IdOrderByCreatedAtDesc(any(),any(),any())).thenReturn(List.of());
@@ -91,14 +96,14 @@ class CbomAssessmentServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(bom,"id",UUID.randomUUID());
         when(boms.findById(bom.getId())).thenReturn(Optional.of(bom));
         when(packages.effective(tenant)).thenReturn(new CbomRulePackageService.EffectivePackage("scoutgrid-baseline","1.0.0","sha256:rules","1.0","{}"));
-        when(runs.findFirstByBom_IdAndRulePackageDigestAndEvaluatorVersionAndStatusOrderByCreatedAtDesc(any(),any(),any(),any())).thenReturn(Optional.empty());
+        when(runs.findCurrent(any(),any(),any(),any(),anyInt())).thenReturn(Optional.empty());
         when(runs.save(any())).thenAnswer(call->call.getArgument(0));
         UUID findingId=UUID.randomUUID();
         when(findings.findIdsBySourceBomId(bom.getId())).thenReturn(List.of(findingId));
         CbomFindingMirrorService mirror=org.mockito.Mockito.mock(CbomFindingMirrorService.class);
         com.prototype.vulnwatch.service.FindingDeltaQueueService queue=org.mockito.Mockito.mock(com.prototype.vulnwatch.service.FindingDeltaQueueService.class);
 
-        CbomAssessmentService service=new CbomAssessmentService(boms,components,findings,runs,issues,assurances,packages);
+        CbomAssessmentService service=new CbomAssessmentService(boms,components,findings,runs,issues,assurances,packages,policy);
         service.setMirror(mirror);service.setDeltaQueue(queue);
         var response=service.assess(tenant,bom.getId());
 

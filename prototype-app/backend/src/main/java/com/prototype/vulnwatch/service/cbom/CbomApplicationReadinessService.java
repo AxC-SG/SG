@@ -166,6 +166,11 @@ public class CbomApplicationReadinessService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setRulePackages(CbomRulePackageService value) { rulePackages = value; }
 
+    private CbomPolicySnapshotService policy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPolicy(CbomPolicySnapshotService value) { policy = value; }
+
     public CbomApplicationReadinessService(JdbcTemplate jdbc, ObjectMapper mapper, PqcPolicyProfileService profiles,
                                            CryptoLibraryCatalogService libraries) {
         this.jdbc = jdbc;
@@ -178,10 +183,10 @@ public class CbomApplicationReadinessService {
     @Transactional
     public Readiness recompute(Tenant tenant, UUID assetId) {
         PqcPolicyProfileService.Selection selection = profiles.selection(tenant);
-        List<CryptoLibraryCatalogService.Entry> catalog = libraries.catalog();
-        List<CryptoLibraryCatalogService.Override> overrides = libraries.overrides(tenant);
-        return recompute(tenant, assetId, selection, catalog, overrides);
+        return recompute(tenant, assetId, selection, libraries.catalog(), libraries.overrides(tenant), snapshot(tenant));
     }
+
+    private CbomPolicySnapshotService.Snapshot snapshot(Tenant tenant) { return policy == null ? null : policy.current(tenant); }
 
     /**
      * Recomputes up to {@link #RECONCILE_BATCH} applications, oldest computation first: every active application
@@ -189,10 +194,7 @@ public class CbomApplicationReadinessService {
      */
     @Transactional
     public int recomputeAll(Tenant tenant) {
-        PqcPolicyProfileService.Selection selection = profiles.selection(tenant);
-        List<CryptoLibraryCatalogService.Entry> catalog = libraries.catalog();
-        List<CryptoLibraryCatalogService.Override> overrides = libraries.overrides(tenant);
-        List<UUID> assets = jdbc.queryForList("""
+        return recompute(tenant, jdbc.queryForList("""
                 select a.id from assets a
                   left join cbom_application_readiness r on r.asset_id = a.id and r.tenant_id = a.tenant_id
                  where a.tenant_id = ? and a.state = 'ACTIVE'
@@ -200,8 +202,32 @@ public class CbomApplicationReadinessService {
                         and b.tenant_id = a.tenant_id and b.bom_type = 'CBOM' and b.status = 'ACTIVE'))
                  order by r.computed_at nulls first, a.id
                  limit ?
-                """, UUID.class, tenant.getId(), RECONCILE_BATCH);
-        for (UUID asset : assets) recompute(tenant, asset, selection, catalog, overrides);
+                """, UUID.class, tenant.getId(), RECONCILE_BATCH));
+    }
+
+    /**
+     * Recomputes up to {@link #RECONCILE_BATCH} applications last computed with another library catalog or another version
+     * of their profile. Results from before the versions were recorded used version 1. Returns how many were recomputed.
+     */
+    @Transactional
+    public int recomputeOutdated(Tenant tenant, int libraryVersion) {
+        PqcPolicyProfileService.Selection selection = profiles.selection(tenant);
+        return recompute(tenant, jdbc.queryForList("""
+                select r.asset_id from cbom_application_readiness r
+                  join assets a on a.id = r.asset_id and a.tenant_id = r.tenant_id and a.state = 'ACTIVE'
+                 where r.tenant_id = ? and (coalesce(r.library_catalog_version, 1) <> ?
+                        or (r.profile_id = ? and coalesce(r.profile_version, 1) <> ?))
+                 order by r.computed_at, r.asset_id limit ?
+                """, UUID.class, tenant.getId(), libraryVersion, selection.profileId(), selection.profileVersion(), RECONCILE_BATCH));
+    }
+
+    private int recompute(Tenant tenant, List<UUID> assets) {
+        if (assets.isEmpty()) return 0;
+        PqcPolicyProfileService.Selection selection = profiles.selection(tenant);
+        List<CryptoLibraryCatalogService.Entry> catalog = libraries.catalog();
+        List<CryptoLibraryCatalogService.Override> overrides = libraries.overrides(tenant);
+        CbomPolicySnapshotService.Snapshot used = snapshot(tenant);
+        for (UUID asset : assets) recompute(tenant, asset, selection, catalog, overrides, used);
         return assets.size();
     }
 
@@ -235,10 +261,11 @@ public class CbomApplicationReadinessService {
     }
 
     private Readiness recompute(Tenant tenant, UUID assetId, PqcPolicyProfileService.Selection selection,
-                                List<CryptoLibraryCatalogService.Entry> catalog, List<CryptoLibraryCatalogService.Override> overrides) {
+                                List<CryptoLibraryCatalogService.Entry> catalog, List<CryptoLibraryCatalogService.Override> overrides,
+                                CbomPolicySnapshotService.Snapshot used) {
         Evidence evidence = gather(tenant, assetId, catalog, overrides, selection.profileId());
         Readiness readiness = decide(evidence, selection.effective(), selection.maxEvidenceAgeDays(), Instant.now());
-        write(tenant, assetId, evidence, readiness, selection);
+        write(tenant, assetId, evidence, readiness, selection, used);
         return readiness;
     }
 
@@ -259,7 +286,7 @@ public class CbomApplicationReadinessService {
         boolean[] sensitive = {false};
         Set<String> cbomLibraryKeys = new HashSet<>();
         Map<String, CryptoLibraryCatalogService.Assessment> declaredLibraries = new LinkedHashMap<>();
-        var usageReviews = new CbomLibraryUsageReviewService(jdbc, mapper).standing(tenant, assetId);
+        var usageReviews = new CbomLibraryUsageReviewService(jdbc, mapper, libraries).standing(tenant, assetId);
         LocalDate[] deadline = {null};
         int capabilityOnly = 0;
         Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> notUsed = new EnumMap<>(CbomCryptoFunctionClass.class);
@@ -646,13 +673,13 @@ public class CbomApplicationReadinessService {
     }
 
     private void write(Tenant tenant, UUID assetId, Evidence evidence, Readiness readiness,
-                       PqcPolicyProfileService.Selection selection) {
+                       PqcPolicyProfileService.Selection selection, CbomPolicySnapshotService.Snapshot used) {
         jdbc.update("""
                 insert into cbom_application_readiness (tenant_id, asset_id, state, no_evidence_reason, function_counts,
                     vulnerable_key_establishment, vulnerable_signature, weak_algorithms, hndl_exposed, confidence, completeness,
                     freshness_days, coverage, next_deadline, blocker_count, blockers, library_status, libraries, source_bom_ids,
-                    newest_cbom_at, profile_id, profile_version, computed_at)
-                values (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?::jsonb, ?, ?, ?, ?, now())
+                    newest_cbom_at, profile_id, profile_version, rule_package_version, library_catalog_version, policy_inputs, computed_at)
+                values (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::jsonb, now())
                 on conflict (tenant_id, asset_id) do update set state = excluded.state,
                     no_evidence_reason = excluded.no_evidence_reason, function_counts = excluded.function_counts,
                     vulnerable_key_establishment = excluded.vulnerable_key_establishment,
@@ -661,7 +688,9 @@ public class CbomApplicationReadinessService {
                     freshness_days = excluded.freshness_days, coverage = excluded.coverage, next_deadline = excluded.next_deadline,
                     blocker_count = excluded.blocker_count, blockers = excluded.blockers, library_status = excluded.library_status,
                     libraries = excluded.libraries, source_bom_ids = excluded.source_bom_ids, newest_cbom_at = excluded.newest_cbom_at,
-                    profile_id = excluded.profile_id, profile_version = excluded.profile_version, computed_at = excluded.computed_at
+                    profile_id = excluded.profile_id, profile_version = excluded.profile_version,
+                    rule_package_version = excluded.rule_package_version, library_catalog_version = excluded.library_catalog_version,
+                    policy_inputs = excluded.policy_inputs, computed_at = excluded.computed_at
                 """, tenant.getId(), assetId, readiness.state().name(), readiness.noEvidenceReason(), json(countsJson(readiness.counts(), evidence.notUsed())),
                 readiness.vulnerableKeyEstablishment(), readiness.vulnerableSignature(), readiness.weakAlgorithms(),
                 readiness.hndlExposed(), readiness.confidence(), readiness.completeness(), readiness.freshnessDays(),
@@ -669,7 +698,8 @@ public class CbomApplicationReadinessService {
                 readiness.blockers().size(), json(readiness.blockers()), readiness.libraryStatusName(), json(readiness.libraries()),
                 evidence.sourceBomIds().toArray(new UUID[0]),
                 evidence.newestCbomAt() == null ? null : Timestamp.from(evidence.newestCbomAt()),
-                selection.profileId(), selection.profileVersion());
+                selection.profileId(), selection.profileVersion(), used == null ? null : used.rulePackageVersion(),
+                used == null ? null : used.libraryVersion(), used == null ? null : used.inputs());
     }
 
     /** Assets that are not a use of their own (a library's offer, a half of a hybrid) are reported as NOT_COUNTED, not under their class. */

@@ -253,7 +253,7 @@ public class CbomReportService {
         changes.put("findingSummary", diff.findingSummary());
         body.put("changesFromPrevious", changes);
         boolean executable = registry.find(run.rulePackageId(), run.rulePackageVersion())
-                .map(p -> CbomRulePackageRegistry.SUPPORTED_EVALUATOR_MAJORS.contains(p.evaluatorMajor()) && !p.retired(generatedAt))
+                .map(p -> CbomRulePackageRegistry.SUPPORTED_EVALUATOR_MAJORS.contains(p.evaluatorMajor()) && p.status() != CbomRulePackageRegistry.Status.RETIRED)
                 .orElse(false);
         Map<String, Object> reproducibility = new LinkedHashMap<>();
         reproducibility.put("rulePackage", run.rulePackageId() + "@" + run.rulePackageVersion());

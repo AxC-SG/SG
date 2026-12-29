@@ -63,6 +63,11 @@ public interface FindingRepository extends JpaRepository<Finding, UUID>, JpaSpec
             @Param("policyIds") java.util.Collection<String> policyIds,
             @Param("statuses") java.util.Collection<com.prototype.vulnwatch.domain.FindingStatus> statuses);
 
+    /** Open crypto findings that switching these rules off would defer. */
+    @Query("select count(f) from Finding f where f.tenant = :tenant and f.findingKind = 'CRYPTO'"
+            + " and f.status = com.prototype.vulnwatch.domain.FindingStatus.OPEN and f.policyId in :ruleIds")
+    long countOpenCryptoFindingsOfRules(@Param("tenant") Tenant tenant, @Param("ruleIds") java.util.Collection<String> ruleIds);
+
     List<Finding> findByTenantAndSuppressedByPolicyIdOrderById(Tenant tenant, String suppressedByPolicyId);
 
     @Query("""

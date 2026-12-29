@@ -55,6 +55,12 @@ class CryptoSuppressionPolicyGuardTest {
     }
 
     @Test
+    void aSwitchedOffRuleDefersEvenCriticalFindingsWithoutAnExpiry() {
+        finding.setSeverityOverride("CRITICAL");
+        assertDoesNotThrow(() -> guard.check(finding, null, SuppressionMutationSource.POLICY_DISABLED));
+    }
+
+    @Test
     void criticalAlwaysRequiresApprovedRequest() {
         finding.setSeverityOverride("CRITICAL");
         CryptoSuppressionPolicyException error = assertThrows(CryptoSuppressionPolicyException.class,

@@ -54,8 +54,8 @@ public interface CbomRiskFindingRepository extends JpaRepository<CbomRiskFinding
 
     /**
      * Bounded drift detector for the mirror repair sweep. Returns CBOM findings whose canonical
-     * CRYPTO row is missing although the finding is live, or is still OPEN although the finding
-     * is no longer live. Content drift is not detected here; CBOM_DELTA producers own that.
+     * CRYPTO row is missing although the finding is live, is still OPEN although the finding
+     * is no longer live, or is deferred by a rule switch although the rule runs or the evidence is gone. Content drift is not detected here; CBOM_DELTA producers own that.
      * Tenant-local: runs in the current tenant schema.
      */
     @Query(value = """
@@ -65,6 +65,8 @@ public interface CbomRiskFindingRepository extends JpaRepository<CbomRiskFinding
          WHERE (r.status = 'OPEN' AND c.active AND r.evidence_state <> 'WITHDRAWN' AND f.id IS NULL)
             OR (f.status = 'OPEN' AND r.status <> 'ACCEPTED'
                 AND NOT (r.status = 'OPEN' AND c.active AND r.evidence_state <> 'WITHDRAWN'))
+            OR (f.status = 'SUPPRESSED' AND f.suppressed_by_policy_id IS NOT NULL
+                AND NOT (r.status = 'RULE_OFF' AND c.active AND r.evidence_state <> 'WITHDRAWN'))
          ORDER BY r.id
          LIMIT :limit
         """, nativeQuery = true)

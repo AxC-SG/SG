@@ -8,27 +8,27 @@ import java.util.UUID;
 
 public final class CbomGovernanceDtos {
     private CbomGovernanceDtos() {}
-    public record RuleConfiguration(String packageId, String versionPolicy, String pinnedVersion,
-                                    Map<String,Integer> parameters, long version, String updatedBy,
-                                    String effectiveVersion, String pinState, String remediation,
-                                    List<PackageVersion> availableVersions, List<SelectionHistory> history,
+    public record RuleConfiguration(String packageId, Map<String,Integer> parameters, long version, String updatedBy,
+                                    String effectiveVersion, List<PackageVersion> versions, List<SelectionHistory> history,
                                     List<PackageRule> rules, List<String> disabledRuleIds) {}
-    /** A rule in the effective package; condition and recommendation carry this workspace's thresholds. */
+    /**
+     * A rule in the effective package; condition and recommendation carry this workspace's thresholds. {@code enabled} is
+     * the workspace's own switch; a {@code paused} rule does not run for anyone until the platform resumes it.
+     */
     public record PackageRule(String id, int version, String mode, String title, String severity, String category,
-                              String condition, String recommendation, long openFindings, boolean enabled) {}
-    public record PackageVersion(String version, String title, String digest, int evaluatorMajor, String rolloutStage,
-                                 java.time.Instant deprecatedAt, java.time.Instant retiresAt, boolean pinnable,
-                                 String tenantStatus) {}
-    public record SelectionHistory(UUID id, String action, String fromVersion, String toVersion, String versionPolicy,
+                              String condition, String recommendation, long openFindings, boolean enabled,
+                              boolean paused) {}
+    /** A released version and what it changed; the newest one runs for every workspace. */
+    public record PackageVersion(String version, java.time.Instant releasedAt, String releaseNotes) {}
+    public record SelectionHistory(UUID id, String action, String fromVersion, String toVersion,
                                    String actor, String reason, String impactJson, java.time.Instant createdAt) {}
-    /** {@code disabledRuleIds} lists optional rules to switch off; mandatory rules cannot be disabled. */
-    public record RuleConfigurationRequest(String versionPolicy, String pinnedVersion,
-                                           Map<String,Integer> parameters, List<String> disabledRuleIds, String reason) {}
+    /** {@code disabledRuleIds} lists the rules that are switched off; null keeps the current switches. */
+    public record RuleConfigurationRequest(Map<String,Integer> parameters, List<String> disabledRuleIds, String reason) {}
     public record RuleImpactPreview(int activeComponents, int projectedWeakKeyFindings,
                                     int projectedExpiringCertificateFindings, List<String> safetyBounds,
-                                    String fromVersion, String toVersion, List<String> addedRules, List<String> removedRules,
-                                    List<String> changedRuleModes, Map<String, List<Integer>> changedParameters,
-                                    int currentWeakKeyFindings, int currentExpiringCertificateFindings) {}
+                                    Map<String, List<Integer>> changedParameters,
+                                    int currentWeakKeyFindings, int currentExpiringCertificateFindings,
+                                    List<String> rulesTurnedOff, List<String> rulesTurnedOn, long findingsToDefer) {}
     public record GateRequest(UUID assessmentRunId, Set<String> failOnSeverities,
                               BigDecimal minimumCompleteness) {}
     public record GateResult(String outcome, UUID assessmentRunId, List<String> reasons,

@@ -192,7 +192,9 @@ For saved-source and standalone repository runs, `assetsIngested` counts reposit
 | GET, PUT | `/api/bom/cbom/policy-profile` | Tenant PQC profile and tighten-only overrides (PUT `TENANT_ADMIN`) |
 | GET, PUT | `/api/bom/cbom/library-overrides` | Tenant crypto library overrides (PUT `TENANT_ADMIN`) |
 | GET | `/api/crypto-library-catalog` | Reference catalog (tenant roles and `PLATFORM_OWNER`) |
-| GET, PUT | `/api/platform/crypto-library-catalog` | Catalog administration (`PLATFORM_OWNER`) |
+| GET | `/api/platform/crypto-library-catalog` | The same catalog for `PLATFORM_OWNER`; it changes with a release, not through the API |
+| GET | `/api/platform/cbom/rules` | The rules of the live CBOM rule package and which are paused (`PLATFORM_OWNER`) |
+| POST | `/api/platform/cbom/rules/{ruleId}/pause`, `/resume` | Pause or resume a rule for every tenant; `{reason}` is required and audited (`PLATFORM_OWNER`) |
 
 ### Inventory
 

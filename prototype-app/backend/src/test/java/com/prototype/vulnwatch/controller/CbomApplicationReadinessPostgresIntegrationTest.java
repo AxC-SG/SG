@@ -98,16 +98,13 @@ class CbomApplicationReadinessPostgresIntegrationTest {
     void sbomReassessmentRefreshesLibraryCatalogEvenWhenAnEvaluationIsAlreadyQueued() throws Exception {
         String admin = tokenFor("TENANT_ADMIN");
         String name = "sbom-catalog-" + UUID.randomUUID().toString().substring(0, 8);
-        String body = cbom(name, "{\"type\":\"library\",\"bom-ref\":\"pkg:npm/scoutgrid-test-provider@1.0.0\",\"name\":\"scoutgrid-test-provider\",\"version\":\"1.0.0\",\"purl\":\"pkg:npm/scoutgrid-test-provider@1.0.0\"}");
+        String library = "pkg:maven/org.bouncycastle/bcprov-jdk18on@1.70";
+        String body = cbom(name, "{\"type\":\"library\",\"bom-ref\":\"" + library + "\",\"name\":\"bcprov-jdk18on\",\"version\":\"1.70\",\"purl\":\"" + library + "\"}");
         String bom = json(mockMvc.perform(post("/api/bom/ingest?bomType=SBOM").header("Authorization", "Bearer " + admin)
                 .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().is2xxSuccessful()).andReturn()).path("bomId").asText();
         UUID asset = assetOf(bom);
-        inTenant(() -> jdbc.update("""
-                insert into platform.crypto_library_catalog(library_key,display_name,purl_type,purl_name,
-                    version_scheme,pqc_supported,source_url,reviewed_at,note)
-                values('scoutgrid-test-provider','Test provider','npm','scoutgrid-test-provider',
-                    'SEMVER',false,'https://example.test/provider',current_date,'Test-only provider metadata')
-                """));
+        // As if the library had not been in the catalog when the application was last computed.
+        inTenant(() -> jdbc.update("update cbom_application_readiness set library_status = 'NONE', libraries = '[]' where asset_id = ?", asset));
         JsonNode first = json(mockMvc.perform(post("/api/bom/evaluations/bom/" + bom).header("Authorization", "Bearer " + admin)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"mode\":\"ALL\"}")).andExpect(status().is2xxSuccessful()).andReturn());
         JsonNode second = json(mockMvc.perform(post("/api/bom/evaluations/bom/" + bom).header("Authorization", "Bearer " + admin)
@@ -120,7 +117,7 @@ class CbomApplicationReadinessPostgresIntegrationTest {
         assertEquals("UPGRADE_NEEDED", detail.path("application").path("libraryStatus").asText());
         assertEquals(0, detail.path("application").path("confidence").asInt());
         assertEquals(1, detail.path("libraries").size());
-        assertEquals("1.0.0", detail.path("libraries").get(0).path("version").asText());
+        assertEquals("1.70", detail.path("libraries").get(0).path("version").asText());
     }
 
     @Test
@@ -189,8 +186,6 @@ class CbomApplicationReadinessPostgresIntegrationTest {
                 java.util.Map.entry("pkg:maven/com.nimbusds/nimbus-jose-jwt@10.9.1?type=jar", "UNKNOWN"));
         expected.forEach((purl, status) -> assertEquals(status, com.prototype.vulnwatch.service.cbom.CryptoLibraryCatalogService
                 .assess(purl, null, null, catalog, java.util.List.of()).orElseThrow().status().name(), purl));
-        // The seeded rows satisfy the rules the catalog API applies, and a replacement keeps every field.
-        assertEquals(catalog, libraryCatalog.replace(catalog));
     }
 
     @Test

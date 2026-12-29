@@ -16,8 +16,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Queues CBOM_ASSESSMENT jobs for a tenant's active CBOMs that have no assessment under the
- * tenant's effective rule package and are not already queued or running. Used by the rule
- * rollout; repeated calls never duplicate queued work. Must not be called inside a transaction.
+ * live rule package and profile version and are not already queued or running. Used by the policy
+ * refresh; repeated calls never duplicate queued work. Must not be called inside a transaction.
  */
 @Service
 public class CbomReassessmentEnqueuer {
@@ -27,17 +27,19 @@ public class CbomReassessmentEnqueuer {
     private final BomIngestionRecordRepository boms;
     private final CbomAssessmentRunRepository runs;
     private final CbomRulePackageService packages;
+    private final CbomPolicySnapshotService policy;
     private final IngestionJobService jobs;
     private final TenantSchemaExecutionService schemas;
     private final TransactionTemplate transactions;
     private final CbomOperationsMetrics metrics;
 
     public CbomReassessmentEnqueuer(BomIngestionRecordRepository boms, CbomAssessmentRunRepository runs,
-            CbomRulePackageService packages, IngestionJobService jobs, TenantSchemaExecutionService schemas,
+            CbomRulePackageService packages, CbomPolicySnapshotService policy, IngestionJobService jobs, TenantSchemaExecutionService schemas,
             TransactionTemplate transactions, CbomOperationsMetrics metrics) {
         this.boms = boms;
         this.runs = runs;
         this.packages = packages;
+        this.policy = policy;
         this.jobs = jobs;
         this.schemas = schemas;
         this.transactions = transactions;
@@ -53,7 +55,9 @@ public class CbomReassessmentEnqueuer {
                 tenant, IngestionJobService.JOB_TYPE_CBOM_ASSESSMENT, IngestionJobService.STATUS_RUNNING));
         List<UUID> candidates = schemas.run(tenant, () -> transactions.execute(tx -> {
             CbomRulePackageService.EffectivePackage pkg = packages.effective(tenant);
-            Set<UUID> assessed = runs.findAssessedBomIds(tenant.getId(), pkg.digest(), pkg.evaluatorVersion());
+            CbomPolicySnapshotService.Snapshot used = policy.current(tenant);
+            Set<UUID> assessed = runs.findAssessedBomIds(tenant.getId(), pkg.digest(), pkg.evaluatorVersion(),
+                    used.profileId(), used.profileVersion());
             return boms.findByTenant_IdAndStatus(tenant.getId(), BomStatus.ACTIVE).stream()
                     .filter(bom -> bom.getBomType() == BomType.CBOM)
                     .map(BomIngestionRecord::getId)
