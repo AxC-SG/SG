@@ -6,7 +6,7 @@ import { useActor } from '../auth/context';
 import { hasRole } from '../auth/roles';
 import { formatDate, severityBadgeClass, titleCase } from './labels';
 
-/** Tenant CBOM rule package selection: version policy, parameters, impact preview and audited activation. */
+/** Tenant CBOM rules: which ones run, their parameters, impact preview and audited activation. */
 export function CbomRulesPanel() {
   const actor = useActor();
   const isTenantAdmin = hasRole(actor, 'TENANT_ADMIN');
@@ -21,14 +21,12 @@ export function CbomRulesPanel() {
 
   React.useEffect(() => {
     if (config && !draft) {
-      setDraft({ versionPolicy: config.versionPolicy, pinnedVersion: config.pinnedVersion, parameters: { ...config.parameters },
-        disabledRuleIds: [...config.disabledRuleIds], reason: '' });
+      setDraft({ parameters: { ...config.parameters }, disabledRuleIds: [...config.disabledRuleIds], reason: '' });
     }
   }, [config, draft]);
 
   const draftKey = draft ? JSON.stringify({ ...draft, reason: undefined }) : '';
   const previewed = preview?.key === draftKey;
-  const pinnable = (config?.availableVersions ?? []).filter((version) => version.pinnable);
 
   async function run(action: 'preview' | 'activate') {
     if (!draft) return;
@@ -38,7 +36,7 @@ export function CbomRulesPanel() {
       if (action === 'preview') {
         setPreview({ key: draftKey, result: await api.previewCbomRuleConfiguration(draft) });
       } else {
-        await api.updateCbomRuleConfiguration(draft);
+        client.setQueryData(['cbom-rule-configuration'], await api.updateCbomRuleConfiguration(draft));
         setMessage({ tone: 'success', text: 'Rule configuration activated. Affected CBOMs are reassessed by the assessment worker.' });
         setDraft(null);
         setPreview(null);
@@ -55,7 +53,7 @@ export function CbomRulesPanel() {
     <div className="panel cbom-rules-panel">
       <div className="panel-header">
         <h3>CBOM rule package</h3>
-        {config && <span className="panel-caption">{config.packageId} · effective {config.effectiveVersion ?? 'unavailable'} · {titleCase(config.pinState)}</span>}
+        {config && <span className="panel-caption">{config.packageId} · version {config.effectiveVersion}</span>}
       </div>
       <AsyncSection state={query.isPending ? 'pending' : query.isError || requiresBackendUpgrade ? 'error' : 'ready'} loadingLabel="Loading rule configuration…"
         errorMessage={requiresBackendUpgrade
@@ -63,22 +61,7 @@ export function CbomRulesPanel() {
           : 'The CBOM rule configuration could not be loaded.'} onRetry={() => void query.refetch()} retryLabel="Retry rule configuration">
         {config && draft && (
           <>
-            {config.remediation && <div className={`notice ${config.pinState === 'UNSUPPORTED' ? 'error' : 'warning'}`} role="status">{config.remediation}</div>}
             <form className="crypto-campaign-form" onSubmit={(event) => { event.preventDefault(); void run(previewed ? 'activate' : 'preview'); }}>
-              <fieldset disabled={!isTenantAdmin || busy}>
-                <legend>Version policy</legend>
-                <label><input type="radio" name="cbom-version-policy" checked={draft.versionPolicy === 'FOLLOW_LATEST'}
-                  onChange={() => setDraft({ ...draft, versionPolicy: 'FOLLOW_LATEST', pinnedVersion: null })} /> Follow the latest released package</label>
-                <label><input type="radio" name="cbom-version-policy" checked={draft.versionPolicy === 'PINNED'}
-                  onChange={() => setDraft({ ...draft, versionPolicy: 'PINNED', pinnedVersion: draft.pinnedVersion ?? pinnable[pinnable.length - 1]?.version ?? null })} /> Pin a version</label>
-                {draft.versionPolicy === 'PINNED' && (
-                  <label>Pinned version
-                    <select value={draft.pinnedVersion ?? ''} onChange={(event) => setDraft({ ...draft, pinnedVersion: event.target.value })}>
-                      {pinnable.map((version) => <option key={version.version} value={version.version}>{version.version} — {version.title}</option>)}
-                    </select>
-                  </label>
-                )}
-              </fieldset>
               <fieldset disabled={!isTenantAdmin || busy}>
                 <legend>Parameters</legend>
                 {Object.entries(draft.parameters).map(([name, value]) => (
@@ -99,12 +82,18 @@ export function CbomRulesPanel() {
                     {' → '}{preview.result.projectedWeakKeyFindings}; expiring-certificate findings {preview.result.currentExpiringCertificateFindings}
                     {' → '}{preview.result.projectedExpiringCertificateFindings}.
                   </div>
-                  <div>Package {preview.result.fromVersion ?? 'none'} → {preview.result.toVersion}
-                    {preview.result.addedRules.length > 0 ? `; adds ${preview.result.addedRules.join(', ')}` : ''}
-                    {preview.result.removedRules.length > 0 ? `; removes ${preview.result.removedRules.join(', ')}` : ''}
-                    {preview.result.changedRuleModes.length > 0 ? `; mode changes ${preview.result.changedRuleModes.join(', ')}` : ''}.</div>
                   {Object.keys(preview.result.changedParameters).length > 0 && (
                     <div>Parameters: {Object.entries(preview.result.changedParameters).map(([name, [before, after]]) => `${name} ${before ?? '—'} → ${after}`).join('; ')}.</div>
+                  )}
+                  {preview.result.rulesTurnedOff.length > 0 && (
+                    <div>
+                      <strong>Switches off {preview.result.rulesTurnedOff.join(', ')}.</strong> {preview.result.findingsToDefer} open
+                      {' '}{preview.result.findingsToDefer === 1 ? 'finding is' : 'findings are'} deferred, not marked as fixed. Builds that these
+                      findings would block can now pass.
+                    </div>
+                  )}
+                  {preview.result.rulesTurnedOn.length > 0 && (
+                    <div>Switches on {preview.result.rulesTurnedOn.join(', ')}. Active CBOMs are checked again and findings that still apply reopen.</div>
                   )}
                   <div className="panel-caption">Bounds: {preview.result.safetyBounds.join(', ')}.</div>
                 </div>
@@ -121,32 +110,31 @@ export function CbomRulesPanel() {
             <section aria-labelledby="cbom-package-rules">
               <h4 id="cbom-package-rules">Rules in this package ({config.rules.length})</h4>
               <p className="panel-caption">
-                Mandatory rules always run. A tenant administrator can switch optional rules off for this workspace; the change is
-                previewed and activated with the rest of the configuration. Thresholds shown are this workspace&apos;s current values.
+                A tenant administrator can switch any rule off for this workspace; the change is previewed and activated with the
+                rest of the configuration. Open findings of a rule that is off are deferred and return when it is switched on, if
+                they still apply. Thresholds shown are this workspace&apos;s current values.
               </p>
               <div className="table-scroll">
                 <table className="data-table">
                   <thead>
-                    <tr><th>Rule</th><th>Severity</th><th>Mode</th><th>Runs</th><th>Category</th><th>When it fires</th><th>Recommended fix</th><th>Open findings</th></tr>
+                    <tr><th>Rule</th><th>Severity</th><th>Runs</th><th>Category</th><th>When it fires</th><th>Recommended fix</th><th>Open findings</th></tr>
                   </thead>
                   <tbody>
                     {config.rules.map((rule) => (
                       <tr key={rule.id}>
                         <td><strong>{rule.title ?? rule.id}</strong><div className="panel-caption mono">{rule.id} v{rule.version}</div></td>
                         <td>{rule.severity ? <span className={`status-badge ${severityBadgeClass(rule.severity)}`}>{rule.severity}</span> : '—'}</td>
-                        <td>{rule.mode === 'mandatory' ? 'Mandatory' : 'Optional'}</td>
                         <td>
-                          {rule.mode === 'mandatory' ? 'Always' : (
-                            <label>
-                              <input type="checkbox" disabled={!isTenantAdmin || busy}
-                                checked={!draft.disabledRuleIds.includes(rule.id)}
-                                aria-label={`Run ${rule.title ?? rule.id}`}
-                                onChange={(event) => setDraft({ ...draft, disabledRuleIds: event.target.checked
-                                  ? draft.disabledRuleIds.filter((id) => id !== rule.id)
-                                  : [...draft.disabledRuleIds, rule.id] })} />
-                              {' '}{draft.disabledRuleIds.includes(rule.id) ? 'Off' : 'On'}
-                            </label>
-                          )}
+                          <label>
+                            <input type="checkbox" disabled={!isTenantAdmin || busy}
+                              checked={!draft.disabledRuleIds.includes(rule.id)}
+                              aria-label={`Run ${rule.title ?? rule.id}`}
+                              onChange={(event) => setDraft({ ...draft, disabledRuleIds: event.target.checked
+                                ? draft.disabledRuleIds.filter((id) => id !== rule.id)
+                                : [...draft.disabledRuleIds, rule.id] })} />
+                            {' '}{draft.disabledRuleIds.includes(rule.id) ? 'Off' : 'On'}
+                          </label>
+                          {rule.paused && <div className="panel-caption">Paused by the platform</div>}
                         </td>
                         <td>{titleCase(rule.category)}</td>
                         <td>{rule.condition ?? '—'}</td>
@@ -158,13 +146,26 @@ export function CbomRulesPanel() {
                 </table>
               </div>
             </section>
+            <section aria-labelledby="cbom-rule-releases">
+              <h4 id="cbom-rule-releases">Release notes</h4>
+              <p className="panel-caption">The newest version runs for every workspace. CBOMs are checked again when a new version is released.</p>
+              <ul className="cbom-claim-list">
+                {config.versions.map((version) => (
+                  <li key={version.version}>
+                    <strong>{version.version}</strong>{version.version === config.effectiveVersion ? ' (in use)' : ''}, {formatDate(version.releasedAt)}
+                    <div className="panel-caption">{version.releaseNotes}</div>
+                  </li>
+                ))}
+              </ul>
+            </section>
             {config.history.length > 0 && (
               <section aria-labelledby="cbom-rule-history">
-                <h4 id="cbom-rule-history">Selection history</h4>
+                <h4 id="cbom-rule-history">Change history</h4>
                 <ul className="cbom-claim-list">
                   {config.history.map((entry) => (
                     <li key={entry.id}>
-                      <strong>{titleCase(entry.action)}</strong> {entry.fromVersion ?? '—'} → {entry.toVersion ?? '—'} by {entry.actor}, {formatDate(entry.createdAt)}
+                      <strong>{entry.action === 'ROLLOUT_UPGRADE' ? `Updated to ${entry.toVersion ?? 'a new version'}` : 'Configuration changed'}</strong>
+                      {' '}by {entry.actor}, {formatDate(entry.createdAt)}
                       <div className="panel-caption">{entry.reason}</div>
                     </li>
                   ))}

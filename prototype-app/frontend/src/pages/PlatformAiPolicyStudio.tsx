@@ -5,6 +5,7 @@ import { api } from '../api/client';
 import { AsyncSection } from '../components/AsyncSection';
 import { FrameworkLogos } from '../features/ai-security/FrameworkLogos';
 import { catalogStatus, catalogStatusClass, type CatalogStatus } from '../features/ai-security/catalogStatus';
+import { PlatformCbomRulesPanel } from '../features/cbom/PlatformCbomRulesPanel';
 import { formatLabel } from '../features/cve-workbench/formatting';
 import { pathForPlatformPolicyDetail } from '../app/routes';
 import type { AiGridCatalogPolicy } from '../features/ai-security/types';
@@ -101,6 +102,7 @@ export function PlatformAiPolicyStudio() {
           </div>
         )}
       </section>
+      <PlatformCbomRulesPanel />
     </section>
   );
 }

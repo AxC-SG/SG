@@ -324,27 +324,25 @@ export type CbomAssessment = {
   claimAssurances: Array<{ id: string; componentId: string | null; claimPath: string; assuranceLevel: string; evidenceState: string; explanation: string }>;
 };
 export type CbomRuleConfiguration = {
-  packageId: string; versionPolicy: 'FOLLOW_LATEST' | 'PINNED'; pinnedVersion: string | null;
-  parameters: Record<string, number>; version: number; updatedBy: string;
-  effectiveVersion: string | null;
-  pinState: 'CURRENT' | 'UPGRADE_AVAILABLE' | 'DEPRECATED' | 'UPGRADE_REQUIRED' | 'UNSUPPORTED';
-  remediation: string | null;
-  availableVersions: Array<{
-    version: string; title: string; digest: string; evaluatorMajor: number; rolloutStage: string;
-    deprecatedAt: string | null; retiresAt: string | null; pinnable: boolean; tenantStatus: string | null;
-  }>;
+  packageId: string; parameters: Record<string, number>; version: number; updatedBy: string;
+  /** The live rule package, the same for every workspace. */
+  effectiveVersion: string;
+  /** Released versions, newest first. */
+  versions: Array<{ version: string; releasedAt: string; releaseNotes: string }>;
   history: Array<{
-    id: string; action: string; fromVersion: string | null; toVersion: string | null; versionPolicy: string;
+    id: string; action: string; fromVersion: string | null; toVersion: string | null;
     actor: string; reason: string; impactJson: string | null; createdAt: string;
   }>;
   /** Rules of the effective package; condition and recommendation carry this workspace's thresholds. */
   rules: Array<{
     id: string; version: number; mode: 'mandatory' | 'optional'; title: string | null; severity: string | null;
     category: string | null; condition: string | null; recommendation: string | null; openFindings: number;
-    /** False when this workspace switched the optional rule off. */
+    /** False when this workspace switched the rule off. */
     enabled: boolean;
+    /** True while the platform paused the rule for every workspace. */
+    paused: boolean;
   }>;
-  /** Optional rules this workspace switched off. */
+  /** Rules this workspace switched off. */
   disabledRuleIds: string[];
 };
 export type CbomCryptoFunctionClass = 'KEY_ESTABLISHMENT' | 'SIGNATURE' | 'ENCRYPTION' | 'HASH_MAC' | 'OTHER';
@@ -450,15 +448,20 @@ function readinessSearch(filter: CbomReadinessFilter, extra: Record<string, stri
 }
 
 export type CbomRuleConfigurationRequest = {
-  versionPolicy: 'FOLLOW_LATEST' | 'PINNED'; pinnedVersion: string | null; parameters: Record<string, number>;
-  /** Optional rules to switch off; mandatory rules cannot be disabled. */
+  parameters: Record<string, number>;
+  /** Every rule that is switched off after the change. */
   disabledRuleIds: string[];
   reason: string;
 };
+/** A crypto rule as the platform sees it; lastChange is null when it was never paused. */
+export type PlatformCbomRule = {
+  id: string; title: string; severity: string; category: string; paused: boolean;
+  lastChange: { ruleId: string; paused: boolean; reason: string; changedBy: string; changedAt: string } | null;
+};
 export type CbomRuleImpactPreview = {
   activeComponents: number; projectedWeakKeyFindings: number; projectedExpiringCertificateFindings: number; safetyBounds: string[];
-  fromVersion: string | null; toVersion: string; addedRules: string[]; removedRules: string[]; changedRuleModes: string[];
   changedParameters: Record<string, [number | null, number]>; currentWeakKeyFindings: number; currentExpiringCertificateFindings: number;
+  rulesTurnedOff: string[]; rulesTurnedOn: string[]; findingsToDefer: number;
 };
 
 /** One cryptographic asset reported by a CBOM document, with the findings raised against it. */
@@ -2983,6 +2986,10 @@ export const api = {
   putCryptoLibraryOverrides: (payload: Array<Pick<CryptoLibraryOverride, 'purlName' | 'status' | 'note' | 'mlKemMinVersion' | 'mlDsaMinVersion' | 'slhDsaMinVersion' | 'hybridTlsMinVersion' | 'evidence'>>) =>
     request<CryptoLibraryOverrides>('/bom/cbom/library-overrides', { method: 'PUT', body: JSON.stringify(payload) }),
   getCryptoLibraryCatalog: () => request<CryptoLibraryCatalogEntry[]>('/crypto-library-catalog'),
+  listPlatformCbomRules: () => request<PlatformCbomRule[]>('/platform/cbom/rules'),
+  setPlatformCbomRulePaused: (ruleId: string, paused: boolean, reason: string) => request<PlatformCbomRule>(
+    `/platform/cbom/rules/${encodeURIComponent(ruleId)}/${paused ? 'pause' : 'resume'}`, { method: 'POST', body: JSON.stringify({ reason }) },
+  ),
   getCbomRuleConfiguration: () =>
     request<CbomRuleConfiguration>('/bom/cbom/governance/rules'),
   previewCbomRuleConfiguration: (payload: CbomRuleConfigurationRequest) =>

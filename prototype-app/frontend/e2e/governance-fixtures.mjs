@@ -156,6 +156,11 @@ const PLATFORM_POLICY_ROWS = [
 
 const DIGEST = (index) => `${'4f1c9a7e2b3d5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8'.slice(index, 64)}${'0'.repeat(index)}`;
 
+const platformCbomRules = [
+  { id: 'CBOM-WEAK-ALGORITHM', title: 'Weak cryptographic algorithm', severity: 'HIGH', category: 'ALGORITHM', paused: false, lastChange: null },
+  { id: 'CBOM-MISSING-USAGE', title: 'Cryptographic material usage is not documented', severity: 'LOW', category: 'COMPLETENESS', paused: true,
+    lastChange: { paused: true, changedBy: 'owner@example.test', changedAt: '2026-11-03T00:00:00Z', reason: 'Too many wrong findings' } },
+];
 const platformPolicies = PLATFORM_POLICY_ROWS.map(([policyId, name, severity, provider, lifecycle, catalogStatus, paused, frameworkMappings, artifactTypes], index) => ({
   policyId, version: `1.${index}.0`, name, description: `${name}. Identifies configurations that fail this control from static provider facts (fixture).`,
   severity, lifecycle, catalogStatus, paused, provider, evaluationMode: 'ARTIFACT_FACTS', controlObjectiveId: `objective.${policyId}`, workflowClass: 'POSTURE_FINDING',
@@ -338,6 +343,8 @@ export function governanceFixtureFor(rawUrl, method = 'GET', body = null) {
 
   // Platform policy catalog
   if (path === '/platform/ai-grid/policies') return ok(platformPolicies);
+  if (path === '/platform/cbom/rules') return ok(platformCbomRules);
+  if (/^\/platform\/cbom\/rules\/[^/]+\/(pause|resume)$/.test(path)) return ok({});
   const catalogMatch = path.match(/^\/platform\/ai-grid\/policies\/([^/]+)\/(versions|pause|resume)(?:\/([^/]+))?$/);
   if (catalogMatch) {
     const policy = platformPolicies.find((candidate) => candidate.policyId === decodeURIComponent(catalogMatch[1]));
