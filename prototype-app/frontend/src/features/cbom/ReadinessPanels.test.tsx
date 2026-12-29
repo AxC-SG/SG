@@ -174,6 +174,19 @@ describe('ApplicationPqcTab', () => {
     expect(screen.queryByLabelText('Original CBOM file')).not.toBeInTheDocument();
   });
 
+  it('rates key exchange and signatures of a library separately', async () => {
+    vi.spyOn(api, 'getCbomPolicyProfile').mockResolvedValue(SELECTION);
+    vi.spyOn(api, 'getCbomApplication').mockResolvedValue({ ...DETAIL,
+      blockers: [{ kind: 'LIBRARY_FUNCTION_NOT_SUPPORTED', detail: 'No library signs.' }],
+      libraries: [{ library: 'AWS-LC', version: '1.36.0', status: 'UPGRADE_NEEDED', reason: 'r', readyVersion: '1.40.0', libraryKey: 'aws-lc',
+        keyEstablishment: { status: 'OK', reason: 'AWS-LC 1.36.0 supports ML-KEM.', readyVersion: '1.35.0' },
+        signature: { status: 'UPGRADE_NEEDED', reason: 'Upgrade AWS-LC to 1.40.0.', readyVersion: '1.40.0' }, usedFor: ['SIGNATURE'] }] });
+    renderAs(ADMIN, <ApplicationPqcTab assetId="a-1" />);
+    expect(await screen.findByText('Key exchange: AWS-LC 1.36.0 supports ML-KEM.')).toBeInTheDocument();
+    expect(screen.getByText('Signatures (used here): Upgrade AWS-LC to 1.40.0.')).toBeInTheDocument();
+    expect(screen.getByText('Library support missing for a use:')).toBeInTheDocument();
+  });
+
   it('shows a vulnerable application with blockers, replacements, libraries and stale evidence, and saves the data lifetime', async () => {
     vi.spyOn(api, 'getCbomApplication').mockResolvedValue(DETAIL);
     vi.spyOn(api, 'getCbomPolicyProfile').mockResolvedValue(SELECTION);

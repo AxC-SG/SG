@@ -91,8 +91,14 @@ public class CbomLibraryUsageReviewService {
             case DEVELOPMENT_ONLY -> false;
         };
     }
-    public Map<UUID,Stored> current(Tenant tenant,UUID assetId) {
+    public Map<UUID,Stored> current(Tenant tenant,UUID assetId) { return standing(tenant,assetId).current(); }
+
+    /** The latest review per library: those that still describe the active CBOM, and why each other one needs renewal. */
+    record Standing(Map<UUID,Stored> current,Map<UUID,String> renew) { }
+
+    Standing standing(Tenant tenant,UUID assetId) {
         Map<UUID,Stored> result=new LinkedHashMap<>();
+        Map<UUID,String> renew=new LinkedHashMap<>();
         Set<UUID> seen=new HashSet<>();
         jdbc.query("""
             select c.id,a.explanation,b.id,b.checksum_sha256,a.assurance_level,a.evidence_state from cbom_claim_assurances a
@@ -106,10 +112,16 @@ public class CbomLibraryUsageReviewService {
                 UUID id=rs.getObject(1,UUID.class);if(!seen.add(id))return;
                 if(!"CORROBORATED".equals(rs.getString(5)) || !"SUPPORTED".equals(rs.getString(6)))return;
                 try {Stored stored=mapper.readValue(rs.getString(2),Stored.class);validate(stored.review());
-                    if(Objects.equals(stored.review().bomId(),rs.getObject(3,UUID.class)) && Objects.equals(stored.review().checksum(),rs.getString(4)) && algorithmsCurrent(tenant,assetId,stored.review()))result.put(id,stored);
-                }catch(Exception ignored){/* Malformed or stale evidence cannot clear an assessment gap. */}
+                    if(!Objects.equals(stored.review().bomId(),rs.getObject(3,UUID.class)) || !Objects.equals(stored.review().checksum(),rs.getString(4)))
+                        renew.put(id,"the CBOM changed since");
+                    else if(!algorithmsCurrent(tenant,assetId,stored.review()))renew.put(id,"an algorithm it names is classified differently now or is gone");
+                    else result.put(id,stored);
+                }catch(Exception malformed){/* It cannot clear an assessment gap. */ renew.put(id,"it can no longer be read");}
             },tenant.getId(),assetId);
-        return result;
+        return new Standing(result,renew);
+    }
+    static CryptoLibraryCatalogService.Assessment markForRenewal(CryptoLibraryCatalogService.Assessment base,String cause) {
+        return cause==null ? base : base.with(base.status(),base.reason()+" An earlier usage review no longer applies because "+cause+"; review the use again.");
     }
     private boolean algorithmsCurrent(Tenant tenant,UUID assetId,Review review) {
         for(UUID algorithm:review.algorithmIds()) {
