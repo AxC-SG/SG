@@ -216,7 +216,7 @@
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-database-postgresql</artifactId>
         </dependency>
-        <!-- CycloneDX CBOM schema validation (Jackson 2, matching the application ObjectMapper). -->
+        <!-- CycloneDX CBOM schema validation (uses Jackson 3 internally; CbomSchemaValidator passes it text). -->
         <dependency>
             <groupId>com.networknt</groupId>
             <artifactId>json-schema-validator</artifactId>

@@ -1,13 +1,13 @@
 package com.prototype.vulnwatch.service.cbom;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.networknt.schema.Error;
 import com.networknt.schema.InputFormat;
-import com.networknt.schema.JsonSchema;
-import com.networknt.schema.JsonSchemaFactory;
-import com.networknt.schema.SpecVersion;
-import com.networknt.schema.ValidationMessage;
+import com.networknt.schema.Schema;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SpecificationVersion;
 import com.networknt.schema.resource.InputStreamSource;
-import com.networknt.schema.resource.SchemaLoader;
+import com.networknt.schema.resource.ResourceLoader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -45,10 +45,10 @@ public final class CbomSchemaValidator {
         }
     }
 
-    private static final JsonSchemaFactory FACTORY = JsonSchemaFactory.getInstance(
-            SpecVersion.VersionFlag.V7,
-            builder -> builder.schemaLoaders(loaders -> loaders.add(new BundledSchemaLoader())));
-    private static final Map<String, JsonSchema> SCHEMAS = Map.of(
+    private static final SchemaRegistry REGISTRY = SchemaRegistry.withDefaultDialect(
+            SpecificationVersion.DRAFT_7,
+            builder -> builder.schemaLoader(loader -> loader.resourceLoaders(loaders -> loaders.add(new BundledSchemaLoader()))));
+    private static final Map<String, Schema> SCHEMAS = Map.of(
             "1.6", load("1.6"),
             "1.7", load("1.7"));
 
@@ -62,43 +62,38 @@ public final class CbomSchemaValidator {
             return new Result(null, List.of(new Issue("/bomFormat", "bomFormat must be CycloneDX")));
         }
         String specVersion = document.path("specVersion").asText(null);
-        JsonSchema schema = specVersion == null ? null : SCHEMAS.get(specVersion);
+        Schema schema = specVersion == null ? null : SCHEMAS.get(specVersion);
         if (schema == null) {
             return new Result(specVersion, List.of(new Issue("/specVersion",
                     "Unsupported CycloneDX specVersion " + specVersion + "; supported: " + SUPPORTED_SPEC_VERSIONS)));
         }
         List<Issue> issues = new ArrayList<>();
-        for (ValidationMessage message : schema.validate(document)) {
-            issues.add(new Issue(pointer(message.getInstanceLocation().toString()), message.getMessage()));
+        // The validator reads Jackson 3 trees and the application uses Jackson 2, so the document is passed as text.
+        for (Error message : schema.validate(document.toString(), InputFormat.JSON)) {
+            String pointer = message.getInstanceLocation().toString();
+            issues.add(new Issue(pointer.isEmpty() ? "/" : pointer, message.getMessage()));
         }
         issues.sort(Comparator.comparing(Issue::path).thenComparing(Issue::message));
         return new Result(specVersion, List.copyOf(issues));
     }
 
-    /** Converts a networknt location such as {@code $.components[0].name} to a JSON pointer. */
-    static String pointer(String location) {
-        String path = location.startsWith("$") ? location.substring(1) : location;
-        String pointer = path.replace("[", "/").replace("]", "").replace(".", "/");
-        return pointer.isEmpty() ? "/" : pointer;
-    }
-
-    private static JsonSchema load(String specVersion) {
+    private static Schema load(String specVersion) {
         String resource = SCHEMA_RESOURCES.get(specVersion);
         try (InputStream in = CbomSchemaValidator.class.getClassLoader().getResourceAsStream(resource)) {
             if (in == null) {
                 throw new IllegalStateException("Missing bundled CycloneDX schema " + resource);
             }
             String content = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-            return FACTORY.getSchema(content, InputFormat.JSON);
+            return REGISTRY.getSchema(content, InputFormat.JSON);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot read bundled CycloneDX schema " + resource, e);
         }
     }
 
     /** Resolves a schema reference by file name to the bundled copy; anything else is refused. */
-    private static final class BundledSchemaLoader implements SchemaLoader {
+    private static final class BundledSchemaLoader implements ResourceLoader {
         @Override
-        public InputStreamSource getSchema(com.networknt.schema.AbsoluteIri iri) {
+        public InputStreamSource getResource(com.networknt.schema.AbsoluteIri iri) {
             String text = iri.toString();
             String name = text.substring(text.lastIndexOf('/') + 1);
             if (!BUNDLED_FILES.contains(name)) {
