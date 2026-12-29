@@ -116,6 +116,22 @@ class BomCbomAssetsPostgresIntegrationTest {
         assertTrue(linkedFindings >= 3, "the CBOM's risk findings are linked to their assets");
     }
 
+    @Test
+    void inventoryReportsGroupAlgorithmsAndCountTheApplicationInScope() throws Exception {
+        String bomId = pushCbom();
+        String applicationId = get("/api/bom/inventory/" + bomId).path("assetId").asText();
+        JsonNode report = get("/api/bom/cbom/inventory-reports?applicationId=" + applicationId);
+        assertEquals(9, report.path("components").size());
+        assertEquals(1, report.path("applications").size());
+        for (JsonNode row : report.path("components")) {
+            assertEquals(applicationId, row.path("application_id").asText());
+            if ("ALGORITHM".equals(row.path("asset_type").asText())) {
+                assertTrue(!row.path("algorithm_family").asText().isBlank(), "every algorithm has a family or its own name");
+            }
+        }
+        assertTrue(get("/api/bom/cbom/inventory-reports").path("components").size() >= 9);
+    }
+
     /** The canonical CRYPTO rows that mirror the given CBOM findings, keyed by CBOM finding id. */
     private java.util.Map<String, JsonNode> cryptoFindingsFor(java.util.Set<String> cbomFindingIds) throws Exception {
         drainDeltas();
