@@ -46,7 +46,8 @@ public class CbomAssessmentService {
         CbomRulePackageService.EffectivePackage pkg=packages.effective(tenant);
         Optional<CbomAssessmentRun> prior=runs.findFirstByBom_IdAndRulePackageDigestAndEvaluatorVersionAndStatusOrderByCreatedAtDesc(
                 bomId,pkg.digest(),pkg.evaluatorVersion(),"SUCCEEDED");
-        if(prior.isPresent()) return response(prior.get());
+        // A re-read of the original file replaced the stored details after that run, so its result no longer describes them.
+        if(prior.isPresent()&&Objects.equals(prior.get().getCbomExtractorVersion(),bom.getCbomExtractorVersion())) return response(prior.get());
         // A rule-package rollout only queues this job, so the stored classes, findings and readiness still follow the
         // package and evaluator of the last run; they are brought to those this run records.
         if(ingestion!=null&&bom.getStatus()==com.prototype.vulnwatch.domain.BomStatus.ACTIVE
@@ -55,7 +56,7 @@ public class CbomAssessmentService {
         CbomAssessmentRun run=new CbomAssessmentRun(); run.setTenant(tenant);run.setBom(bom);
         run.setArtifactChecksum(Objects.requireNonNullElse(bom.getChecksumSha256(),"unknown"));
         run.setRulePackageId(pkg.id());run.setRulePackageVersion(pkg.version());run.setRulePackageDigest(pkg.digest());
-        run.setEvaluatorVersion(pkg.evaluatorVersion());run.setStatus("RUNNING");run.setStartedAt(Instant.now());run=runs.save(run);
+        run.setEvaluatorVersion(pkg.evaluatorVersion());run.setCbomExtractorVersion(bom.getCbomExtractorVersion());run.setStatus("RUNNING");run.setStartedAt(Instant.now());run=runs.save(run);
 
         List<CbomComponent> items=components.findByTenant_IdAndSourceBom_IdAndActiveTrueOrderByRiskScoreDescNameAsc(tenant.getId(),bomId);
         List<CbomValidationIssue> validation=new ArrayList<>();

@@ -61,6 +61,15 @@ export function ApplicationPqcTab({ assetId }: { assetId: string }) {
     },
   });
 
+  const reread = useMutation({
+    mutationFn: (file: File) => api.rereadCbom(assetId, file),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['cbom', 'readiness-detail', assetId] });
+      void queryClient.invalidateQueries({ queryKey: ['cbom', 'readiness'] });
+      void queryClient.invalidateQueries({ queryKey: ['cbom', 'readiness-summary'] });
+    },
+  });
+
   const notFound = detailQuery.error instanceof ApiError && detailQuery.error.status === 404;
   const detail = detailQuery.data;
   const preStandard = detail?.blockers.some((blocker) => blocker.kind === 'PRE_STANDARD_PQC') ?? false;
@@ -105,7 +114,21 @@ export function ApplicationPqcTab({ assetId }: { assetId: string }) {
                   <li key={`${blocker.kind}-${index}`}><strong>{BLOCKER_LABELS[blocker.kind] ?? titleCase(blocker.kind)}:</strong> {blocker.detail}</li>
                 ))}
               </ul>
+              {canEditLifetime && detail.blockers.some((blocker) => blocker.kind === 'PROTOCOL_DETAILS_NOT_CAPTURED') && (
+                <label className="form-field">
+                  <span>Re-read the original CBOM file (it must be the exact file that was ingested)</span>
+                  <input type="file" accept=".json,.xml" aria-label="Original CBOM file" disabled={reread.isPending}
+                    onChange={(event) => { const file = event.target.files?.[0]; if (file) reread.mutate(file); event.target.value = ''; }} />
+                </label>
+              )}
+              {reread.isPending && <p className="panel-caption" role="status">Reading the file…</p>}
+              {reread.isError && <p className="form-error" role="alert">{reread.error instanceof Error ? reread.error.message : 'The file could not be read.'}</p>}
             </section>
+          )}
+          {reread.isSuccess && (
+            <p className="form-success" role="status">
+              {reread.data.outcome === 'REREAD' ? 'The file was read again and readiness was updated.' : 'This file was already read with all its details.'}
+            </p>
           )}
 
           {detail.application.state !== 'NO_CRYPTO_EVIDENCE' && (

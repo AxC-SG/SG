@@ -342,6 +342,7 @@ public class CbomVisibilityService {
                 SELECT bom_ref, component_fingerprint, description, component_type, parameter_set_identifier, padding, state, format,
                        transmission, sensitivity, used_in, not_before, issuer, subject, oid, mode, algorithm_family, certificate_format, quantum_class, crypto_function_class,
                        crypto_functions, classical_security_level, nist_quantum_security_level, cipher_suites::text AS cipher_suites,
+                       ikev2_transform_types::text AS ikev2_transform_types,
                        execution_environment, implementation_platform, certification_levels, material_id, serial_number,
                        library_purl, library_version, source_locations::text AS source_locations,
                        (SELECT r.name FROM cbom_components r WHERE r.id = c.algorithm_ref_id) AS algorithm_ref_name,
@@ -356,7 +357,7 @@ public class CbomVisibilityService {
                         else if (value instanceof Timestamp t) value = t.toInstant();
                         else if (value instanceof java.time.OffsetDateTime o) value = o.toInstant();
                         else if (value instanceof java.sql.Array array) value = textArray(array);
-                        if (("cipher_suites".equals(meta.getColumnLabel(i)) || "source_locations".equals(meta.getColumnLabel(i))) && value instanceof String json) value = jsonOrNull(json);
+                        if (Set.of("cipher_suites", "ikev2_transform_types", "source_locations").contains(meta.getColumnLabel(i)) && value instanceof String json) value = jsonOrNull(json);
                         if (value instanceof java.util.List<?> list && list.isEmpty()) value = null;
                         if (value != null) values.put(camel(meta.getColumnLabel(i)), value);
                     }

@@ -93,6 +93,7 @@ public final class CbomAlgorithmIdentity {
     private static final int MIN_PREFIX_ALIAS = 6;
 
     private final boolean crossChecked;
+    private final boolean protocolDetails;
     private final List<Entry> entries;
     private final Map<String, Entry> byOid = new HashMap<>();
     private final Map<String, Entry> byFamily = new HashMap<>();
@@ -103,7 +104,12 @@ public final class CbomAlgorithmIdentity {
     }
 
     public CbomAlgorithmIdentity(List<Entry> entries, boolean crossChecked) {
+        this(entries, crossChecked, false);
+    }
+
+    public CbomAlgorithmIdentity(List<Entry> entries, boolean crossChecked, boolean protocolDetails) {
         this.crossChecked = crossChecked;
+        this.protocolDetails = protocolDetails;
         this.entries = List.copyOf(entries);
         for (Entry entry : this.entries) {
             for (String oid : entry.oids()) put(byOid, oid.trim(), entry, "OID");
@@ -113,6 +119,9 @@ public final class CbomAlgorithmIdentity {
     }
 
     public List<Entry> entries() { return entries; }
+
+    /** Evaluator 2.2: judges a protocol's TLS groups, signature schemes and IKEv2 transforms, and reads an OID given as a name. */
+    boolean protocolDetails() { return protocolDetails; }
 
     private static void put(Map<String, Entry> map, String key, Entry entry, String what) {
         if (key.isEmpty()) throw new IllegalStateException("Identity table has a blank " + what + " for " + entry.family());
@@ -145,6 +154,12 @@ public final class CbomAlgorithmIdentity {
         if (!family.isEmpty() && byFamily.containsKey(family)) {
             return Optional.of(identity(byFamily.get(family), "algorithmFamily", c.getAlgorithmFamily(), c.getKeySize(), c,
                     c.getName()));
+        }
+        // Some tools write the OID as the name.
+        String name = c.getName() == null ? "" : c.getName().trim();
+        if (protocolDetails && byOid.containsKey(name)) {
+            return Optional.of(identity(byOid.get(name), "OID", name,
+                    c.getKeySize() != null ? c.getKeySize() : byOid.get(name).oidSizes().get(name), c, null));
         }
         Optional<Identity> byName = resolveName(c.getName(), c);
         if (byName.isPresent()) return byName;

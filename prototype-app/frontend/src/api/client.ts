@@ -369,6 +369,7 @@ export type CryptoLibraryCatalogEntry = {
   catalogVersion: number; note: string | null; assessmentScope?: 'PUBLIC_KEY_PROVIDER' | 'CONTEXT_REQUIRED';
 };
 export type CryptoLibraryOverrideStatus = 'PQC_READY' | 'UPGRADE_NEEDED' | 'NOT_CRYPTO';
+export type CbomRereadResult = { bomId: string; outcome: 'REREAD' | 'ALREADY_CURRENT'; componentCount: number; extractorVersion: number };
 export type CryptoLibraryConditionStatus = 'MET' | 'NOT_MET' | 'UNKNOWN' | 'NOT_APPLICABLE';
 /** What backs a PQC-ready override. Readiness counts the override only when every part is there. */
 export type CryptoLibraryOverrideEvidence = {
@@ -2964,6 +2965,9 @@ export const api = {
   putCbomApplicationDataSecrecy: (assetId: string, dataSecrecyYears: number | null) =>
     request<CbomApplicationDetail>(`/bom/cbom/applications/${encodeURIComponent(assetId)}/data-secrecy`,
       { method: 'PUT', body: JSON.stringify({ dataSecrecyYears }) }),
+  rereadCbom: (assetId: string, file: Blob) =>
+    request<CbomRereadResult>(`/bom/cbom/applications/${encodeURIComponent(assetId)}/cbom/reread`,
+      { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file }),
   getCryptoLibraryOverrides: () => request<CryptoLibraryOverrides>('/bom/cbom/library-overrides'),
   putCryptoLibraryOverrides: (payload: Array<Pick<CryptoLibraryOverride, 'purlName' | 'status' | 'note' | 'mlKemMinVersion' | 'mlDsaMinVersion' | 'slhDsaMinVersion' | 'hybridTlsMinVersion' | 'evidence'>>) =>
     request<CryptoLibraryOverrides>('/bom/cbom/library-overrides', { method: 'PUT', body: JSON.stringify(payload) }),

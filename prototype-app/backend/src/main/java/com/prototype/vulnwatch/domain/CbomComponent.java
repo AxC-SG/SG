@@ -102,6 +102,11 @@ public class CbomComponent {
     @Column(name = "cipher_suites", columnDefinition = "jsonb")
     private String cipherSuites;
 
+    /** A protocol's IKEv2 transforms (encr, prf, integ, ke, esn, auth) as the CBOM declares them. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "ikev2_transform_types", columnDefinition = "jsonb")
+    private String ikev2TransformTypes;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "source_locations", columnDefinition = "jsonb", nullable = false)
     private String sourceLocations = "[]";
@@ -239,6 +244,9 @@ public class CbomComponent {
     public void setAlgorithmFamily(String algorithmFamily) { this.algorithmFamily = algorithmFamily; }
     public String getCertificateFormat() { return certificateFormat; }
     public void setCertificateFormat(String certificateFormat) { this.certificateFormat = certificateFormat; }
+    public String getIkev2TransformTypes() { return ikev2TransformTypes; }
+    public void setIkev2TransformTypes(String value) { this.ikev2TransformTypes = value; }
+
     public String getCipherSuites() { return cipherSuites; }
     public void setCipherSuites(String cipherSuites) { this.cipherSuites = cipherSuites; }
     public String getLibraryPurl() { return libraryPurl; }

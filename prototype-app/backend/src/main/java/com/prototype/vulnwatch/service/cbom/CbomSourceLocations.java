@@ -59,6 +59,12 @@ public final class CbomSourceLocations {
         return true;
     }
 
+    static java.util.Set<String> files(String locations) {
+        var result = new LinkedHashSet<String>();
+        for (JsonNode row : read(locations)) result.add(row.path("location").asText());
+        return result;
+    }
+
     private static String place(JsonNode row) {
         return row.path("location").asText() + "|" + row.path("line").asText() + "|" + row.path("offset").asText();
     }

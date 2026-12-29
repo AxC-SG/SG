@@ -55,13 +55,23 @@ public class CbomApplicationReadinessService {
     /**
      * What the policy profile and the identity checks say about the algorithms an application uses: those the profile
      * does not accept, those the CBOM describes too loosely to decide, and those whose fields contradict each other.
+     * {@code authentication} counts the signatures its protocols declare, by class, and {@code detailsNotCaptured} names
+     * the protocols whose details an older reader discarded.
      */
-    public record AlgorithmReview(List<String> excluded, List<String> gaps, List<String> conflicts) {
+    public record AlgorithmReview(List<String> excluded, List<String> gaps, List<String> conflicts,
+                                  Map<CbomQuantumClass, Integer> authentication, List<String> unknownAuthentication,
+                                  List<String> detailsNotCaptured) {
         static final AlgorithmReview NONE = new AlgorithmReview(List.of(), List.of(), List.of());
+        public AlgorithmReview(List<String> excluded, List<String> gaps, List<String> conflicts) {
+            this(excluded, gaps, conflicts, Map.of(), List.of(), List.of());
+        }
         public AlgorithmReview {
             excluded = List.copyOf(excluded);
             gaps = List.copyOf(gaps);
             conflicts = List.copyOf(conflicts);
+            authentication = Map.copyOf(authentication);
+            unknownAuthentication = List.copyOf(unknownAuthentication);
+            detailsNotCaptured = List.copyOf(detailsNotCaptured);
         }
     }
 
@@ -304,6 +314,15 @@ public class CbomApplicationReadinessService {
                      order by name
                     """, String.class, tenant.getId(), ids);
             algorithms = reviewAlgorithms(tenant, ids, profileId);
+            // A protocol's own class answers its key exchange; what it declares about signatures is counted as signatures.
+            algorithms.authentication().forEach((quantumClass, number) -> counts
+                    .computeIfAbsent(CbomCryptoFunctionClass.SIGNATURE, key -> new EnumMap<>(CbomQuantumClass.class))
+                    .merge(quantumClass, number, Integer::sum));
+            if (!algorithms.unknownAuthentication().isEmpty()) {
+                Set<String> names = new LinkedHashSet<>(unknownNames);
+                names.addAll(algorithms.unknownAuthentication());
+                unknownNames = List.copyOf(names);
+            }
             jdbc.query("""
                     select library_purl, name, library_version, id from cbom_components
                      where tenant_id = ? and active and source_bom_id = any (?) and asset_type = 'LIBRARY'
@@ -379,7 +398,61 @@ public class CbomApplicationReadinessService {
             component.setCipherSuites(rs.getString(6));
             return component;
         }, tenant.getId(), boms, CbomRelationshipExtractor.LIBRARY_CAPABILITY, CbomRelationshipExtractor.HYBRID_PART);
-        return review(used, rules.identity(), rules.eligibility(), profileId);
+        AlgorithmReview review = review(used, rules.identity(), rules.eligibility(), profileId);
+        return rules.identity().protocolDetails() ? withProtocols(tenant, boms, review, rules, profileId) : review;
+    }
+
+    /** Adds the declared protocol options: their eligibility, their signatures and the details that were never stored. */
+    private AlgorithmReview withProtocols(Tenant tenant, UUID[] boms, AlgorithmReview review,
+                                          CbomRulePackageRegistry.RulePackage rules, String profileId) {
+        List<String> notCaptured = new ArrayList<>();
+        List<CbomComponent> protocols = jdbc.query("""
+                select c.name, c.cipher_suites, c.ikev2_transform_types, c.component_type,
+                       b.cbom_extractor_version is null and (b.format_version = '1.7' or lower(coalesce(c.component_type, '')) in ('ike', 'ipsec'))
+                  from cbom_components c join bom_ingestion_records b on b.id = c.source_bom_id and b.tenant_id = c.tenant_id
+                 where c.tenant_id = ? and c.active and c.source_bom_id = any (?) and c.asset_type = 'PROTOCOL'
+                   and not exists (select 1 from cbom_relationships r where r.tenant_id = c.tenant_id
+                        and r.source_bom_id = c.source_bom_id and r.target_type = 'COMPONENT' and r.target_id = c.id
+                        and r.relationship_type = ?)
+                 order by c.name, c.id
+                """, (rs, row) -> {
+            CbomComponent protocol = new CbomComponent();
+            protocol.setAssetType(CbomAssetType.PROTOCOL);
+            protocol.setName(rs.getString(1));
+            protocol.setCipherSuites(rs.getString(2));
+            protocol.setIkev2TransformTypes(rs.getString(3));
+            protocol.setComponentType(rs.getString(4));
+            if (rs.getBoolean(5)) notCaptured.add(protocol.getName());
+            return protocol;
+        }, tenant.getId(), boms, CbomRelationshipExtractor.LIBRARY_CAPABILITY);
+        return reviewProtocols(protocols, notCaptured, review, rules.identity(), rules.eligibility(), profileId);
+    }
+
+    static AlgorithmReview reviewProtocols(List<CbomComponent> protocols, List<String> notCaptured, AlgorithmReview review,
+                                           CbomAlgorithmIdentity table, CbomPqcEligibility eligibility, String profileId) {
+        Set<String> excluded = new LinkedHashSet<>(review.excluded()), gaps = new LinkedHashSet<>(review.gaps());
+        Set<String> unknown = new LinkedHashSet<>();
+        Map<CbomQuantumClass, Integer> authentication = new EnumMap<>(CbomQuantumClass.class);
+        for (CbomComponent protocol : protocols) {
+            List<CbomProtocolDetails.Option> signatures = CbomProtocolDetails.authentications(protocol, table);
+            List<CbomProtocolDetails.Option> options = new ArrayList<>(CbomProtocolDetails.keyExchanges(protocol, table));
+            options.addAll(signatures);
+            for (CbomProtocolDetails.Option option : options) {
+                CbomAlgorithmIdentity.Identity identity = option.result().identity();
+                if (identity == null || identity.family().contains("pre-standard")
+                        || option.quantumClass() != CbomQuantumClass.PQC && option.quantumClass() != CbomQuantumClass.HYBRID) continue;
+                CbomPqcEligibility.Decision decision = eligibility.decide(profileId, identity);
+                String text = protocol.getName() + " offers " + option.name() + ": " + decision.reason();
+                if (decision.verdict() == CbomPqcEligibility.Verdict.EXCLUDED) excluded.add(text);
+                else if (decision.verdict() == CbomPqcEligibility.Verdict.GAP) gaps.add(text);
+            }
+            // Each protocol counts once per class it allows, so a classical scheme beside ML-DSA reads as a transition.
+            signatures.stream().map(CbomProtocolDetails.Option::quantumClass).distinct()
+                    .forEach(quantumClass -> authentication.merge(quantumClass, 1, Integer::sum));
+            signatures.stream().filter(option -> option.quantumClass() == CbomQuantumClass.UNKNOWN)
+                    .forEach(option -> unknown.add(protocol.getName() + " " + option.name()));
+        }
+        return new AlgorithmReview(List.copyOf(excluded), List.copyOf(gaps), review.conflicts(), authentication, List.copyOf(unknown), notCaptured);
     }
 
     static AlgorithmReview review(List<CbomComponent> used, CbomAlgorithmIdentity table, CbomPqcEligibility eligibility, String profileId) {
@@ -477,6 +550,10 @@ public class CbomApplicationReadinessService {
         }
         for (String conflict : evidence.algorithms().conflicts()) blockers.add(new Blocker("CONFLICTING_ALGORITHM_EVIDENCE", conflict + "."));
         for (String gap : evidence.algorithms().gaps()) blockers.add(new Blocker("ALGORITHM_ELIGIBILITY_UNKNOWN", gap + "."));
+        if (!evidence.algorithms().detailsNotCaptured().isEmpty()) {
+            blockers.add(new Blocker("PROTOCOL_DETAILS_NOT_CAPTURED", "TLS groups, signature schemes or IKE transforms the CBOM may declare for "
+                    + names(evidence.algorithms().detailsNotCaptured()) + " were not stored when it was ingested. Re-read the original file to add them."));
+        }
         if (total > 0 && evidence.capabilityOnlyAssets() >= total) {
             blockers.add(new Blocker("CAPABILITY_ONLY_EVIDENCE", "The CBOM lists only algorithms its libraries can provide; "
                     + "it does not show which of them the application uses."));
