@@ -1,3 +1,4 @@
+import type { CryptoInventoryReport } from '../features/inventory/cryptoReportModel';
 import type { AutomationPolicy, AutomationPolicyRecord, AutomationRun, AutomationItem, AutomationPreview, AutomationScopeOptions } from '../features/configurations/automation/types';
 import * as Sentry from '@sentry/react';
 import { telemetryPath } from '../lib/telemetryPrivacy';
@@ -3085,6 +3086,7 @@ export const api = {
     request<CbomOverview>('/bom/cbom/overview'),
   getCbomTrends: (days = 90) =>
     request<CbomTrends>(`/bom/cbom/trends?days=${days}`),
+  getCryptoInventoryReports: (applicationId?: string) => request<CryptoInventoryReport>(`/bom/cbom/inventory-reports${applicationId ? `?applicationId=${encodeURIComponent(applicationId)}` : ''}`),
   listCbomInventory: (filters: CbomInventoryFilters, page = 0, size = 50) => {
     const params = new URLSearchParams({ page: String(page), size: String(size) });
     Object.entries(filters).forEach(([key, value]) => { if (value) params.set(key, value); });

@@ -1,3 +1,6 @@
+import { BreakdownBars } from './BreakdownBars';
+import { CryptoInventoryReports } from './CryptoInventoryReports';
+import { INITIAL_REPORTS_VIEW } from './cryptoReportModel';
 import { isVulnerableComponent } from './componentSecurity';
 import React from 'react';
 import { componentIdentity } from './componentIdentity';
@@ -177,23 +180,16 @@ function LicenseBreakdown({ items, activeLicense, onLicenseFilter }: {
     const license = component.license?.trim() ?? '';
     counts.set(license, (counts.get(license) ?? 0) + 1);
   }
-  const rows = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  const max = Math.max(1, ...counts.values());
-  return <section className="panel inventory-license-chart" aria-label="License distribution">
+  const rows = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([license, count]) => ({ key: license, label: license || 'Not declared', count }));
+  return <section className="panel" aria-label="License distribution">
     <div className="panel-header"><div>
-      <h4 style={{ margin: 0 }}>Licenses</h4>
-      <span className="panel-caption">Components by declared license · select a bar to filter</span>
+      <h4>Licenses</h4>
+      <span className="panel-caption">Components by declared license</span>
     </div></div>
-    {rows.length === 0 ? <p className="panel-caption">No component license data available.</p> :
-      <div className="inventory-license-bars">
-        {rows.map(([license, count]) => <button type="button" key={license}
-          className="inventory-license-bar" aria-pressed={activeLicense === license}
-          aria-label={`${license || 'Not declared'}: ${count} components`}
-          onClick={() => onLicenseFilter(activeLicense === license ? null : license)}>
-          <span className="inventory-license-label"><span>{license || 'Not declared'}</span><strong>{count.toLocaleString()}</strong></span>
-          <span className="inventory-license-track" aria-hidden="true"><span style={{ width: `${count / max * 100}%` }} /></span>
-        </button>)}
-      </div>}
+    <BreakdownBars rows={rows} total={items.length} unit="component" activeKey={activeLicense}
+      emptyText="No component license data available."
+      onSelect={license => onLicenseFilter(activeLicense === license ? null : license)} />
   </section>;
 }
 
@@ -211,39 +207,16 @@ function EcosystemBreakdown({
     const eco = (c.ecosystem ?? 'other').toLowerCase();
     counts[eco] = (counts[eco] ?? 0) + 1;
   }
-  const total = items.length || 1;
-  const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5);
-
-  return (
-    <div className="panel">
-      <div className="panel-header" style={{ marginBottom: 12 }}>
-        <h4 style={{ margin: 0 }}>Ecosystem Breakdown</h4>
-      </div>
-      {sorted.map(([name, count]) => {
-        const pct = Math.round((count / total) * 100);
-        const isActive = activeEcosystem === name;
-        return (
-          <div
-            key={name}
-            onClick={() => onEcosystemFilter(isActive ? '' : name)}
-            style={{
-              marginBottom: 10, cursor: 'pointer', borderRadius: 6, padding: '4px 6px',
-              background: isActive ? 'color-mix(in srgb, var(--dp-accent) 10%, transparent)' : 'transparent',
-              outline: isActive ? '1px solid var(--dp-accent)' : 'none',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
-              <span style={{ fontWeight: 600, textTransform: 'uppercase', fontSize: 12, color: isActive ? 'var(--dp-accent)' : undefined }}>{name}</span>
-              <span className="panel-caption">{count} ({pct}%)</span>
-            </div>
-            <div style={{ height: 6, borderRadius: 999, background: 'var(--dp-border)', overflow: 'hidden' }}>
-              <div style={{ height: '100%', width: `${pct}%`, background: isActive ? 'var(--dp-accent)' : 'var(--dp-accent)', borderRadius: 999, opacity: isActive ? 1 : 0.6 }} />
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
+  const rows = Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([name, count]) => ({ key: name, label: name, count }));
+  return <section className="panel" aria-label="Ecosystem breakdown">
+    <div className="panel-header"><div>
+      <h4>Ecosystem Breakdown</h4>
+      <span className="panel-caption">Components by package ecosystem</span>
+    </div></div>
+    <BreakdownBars rows={rows} total={items.length} unit="component" activeKey={activeEcosystem || null}
+      onSelect={name => onEcosystemFilter(activeEcosystem === name ? '' : name)} />
+  </section>;
 }
 
 function BomTypeBreakdown({
@@ -256,10 +229,10 @@ function BomTypeBreakdown({
   onBomTypeFilter: (t: string) => void;
 }) {
   const bomTypeDefs = [
-    { key: 'SBOM',   label: 'SBOM',   color: '#2563eb' },
-    { key: 'AI_BOM', label: 'AI BOM', color: '#0891b2' },
-    { key: 'CBOM',   label: 'CBOM',   color: '#7c3aed' },
-    { key: 'VENDOR', label: 'Vendor', color: '#059669' },
+    { key: 'SBOM',   label: 'SBOM' },
+    { key: 'AI_BOM', label: 'AI BOM' },
+    { key: 'CBOM',   label: 'CBOM' },
+    { key: 'VENDOR', label: 'Vendor' },
   ];
   const counts: Record<string, number> = {};
   for (const c of items) {
@@ -268,46 +241,20 @@ function BomTypeBreakdown({
     }
   }
   const mappedCount = items.filter(c => c.bomTypes.length > 0).length;
-  const unmappedCount = items.filter((c) => c.bomTypes.length === 0).length;
-
-  return (
-    <div className="panel">
-      <div className="panel-header" style={{ marginBottom: 12 }}>
-        <div>
-          <h4 style={{ margin: 0 }}>BOM Type Distribution</h4>
-          <span className="panel-caption">
-            {mappedCount.toLocaleString()} mapped · {unmappedCount.toLocaleString()} unmapped inventory rows
-            <br />Components shared by multiple BOM types are counted in each type.
-          </span>
-        </div>
-      </div>
-      {bomTypeDefs.filter((t) => (counts[t.key] ?? 0) > 0).map(({ key, label, color }) => {
-        const isActive = activeBomType === key;
-        return (
-        <div
-          key={key}
-          onClick={() => onBomTypeFilter(isActive ? '' : key)}
-          style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-            padding: '10px 8px', borderBottom: '1px solid var(--dp-border)',
-            cursor: 'pointer', borderRadius: 6,
-            background: isActive ? `color-mix(in srgb, ${color} 10%, transparent)` : 'transparent',
-            outline: isActive ? `1px solid ${color}40` : 'none',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ width: 12, height: 12, borderRadius: 3, background: color }} />
-            <span style={{ fontWeight: 600, fontSize: 13, color: isActive ? color : undefined }}>{label}</span>
-          </div>
-          <span style={{ fontWeight: 700, fontSize: 16, color: isActive ? color : undefined }}>{counts[key] ?? 0}</span>
-        </div>
-        );
-      })}
-      {Object.keys(counts).length === 0 && (
-        <span className="panel-caption">No data</span>
-      )}
-    </div>
-  );
+  const unmappedCount = items.length - mappedCount;
+  const rows = bomTypeDefs.filter(type => counts[type.key]).map(type => ({ ...type, count: counts[type.key] }))
+    .sort((a, b) => b.count - a.count);
+  return <section className="panel" aria-label="BOM type distribution">
+    <div className="panel-header"><div>
+      <h4>BOM Type Distribution</h4>
+      <span className="panel-caption">
+        {mappedCount.toLocaleString()} mapped · {unmappedCount.toLocaleString()} unmapped inventory rows
+        <br />Components shared by multiple BOM types are counted in each type.
+      </span>
+    </div></div>
+    <BreakdownBars rows={rows} total={items.length} unit="component" activeKey={activeBomType || null}
+      onSelect={type => onBomTypeFilter(activeBomType === type ? '' : type)} />
+  </section>;
 }
 
 type BomView = 'list' | 'component-detail' | 'app-detail' | 'cbom-detail';
@@ -321,6 +268,7 @@ type BomComponentsProps = {
 
 export function BomComponents({ applicationId, initialFilter = 'all', initialBomType = '', onSelectComponent }: BomComponentsProps = {}) {
   const [view, setView] = React.useState<BomView>('list');
+  const [reportsView, setReportsView] = React.useState(INITIAL_REPORTS_VIEW);
   const [selectedComponent, setSelectedComponent] = React.useState<BomComponentSummaryItem | null>(null);
   const [initialComponentVersion, setInitialComponentVersion] = React.useState<string | undefined>();
   const [componentFromDependencies, setComponentFromDependencies] = React.useState(false);
@@ -497,6 +445,11 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
           resetPage();
         }}
       />
+
+      {openApplication.isError && <p role="alert">Unable to open application details. Please try again.</p>}
+      {openApplication.isPending && <p role="status">Loading application details…</p>}
+      <CryptoInventoryReports applicationId={applicationId} view={reportsView} onViewChange={setReportsView}
+        onApplication={id => openApplication.mutate(id)} onComponent={id => { const item = items.find(c => c.componentId === id); if (item) openComponent(item); }} />
 
       <div className="inventory-component-breakdowns">
         <LicenseBreakdown items={items} activeLicense={licenseFilter} onLicenseFilter={license => {

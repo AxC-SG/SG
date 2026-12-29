@@ -184,14 +184,14 @@ describe('BomComponents', () => {
     ]);
     renderWithProviders(<BomComponents />);
     const mit = await screen.findByRole('button', { name: 'MIT: 2 components' });
-    expect(screen.getByRole('button', { name: 'Apache-2.0: 1 components' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apache-2.0: 1 component' })).toBeInTheDocument();
     fireEvent.click(mit);
     expect(screen.getByText('mit-first')).toBeInTheDocument();
     expect(screen.queryByText('apache-only')).not.toBeInTheDocument();
     expect(screen.queryByText('unknown-license')).not.toBeInTheDocument();
     fireEvent.click(mit);
     expect(screen.getByText('apache-only')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Not declared: 1 components' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Not declared: 1 component' }));
     expect(screen.getByText('unknown-license')).toBeInTheDocument();
     expect(screen.queryByText('mit-first')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
