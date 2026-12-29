@@ -136,6 +136,24 @@ class CbomExportRoundTripPostgresIntegrationTest {
     }
 
     @Test
+    void anAlgorithmALibraryProvidesIsUsedWhereTheApplicationCallsThatLibrary() throws Exception {
+        String at = ",\"evidence\":{\"occurrences\":[{\"location\":\"lib/insecurity.ts\",\"line\":54}]}}";
+        String rsa = alg("RSA-2048", "signature");
+        String document = "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\",\"serialNumber\":\"urn:uuid:" + UUID.randomUUID()
+                + "\",\"version\":1,\"metadata\":{\"component\":{\"type\":\"application\",\"name\":\"located-" + UUID.randomUUID()
+                + "\",\"bom-ref\":\"app\"}},\"components\":[{\"type\":\"library\",\"bom-ref\":\"jws\",\"name\":\"jws\",\"version\":\"0.2.6\""
+                + ",\"purl\":\"pkg:npm/jws@0.2.6\"" + at + "," + rsa.substring(0, rsa.length() - 1) + at + "," + alg("SHA-512", "hash")
+                + "],\"dependencies\":[{\"ref\":\"jws\",\"provides\":[\"RSA-2048\",\"SHA-512\"]}]}";
+        String bom = ingest(document);
+        assertTrue(edges(bom).contains("ASSET|APPLICATION_USES|RSA-2048"), edges(bom).toString());
+        assertTrue(edges(bom).contains("ASSET|LIBRARY_CAPABILITY|SHA-512"), edges(bom).toString());
+        assertEquals("QUANTUM_VULNERABLE", readiness(bom).get("state"));
+        JsonNode export = export(bom, "1.6");
+        rename(export);
+        assertEquals(edges(bom), edges(ingest(export.toString())));
+    }
+
+    @Test
     void rereadingTheOriginalFileFillsDetailsAnOlderReaderDiscardedAndChangesNothingElse() throws Exception {
         String document = protocols("1.7", "reread-" + UUID.randomUUID());
         String bom = ingest(document);

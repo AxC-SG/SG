@@ -2,6 +2,7 @@ package com.prototype.vulnwatch.service.cbom;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.prototype.vulnwatch.domain.CbomComponent;
 import java.io.ByteArrayInputStream;
 import java.util.*;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -88,10 +89,12 @@ public class CbomRelationshipExtractor {
     /**
      * The cryptographic assets a document shows only as library capability: a library {@code provides} them and nothing
      * that is itself used refers to them. An asset counts as used when anything other than another cryptographic asset
-     * depends on it, when a used asset refers to it, or when nothing in the document refers to it at all.
+     * depends on it, when a used asset refers to it, when nothing in the document refers to it at all, or when it is
+     * one of {@code located}, the assets found in code that calls their library.
      */
-    static Set<String> capabilityOnly(Set<String> assetRefs, List<DeclaredRelationship> relationships) {
-        Set<String> provided = new HashSet<>(), referenced = new HashSet<>(), used = new HashSet<>();
+    static Set<String> capabilityOnly(Set<String> assetRefs, Set<String> located, List<DeclaredRelationship> relationships) {
+        Set<String> provided = new HashSet<>(), referenced = new HashSet<>(), used = new HashSet<>(located);
+        used.retainAll(assetRefs);
         Map<String, List<String>> targets = new HashMap<>();
         for (DeclaredRelationship edge : relationships) {
             if (!assetRefs.contains(edge.targetRef()) || edge.targetRef().equals(edge.sourceRef())) continue;
@@ -109,6 +112,42 @@ public class CbomRelationshipExtractor {
         Set<String> result = new HashSet<>(assetRefs);
         result.removeAll(used);
         return result;
+    }
+
+    /**
+     * Assets found in a file where the library that provides them was found too, outside that library's own package:
+     * that file calls the library for them. A location alone proves nothing, because an inventory of a library lists
+     * the lines that implement each algorithm.
+     */
+    static Set<String> usedWhereProviderIs(Map<String, CbomComponent> byRef, List<DeclaredRelationship> relationships) {
+        Set<String> result = new HashSet<>();
+        Map<String, Set<String>> callers = new HashMap<>();
+        for (DeclaredRelationship edge : relationships) {
+            CbomComponent library = byRef.get(edge.sourceRef()), asset = byRef.get(edge.targetRef());
+            if (!PROVIDES.equals(edge.relationshipType()) || library == null || asset == null) continue;
+            Set<String> files = callers.computeIfAbsent(edge.sourceRef(), ref -> {
+                Set<String> found = CbomSourceLocations.files(library.getSourceLocations());
+                found.removeIf(file -> inPackage(file, library.getName(), library.getLibraryVersion()));
+                return found;
+            });
+            if (!Collections.disjoint(files, CbomSourceLocations.files(asset.getSourceLocations()))) result.add(edge.targetRef());
+        }
+        return result;
+    }
+
+    private static final Set<String> PACKAGE_FOLDERS = Set.of("node_modules", "vendor", "site-packages", "dependencies", "third_party");
+
+    /** A folder named after the package counts only below a folder of installed packages: an application may have its own. */
+    private static boolean inPackage(String file, String name, String version) {
+        if (name == null || name.isBlank()) return false;
+        String own = name.substring(name.lastIndexOf('/') + 1);
+        boolean installed = false;
+        for (String folder : file.replace('\\', '/').split("/")) {
+            if (version != null && (folder.equalsIgnoreCase(own + "@" + version) || folder.equalsIgnoreCase(own + "-" + version))) return true;
+            if (installed && folder.equalsIgnoreCase(own)) return true;
+            installed |= PACKAGE_FOLDERS.contains(folder.toLowerCase(Locale.ROOT));
+        }
+        return false;
     }
 
     /**

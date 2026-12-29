@@ -287,7 +287,8 @@ public class CbomIngestionService {
         // CBOM shows only as something a library could provide.
         java.util.Set<String> assetRefs=new java.util.HashSet<>();
         for(CbomComponent component:byRef.values())if(component.getAssetType()!=com.prototype.vulnwatch.domain.CbomAssetType.LIBRARY)assetRefs.add(component.getBomRef());
-        java.util.Set<String> capability=CbomRelationshipExtractor.capabilityOnly(assetRefs,relationships);
+        java.util.Set<String> capability=CbomRelationshipExtractor.capabilityOnly(assetRefs,
+                CbomRelationshipExtractor.usedWhereProviderIs(byRef,relationships),relationships);
         java.util.Set<String> hybrids=new java.util.HashSet<>();
         for(String ref:assetRefs)if(CbomQuantumClassifier.classifyOwn(byRef.get(ref),identity).quantumClass()==com.prototype.vulnwatch.domain.CbomQuantumClass.HYBRID)hybrids.add(ref);
         CbomRelationshipExtractor.hybridParts(assetRefs,hybrids,relationships).forEach((part,hybrid)->{
