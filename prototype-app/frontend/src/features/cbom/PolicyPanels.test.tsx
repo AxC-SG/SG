@@ -93,6 +93,20 @@ describe('LibraryOverridesPanel', () => {
     expect(screen.queryByText('Supported (unversioned)')).not.toBeInTheDocument();
   });
 
+  it('shows key exchange, signatures and build conditions separately', async () => {
+    const entry = { ...OVERRIDES.catalog[0], libraryKey: 'lib', displayName: 'Lib', mlKemMinVersion: '1.2', mlDsaMinVersion: null, slhDsaMinVersion: null,
+      hybridTlsMinVersion: null, pqcSupported: true, capabilities: { keyEstablishment: 'SUPPORTED' as const, signature: 'UNKNOWN' as const,
+        parameterSets: 'ML-KEM-768', condition: 'Needs the provider', conditionStatus: 'UNKNOWN' as const, conditionEvidence: null } };
+    const none = { ...entry, libraryKey: 'none', displayName: 'None', purlName: 'none',
+      capabilities: { ...entry.capabilities, signature: 'UNSUPPORTED' as const, parameterSets: null, condition: null, conditionStatus: 'NOT_APPLICABLE' as const } };
+    vi.spyOn(api, 'getCryptoLibraryOverrides').mockResolvedValue({ catalog: [entry, none], overrides: [] });
+    renderAs(ADMIN, <LibraryOverridesPanel />);
+    expect(await screen.findByText('Limited to ML-KEM-768. Not checked: Needs the provider.')).toBeInTheDocument();
+    expect(screen.getAllByText('1.2+')).toHaveLength(2);
+    expect(screen.getAllByText('Not known')).toHaveLength(2);
+    expect(screen.getAllByText('No support')).toHaveLength(2);
+  });
+
   it('shows the catalog and saves the edited overrides', async () => {
     vi.spyOn(api, 'getCryptoLibraryOverrides').mockResolvedValue(OVERRIDES);
     const put = vi.spyOn(api, 'putCryptoLibraryOverrides').mockResolvedValue(OVERRIDES);
@@ -140,7 +154,7 @@ describe('LibraryOverridesPanel', () => {
     const put = vi.spyOn(api, 'putCryptoLibraryOverrides').mockResolvedValue(OVERRIDES);
     renderAs(ADMIN, <LibraryOverridesPanel />);
     const warning = await screen.findByText('Marked by you; not independently verified.');
-    expect(warning.parentElement).toHaveTextContent('Missing: a first ML-KEM or hybrid TLS version, an https source');
+    expect(warning.parentElement).toHaveTextContent('Missing: a first supporting version, an https source');
 
     fireEvent.change(screen.getByLabelText('Override 1 ML-KEM from'), { target: { value: '2.1' } });
     fireEvent.change(screen.getByLabelText('Override 1 source'), { target: { value: 'https://example.org/fork' } });

@@ -52,6 +52,7 @@ class CbomApplicationReadinessPostgresIntegrationTest {
     @DynamicPropertySource
     static void registerDatabaseProperties(DynamicPropertyRegistry registry) {
         PostgresITSupport.registerDatabaseProperties(registry, DATABASE);
+        registry.add("app.ingestion.admission.max-accepted-jobs-per-window", () -> "1000");
         registry.add("APP_JWT_HMAC_SECRET", () -> JWT_SECRET);
         registry.add("app.security.jwt.keycloak-client-id", () -> "scout-ui");
     }
@@ -64,6 +65,9 @@ class CbomApplicationReadinessPostgresIntegrationTest {
     @Autowired private TenantService tenantService;
     @Autowired private CbomReadinessReconcileJob reconcile;
     @Autowired private com.prototype.vulnwatch.service.cbom.CryptoLibraryCatalogService libraryCatalog;
+    @Autowired private com.prototype.vulnwatch.service.cbom.CbomAssessmentService assessments;
+    @Autowired private com.prototype.vulnwatch.service.cbom.CbomLibraryUsageReviewService usageReviews;
+    @Autowired private com.prototype.vulnwatch.service.cbom.CbomApplicationReadinessService readiness;
     @Autowired private com.prototype.vulnwatch.service.cbom.CbomIngestionService ingestion;
     @Autowired private com.prototype.vulnwatch.repo.BomIngestionRecordRepository boms;
     @Autowired private org.springframework.transaction.support.TransactionTemplate transactions;
@@ -169,13 +173,13 @@ class CbomApplicationReadinessPostgresIntegrationTest {
                 java.util.Map.entry("pkg:pypi/cryptography@47.0.0", "UPGRADE_NEEDED"),
                 java.util.Map.entry("pkg:golang/github.com/cloudflare/circl@v1.6.5", "OK"),
                 java.util.Map.entry("pkg:golang/github.com/cloudflare/circl@v1.3.9", "UPGRADE_NEEDED"),
-                java.util.Map.entry("pkg:github/open-quantum-safe/oqs-provider@0.12.0", "OK"),
-                java.util.Map.entry("pkg:maven/io.netty/netty-tcnative-boringssl-static@2.0.84.Final?classifier=linux-x86_64&type=jar", "OK"),
+                java.util.Map.entry("pkg:github/open-quantum-safe/oqs-provider@0.12.0", "UNKNOWN"),
+                java.util.Map.entry("pkg:maven/io.netty/netty-tcnative-boringssl-static@2.0.84.Final?classifier=linux-x86_64&type=jar", "UNKNOWN"),
                 java.util.Map.entry("pkg:maven/io.netty/netty-tcnative-boringssl-static@2.0.66.Final?type=jar", "UPGRADE_NEEDED"),
                 java.util.Map.entry("pkg:maven/org.bouncycastle/bcpkix-jdk18on@1.79?type=jar", "OK"),
                 java.util.Map.entry("pkg:npm/node-forge@1.4.0", "UPGRADE_NEEDED"),
                 java.util.Map.entry("pkg:maven/org.apache.sshd/sshd-core@2.14.0?type=jar", "UPGRADE_NEEDED"),
-                java.util.Map.entry("pkg:maven/org.apache.sshd/sshd-core@2.15.0?type=jar", "OK"),
+                java.util.Map.entry("pkg:maven/org.apache.sshd/sshd-core@2.15.0?type=jar", "UNKNOWN"),
                 java.util.Map.entry("pkg:maven/com.jcraft/jsch@0.1.54?type=jar", "UPGRADE_NEEDED"),
                 java.util.Map.entry("pkg:maven/org.apache.sshd/sshd-common@2.2.0?type=jar", "UNKNOWN"),
                 java.util.Map.entry("pkg:maven/org.jasypt/jasypt@1.9.2?type=jar", "UNKNOWN"),
@@ -185,6 +189,59 @@ class CbomApplicationReadinessPostgresIntegrationTest {
                 java.util.Map.entry("pkg:maven/com.nimbusds/nimbus-jose-jwt@10.9.1?type=jar", "UNKNOWN"));
         expected.forEach((purl, status) -> assertEquals(status, com.prototype.vulnwatch.service.cbom.CryptoLibraryCatalogService
                 .assess(purl, null, null, catalog, java.util.List.of()).orElseThrow().status().name(), purl));
+        // The seeded rows satisfy the rules the catalog API applies, and a replacement keeps every field.
+        assertEquals(catalog, libraryCatalog.replace(catalog));
+    }
+
+    @Test
+    void aLibraryWithOnlyKeyExchangeIsNotReadyForTheSignaturesTheApplicationTakesFromIt() throws Exception {
+        String admin = tokenFor("TENANT_ADMIN");
+        for (boolean linked : new boolean[] {true, false}) for (String version : new String[] {"1.36.0", "1.40.0"}) {
+            String name = "functions-" + UUID.randomUUID().toString().substring(0, 8);
+            String document = cbom(name, alg("ML-KEM-768", "kem"), alg("ML-DSA-65", "signature"), "{\"type\":\"library\",\"bom-ref\":\"lib\""
+                    + ",\"name\":\"aws-lc\",\"version\":\"" + version + "\",\"purl\":\"pkg:github/aws/aws-lc@" + version + "\"}");
+            String links = "{\"ref\":\"app\",\"dependsOn\":[\"ML-KEM-768\",\"ML-DSA-65\",\"lib\"]},{\"ref\":\"lib\",\"provides\":[\"ML-KEM-768\""
+                    + (linked ? ",\"ML-DSA-65\"" : "") + "]}";
+            String bom = pushed(admin, document.substring(0, document.length() - 1) + ",\"dependencies\":[" + links + "]}");
+            JsonNode detail = json(mockMvc.perform(get("/api/bom/cbom/applications/" + assetOf(bom))
+                    .header("Authorization", "Bearer " + admin)).andExpect(status().isOk()).andReturn());
+            boolean ready = version.equals("1.40.0");
+            String text = linked + " " + version + " " + detail;
+            assertEquals(ready ? "PQC_READY" : "INSUFFICIENT_EVIDENCE", detail.path("application").path("state").asText(), text);
+            JsonNode library = detail.path("libraries").get(0);
+            assertEquals("OK", library.path("keyEstablishment").path("status").asText(), text);
+            assertEquals(ready ? "OK" : "UPGRADE_NEEDED", library.path("signature").path("status").asText(), text);
+            assertEquals(linked ? 2 : 1, library.path("usedFor").size(), text);
+            if (!ready) assertEquals(linked ? "LIBRARY_UPGRADE_NEEDED" : "LIBRARY_FUNCTION_NOT_SUPPORTED", detail.path("blockers").get(0).path("kind").asText(), text);
+        }
+    }
+
+    @Test
+    void aUsageReviewAppliesUntilWhatItDescribesChangesAndThenAsksForRenewal() throws Exception {
+        String admin = tokenFor("TENANT_ADMIN");
+        String bom = pushed(admin, cbom("review-" + UUID.randomUUID().toString().substring(0, 8), alg("RSA-2048", "signature"),
+                "{\"type\":\"library\",\"bom-ref\":\"jws\",\"name\":\"jws\",\"version\":\"4.0.0\",\"purl\":\"pkg:npm/jws@4.0.0\"}"));
+        UUID asset = assetOf(bom);
+        var tenant = tenantService.getDefaultTenant();
+        java.util.function.Function<String, UUID> component = type -> inTenant(() -> jdbc.queryForObject(
+                "select id from cbom_components where source_bom_id = ?::uuid and asset_type = ?", UUID.class, bom, type));
+        UUID library = component.apply("LIBRARY"), algorithm = component.apply("ALGORITHM");
+        String checksum = inTenant(() -> jdbc.queryForObject("select checksum_sha256 from bom_ingestion_records where id = ?::uuid", String.class, bom));
+        inTenant(() -> transactions.execute(tx -> assessments.assess(tenant, UUID.fromString(bom))));
+        var review = new com.prototype.vulnwatch.service.cbom.CbomLibraryUsageReviewService.Review(UUID.fromString(bom), checksum,
+                com.prototype.vulnwatch.service.cbom.CbomLibraryUsageReviewService.Usage.CLASSICAL_PUBLIC_KEY, "Signs tokens.",
+                java.util.List.of(new com.prototype.vulnwatch.service.cbom.CbomLibraryUsageReviewService.Source("https://example.test/app", "a".repeat(40),
+                        "src/sign.js", 3, "b".repeat(64))), java.util.List.of(algorithm));
+        inTenant(() -> transactions.execute(tx -> { usageReviews.record(tenant, asset, library, review, "tester"); return 1; }));
+        java.util.function.Supplier<com.prototype.vulnwatch.service.cbom.CryptoLibraryCatalogService.Assessment> rated =
+                () -> inTenant(() -> readiness.recompute(tenant, asset)).libraries().get(0);
+        assertEquals("USAGE_ASSESSED", rated.get().status().name());
+        inTenant(() -> jdbc.update("update cbom_components set quantum_class = 'PQC' where id = ?", algorithm));
+        var stale = rated.get();
+        assertEquals("UNKNOWN", stale.status().name());
+        assertTrue(stale.reason().contains("review the use again"), stale.reason());
+        inTenant(() -> jdbc.update("update cbom_components set quantum_class = 'QUANTUM_VULNERABLE' where id = ?", algorithm));
+        assertEquals("USAGE_ASSESSED", rated.get().status().name());
     }
 
     @Test

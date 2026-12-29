@@ -361,12 +361,19 @@ export type CbomPolicyProfileSelection = {
   profiles: PqcPolicyProfile[]; profileId: string; profileVersion: number; overrides: PqcProfileOverrides;
   maxEvidenceAgeDays: number; effective: PqcPolicyProfile; updatedBy: string | null; updatedAt: string | null; reevaluatedCboms?: number | null;
 };
+export type CryptoLibraryFunctionSupport = 'SUPPORTED' | 'UNSUPPORTED' | 'UNKNOWN' | 'NOT_APPLICABLE';
+/** Key exchange and signatures are separate; the condition is what a build needs for the support to hold. */
+export type CryptoLibraryCapabilities = {
+  keyEstablishment: CryptoLibraryFunctionSupport; signature: CryptoLibraryFunctionSupport; parameterSets: string | null;
+  condition: string | null; conditionStatus: CryptoLibraryConditionStatus; conditionEvidence: string | null;
+};
 export type CryptoLibraryCatalogEntry = {
   libraryKey: string; displayName: string; purlType: string | null; purlName: string | null;
   cpeVendor: string | null; cpeProduct: string | null; versionScheme: 'SEMVER' | 'NONE';
   mlKemMinVersion: string | null; mlDsaMinVersion: string | null; slhDsaMinVersion: string | null;
   hybridTlsMinVersion: string | null; pqcSupported: boolean; sourceUrl: string; reviewedAt: string;
   catalogVersion: number; note: string | null; assessmentScope?: 'PUBLIC_KEY_PROVIDER' | 'CONTEXT_REQUIRED';
+  capabilities?: CryptoLibraryCapabilities;
 };
 export type CryptoLibraryOverrideStatus = 'PQC_READY' | 'UPGRADE_NEEDED' | 'NOT_CRYPTO';
 export type CbomRereadResult = { bomId: string; outcome: 'REREAD' | 'ALREADY_CURRENT'; componentCount: number; extractorVersion: number };
@@ -393,9 +400,12 @@ export type CbomApplicationReadiness = {
   confidence: number; nextDeadline: string | null; blockerCount: number; libraryStatus: CryptoLibraryStatus; computedAt: string;
 };
 export type CbomReadinessBlocker = { kind: string; detail: string };
+export type CbomReadinessLibraryFunction = { status: 'OK' | 'UPGRADE_NEEDED' | 'UNKNOWN'; reason: string; readyVersion: string | null };
 export type CbomReadinessLibrary = {
   library: string; version: string | null; status: 'OK' | 'UPGRADE_NEEDED' | 'UNKNOWN' | 'USAGE_ASSESSED'; reason: string;
   readyVersion: string | null; libraryKey: string | null;
+  keyEstablishment?: CbomReadinessLibraryFunction | null; signature?: CbomReadinessLibraryFunction | null;
+  usedFor?: Array<'KEY_ESTABLISHMENT' | 'SIGNATURE'>;
 };
 export type CbomApplicationDetail = {
   application: CbomApplicationReadiness;
