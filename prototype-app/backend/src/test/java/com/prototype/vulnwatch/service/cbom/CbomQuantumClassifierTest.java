@@ -55,7 +55,7 @@ class CbomQuantumClassifierTest {
             // One half alone is not a hybrid, and digest names are not a classical half.
             "SPHINCS+-SHA2-256f,  -,       -,          PQC",
             "SLH-DSA-SHAKE-256s,  -,       -,          PQC",
-            "HashML-DSA-65-with-SHA512, -, -,          UNKNOWN",
+            "HashML-DSA-65-with-SHA512, -, -,          PQC",
             "Dilithium3,          -,       -,          PQC",
             // Spellings of OpenSSL providers and liboqs.
             "slhdsasha2128s,      -,       -,          PQC",

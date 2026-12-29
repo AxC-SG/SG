@@ -132,6 +132,17 @@ describe('ApplicationPqcTab', () => {
     expect(screen.getByText('Check for pre-standard algorithms (see Blockers)')).toBeInTheDocument();
     expect(screen.queryByText('No change needed')).not.toBeInTheDocument();
   });
+  it('names the blockers of the profile check in plain words', async () => {
+    vi.spyOn(api, 'getCbomPolicyProfile').mockResolvedValue(SELECTION);
+    vi.spyOn(api, 'getCbomApplication').mockResolvedValue({ ...DETAIL, blockers: [
+      { kind: 'ALGORITHM_NOT_ACCEPTED', detail: 'X-Wing: not accepted by the NIST profile.' },
+      { kind: 'ALGORITHM_ELIGIBILITY_UNKNOWN', detail: 'ML-KEM: no parameter set.' },
+      { kind: 'CONFLICTING_ALGORITHM_EVIDENCE', detail: 'RSA-2048: the OID contradicts the name.' }] });
+    renderAs(ADMIN, <ApplicationPqcTab assetId="profile-app" />);
+    expect(await screen.findByText('Algorithm not accepted by the profile:')).toBeInTheDocument();
+    expect(screen.getByText('Not enough detail to check the profile:')).toBeInTheDocument();
+    expect(screen.getByText('Contradicting algorithm evidence:')).toBeInTheDocument();
+  });
   it('shows a vulnerable application with blockers, replacements, libraries and stale evidence, and saves the data lifetime', async () => {
     vi.spyOn(api, 'getCbomApplication').mockResolvedValue(DETAIL);
     vi.spyOn(api, 'getCbomPolicyProfile').mockResolvedValue(SELECTION);

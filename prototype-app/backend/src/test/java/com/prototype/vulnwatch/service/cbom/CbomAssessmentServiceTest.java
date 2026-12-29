@@ -67,6 +67,22 @@ class CbomAssessmentServiceTest {
         service.assess(tenant,bom.getId());
         order.verify(ingestion).reevaluate(tenant,bom);
         order.verify(components).findByTenant_IdAndSourceBom_IdAndActiveTrueOrderByRiskScoreDescNameAsc(tenantId,bom.getId());
+
+        // The digest alone does not say which evaluator classified the stored assets.
+        org.mockito.Mockito.clearInvocations(ingestion);
+        last.setRulePackageDigest("sha256:new");last.setEvaluatorVersion("1.9");
+        service.assess(tenant,bom.getId());
+        verify(ingestion).reevaluate(tenant,bom);
+        org.mockito.Mockito.clearInvocations(ingestion);
+        last.setEvaluatorVersion("2.0");
+        service.assess(tenant,bom.getId());
+        verify(ingestion,never()).reevaluate(any(),any());
+
+        // A first run long after ingestion may follow a package change that happened in between.
+        when(runs.findByTenant_IdAndBom_IdOrderByCreatedAtDesc(any(),any(),any())).thenReturn(List.of());
+        bom.setIngestedAt(java.time.Instant.now().minusSeconds(3600));
+        service.assess(tenant,bom.getId());
+        verify(ingestion).reevaluate(tenant,bom);
     }
 
     @Test void assessmentPublishesCbomDeltasForTheArtifactFindingsWithoutATenantScan(){

@@ -67,7 +67,8 @@ public class CbomRulePackageRegistry {
     public record RulePackage(String packageId, String version, String title, int evaluatorMajor,
             String evaluatorVersion, List<Rule> rules, Map<String, Parameter> parameters, String digest,
             Instant releasedAt, Stage stage, Instant deprecatedAt, Instant retiresAt,
-            CbomAlgorithmIdentity identity, Map<String, Map<CbomCryptoFunctionClass, String>> severityMatrix) {
+            CbomAlgorithmIdentity identity, Map<String, Map<CbomCryptoFunctionClass, String>> severityMatrix,
+            CbomPqcEligibility eligibility) {
         public String key() { return packageId + "@" + version; }
         public Optional<Rule> rule(String id) { return rules.stream().filter(r -> r.id().equals(id)).findFirst(); }
         /** Severity of a rule for a crypto function: the matrix entry, else the rule's own severity. */
@@ -152,6 +153,31 @@ public class CbomRulePackageRegistry {
      */
     public static String digest(List<Rule> rules, Map<String, Map<CbomCryptoFunctionClass, String>> severityMatrix,
             CbomAlgorithmIdentity identity) {
+        return sha256(digestLines(rules, severityMatrix, identity));
+    }
+
+    /**
+     * Digest format 2 also covers the evaluator version, the parameter sets and refinements of the identity table, and
+     * profile eligibility. Format 1 stays as it was, so the pinned digests of released packages still verify.
+     */
+    static String digest(List<Rule> rules, Map<String, Map<CbomCryptoFunctionClass, String>> severityMatrix,
+            CbomAlgorithmIdentity identity, CbomPqcEligibility eligibility, String evaluatorVersion) {
+        List<String> lines = digestLines(rules, severityMatrix, identity);
+        lines.add("format|2");
+        lines.add("evaluator|" + evaluatorVersion);
+        List<String> details = new ArrayList<>();
+        for (CbomAlgorithmIdentity.Entry entry : identity.entries()) {
+            if (!entry.refines().isEmpty()) details.add("refines|" + entry.family() + "|" + sorted(entry.refines()));
+            entry.parameterSets().forEach((set, aliases) -> details.add("set|" + entry.family() + "|" + set + "|" + sorted(aliases)));
+        }
+        details.sort(null);
+        lines.addAll(details);
+        lines.addAll(eligibility.digestLines());
+        return sha256(lines);
+    }
+
+    private static List<String> digestLines(List<Rule> rules, Map<String, Map<CbomCryptoFunctionClass, String>> severityMatrix,
+            CbomAlgorithmIdentity identity) {
         List<String> lines = new ArrayList<>();
         for (Rule rule : rules) lines.add(rule.id() + ":" + rule.version() + ":" + rule.mode() + ":" + rule.severity());
         List<String> matrix = new ArrayList<>();
@@ -170,6 +196,10 @@ public class CbomRulePackageRegistry {
         }
         table.sort(null);
         lines.addAll(table);
+        return lines;
+    }
+
+    private static String sha256(List<String> lines) {
         try {
             return "sha256:" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest(String.join("\n", lines).getBytes(StandardCharsets.UTF_8)));
@@ -239,8 +269,15 @@ public class CbomRulePackageRegistry {
                 parameters.put(field.getKey(), parameter);
             });
             Map<String, Map<CbomCryptoFunctionClass, String>> matrix = severityMatrix(body, ruleIds, where);
-            CbomAlgorithmIdentity identity = identities(required(body, "identities", where), where);
-            String digest = digest(rules, matrix, identity);
+            CbomAlgorithmIdentity identity = identities(required(body, "identities", where),
+                    crossChecked(text(body, "evaluatorVersion", where)), where);
+            int digestFormat = body.path("digestFormat").asInt(1);
+            if (digestFormat != 1 && digestFormat != 2) throw invalid(where, "unsupported digestFormat " + digestFormat);
+            CbomPqcEligibility eligibility = eligibility(body.path("eligibility"), identity, where);
+            if (digestFormat == 1 && eligibility.defined()) throw invalid(where, "eligibility requires digestFormat 2");
+            String evaluatorVersion = text(body, "evaluatorVersion", where);
+            String digest = digestFormat == 1 ? digest(rules, matrix, identity)
+                    : digest(rules, matrix, identity, eligibility, evaluatorVersion);
             if (!digest.equals(text(entry, "digest", where))) {
                 throw invalid(where, "digest mismatch: packaged content changed after release (computed " + digest + ")");
             }
@@ -251,8 +288,8 @@ public class CbomRulePackageRegistry {
             }
             Stage stage = overrides.getOrDefault(where, Stage.valueOf(text(entry, "rolloutStage", where)));
             loaded.add(new RulePackage(packageId, version, text(body, "title", where), major,
-                    text(body, "evaluatorVersion", where), List.copyOf(rules), Map.copyOf(parameters), digest,
-                    instant(entry, "releasedAt"), stage, deprecatedAt, retiresAt, identity, matrix));
+                    evaluatorVersion, List.copyOf(rules), Map.copyOf(parameters), digest,
+                    instant(entry, "releasedAt"), stage, deprecatedAt, retiresAt, identity, matrix, eligibility));
         }
         for (String key : overrides.keySet()) {
             if (!keys.contains(key)) throw new IllegalStateException("CBOM rollout stage override names an unknown package: " + key);
@@ -281,7 +318,7 @@ public class CbomRulePackageRegistry {
         return Map.copyOf(matrix);
     }
 
-    private static CbomAlgorithmIdentity identities(JsonNode node, String where) {
+    private static CbomAlgorithmIdentity identities(JsonNode node, boolean crossChecked, String where) {
         if (!node.isArray()) throw invalid(where, "identities must be an array");
         List<CbomAlgorithmIdentity.Entry> entries = new ArrayList<>();
         for (JsonNode e : node) {
@@ -289,6 +326,9 @@ public class CbomRulePackageRegistry {
             try {
                 Map<String, Integer> oidSizes = new LinkedHashMap<>();
                 e.path("oidSizes").fields().forEachRemaining(f -> oidSizes.put(f.getKey(), f.getValue().asInt()));
+                Map<String, List<String>> parameterSets = new LinkedHashMap<>();
+                JsonNode sets = e.path("parameterSets");
+                sets.fieldNames().forEachRemaining(name -> parameterSets.put(name, strings(sets, name)));
                 JsonNode sizeRule = e.get("sizeRule");
                 JsonNode defaultSize = e.get("defaultSize");
                 entries.add(new CbomAlgorithmIdentity.Entry(family,
@@ -296,16 +336,59 @@ public class CbomRulePackageRegistry {
                         CbomCryptoFunctionClass.valueOf(text(e, "function", where)),
                         sizeRule == null || sizeRule.isNull() ? null : CbomAlgorithmIdentity.SizeRule.valueOf(sizeRule.asText()),
                         defaultSize == null || defaultSize.isNull() ? null : defaultSize.asInt(),
-                        strings(e, "algorithmFamilies"), strings(e, "oids"), strings(e, "names"), oidSizes));
+                        strings(e, "algorithmFamilies"), strings(e, "oids"), strings(e, "names"), oidSizes,
+                        strings(e, "refines"), parameterSets));
             } catch (IllegalArgumentException invalidValue) {
                 throw invalid(where, "identity " + family + " has an unsupported class, function or size rule");
             }
         }
         try {
-            return new CbomAlgorithmIdentity(entries);
+            return new CbomAlgorithmIdentity(entries, crossChecked);
         } catch (IllegalStateException duplicate) {
             throw invalid(where, duplicate.getMessage());
         }
+    }
+
+    /** Evaluator 2.1 cross-checks declared fields; packages released for 2.0 keep their original resolution. */
+    private static boolean crossChecked(String evaluatorVersion) {
+        String[] parts = evaluatorVersion.split("\\.");
+        try {
+            return parts.length > 1 && (Integer.parseInt(parts[0]) > 2 || (Integer.parseInt(parts[0]) == 2 && Integer.parseInt(parts[1]) >= 1));
+        } catch (NumberFormatException notNumeric) {
+            return false;
+        }
+    }
+
+    private static CbomPqcEligibility eligibility(JsonNode node, CbomAlgorithmIdentity identity, String where) {
+        if (node.isMissingNode() || node.isNull()) return CbomPqcEligibility.NONE;
+        Map<String, Set<String>> known = new LinkedHashMap<>();
+        for (CbomAlgorithmIdentity.Entry entry : identity.entries()) {
+            known.computeIfAbsent(entry.family(), family -> new LinkedHashSet<>()).addAll(entry.parameterSets().keySet());
+        }
+        Map<String, CbomPqcEligibility.Profile> profiles = new LinkedHashMap<>();
+        required(node, "profiles", where).fields().forEachRemaining(field -> {
+            JsonNode profile = field.getValue();
+            List<CbomPqcEligibility.Accepted> accepted = new ArrayList<>();
+            for (JsonNode rule : required(profile, "accepted", where)) {
+                String family = text(rule, "family", where);
+                List<String> sets = strings(rule, "parameterSets");
+                // A misspelt family or set would silently accept nothing.
+                if (sets.isEmpty() || !known.getOrDefault(family, Set.of()).containsAll(sets)) {
+                    throw invalid(where, "eligibility for " + field.getKey() + " names an unknown family or parameter set: " + family);
+                }
+                accepted.add(new CbomPqcEligibility.Accepted(family, sets, optional(rule, "condition")));
+            }
+            Map<String, String> reasons = new LinkedHashMap<>();
+            profile.path("reasons").fields().forEachRemaining(reason -> {
+                if (!known.containsKey(reason.getKey())) throw invalid(where, "eligibility reason names unknown family " + reason.getKey());
+                reasons.put(reason.getKey(), reason.getValue().asText());
+            });
+            profiles.put(field.getKey(), new CbomPqcEligibility.Profile(field.getKey(), text(profile, "name", where),
+                    text(profile, "authority", where), accepted, reasons));
+        });
+        String defaultProfile = text(node, "defaultProfile", where);
+        if (!profiles.containsKey(defaultProfile)) throw invalid(where, "eligibility default profile is not defined");
+        return new CbomPqcEligibility(defaultProfile, profiles);
     }
 
     private static List<String> strings(JsonNode node, String field) {

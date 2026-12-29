@@ -10,11 +10,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.Tenant;
+import com.prototype.vulnwatch.repo.BomIngestionRecordRepository;
 import com.prototype.vulnwatch.service.TenantContext;
 import com.prototype.vulnwatch.service.TenantService;
 import com.prototype.vulnwatch.service.cbom.CbomContradictionService;
 import com.prototype.vulnwatch.service.cbom.CbomEvidenceExpiryService;
 import com.prototype.vulnwatch.service.cbom.CbomGraphService;
+import com.prototype.vulnwatch.service.cbom.CbomIngestionService;
 import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
 import com.prototype.vulnwatch.support.PostgresControllerIntegrationTest;
 import com.prototype.vulnwatch.support.PostgresITSupport;
@@ -58,6 +60,8 @@ class CbomRelationshipsPostgresIntegrationTest {
     @Autowired private CbomContradictionService contradictions;
     @Autowired private CbomEvidenceExpiryService expiry;
     @Autowired private CbomGraphService graph;
+    @Autowired private CbomIngestionService ingestion;
+    @Autowired private BomIngestionRecordRepository boms;
 
     @Test
     void typedRelationshipsAndBlastRadiusReachTheOwningApplication() throws Exception {
@@ -101,6 +105,51 @@ class CbomRelationshipsPostgresIntegrationTest {
             assertEquals(halfUsed ? 1 : 0, inTenant(() -> jdbc.queryForObject("select count(*) from cbom_risk_findings r join cbom_components c"
                     + " on c.id = r.cbom_component_id where c.source_bom_id = ?::uuid and r.status = 'OPEN'", Integer.class, bom)));
         }
+    }
+
+    @Test
+    void aHybridOutsideTheProfileIsNotReadyAndNamesTheBlocker() throws Exception {
+        String bom = pushSingle("mlkem768x25519-sha256", "kem");
+        Map<String, Object> readiness = readinessOf(bom);
+        assertEquals("IN_TRANSITION", readiness.get("state"));
+        assertTrue(readiness.get("blockers").toString().contains("ALGORITHM_NOT_ACCEPTED"), readiness.toString());
+        assertTrue(readiness.get("blockers").toString().contains("mlkem768x25519-sha256"), readiness.toString());
+    }
+
+    @Test
+    void evidenceThatContradictsItselfDoesNotCloseAFinding() throws Exception {
+        String bom = pushSingle("RSA-2048", "pke");
+        assertEquals(1, openFindings(bom));
+        Tenant tenant = tenantService.getDefaultTenant();
+        inTenant(() -> transactions.execute(tx -> {
+            jdbc.update("update cbom_components set oid = '2.16.840.1.101.3.4.4.2' where source_bom_id = ?::uuid and name = 'RSA-2048'", bom);
+            return null;
+        }));
+        inTenant(() -> transactions.execute(tx -> ingestion.reevaluate(tenant, boms.findById(UUID.fromString(bom)).orElseThrow())));
+        assertEquals(1, openFindings(bom), "a contradiction is not a fix");
+        Map<String, Object> readiness = readinessOf(bom);
+        assertEquals("INSUFFICIENT_EVIDENCE", readiness.get("state"));
+        assertTrue(readiness.get("blockers").toString().contains("CONFLICTING_ALGORITHM_EVIDENCE"), readiness.toString());
+    }
+
+    private String pushSingle(String algorithm, String primitive) throws Exception {
+        String document = "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\",\"serialNumber\":\"urn:uuid:" + UUID.randomUUID()
+                + "\",\"version\":1,\"metadata\":{\"component\":{\"type\":\"application\",\"name\":\"single-" + UUID.randomUUID()
+                + "\",\"bom-ref\":\"app\"}},\"components\":[" + alg(algorithm, primitive)
+                + "],\"dependencies\":[{\"ref\":\"app\",\"dependsOn\":[\"" + algorithm + "\"]}]}";
+        return json(mockMvc.perform(asPlatformOwner(authedPost("/api/bom/ingest?bomType=CBOM")).contentType("application/json")
+                .content(document)).andExpect(status().is2xxSuccessful()).andReturn()).path("bomId").asText();
+    }
+
+    private Map<String, Object> readinessOf(String bom) {
+        return inTenant(() -> jdbc.queryForMap("select r.state, r.blockers::text as blockers from cbom_application_readiness r"
+                + " join bom_ingestion_records b on b.asset_id = r.asset_id where b.id = ?::uuid", bom));
+    }
+
+    private int openFindings(String bom) {
+        return inTenant(() -> jdbc.queryForObject("select count(*) from cbom_risk_findings r join cbom_components c"
+                + " on c.id = r.cbom_component_id where c.source_bom_id = ?::uuid and r.status = 'OPEN'"
+                + " and r.rule_id = 'CBOM-QUANTUM-VULNERABLE'", Integer.class, bom));
     }
 
     private static String alg(String name, String primitive) {

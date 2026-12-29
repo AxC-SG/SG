@@ -2,6 +2,8 @@ package com.prototype.vulnwatch.service.cbom;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.prototype.vulnwatch.domain.CbomAssetType;
+import com.prototype.vulnwatch.domain.CbomComponent;
 import com.prototype.vulnwatch.domain.CbomCryptoFunctionClass;
 import com.prototype.vulnwatch.domain.CbomQuantumClass;
 import com.prototype.vulnwatch.domain.Tenant;
@@ -13,6 +15,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -32,6 +35,7 @@ import org.springframework.transaction.annotation.Transactional;
  *       post-quantum alternative in that function: {@code QUANTUM_VULNERABLE};</li>
  *   <li>classically weak algorithms without quantum-vulnerable assets: {@code CLASSICALLY_WEAK};</li>
  *   <li>quantum-vulnerable algorithms whose functions already have an alternative: {@code IN_TRANSITION};</li>
+ *   <li>otherwise decided, but with a post-quantum algorithm the policy profile does not accept: {@code IN_TRANSITION};</li>
  *   <li>incomplete evidence: {@code INSUFFICIENT_EVIDENCE}; otherwise {@code PQC_READY}.</li>
  * </ul>
  * Confidence weighs completeness (share of classified assets the classifier decided), freshness (newest CBOM
@@ -48,6 +52,19 @@ public class CbomApplicationReadinessService {
     private static final int NAMES_SHOWN = 5;
     private static final Set<String> HIGH_SENSITIVITY = Set.of("high", "critical", "confidential", "secret", "restricted", "top-secret");
 
+    /**
+     * What the policy profile and the identity checks say about the algorithms an application uses: those the profile
+     * does not accept, those the CBOM describes too loosely to decide, and those whose fields contradict each other.
+     */
+    public record AlgorithmReview(List<String> excluded, List<String> gaps, List<String> conflicts) {
+        static final AlgorithmReview NONE = new AlgorithmReview(List.of(), List.of(), List.of());
+        public AlgorithmReview {
+            excluded = List.copyOf(excluded);
+            gaps = List.copyOf(gaps);
+            conflicts = List.copyOf(conflicts);
+        }
+    }
+
     /** What the CBOMs of one application say, gathered before the pure decision. */
     public record Evidence(List<UUID> sourceBomIds, Instant newestCbomAt,
                            Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> counts,
@@ -58,12 +75,27 @@ public class CbomApplicationReadinessService {
                            List<CryptoLibraryCatalogService.Assessment> unassessedSbomLibraries,
                            int capabilityOnlyAssets,
                            Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> notUsed,
-                           int preStandardAssets, List<String> unknownNames) {
+                           int preStandardAssets, List<String> unknownNames, AlgorithmReview algorithms) {
         public Evidence {
+            algorithms = algorithms == null ? AlgorithmReview.NONE : algorithms;
             notUsed = notUsed == null ? Map.of() : notUsed;
             unknownNames = unknownNames == null ? List.of() : List.copyOf(unknownNames);
             cbomLibraries = cbomLibraries == null ? List.of() : List.copyOf(cbomLibraries);
             unassessedSbomLibraries = unassessedSbomLibraries == null ? List.of() : List.copyOf(unassessedSbomLibraries);
+        }
+        public Evidence(List<UUID> sourceBomIds, Instant newestCbomAt,
+                        Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> counts,
+                        boolean sensitiveMaterial, Integer dataSecrecyYears,
+                        List<CryptoLibraryCatalogService.Assessment> sbomLibraries,
+                        Set<String> cbomLibraryKeys, LocalDate nextDeadline,
+                        List<CryptoLibraryCatalogService.Assessment> cbomLibraries,
+                        List<CryptoLibraryCatalogService.Assessment> unassessedSbomLibraries,
+                        int capabilityOnlyAssets,
+                        Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> notUsed,
+                        int preStandardAssets, List<String> unknownNames) {
+            this(sourceBomIds, newestCbomAt, counts, sensitiveMaterial, dataSecrecyYears, sbomLibraries, cbomLibraryKeys,
+                    nextDeadline, cbomLibraries, unassessedSbomLibraries, capabilityOnlyAssets, notUsed, preStandardAssets,
+                    unknownNames, AlgorithmReview.NONE);
         }
         public Evidence(List<UUID> sourceBomIds, Instant newestCbomAt,
                         Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> counts,
@@ -84,7 +116,7 @@ public class CbomApplicationReadinessService {
                         List<CryptoLibraryCatalogService.Assessment> unassessedSbomLibraries,
                         int capabilityOnlyAssets) {
             this(sourceBomIds, newestCbomAt, counts, sensitiveMaterial, dataSecrecyYears, sbomLibraries, cbomLibraryKeys,
-                    nextDeadline, cbomLibraries, unassessedSbomLibraries, capabilityOnlyAssets, Map.of(), 0, List.of());
+                    nextDeadline, cbomLibraries, unassessedSbomLibraries, capabilityOnlyAssets, Map.of(), 0, List.of(), AlgorithmReview.NONE);
         }
         public Evidence(List<UUID> sourceBomIds, Instant newestCbomAt,
                         Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> counts,
@@ -118,6 +150,11 @@ public class CbomApplicationReadinessService {
     private final ObjectMapper mapper;
     private final PqcPolicyProfileService profiles;
     private final CryptoLibraryCatalogService libraries;
+    private CbomRulePackageService rulePackages;
+
+    /** The tenant's rule package holds the identity table and the profile eligibility; without one the baseline applies. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRulePackages(CbomRulePackageService value) { rulePackages = value; }
 
     public CbomApplicationReadinessService(JdbcTemplate jdbc, ObjectMapper mapper, PqcPolicyProfileService profiles,
                                            CryptoLibraryCatalogService libraries) {
@@ -189,14 +226,14 @@ public class CbomApplicationReadinessService {
 
     private Readiness recompute(Tenant tenant, UUID assetId, PqcPolicyProfileService.Selection selection,
                                 List<CryptoLibraryCatalogService.Entry> catalog, List<CryptoLibraryCatalogService.Override> overrides) {
-        Evidence evidence = gather(tenant, assetId, catalog, overrides);
+        Evidence evidence = gather(tenant, assetId, catalog, overrides, selection.profileId());
         Readiness readiness = decide(evidence, selection.effective(), selection.maxEvidenceAgeDays(), Instant.now());
         write(tenant, assetId, evidence, readiness, selection);
         return readiness;
     }
 
     Evidence gather(Tenant tenant, UUID assetId, List<CryptoLibraryCatalogService.Entry> catalog,
-                    List<CryptoLibraryCatalogService.Override> overrides) {
+                    List<CryptoLibraryCatalogService.Override> overrides, String profileId) {
         List<UUID> boms = new ArrayList<>();
         Instant[] newest = {null};
         jdbc.query("""
@@ -218,6 +255,7 @@ public class CbomApplicationReadinessService {
         Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> notUsed = new EnumMap<>(CbomCryptoFunctionClass.class);
         int preStandard = 0;
         List<String> unknownNames = List.of();
+        AlgorithmReview algorithms = AlgorithmReview.NONE;
         if (!boms.isEmpty()) {
             UUID[] ids = boms.toArray(new UUID[0]);
             jdbc.query("""
@@ -265,6 +303,7 @@ public class CbomApplicationReadinessService {
                      where tenant_id = ? and active and source_bom_id = any (?) and quantum_class = 'UNKNOWN' and asset_type <> 'LIBRARY'
                      order by name
                     """, String.class, tenant.getId(), ids);
+            algorithms = reviewAlgorithms(tenant, ids, profileId);
             jdbc.query("""
                     select library_purl, name, library_version, id from cbom_components
                      where tenant_id = ? and active and source_bom_id = any (?) and asset_type = 'LIBRARY'
@@ -312,7 +351,58 @@ public class CbomApplicationReadinessService {
                 rs -> rs.next() ? (Integer) rs.getObject(1) : null, tenant.getId(), assetId);
         return new Evidence(List.copyOf(boms), newest[0], counts, sensitive[0], secrecy, List.copyOf(sbom),
                 Set.copyOf(cbomLibraryKeys), deadline[0], List.copyOf(declaredLibraries.values()), List.copyOf(unassessed.values()),
-                capabilityOnly, notUsed, preStandard, unknownNames);
+                capabilityOnly, notUsed, preStandard, unknownNames, algorithms);
+    }
+
+    /**
+     * Resolves the algorithms the application uses once more, for what their stored class does not say. What a library
+     * merely offers and the halves of a hybrid are not uses. A protocol is read through its cipher-suite key exchange;
+     * the algorithms it references are components of their own.
+     */
+    private AlgorithmReview reviewAlgorithms(Tenant tenant, UUID[] boms, String profileId) {
+        CbomRulePackageRegistry.RulePackage rules = (rulePackages == null ? CbomRiskEngine.baseline() : rulePackages.context(tenant)).rulePackage();
+        List<CbomComponent> used = jdbc.query("""
+                select c.name, c.oid, c.algorithm_family, c.parameter_set_identifier, c.asset_type, c.cipher_suites from cbom_components c
+                 where c.tenant_id = ? and c.active and c.source_bom_id = any (?) and c.asset_type in ('ALGORITHM', 'PROTOCOL')
+                   and c.quantum_class in ('PQC', 'HYBRID', 'UNKNOWN')
+                   and not exists (select 1 from cbom_relationships r where r.tenant_id = c.tenant_id
+                        and r.source_bom_id = c.source_bom_id and r.target_type = 'COMPONENT' and r.target_id = c.id
+                        and r.relationship_type in (?, ?))
+                 order by c.name, c.id
+                """, (rs, row) -> {
+            CbomComponent component = new CbomComponent();
+            component.setName(rs.getString(1));
+            component.setOid(rs.getString(2));
+            component.setAlgorithmFamily(rs.getString(3));
+            component.setParameterSetIdentifier(rs.getString(4));
+            component.setAssetType(CbomAssetType.valueOf(rs.getString(5)));
+            component.setCipherSuites(rs.getString(6));
+            return component;
+        }, tenant.getId(), boms, CbomRelationshipExtractor.LIBRARY_CAPABILITY, CbomRelationshipExtractor.HYBRID_PART);
+        return review(used, rules.identity(), rules.eligibility(), profileId);
+    }
+
+    static AlgorithmReview review(List<CbomComponent> used, CbomAlgorithmIdentity table, CbomPqcEligibility eligibility, String profileId) {
+        Set<String> excluded = new LinkedHashSet<>(), gaps = new LinkedHashSet<>(), conflicts = new LinkedHashSet<>();
+        for (CbomComponent component : used) {
+            List<CbomAlgorithmIdentity.Identity> identities = new ArrayList<>();
+            if (component.getAssetType() == CbomAssetType.PROTOCOL) {
+                CbomQuantumClassifier.suiteKeyExchanges(component.getCipherSuites())
+                        .forEach(name -> table.resolveName(name).ifPresent(identities::add));
+            } else {
+                table.conflict(component).ifPresent(conflict -> conflicts.add(component.getName() + ": " + conflict));
+                table.resolve(component).ifPresent(identities::add);
+            }
+            for (CbomAlgorithmIdentity.Identity identity : identities) {
+                // Drafts such as Kyber have a blocker of their own.
+                if (identity.family().contains("pre-standard")) continue;
+                CbomPqcEligibility.Decision decision = eligibility.decide(profileId, identity);
+                String text = component.getName() + ": " + decision.reason();
+                if (decision.verdict() == CbomPqcEligibility.Verdict.EXCLUDED) excluded.add(text);
+                else if (decision.verdict() == CbomPqcEligibility.Verdict.GAP) gaps.add(text);
+            }
+        }
+        return new AlgorithmReview(List.copyOf(excluded), List.copyOf(gaps), List.copyOf(conflicts));
     }
 
     /** The pure decision over gathered evidence. */
@@ -385,6 +475,8 @@ public class CbomApplicationReadinessService {
                     + " of " + total + " cryptographic assets have unknown classifications" + (evidence.unknownNames().isEmpty() ? ""
                     : " (" + names(evidence.unknownNames()) + ")") + "; readiness cannot be confirmed."));
         }
+        for (String conflict : evidence.algorithms().conflicts()) blockers.add(new Blocker("CONFLICTING_ALGORITHM_EVIDENCE", conflict + "."));
+        for (String gap : evidence.algorithms().gaps()) blockers.add(new Blocker("ALGORITHM_ELIGIBILITY_UNKNOWN", gap + "."));
         if (total > 0 && evidence.capabilityOnlyAssets() >= total) {
             blockers.add(new Blocker("CAPABILITY_ONLY_EVIDENCE", "The CBOM lists only algorithms its libraries can provide; "
                     + "it does not show which of them the application uses."));
@@ -419,6 +511,8 @@ public class CbomApplicationReadinessService {
                     + " from before the final NIST standards (Kyber, Dilithium or SPHINCS+) to move to ML-KEM, ML-DSA or SLH-DSA."));
             if (state == State.PQC_READY) state = State.IN_TRANSITION;
         }
+        for (String algorithm : evidence.algorithms().excluded()) blockers.add(new Blocker("ALGORITHM_NOT_ACCEPTED", algorithm + "."));
+        if (state == State.PQC_READY && !evidence.algorithms().excluded().isEmpty()) state = State.IN_TRANSITION;
         int confidence = (int) Math.round(0.5 * completeness + 30 * freshness + 0.2 * coverage);
         boolean hndl = ke > 0 && (evidence.sensitiveMaterial()
                 || (evidence.dataSecrecyYears() != null && evidence.dataSecrecyYears() >= profile.hndlSecrecyYears()));
