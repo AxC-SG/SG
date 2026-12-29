@@ -1,0 +1,20 @@
+{
+  "profileId": "NIST-IR-8547",
+  "version": 1,
+  "name": "NIST IR 8547",
+  "citationUrl": "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf",
+  "description": "NIST transition to post-quantum cryptography standards: quantum-vulnerable algorithms deprecated after 2030 and disallowed after 2035.",
+  "deadlines": {
+    "SIGNATURE": {
+      "disallowAfter": "2035-12-31",
+      "deprecateAfter": "2030-12-31"
+    },
+    "KEY_ESTABLISHMENT": {
+      "disallowAfter": "2035-12-31",
+      "deprecateAfter": "2030-12-31"
+    }
+  },
+  "minimumClassicalBits": 2048,
+  "hndlSecrecyYears": 10,
+  "custom": false
+}

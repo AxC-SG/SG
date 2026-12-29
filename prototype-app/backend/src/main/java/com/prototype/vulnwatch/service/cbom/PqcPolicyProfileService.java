@@ -18,12 +18,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * PQC policy profiles (plan B6): the platform catalog ({@code platform.pqc_policy_profiles}) and each
- * tenant's selection with tighten-only overrides ({@code cbom_policy_selection}).
+ * PQC policy profiles (plan B6): the versioned profiles shipped with the release ({@link CbomPolicyCatalog}) and
+ * each tenant's selection with tighten-only overrides ({@code cbom_policy_selection}).
  *
  * <p>A tenant with no selection follows {@link #DEFAULT_PROFILE}. Overrides may only make a profile
  * stricter: earlier dates, a larger minimum key size or a shorter secrecy threshold. Anything looser
- * is rejected with every problem named.
+ * is rejected with every problem named. A later profile version may be stricter than a stored override, so the
+ * stricter value of the two always applies.
  */
 @Service
 public class PqcPolicyProfileService {
@@ -65,24 +66,19 @@ public class PqcPolicyProfileService {
     }
 
     private final JdbcTemplate jdbc;
+    private final CbomPolicyCatalog catalog;
     private final ObjectMapper mapper;
 
-    public PqcPolicyProfileService(JdbcTemplate jdbc, ObjectMapper mapper) {
+    public PqcPolicyProfileService(JdbcTemplate jdbc, CbomPolicyCatalog catalog, ObjectMapper mapper) {
         this.jdbc = jdbc;
+        this.catalog = catalog;
         this.mapper = mapper;
     }
 
-    public List<Profile> profiles() {
-        return jdbc.query("""
-                select profile_id, name, profile_version, citation_url, description, deadlines::text,
-                       minimum_classical_bits, hndl_secrecy_years, custom
-                  from platform.pqc_policy_profiles order by custom, profile_id
-                """, (rs, row) -> new Profile(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getString(4), rs.getString(5),
-                parseDeadlines(rs.getString(6)), rs.getInt(7), rs.getInt(8), rs.getBoolean(9)));
-    }
+    public List<Profile> profiles() { return catalog.profiles(); }
 
     public Optional<Profile> profile(String id) {
-        return profiles().stream().filter(profile -> profile.id().equals(id)).findFirst();
+        return Optional.ofNullable(catalog.profile(id));
     }
 
     /** The tenant's selection; a tenant that never chose follows the default profile without overrides. */
@@ -184,20 +180,26 @@ public class PqcPolicyProfileService {
         overrides.deadlines().forEach((function, wanted) -> {
             if (wanted == null) return;
             Deadline base = deadlines.get(function);
-            deadlines.put(function, new Deadline(
-                    wanted.deprecateAfter() != null ? wanted.deprecateAfter() : base == null ? null : base.deprecateAfter(),
-                    wanted.disallowAfter() != null ? wanted.disallowAfter() : base == null ? null : base.disallowAfter()));
+            deadlines.put(function, base == null ? wanted : new Deadline(
+                    earlier(wanted.deprecateAfter(), base.deprecateAfter()), earlier(wanted.disallowAfter(), base.disallowAfter())));
         });
         return new Profile(profile.id(), profile.name(), profile.version(), profile.citationUrl(), profile.description(),
                 Map.copyOf(deadlines),
-                overrides.minimumClassicalBits() == null ? profile.minimumClassicalBits() : overrides.minimumClassicalBits(),
-                overrides.hndlSecrecyYears() == null ? profile.hndlSecrecyYears() : overrides.hndlSecrecyYears(),
+                overrides.minimumClassicalBits() == null ? profile.minimumClassicalBits()
+                        : Math.max(profile.minimumClassicalBits(), overrides.minimumClassicalBits()),
+                overrides.hndlSecrecyYears() == null ? profile.hndlSecrecyYears()
+                        : Math.min(profile.hndlSecrecyYears(), overrides.hndlSecrecyYears()),
                 profile.custom());
     }
 
     private Profile defaultProfile() {
         return profile(DEFAULT_PROFILE).orElseThrow(() ->
-                new IllegalStateException("The default PQC policy profile " + DEFAULT_PROFILE + " is not seeded"));
+                new IllegalStateException("The default PQC policy profile " + DEFAULT_PROFILE + " is missing"));
+    }
+
+    private static LocalDate earlier(LocalDate wanted, LocalDate base) {
+        if (wanted == null || base == null) return wanted == null ? base : wanted;
+        return wanted.isBefore(base) ? wanted : base;
     }
 
     private static boolean later(LocalDate wanted, LocalDate base) {

@@ -42,7 +42,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * suppression workflow; the mirror never creates or extends a suppression. A finding
  * the latest evaluation no longer reports, or whose document was withdrawn, is auto-closed.
  * Closing for a withdrawn document is not a remediation claim, which is why it is never
- * RESOLVED. A finding that an analyst closed in the findings list reopens only when a newer
+ * RESOLVED. A finding whose rule the tenant switched off, or the platform paused, is deferred with the rule's ID and is
+ * restored, or closed if the risk is gone, when the rule runs again. A finding that an analyst closed in the findings list reopens only when a newer
  * ingest observes it again.
  */
 @Service
@@ -70,6 +71,11 @@ public class CbomFindingMirrorService implements com.prototype.vulnwatch.service
 
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     public void setAssessmentRuns(CbomAssessmentRunRepository value){this.assessmentRuns=value;}
+
+    private CbomRulePauseService rulePauses;
+
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    public void setRulePauses(CbomRulePauseService value){this.rulePauses=value;}
 
     public CbomFindingMirrorService(
             CbomRiskFindingRepository cbomFindings,
@@ -161,7 +167,19 @@ public class CbomFindingMirrorService implements com.prototype.vulnwatch.service
             // history, but only the canonical workflow may change suppression state.
             return false;
         }
-        if (existing.getStatus() != FindingStatus.OPEN) {
+        boolean live = asset.isActive() && source.getEvidenceState() != BomEvidenceState.WITHDRAWN;
+        if (live && source.getStatus() == CbomFindingStatus.RULE_OFF) {
+            // Only an open finding is deferred; one a person deferred, accepted or closed is theirs.
+            if (existing.getStatus() != FindingStatus.OPEN) {
+                return false;
+            }
+            boolean paused = rulePauses != null && rulePauses.pausedRuleIds().contains(source.getRuleId());
+            suppressionMutations.deferForPolicy(existing, source.getRuleId(),
+                    paused ? "Crypto rule paused by the platform" : "Crypto rule switched off by an admin", "cbom-rules");
+            findings.save(existing);
+            return true;
+        }
+        if (existing.getStatus() != FindingStatus.OPEN && !deferredByRule(existing)) {
             return false;
         }
         boolean reported = source.getStatus() == CbomFindingStatus.RESOLVED;
@@ -192,8 +210,24 @@ public class CbomFindingMirrorService implements com.prototype.vulnwatch.service
         return finding;
     }
 
+    private static boolean deferredByRule(Finding finding) {
+        return finding.getStatus() == FindingStatus.SUPPRESSED && finding.getSuppressedByPolicyId() != null;
+    }
+
     private boolean openOrRefresh(Tenant tenant, CbomRiskFinding source, Finding existing, Instant now) {
         Instant observedAt = source.getLastSeenAt() == null ? now : source.getLastSeenAt();
+        if (deferredByRule(existing)) {
+            suppressionMutations.reopen(existing, "cbom-rules", "POLICY_TURNED_ON", "Finding reopened because its rule runs again");
+            // Time while the rule was off does not count against the owner.
+            if (!existing.isDueAtManual()) {
+                existing.setSlaStartedAt(now);
+                existing.setDueAt(null);
+            }
+            workflow.markObserved(existing, observedAt, null);
+            apply(tenant, existing, source, now);
+            existing.touch();
+            return true;
+        }
         String previousSeverity = existing.getSeverityOverride();
         boolean observedAgain = existing.getLastObservedAt() == null || observedAt.isAfter(existing.getLastObservedAt());
         boolean suppressionActive = existing.getStatus() == FindingStatus.SUPPRESSED

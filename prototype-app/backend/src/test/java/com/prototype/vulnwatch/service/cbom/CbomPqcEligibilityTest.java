@@ -29,7 +29,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 class CbomPqcEligibilityTest {
 
     private static final Instant NOW = Instant.parse("2026-12-28T00:00:00Z");
-    private static final CbomRulePackageRegistry REGISTRY = new CbomRulePackageRegistry(new ObjectMapper(), "classpath:cbom-rules/index.json", "");
+    private static final CbomRulePackageRegistry REGISTRY = new CbomRulePackageRegistry(new ObjectMapper(), "classpath:cbom-rules/index.json");
     private static final CbomRulePackageRegistry.RulePackage RULES = REGISTRY.find("scoutgrid-baseline", "2.2.0").orElseThrow();
     private static final String NIST = "NIST-IR-8547", CNSA = "CNSA-2.0";
 

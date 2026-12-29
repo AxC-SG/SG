@@ -76,7 +76,8 @@ public class FindingExceptionPolicyService {
 
     private void check(Finding finding, FindingExceptionType type, Instant until, SuppressionMutationSource source,
                        String compensatingControl, boolean controlKnown, boolean gateOnly) {
-        if (source == SuppressionMutationSource.LEGACY_V11_CUTOVER) {
+        // Turning a policy off is a decision about the policy, not a request to except one finding.
+        if (source == SuppressionMutationSource.LEGACY_V11_CUTOVER || source == SuppressionMutationSource.POLICY_DISABLED) {
             return;
         }
         FindingExceptionType effective = type == null ? FindingExceptionType.DEFERRED : type;
@@ -113,9 +114,7 @@ public class FindingExceptionPolicyService {
                 && (compensatingControl == null || compensatingControl.isBlank())) {
             throw new IllegalArgumentException("An accepted risk requires a compensating control");
         }
-        // Turning a policy off is a decision about the policy, not a request to except one finding.
-        boolean copy = !crypto && (source == SuppressionMutationSource.SYSTEM_COPY
-                || source == SuppressionMutationSource.POLICY_DISABLED);
+        boolean copy = !crypto && source == SuppressionMutationSource.SYSTEM_COPY;
         if (policy.requestRequired() && source != SuppressionMutationSource.APPROVED_REQUEST && !copy) {
             if (crypto && isCriticalOrUnknown(severity)) {
                 denyCrypto("CRITICAL_REQUIRES_APPROVAL",

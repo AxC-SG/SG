@@ -75,6 +75,14 @@ regexTarget = "match"
 regexes = ['''-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[^"]*"\s*\+|\\n[A-Za-z!]{1,8}\\n-----END)''']
 
 [[allowlists]]
+description = "Public crypto library identifiers in the versioned library catalog files"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^prototype-app/backend/src/main/resources/cbom-policy/library-catalog/\d+\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"libraryKey":\s*"[a-z0-9][a-z0-9.-]*",?\s*$''']
+
+[[allowlists]]
 description = "AI Grid control objective IDs (public rule labels) in the generated rule versions migration"
 targetRules = ["generic-api-key"]
 condition = "AND"

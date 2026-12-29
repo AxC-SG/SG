@@ -206,16 +206,18 @@ class CbomOperationsTest {
                 fresh = bom(BomType.CBOM), sbom = bom(BomType.SBOM);
         when(boms.findByTenant_IdAndStatus(tenant.getId(), BomStatus.ACTIVE)).thenReturn(List.of(assessed, queued, running, fresh, sbom));
         when(packages.effective(tenant)).thenReturn(new CbomRulePackageService.EffectivePackage("scoutgrid-baseline", "1.0.0", "sha256:rules", "1.0", "{}"));
-        when(runs.findAssessedBomIds(tenant.getId(), "sha256:rules", "1.0")).thenReturn(Set.of(assessed.getId()));
+        CbomPolicySnapshotService policy = mock(CbomPolicySnapshotService.class);
+        when(policy.current(tenant)).thenReturn(new CbomPolicySnapshotService.Snapshot("1.0.0", "NIST-IR-8547", 1, 1, "{}"));
+        when(runs.findAssessedBomIds(tenant.getId(), "sha256:rules", "1.0", "NIST-IR-8547", 1)).thenReturn(Set.of(assessed.getId()));
         when(jobs.assetIdentifiersByTypeAndStatus(any(), any(), eq(IngestionJobService.STATUS_QUEUED))).thenReturn(Set.of(queued.getId().toString()));
         when(jobs.assetIdentifiersByTypeAndStatus(any(), any(), eq(IngestionJobService.STATUS_RUNNING))).thenReturn(Set.of(running.getId().toString()));
         when(jobs.enqueueCbomAssessmentJob(eq(tenant), any(), any()))
                 .thenReturn(new IngestionJobAcceptedResponse(UUID.randomUUID(), "QUEUED", "queued", false, null));
-        CbomReassessmentEnqueuer enqueuer = new CbomReassessmentEnqueuer(boms, runs, packages, jobs, schemas, transactions, metrics);
+        CbomReassessmentEnqueuer enqueuer = new CbomReassessmentEnqueuer(boms, runs, packages, policy, jobs, schemas, transactions, metrics);
 
-        assertThat(enqueuer.enqueue(tenant, "cbom-rule-rollout", 10)).isEqualTo(1);
+        assertThat(enqueuer.enqueue(tenant, "cbom-policy-refresh", 10)).isEqualTo(1);
 
-        verify(jobs, times(1)).enqueueCbomAssessmentJob(tenant, fresh.getId(), "cbom-rule-rollout");
+        verify(jobs, times(1)).enqueueCbomAssessmentJob(tenant, fresh.getId(), "cbom-policy-refresh");
         verify(jobs, never()).enqueueCbomAssessmentJob(eq(tenant), eq(assessed.getId()), any());
         verify(jobs, never()).enqueueCbomAssessmentJob(eq(tenant), eq(queued.getId()), any());
         verify(jobs, never()).enqueueCbomAssessmentJob(eq(tenant), eq(running.getId()), any());

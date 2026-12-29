@@ -285,6 +285,16 @@ for (const theme of themes) {
   await settle(pp);
   check(tag('clear filters restores 6'), await pp.getByText('6 of 6 policies').isVisible());
 
+  check(tag('crypto rules show which are paused'), await pp.getByText('1 of 2 paused').isVisible());
+  await pp.getByRole('button', { name: 'Pause Weak cryptographic algorithm' }).click();
+  const pauseRule = pp.getByRole('dialog').getByRole('button', { name: 'Pause rule' });
+  check(tag('pausing a crypto rule needs a reason'), await pauseRule.isDisabled());
+  await pp.getByRole('dialog').getByLabel('Reason').fill('Wrong findings');
+  await pauseRule.click();
+  await settle(pp);
+  const rulePauses = calls(preq, '/platform/cbom/rules/CBOM-WEAK-ALGORITHM/pause', 'POST').length;
+  check(tag('pause sends one request for the crypto rule'), rulePauses === 1, `${rulePauses} requests`);
+
   await pp.getByRole('link', { name: 'Open policy: Unrestricted agent tool permissions', exact: true }).click();
   await pp.waitForURL(new RegExp(`/platform/ai-policies/${PRIMARY_PLATFORM_POLICY_ID}`));
   check(tag('open policy navigates to platform detail'), new URL(pp.url()).pathname === `/platform/ai-policies/${PRIMARY_PLATFORM_POLICY_ID}`, here(pp));

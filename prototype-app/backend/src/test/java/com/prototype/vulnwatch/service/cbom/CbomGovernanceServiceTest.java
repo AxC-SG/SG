@@ -32,14 +32,14 @@ class CbomGovernanceServiceTest {
     @BeforeEach void setUp(){
         tenant=new Tenant();tenant.setId(UUID.randomUUID());
         service=new CbomGovernanceService(configs,components,findings,assessments,actors,audit,new ObjectMapper());
-        var registry=new CbomRulePackageRegistry(new ObjectMapper(),"classpath:cbom-rules/index.json","");
+        var registry=new CbomRulePackageRegistry(new ObjectMapper(),"classpath:cbom-rules/index.json");
         service.setRulePackages(registry,new CbomRulePackageService(configs,registry),lifecycle);
     }
 
     @Test void previewsChangesWithinSafetyBoundsWithoutPersisting(){
         CbomComponent weak=component("RSA",1024);CbomComponent strong=component("RSA",4096);
         when(components.findByTenant_IdAndActiveTrueOrderByNameAsc(tenant.getId())).thenReturn(List.of(weak,strong));
-        var preview=service.preview(tenant,new RuleConfigurationRequest("FOLLOW_LATEST",null,
+        var preview=service.preview(tenant,new RuleConfigurationRequest(
                 Map.of("minimumRsaBits",3072),List.of(),"raise baseline"));
         assertThat(preview.projectedWeakKeyFindings()).isEqualTo(1);
         assertThat(preview.currentWeakKeyFindings()).isEqualTo(1);
@@ -47,7 +47,7 @@ class CbomGovernanceServiceTest {
     }
 
     @Test void rejectsParametersOutsideApplicationSafetyBounds(){
-        assertThatThrownBy(()->service.preview(tenant,new RuleConfigurationRequest("FOLLOW_LATEST",null,
+        assertThatThrownBy(()->service.preview(tenant,new RuleConfigurationRequest(
                 Map.of("minimumRsaBits",512),List.of(),"unsafe"))).isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("safety bounds");
     }
@@ -55,7 +55,7 @@ class CbomGovernanceServiceTest {
     @Test void onlyDirectTenantAdministratorCanActivateConfiguration(){
         when(actors.currentActor()).thenReturn(new RequestActor("support",false,tenant.getId(),"Tenant",
                 Set.of("PLATFORM_OWNER"),TenantAccessMode.SUPPORT_WRITE_ENABLED,UUID.randomUUID(),null));
-        assertThatThrownBy(()->service.update(tenant,new RuleConfigurationRequest("FOLLOW_LATEST",null,Map.of(),List.of(),"change")))
+        assertThatThrownBy(()->service.update(tenant,new RuleConfigurationRequest(Map.of(),List.of(),"change")))
                 .isInstanceOf(SecurityException.class);
     }
 
@@ -66,14 +66,14 @@ class CbomGovernanceServiceTest {
     @Test void previewCountsWhatTheEngineWillRaiseUnderTheProposedThresholds(){
         CbomComponent rsa2048=component("RSA",2048);
         when(components.findByTenant_IdAndActiveTrueOrderByNameAsc(tenant.getId())).thenReturn(List.of(rsa2048));
-        var preview=service.preview(tenant,new RuleConfigurationRequest("FOLLOW_LATEST",null,Map.of("minimumRsaBits",3072),List.of(),"raise baseline"));
+        var preview=service.preview(tenant,new RuleConfigurationRequest(Map.of("minimumRsaBits",3072),List.of(),"raise baseline"));
         assertThat(preview.currentWeakKeyFindings()).isZero();
         assertThat(preview.projectedWeakKeyFindings()).isEqualTo(1);
         assertThat(preview.changedParameters()).containsEntry("minimumRsaBits",java.util.Arrays.asList(2048,3072));
     }
 
     @Test void tenantParametersOverlayPackageDefaultsWithinBounds(){
-        var registry=new CbomRulePackageRegistry(new ObjectMapper(),"classpath:cbom-rules/index.json","");
+        var registry=new CbomRulePackageRegistry(new ObjectMapper(),"classpath:cbom-rules/index.json");
         var packages=new CbomRulePackageService(configs,registry);
         assertThat(packages.parameters(tenant)).isEqualTo(CbomRiskEngine.DEFAULTS);
         var stored=new com.prototype.vulnwatch.domain.CbomRuleConfiguration();stored.setTenantId(tenant.getId());
@@ -102,24 +102,38 @@ class CbomGovernanceServiceTest {
         assertThat(rules).allSatisfy(r->{assertThat(r.title()).isNotBlank();assertThat(r.category()).isNotBlank();});
     }
 
-    @Test void previewRejectsDisablingMandatoryOrUnknownRules(){
-        assertThatThrownBy(()->service.preview(tenant,new RuleConfigurationRequest("FOLLOW_LATEST",null,Map.of(),
-                List.of("CBOM-WEAK-KEY"),"off"))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("cannot be disabled");
-        assertThatThrownBy(()->service.preview(tenant,new RuleConfigurationRequest("FOLLOW_LATEST",null,Map.of(),
+    @Test void previewSaysWhatSwitchingRulesWillDefer(){
+        var stored=new com.prototype.vulnwatch.domain.CbomRuleConfiguration();stored.setTenantId(tenant.getId());
+        stored.setDisabledRuleIds(new String[]{"CBOM-MISSING-USAGE"});
+        when(configs.findById(tenant.getId())).thenReturn(Optional.of(stored));
+        var canonical=org.mockito.Mockito.mock(com.prototype.vulnwatch.repo.FindingRepository.class);
+        when(canonical.countOpenCryptoFindingsOfRules(tenant,List.of("CBOM-WEAK-KEY"))).thenReturn(4L);
+        service.setCanonicalFindings(canonical);
+        var preview=service.preview(tenant,new RuleConfigurationRequest(Map.of(),List.of("CBOM-WEAK-KEY"),"off"));
+        assertThat(preview.rulesTurnedOff()).containsExactly("CBOM-WEAK-KEY");
+        assertThat(preview.rulesTurnedOn()).containsExactly("CBOM-MISSING-USAGE");
+        assertThat(preview.findingsToDefer()).isEqualTo(4);
+        var unchanged=service.preview(tenant,new RuleConfigurationRequest(Map.of(),null,"thresholds only"));
+        assertThat(unchanged.rulesTurnedOff()).isEmpty();
+        assertThat(unchanged.rulesTurnedOn()).isEmpty();
+    }
+
+    @Test void previewRejectsUnknownRules(){
+        assertThatThrownBy(()->service.preview(tenant,new RuleConfigurationRequest(Map.of(),
                 List.of("CBOM-NOPE"),"off"))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Unknown rule");
     }
 
-    @Test void storedDisabledRulesShowAsOffAndOnlyOptionalOnesReachTheRuleContext(){
+    @Test void storedDisabledRulesShowAsOffAndReachTheRuleContext(){
         var stored=new com.prototype.vulnwatch.domain.CbomRuleConfiguration();stored.setTenantId(tenant.getId());
-        stored.setDisabledRuleIds(new String[]{"CBOM-MISSING-USAGE","CBOM-WEAK-KEY"});
+        stored.setDisabledRuleIds(new String[]{"CBOM-MISSING-USAGE","CBOM-WEAK-KEY","CBOM-RETIRED-RULE"});
         when(configs.findById(tenant.getId())).thenReturn(Optional.of(stored));
         when(findings.countOpenByRule(tenant.getId())).thenReturn(List.of());
         var config=service.configuration(tenant);
-        assertThat(config.disabledRuleIds()).containsExactly("CBOM-MISSING-USAGE","CBOM-WEAK-KEY");
-        assertThat(config.rules()).filteredOn(r->!r.enabled()).extracting(r->r.id()).containsExactly("CBOM-MISSING-USAGE");
-        var registry=new CbomRulePackageRegistry(new ObjectMapper(),"classpath:cbom-rules/index.json","");
+        assertThat(config.disabledRuleIds()).containsExactly("CBOM-MISSING-USAGE","CBOM-WEAK-KEY","CBOM-RETIRED-RULE");
+        assertThat(config.rules()).filteredOn(r->!r.enabled()).extracting(r->r.id()).containsExactlyInAnyOrder("CBOM-MISSING-USAGE","CBOM-WEAK-KEY");
+        var registry=new CbomRulePackageRegistry(new ObjectMapper(),"classpath:cbom-rules/index.json");
         var context=new CbomRulePackageService(configs,registry).context(tenant);
-        assertThat(context.disabledRuleIds()).containsExactly("CBOM-MISSING-USAGE");
-        assertThat(context.runs("CBOM-WEAK-KEY")).isTrue();
+        assertThat(context.disabledRuleIds()).containsExactlyInAnyOrder("CBOM-MISSING-USAGE","CBOM-WEAK-KEY");
+        assertThat(context.runs("CBOM-WEAK-KEY")).isFalse();
     }
 }

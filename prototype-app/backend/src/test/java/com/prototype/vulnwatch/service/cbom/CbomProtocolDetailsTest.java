@@ -19,7 +19,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 class CbomProtocolDetailsTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final CbomRulePackageRegistry REGISTRY = new CbomRulePackageRegistry(MAPPER, "classpath:cbom-rules/index.json", "");
+    private static final CbomRulePackageRegistry REGISTRY = new CbomRulePackageRegistry(MAPPER, "classpath:cbom-rules/index.json");
     private static final CbomRulePackageRegistry.RulePackage RULES = REGISTRY.find("scoutgrid-baseline", "2.3.0").orElseThrow();
     private static final CbomAlgorithmIdentity TABLE = RULES.identity();
 

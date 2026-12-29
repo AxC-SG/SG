@@ -117,6 +117,32 @@ class CbomRiskEngineTest {
     }
 
     @Test
+    void aFindingKeepsItsIdentityWhateverOrderTheRelationshipsAreReadIn() {
+        var g = new CbomQuantumClassifierTest.Graph();
+        CbomComponent tls = g.add(CbomQuantumClassifierTest.protocol("1.3", null));
+        List<CbomComponent> all = new java.util.ArrayList<>(List.of(tls));
+        List<com.prototype.vulnwatch.domain.CbomRelationship> uses = new java.util.ArrayList<>();
+        for (String name : List.of("X25519", "SecP256r1MLKEM768", "ML-KEM-768", "X25519MLKEM768", "secp384r1")) {
+            CbomComponent option = g.add(CbomQuantumClassifierTest.algorithm(name));
+            all.add(option);
+            var edge = new com.prototype.vulnwatch.domain.CbomRelationship();
+            edge.setSourceType("COMPONENT");
+            edge.setSourceId(tls.getId());
+            edge.setTargetType("COMPONENT");
+            edge.setTargetId(option.getId());
+            edge.setRelationshipType(CbomRelationshipExtractor.USES_ALGORITHM);
+            uses.add(edge);
+        }
+        Set<String> fingerprints = new java.util.HashSet<>();
+        for (int rotation = 0; rotation < uses.size(); rotation++) {
+            java.util.Collections.rotate(uses, 1);
+            fingerprints.add(find(engine.evaluate(tls, CbomComponentGraph.of(all, uses), baseline).findings(),
+                    "CBOM-PQC-TRANSITION").getFindingFingerprint());
+        }
+        assertThat(fingerprints).hasSize(1);
+    }
+
+    @Test
     void anAlgorithmALibraryMerelyOffersRaisesNoFindingUntilItIsUsed() {
         CbomComponent offered = algorithm("RSA-2048", null);
         org.springframework.test.util.ReflectionTestUtils.setField(offered, "id", java.util.UUID.randomUUID());
@@ -164,17 +190,17 @@ class CbomRiskEngineTest {
     }
 
     @Test
-    void tenantsCanDisableOptionalRulesButNotMandatoryOnes() {
+    void aTenantCanSwitchAnyRuleOff() {
         CbomComponent env = material("api token", "token");
         env.setStorageLocation("env://API_TOKEN");
         env.setState("compromised");
         var disabled = new CbomRiskEngine.RuleContext(CbomRiskEngine.DEFAULTS, baseline.rulePackage(),
                 Set.of("CBOM-SECRET-ENV-STORAGE", "CBOM-MISSING-USAGE", "CBOM-MATERIAL-COMPROMISED"));
-        // CBOM-MATERIAL-COMPROMISED is mandatory, so the context still runs it.
-        assertThat(engine.evaluate(env, disabled).findings()).extracting(CbomRiskFinding::getRuleId)
-                .containsExactly("CBOM-MATERIAL-COMPROMISED");
+        assertThat(ruleIds(env)).contains("CBOM-MATERIAL-COMPROMISED");
+        assertThat(engine.evaluate(env, disabled).findings()).isEmpty();
         assertThat(disabled.runs("CBOM-SECRET-ENV-STORAGE")).isFalse();
-        assertThat(disabled.runs("CBOM-MATERIAL-COMPROMISED")).isTrue();
+        assertThat(disabled.runs("CBOM-MATERIAL-COMPROMISED")).isFalse();
+        assertThat(disabled.runs("CBOM-WEAK-KEY")).isTrue();
         assertThat(disabled.runs("CBOM-NOT-IN-PACKAGE")).isFalse();
     }
 

@@ -95,7 +95,7 @@ public class CanonicalSuppressionMutationService {
                 previous, FindingStatus.SUPPRESSED, source.name(), effectiveType);
     }
 
-    /** Defers a finding only because its AI policy no longer runs; turning the policy on again restores it. */
+    /** Defers a finding only because its AI policy or crypto rule no longer runs; turning the policy on again restores it. */
     public FindingEvent deferForPolicy(Finding finding, String policyId, String reason, String actor) {
         FindingEvent event = suppress(finding, FindingExceptionType.DEFERRED, reason, null, null, null,
                 SuppressionMutationSource.POLICY_DISABLED, actor);

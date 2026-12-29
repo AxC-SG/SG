@@ -50,35 +50,40 @@ public class CbomGovernanceService {
         this.registry=registry;this.packages=packages;this.lifecycle=lifecycle;
     }
 
+    private FindingRepository canonical;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    public void setCanonicalFindings(FindingRepository canonical){this.canonical=canonical;}
+
     @Transactional(readOnly=true)
     public RuleConfiguration configuration(Tenant tenant){return response(tenant,configs.findById(tenant.getId()).orElseGet(()->defaults(tenant)));}
 
-    /** Impact of a proposed configuration: rule and parameter diff against what is effective now, plus projected finding counts. */
+    /** Impact of a proposed configuration: the switches and parameters that change, plus projected finding counts. */
     @Transactional(readOnly=true)
     public RuleImpactPreview preview(Tenant tenant, RuleConfigurationRequest request){
-        CbomRulePackageRegistry.RulePackage target=target(tenant,request);
-        Map<String,Integer> p=validate(target,request);
+        CbomRulePackageRegistry.RulePackage live=packages.live();
+        Map<String,Integer> p=validate(live,request);
         CbomRuleConfiguration config=configs.findById(tenant.getId()).orElseGet(()->defaults(tenant));
-        CbomRulePackageRegistry.RulePackage current;
-        try{current=packages.resolve(config,Instant.now());}catch(RuntimeException unsupported){current=null;}
         Map<String,Integer> currentParameters=read(config);
+        Set<String> offBefore=disabled(live,config),offAfter=disabled(live,request,config);
         List<CbomComponent> active=components.findByTenant_IdAndActiveTrueOrderByNameAsc(tenant.getId());
-        int[] projected=counts(active,new CbomRiskEngine.RuleContext(CbomRiskEngine.RuleParameters.from(p),target,disabled(target,request)));
-        int[] now=current==null?new int[]{0,0}:counts(active,new CbomRiskEngine.RuleContext(
-                CbomRiskEngine.RuleParameters.from(currentParameters),current,disabled(current,config)));
-        Map<String,String> before=new LinkedHashMap<>(),after=new LinkedHashMap<>();
-        if(current!=null)current.rules().forEach(r->before.put(r.id(),r.mode()));
-        target.rules().forEach(r->after.put(r.id(),r.mode()));
-        List<String> added=after.keySet().stream().filter(k->!before.containsKey(k)).sorted().toList();
-        List<String> removed=before.keySet().stream().filter(k->!after.containsKey(k)).sorted().toList();
-        List<String> modes=after.entrySet().stream().filter(e->before.containsKey(e.getKey())&&!before.get(e.getKey()).equals(e.getValue()))
-                .map(e->e.getKey()+": "+before.get(e.getKey())+" -> "+e.getValue()).sorted().toList();
+        int[] projected=counts(active,new CbomRiskEngine.RuleContext(CbomRiskEngine.RuleParameters.from(p),live,notRunning(live,offAfter)));
+        int[] now=counts(active,new CbomRiskEngine.RuleContext(CbomRiskEngine.RuleParameters.from(currentParameters),live,notRunning(live,offBefore)));
         Map<String,List<Integer>> parameters=new LinkedHashMap<>();
         p.forEach((name,value)->{Integer previous=currentParameters.get(name);if(!java.util.Objects.equals(previous,value))parameters.put(name,java.util.Arrays.asList(previous,value));});
-        return new RuleImpactPreview(active.size(),projected[0],projected[1],target.parameters().entrySet().stream()
-                .map(v->v.getKey()+"="+v.getValue().min()+".."+v.getValue().max()).sorted().toList(),
-                current==null?null:current.version(),target.version(),added,removed,modes,parameters,now[0],now[1]);
+        List<String> turnedOff=without(offAfter,offBefore),turnedOn=without(offBefore,offAfter);
+        return new RuleImpactPreview(active.size(),projected[0],projected[1],live.parameters().entrySet().stream()
+                .map(v->v.getKey()+"="+v.getValue().min()+".."+v.getValue().max()).sorted().toList(),parameters,now[0],now[1],
+                turnedOff,turnedOn,turnedOff.isEmpty()||canonical==null?0:canonical.countOpenCryptoFindingsOfRules(tenant,turnedOff));
     }
+
+    /** The tenant's own switches plus the rules the platform paused. */
+    private Set<String> notRunning(CbomRulePackageRegistry.RulePackage pkg,Set<String> off){
+        Set<String> result=new java.util.LinkedHashSet<>(off);
+        for(String id:packages.pausedRuleIds())if(pkg.rule(id).isPresent())result.add(id);
+        return result;
+    }
+
+    private static List<String> without(Set<String> ids,Set<String> excluded){return ids.stream().filter(id->!excluded.contains(id)).sorted().toList();}
 
     /** Projected counts from the real engine, so the preview matches what activation will raise. */
     /** Activation applies at once: active CBOMs are re-evaluated with the new thresholds in this transaction. */
@@ -102,13 +107,12 @@ public class CbomGovernanceService {
         return new int[]{weakKey,expiring};
     }
 
-    /** Disabled rules a request asks for; only optional rules of the package can be disabled. */
-    private static Set<String> disabled(CbomRulePackageRegistry.RulePackage pkg,RuleConfigurationRequest request){
+    /** Rules a request switches off; a request that does not mention them keeps the tenant's switches. */
+    private static Set<String> disabled(CbomRulePackageRegistry.RulePackage pkg,RuleConfigurationRequest request,CbomRuleConfiguration config){
+        if(request==null||request.disabledRuleIds()==null)return disabled(pkg,config);
         Set<String> result=new java.util.LinkedHashSet<>();
-        if(request==null||request.disabledRuleIds()==null)return result;
         for(String id:request.disabledRuleIds()){
-            var rule=pkg.rule(id).orElseThrow(()->new IllegalArgumentException("Unknown rule: "+id));
-            if(!rule.optional())throw new IllegalArgumentException("Mandatory rule "+id+" cannot be disabled");
+            if(pkg.rule(id).isEmpty())throw new IllegalArgumentException("Unknown rule: "+id);
             result.add(id);
         }
         return result;
@@ -117,7 +121,7 @@ public class CbomGovernanceService {
     private static Set<String> disabled(CbomRulePackageRegistry.RulePackage pkg,CbomRuleConfiguration config){
         Set<String> result=new java.util.LinkedHashSet<>();
         if(config.getDisabledRuleIds()!=null)for(String id:config.getDisabledRuleIds())
-            if(pkg.rule(id).filter(CbomRulePackageRegistry.Rule::optional).isPresent())result.add(id);
+            if(pkg.rule(id).isPresent())result.add(id);
         return result;
     }
 
@@ -125,27 +129,19 @@ public class CbomGovernanceService {
     public RuleConfiguration update(Tenant tenant,RuleConfigurationRequest request){
         RequestActor actor=requireAdmin();
         String reason=required(request.reason(),"reason");
-        String policy=required(request.versionPolicy(),"versionPolicy").toUpperCase(Locale.ROOT);
-        if(!Set.of("FOLLOW_LATEST","PINNED").contains(policy))throw new IllegalArgumentException("Unsupported versionPolicy");
+        lifecycle.lockRulesForChange(tenant.getId());
         CbomRuleConfiguration config=configs.findById(tenant.getId()).orElseGet(()->defaults(tenant));
-        String before=currentVersion(config);
-        if("PINNED".equals(policy)){
-            Instant now=Instant.now();
-            var pin=registry.find(config.getPackageId(),required(request.pinnedVersion(),"pinnedVersion"))
-                    .orElseThrow(()->new IllegalArgumentException("Unknown rule package version: "+request.pinnedVersion()));
-            if(pin.retired(now)||pin.deprecated(now))throw new IllegalArgumentException("Deprecated or retired rule package versions cannot be pinned");
-        }
-        CbomRulePackageRegistry.RulePackage target=target(tenant,request);
-        Map<String,Integer> parameters=validate(target,request);
-        Set<String> disabledRules=disabled(target,request);
+        CbomRulePackageRegistry.RulePackage live=packages.live();
+        Map<String,Integer> parameters=validate(live,request);
+        Set<String> disabledBefore=disabled(live,config),disabledRules=disabled(live,request,config);
+        List<String> turnedOff=without(disabledRules,disabledBefore),turnedOn=without(disabledBefore,disabledRules);
         config.setDisabledRuleIds(disabledRules.toArray(new String[0]));
-        config.setVersionPolicy(policy);config.setPinnedVersion("PINNED".equals(policy)?request.pinnedVersion():null);
-        config.setPinState("CURRENT");config.setDeprecationNoticeAt(null);config.setUpgradeRequiredAt(null);
         config.setParametersJson(write(parameters));config.setUpdatedBy(actor.userId());config.touch();configs.save(config);
         int reevaluated=reevaluateActiveCboms(tenant);
-        lifecycle.recordHistory(tenant.getId(),config.getPackageId(),"TENANT_UPDATE",before,target.version(),policy,actor.userId(),reason,config.getParametersJson(),
-                "{\"reevaluatedCboms\":"+reevaluated+"}");
-        audit.record("cbom.rules.updated","tenant",tenant.getId().toString(),"{\"reason\":"+quote(reason)+",\"versionPolicy\":\""+policy+"\",\"version\":"+quote(target.version())+"}");
+        lifecycle.recordHistory(tenant.getId(),config.getPackageId(),"TENANT_UPDATE",live.version(),live.version(),actor.userId(),reason,config.getParametersJson(),
+                "{\"reevaluatedCboms\":"+reevaluated+",\"rulesTurnedOff\":"+write(turnedOff)+",\"rulesTurnedOn\":"+write(turnedOn)+"}");
+        audit.record("cbom.rules.updated","tenant",tenant.getId().toString(),"{\"reason\":"+quote(reason)+",\"version\":"+quote(live.version())
+                +",\"rulesTurnedOff\":"+write(turnedOff)+",\"rulesTurnedOn\":"+write(turnedOn)+"}");
         return response(tenant,config);
     }
 
@@ -171,56 +167,27 @@ public class CbomGovernanceService {
             if(entry.getValue()==null||entry.getValue()<parameter.min()||entry.getValue()>parameter.max())throw new IllegalArgumentException(entry.getKey()+" is outside safety bounds");result.put(entry.getKey(),entry.getValue());}
         return result;
     }
-    /** The package a request would make effective: the requested pin, or the tenant's current effective package. */
-    private CbomRulePackageRegistry.RulePackage target(Tenant tenant,RuleConfigurationRequest request){
-        CbomRuleConfiguration config=configs.findById(tenant.getId()).orElseGet(()->defaults(tenant));
-        if(request!=null&&"PINNED".equalsIgnoreCase(request.versionPolicy())&&request.pinnedVersion()!=null){
-            return registry.find(config.getPackageId(),request.pinnedVersion()).orElseThrow(()->new IllegalArgumentException("Unknown rule package version: "+request.pinnedVersion()));
-        }
-        if(request!=null&&"FOLLOW_LATEST".equalsIgnoreCase(request.versionPolicy())&&"PINNED".equals(config.getVersionPolicy())){
-            CbomRuleConfiguration following=defaults(tenant);following.setEffectiveVersion(config.getEffectiveVersion());
-            return packages.resolve(following,Instant.now());
-        }
-        try{return packages.resolve(config,Instant.now());}
-        catch(CbomRulePackageService.UnsupportedRulePackageException unsupported){
-            return registry.generalDefault(config.getPackageId(),Instant.now()).orElseThrow(()->unsupported);
-        }
-    }
-    private String currentVersion(CbomRuleConfiguration config){
-        try{return packages.resolve(config,Instant.now()).version();}catch(RuntimeException unsupported){return config.getPinnedVersion();}
-    }
     private CbomRuleConfiguration defaults(Tenant tenant){CbomRuleConfiguration c=new CbomRuleConfiguration();c.setTenantId(tenant.getId());return c;}
     private RuleConfiguration response(Tenant tenant,CbomRuleConfiguration c){
-        Instant now=Instant.now();
-        String effective=null;
-        try{effective=packages.resolve(c,now).version();}catch(CbomRulePackageService.UnsupportedRulePackageException ignored){/* surfaced via pinState */}
-        Map<String,String> statuses=new HashMap<>();
-        lifecycle.availability(tenant.getId()).forEach(a->statuses.put(a.version(),a.status()));
-        List<PackageVersion> versions=registry.all().stream().filter(p->p.packageId().equals(c.getPackageId()))
-                .map(p->new PackageVersion(p.version(),p.title(),p.digest(),p.evaluatorMajor(),p.stage().name(),p.deprecatedAt(),p.retiresAt(),
-                        !p.deprecated(now)&&!p.retired(now),statuses.get(p.version()))).toList();
+        CbomRulePackageRegistry.RulePackage live=packages.live();
+        List<PackageVersion> versions=registry.all().stream().filter(p->p.packageId().equals(live.packageId())&&p.status()==CbomRulePackageRegistry.Status.RELEASED)
+                .sorted(CbomRulePackageRegistry.VERSION_ORDER.reversed())
+                .map(p->new PackageVersion(p.version(),p.releasedAt(),p.releaseNotes())).toList();
         List<SelectionHistory> history=lifecycle.history(tenant.getId(),20).stream()
-                .map(h->new SelectionHistory(h.id(),h.action(),h.fromVersion(),h.toVersion(),h.versionPolicy(),h.actor(),h.reason(),h.impactJson(),h.createdAt())).toList();
-        return new RuleConfiguration(c.getPackageId(),c.getVersionPolicy(),c.getPinnedVersion(),read(c),c.getVersion(),c.getUpdatedBy(),
-                effective,c.getPinState(),remediation(c),versions,history,rules(tenant,c,now),
+                .map(h->new SelectionHistory(h.id(),h.action(),h.fromVersion(),h.toVersion(),h.actor(),h.reason(),h.impactJson(),h.createdAt())).toList();
+        return new RuleConfiguration(live.packageId(),read(c),c.getVersion(),c.getUpdatedBy(),live.version(),versions,history,rules(tenant,c,live),
                 c.getDisabledRuleIds()==null?List.of():List.of(c.getDisabledRuleIds()));
     }
-    /** Rules of the package that evaluates this workspace, with its thresholds filled in and its open findings counted. */
-    private List<PackageRule> rules(Tenant tenant,CbomRuleConfiguration c,Instant now){
-        CbomRulePackageRegistry.RulePackage pkg;
-        try{pkg=packages.resolve(c,now);}
-        catch(CbomRulePackageService.UnsupportedRulePackageException unsupported){
-            pkg=registry.find(c.getPackageId(),c.getPinnedVersion()).or(()->registry.generalDefault(c.getPackageId(),now)).orElse(null);
-        }
-        if(pkg==null)return List.of();
+    /** Rules of the live package, with this workspace's thresholds filled in and its open findings counted. */
+    private List<PackageRule> rules(Tenant tenant,CbomRuleConfiguration c,CbomRulePackageRegistry.RulePackage pkg){
         CbomRiskEngine.RuleParameters parameters=packages.parameters(tenant);
         Map<String,String> values=Map.of("minimumRsaBits",String.valueOf(parameters.minimumRsaBits()),
                 "certificateExpiryWarningDays",String.valueOf(parameters.certificateExpiryWarningDays()));
         Map<String,Long> open=new HashMap<>();
         for(Object[] row:findings.countOpenByRule(tenant.getId()))open.put((String)row[0],((Number)row[1]).longValue());
-        Set<String> off=disabled(pkg,c);
+        Set<String> off=disabled(pkg,c),paused=packages.pausedRuleIds();
         return pkg.rules().stream().map(r->new PackageRule(r.id(),r.version(),r.mode(),r.title(),r.severity(),r.category(),
-                fill(r.condition(),values),fill(r.recommendation(),values),open.getOrDefault(r.id(),0L),!off.contains(r.id()))).toList();
+                fill(r.condition(),values),fill(r.recommendation(),values),open.getOrDefault(r.id(),0L),!off.contains(r.id()),paused.contains(r.id()))).toList();
     }
 
     private static String fill(String template,Map<String,String> values){
@@ -230,20 +197,9 @@ public class CbomGovernanceService {
         return out;
     }
 
-    private String remediation(CbomRuleConfiguration c){
-        return switch(c.getPinState()==null?"CURRENT":c.getPinState()){
-            case "UPGRADE_AVAILABLE" -> "A newer rule package is available. Pinned behaviour is unchanged until you select it.";
-            case "DEPRECATED" -> "The pinned rule package is deprecated. Select a supported version before it retires.";
-            case "UPGRADE_REQUIRED" -> "The pinned rule package has retired. It will move to the lowest compatible supported version after the grace period unless you select one.";
-            case "UNSUPPORTED" -> "No supported rule package accepts this configuration. Assessment is paused and the last assessment is stale; choose a supported version or adjust parameters.";
-            default -> null;
-        };
-    }
     private Map<String,Integer> read(CbomRuleConfiguration c){
         try{Map<String,Integer> v=mapper.readValue(c.getParametersJson(),new TypeReference<>(){});
-            if(!v.isEmpty())return v;
-            var pkg=registry.find(c.getPackageId(),currentVersion(c)).or(()->registry.generalDefault(c.getPackageId(),Instant.now()));
-            return pkg.map(CbomRulePackageRegistry.RulePackage::defaults).orElse(v);
+            return v.isEmpty()?packages.live().defaults():v;
         }catch(Exception e){throw new IllegalStateException("Invalid stored CBOM rule configuration",e);}
     }
     private String write(Object v){try{return mapper.writeValueAsString(v);}catch(Exception e){throw new IllegalStateException(e);}}

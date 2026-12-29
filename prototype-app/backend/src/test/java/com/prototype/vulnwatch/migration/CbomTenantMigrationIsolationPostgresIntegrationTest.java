@@ -6,27 +6,25 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.prototype.vulnwatch.service.cbom.CbomRuleRolloutLeaseStore;
 import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 /**
- * Real-PostgreSQL proof for the CBOM tenant migrations V11-V19 and platform V10: every new tenant
- * table is forced behind row-level security and isolates tenants for a non-superuser, V15 upgrades
- * a populated V14 schema in place, and the rollout lease admits one owner at a time and resumes
- * from the committed cursor after expiry.
+ * Real-PostgreSQL proof for the CBOM tenant migrations: every new tenant table is forced behind
+ * row-level security and isolates tenants for a non-superuser, V15 upgrades a populated V14 schema
+ * in place, and V121 removes pinning without losing a tenant's thresholds, switches or history.
  */
 @EnabledIfSystemProperty(named = "run.postgres.it", matches = "true")
 class CbomTenantMigrationIsolationPostgresIntegrationTest {
@@ -41,8 +39,10 @@ class CbomTenantMigrationIsolationPostgresIntegrationTest {
             LocalPostgresTestDatabase.provision("cbom_migration_isolation");
 
     @Test
-    void cbomMigrationsForceRlsUpgradeInPlaceAndLeaseAdmitsOneOwner() throws Exception {
-        platform().migrate();
+    void cbomMigrationsForceRlsUpgradeInPlace() throws Exception {
+        platform("58").migrate();
+        theFirstShippedProfilesAndLibraryCatalogEqualTheRowsTheyReplace();
+        platform("latest").migrate();
         registerTenant(TENANT_B, "tenant_b");
         tenant("tenant_default", TENANT_A, "14").migrate();
 
@@ -89,8 +89,6 @@ class CbomTenantMigrationIsolationPostgresIntegrationTest {
             assertTrue(spoof.getMessage().toLowerCase().contains("row-level security"), spoof.getMessage());
         }
 
-        leaseAdmitsOneOwnerAndResumesFromTheCommittedCursor();
-
         // V110: package 1.0.0 is no longer shipped, so its pin returns to FOLLOW_LATEST with no disabled rules.
         tenant("tenant_default", TENANT_A, "110").migrate();
         assertEquals("FOLLOW_LATEST", queryText("select version_policy from tenant_default.cbom_rule_configurations"));
@@ -103,33 +101,22 @@ class CbomTenantMigrationIsolationPostgresIntegrationTest {
                 + " and t.relname = 'cbom_components' and c.contype = 'c'"
                 + " and (pg_get_constraintdef(c.oid) like '%quantum_class%' or pg_get_constraintdef(c.oid) like '%crypto_function_class%')"),
                 "V110 checks the quantum and function classes");
-    }
 
-    private void leaseAdmitsOneOwnerAndResumesFromTheCommittedCursor() throws SQLException {
-        DriverManagerDataSource dataSource = new DriverManagerDataSource(DATABASE.url(), DATABASE.username(), DATABASE.password());
-        CbomRuleRolloutLeaseStore store = new CbomRuleRolloutLeaseStore(new JdbcTemplate(dataSource));
-        String key = "scoutgrid-baseline@1.1.0";
-        UUID cursor = UUID.fromString(TENANT_A);
-
-        assertTrue(store.acquire(key, "owner-a", "CANARY", 300).isPresent());
-        assertFalse(store.acquire(key, "owner-b", "CANARY", 300).isPresent(), "a live lease is exclusive");
-        assertTrue(store.commitCursor(key, "owner-a", cursor, 7, 300));
-        assertFalse(store.commitCursor(key, "owner-b", cursor, 1, 300), "a non-owner cannot advance the cursor");
-
-        execute("update platform.cbom_rule_rollout_leases set lease_expires_at = now() - interval '1 second'");
-        var resumed = store.acquire(key, "owner-b", "CANARY", 300).orElseThrow();
-        assertEquals(cursor, resumed.cursorTenantId(), "the new owner resumes from the committed cursor");
-        assertFalse(store.commitCursor(key, "owner-a", cursor, 1, 300), "the expired owner lost the lease");
-
-        var advanced = store.acquire(key, "owner-b", "BATCHED", 300).orElseThrow();
-        assertNull(advanced.cursorTenantId(), "a stage change restarts the cursor");
-        assertTrue(store.completePass(key, "owner-b"));
-        store.release(key, "owner-b");
-        var status = store.list().get(0);
-        assertNull(status.owner());
-        assertEquals("BATCHED", status.completedStage());
-        assertEquals(7, status.jobsEnqueued());
-        assertEquals(1, status.tenantsProcessed());
+        // V121: thresholds, switches and history survive; pinning and package availability are gone.
+        execute("update tenant_default.cbom_rule_configurations set version_policy = 'PINNED', pinned_version = '2.0.0',"
+                + " parameters_json = '{\"minimumRsaBits\": 3072}', disabled_rule_ids = '{CBOM-MISSING-USAGE}'");
+        tenant("tenant_default", TENANT_A, "121").migrate();
+        assertEquals("3072|{CBOM-MISSING-USAGE}", queryText("select parameters_json->>'minimumRsaBits' || '|' || disabled_rule_ids::text"
+                + " from tenant_default.cbom_rule_configurations"));
+        assertEquals(1, queryIntAsTenant(TENANT_A, "select count(*) from tenant_default.cbom_rule_selection_history"));
+        assertEquals(0, queryInt("select count(*) from information_schema.columns where table_schema = 'tenant_default'"
+                + " and table_name = 'cbom_rule_configurations' and column_name in ('version_policy', 'pinned_version', 'pin_state')"));
+        assertNull(queryText("select to_regclass('tenant_default.cbom_rule_availability')::text"));
+        assertNull(queryText("select to_regclass('platform.cbom_rule_rollout_leases')::text"));
+        assertTrue(queryBoolean("select c.relrowsecurity and c.relforcerowsecurity from pg_class c join pg_namespace n on n.oid = c.relnamespace"
+                + " where n.nspname = 'tenant_default' and c.relname = 'cbom_policy_state'"), "cbom_policy_state must FORCE RLS");
+        assertEquals(1, queryInt("select count(*) from pg_policies where schemaname = 'tenant_default'"
+                + " and tablename = 'cbom_policy_state' and policyname = 'tenant_isolation'"));
     }
 
     @FunctionalInterface
@@ -161,9 +148,54 @@ class CbomTenantMigrationIsolationPostgresIntegrationTest {
         }
     }
 
-    private Flyway platform() {
+    /** V59 drops these tables; the files that replace them must not change a tenant's result. */
+    private void theFirstShippedProfilesAndLibraryCatalogEqualTheRowsTheyReplace() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        JsonNode libraries = mapper.readTree(java.nio.file.Path.of("src/main/resources/cbom-policy/library-catalog/1.json").toFile()).path("libraries");
+        Map<String, JsonNode> shipped = new java.util.TreeMap<>();
+        for (JsonNode library : libraries) shipped.put(library.path("libraryKey").asText(), library);
+        assertEquals(libraries.size(), shipped.size());
+        Map<String, JsonNode> stored = new java.util.TreeMap<>();
+        for (String row : queryTexts("""
+                select jsonb_build_object('libraryKey', library_key, 'displayName', display_name, 'purlType', purl_type, 'purlName', purl_name,
+                    'cpeVendor', cpe_vendor, 'cpeProduct', cpe_product, 'versionScheme', version_scheme, 'mlKemMinVersion', ml_kem_min_version,
+                    'mlDsaMinVersion', ml_dsa_min_version, 'slhDsaMinVersion', slh_dsa_min_version, 'hybridTlsMinVersion', hybrid_tls_min_version,
+                    'pqcSupported', pqc_supported, 'sourceUrl', source_url, 'reviewedAt', reviewed_at, 'catalogVersion', catalog_version,
+                    'note', note, 'assessmentScope', assessment_scope, 'capabilities', jsonb_build_object(
+                        'keyEstablishment', key_establishment_support, 'signature', signature_support, 'parameterSets', parameter_sets,
+                        'condition', build_condition, 'conditionStatus', build_condition_status, 'conditionEvidence', build_condition_evidence))::text
+                  from platform.crypto_library_catalog
+                """)) {
+            JsonNode library = mapper.readTree(row);
+            stored.put(library.path("libraryKey").asText(), library);
+        }
+        assertEquals(stored, shipped);
+
+        List<String> profiles = queryTexts("""
+                select jsonb_build_object('profileId', profile_id, 'version', profile_version, 'name', name, 'citationUrl', citation_url,
+                    'description', description, 'deadlines', deadlines, 'minimumClassicalBits', minimum_classical_bits,
+                    'hndlSecrecyYears', hndl_secrecy_years, 'custom', custom)::text
+                  from platform.pqc_policy_profiles
+                """);
+        assertEquals(3, profiles.size());
+        for (String row : profiles) {
+            JsonNode profile = mapper.readTree(row);
+            assertEquals(profile, mapper.readTree(java.nio.file.Path.of("src/main/resources/cbom-policy/pqc-profiles",
+                    profile.path("profileId").asText().toLowerCase(java.util.Locale.ROOT), "1.json").toFile()));
+        }
+    }
+
+    private List<String> queryTexts(String sql) throws SQLException {
+        try (Connection connection = connection(); Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery(sql)) {
+            List<String> values = new java.util.ArrayList<>();
+            while (rows.next()) values.add(rows.getString(1));
+            return values;
+        }
+    }
+
+    private Flyway platform(String target) {
         return Flyway.configure().configuration(java.util.Map.of("flyway.postgresql.transactional.lock", "false")).dataSource(DATABASE.url(), DATABASE.username(), DATABASE.password())
-                .defaultSchema("public").locations("filesystem:src/main/resources/db/migration/postgres_reset")
+                .defaultSchema("public").locations("filesystem:src/main/resources/db/migration/postgres_reset").target(target)
                 .validateOnMigrate(true).load();
     }
 

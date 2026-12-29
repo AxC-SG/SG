@@ -23,7 +23,7 @@ import org.springframework.stereotype.Service;
  * Evaluates the effective rule package against one component. Every rule reads the component's
  * classification ({@link CbomQuantumClassifier}) and algorithm identity, never raw primitive
  * strings. Severity, title and recommendation come from the package; a rule the package does not
- * contain, or an optional rule the tenant disabled, does not run.
+ * contain, or a rule the tenant switched off, does not run.
  */
 @Service
 public class CbomRiskEngine {
@@ -39,7 +39,7 @@ public class CbomRiskEngine {
 
     public static final RuleParameters DEFAULTS = new RuleParameters(2048, 90);
 
-    /** What one evaluation runs with: the tenant's parameters, the effective package and the optional rules it disabled. */
+    /** What one evaluation runs with: the tenant's parameters, the effective package and the rules it switched off. */
     public record RuleContext(RuleParameters parameters, CbomRulePackageRegistry.RulePackage rulePackage,
             Set<String> disabledRuleIds) {
         public RuleContext {
@@ -48,7 +48,7 @@ public class CbomRiskEngine {
         }
 
         public boolean runs(String ruleId) {
-            return rulePackage.rule(ruleId).map(rule -> rule.mandatory() || !disabledRuleIds.contains(ruleId)).orElse(false);
+            return rulePackage.rule(ruleId).isPresent() && !disabledRuleIds.contains(ruleId);
         }
 
         public CbomAlgorithmIdentity identity() { return rulePackage.identity(); }
@@ -74,8 +74,8 @@ public class CbomRiskEngine {
     public static RuleContext baseline() {
         RuleContext value = baseline;
         if (value == null) {
-            var registry = new CbomRulePackageRegistry(new ObjectMapper(), "classpath:cbom-rules/index.json", "");
-            value = new RuleContext(DEFAULTS, registry.newest(CbomRulePackageService.PACKAGE_ID).orElseThrow(), Set.of());
+            var registry = new CbomRulePackageRegistry(new ObjectMapper(), "classpath:cbom-rules/index.json");
+            value = new RuleContext(DEFAULTS, registry.live(CbomRulePackageService.PACKAGE_ID), Set.of());
             baseline = value;
         }
         return value;

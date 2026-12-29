@@ -119,13 +119,11 @@ class CbomEnterpriseGovernancePostgresIntegrationTest {
     @Test
     void directTenantAdminActivatesRulesWithARuleAndParameterDiffAndHistory() throws Exception {
         String admin = tokenFor("TENANT_ADMIN");
-        String draft = "{\"versionPolicy\":\"PINNED\",\"pinnedVersion\":\"2.0.0\",\"parameters\":{\"minimumRsaBits\":3072},\"reason\":\"raise baseline\"}";
+        String draft = "{\"parameters\":{\"minimumRsaBits\":3072},\"reason\":\"raise baseline\"}";
         JsonNode preview = json(mockMvc.perform(post("/api/bom/cbom/governance/rules/preview").header("Authorization", "Bearer " + admin)
                 .contentType(MediaType.APPLICATION_JSON).content(draft)).andExpect(status().isOk()).andReturn());
-        assertEquals("2.0.0", preview.path("toVersion").asText());
         assertEquals(2048, preview.path("changedParameters").path("minimumRsaBits").get(0).asInt());
         assertEquals(3072, preview.path("changedParameters").path("minimumRsaBits").get(1).asInt());
-        assertEquals(0, preview.path("addedRules").size());
 
         // An existing CBOM with an RSA-2048 key: compliant under the default 2048-bit minimum.
         String bomId = json(mockMvc.perform(push(admin, "?bomType=CBOM", "rules-" + UUID.randomUUID())).andExpect(status().is2xxSuccessful()).andReturn())
@@ -146,7 +144,7 @@ class CbomEnterpriseGovernancePostgresIntegrationTest {
                  where c.source_bom_id = ?::uuid and r.rule_id = 'CBOM-WEAK-KEY' and r.status = 'OPEN'
                 """, String.class, bomId)));
         assertTrue(saved.path("history").get(0).path("impactJson").asText().contains("reevaluatedCboms"));
-        assertEquals("PINNED", saved.path("versionPolicy").asText());
+        assertEquals("2.3.0", saved.path("effectiveVersion").asText());
         assertEquals(3072, saved.path("parameters").path("minimumRsaBits").asInt());
         assertEquals("TENANT_UPDATE", saved.path("history").get(0).path("action").asText());
         assertEquals("raise baseline", saved.path("history").get(0).path("reason").asText());
@@ -202,13 +200,6 @@ class CbomEnterpriseGovernancePostgresIntegrationTest {
         JsonNode catalog = json(mockMvc.perform(get("/api/crypto-library-catalog").header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk()).andReturn());
         assertTrue(catalog.toString().contains("\"libraryKey\":\"openssl\""));
-        assertEquals(0L, (long) jdbc.queryForObject("""
-                select count(*) from information_schema.columns where table_schema = 'platform'
-                   and table_name in ('crypto_library_catalog', 'pqc_policy_profiles') and column_name = 'tenant_id'
-                """, Long.class), "platform reference tables hold no tenant data");
-        mockMvc.perform(put("/api/platform/crypto-library-catalog").header("Authorization", "Bearer " + admin)
-                .contentType(MediaType.APPLICATION_JSON).content("[]")).andExpect(status().isForbidden());
-
         JsonNode overrides = json(mockMvc.perform(put("/api/bom/cbom/library-overrides").header("Authorization", "Bearer " + admin)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("[{\"purlName\":\"Org.Example/Crypto-Fork\",\"status\":\"PQC_READY\",\"note\":\"ML-KEM backport\",\"mlKemMinVersion\":\"2.1\",\"mlDsaMinVersion\":\" 2.3 \",\"evidence\":{"

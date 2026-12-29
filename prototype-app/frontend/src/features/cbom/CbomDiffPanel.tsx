@@ -3,7 +3,7 @@ import { api } from '../../api/client';
 import { AsyncSection } from '../../components/AsyncSection';
 import { COMPONENT_CHANGES, FINDING_OUTCOMES, severityBadgeClass, titleCase } from './labels';
 
-const OUTCOME_ORDER = ['INTRODUCED', 'PERSISTING', 'REMEDIATED', 'NOT_OBSERVED', 'WITHDRAWN', 'ACCEPTED_RISK', 'AMBIGUOUS'];
+const OUTCOME_ORDER = ['INTRODUCED', 'PERSISTING', 'REMEDIATED', 'NOT_OBSERVED', 'WITHDRAWN', 'ACCEPTED_RISK', 'RULE_OFF', 'AMBIGUOUS'];
 
 /** Semantic diff against the predecessor CBOM; outcomes keep remediation, omission, withdrawal and accepted risk distinct. */
 export function CbomDiffPanel({ bomId }: { bomId: string }) {

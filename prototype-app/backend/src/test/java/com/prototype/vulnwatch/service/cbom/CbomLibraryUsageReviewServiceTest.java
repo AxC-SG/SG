@@ -38,7 +38,7 @@ class CbomLibraryUsageReviewServiceTest {
         assertThat(CbomLibraryUsageReviewService.apply(unknown,null)).isSameAs(unknown);
     }
     @Test void wrongApplicationOrInactiveRevisionIsRejectedBeforeWriting() {
-        var jdbc=mock(JdbcTemplate.class);var service=new CbomLibraryUsageReviewService(jdbc,new ObjectMapper());
+        var jdbc=mock(JdbcTemplate.class);var service=new CbomLibraryUsageReviewService(jdbc,new ObjectMapper(),mock(CryptoLibraryCatalogService.class));
         var tenant=new Tenant();tenant.setId(UUID.randomUUID());
         assertThatThrownBy(()->service.record(tenant,UUID.randomUUID(),UUID.randomUUID(),review(CbomLibraryUsageReviewService.Usage.DEVELOPMENT_ONLY,List.of()),"reviewer"))
             .isInstanceOf(ResponseStatusException.class).hasMessageContaining("404");

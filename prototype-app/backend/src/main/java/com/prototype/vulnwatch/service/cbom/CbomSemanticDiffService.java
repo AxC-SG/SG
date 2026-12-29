@@ -70,6 +70,11 @@ public class CbomSemanticDiffService {
         this.boms = boms; this.components = components; this.findings = findings; this.jdbc = jdbc;
     }
 
+    private CbomRulePackageService rulePackages;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRulePackages(CbomRulePackageService value) { this.rulePackages = value; }
+
     @Transactional(readOnly = true)
     public SemanticDiff diff(Tenant tenant, UUID bomId, UUID requestedBaseline) {
         BomIngestionRecord current = requireCbom(tenant, bomId);
@@ -131,8 +136,9 @@ public class CbomSemanticDiffService {
         }
         List<FindingOutcome> outcomes = new ArrayList<>();
         Set<String> matched = new java.util.HashSet<>();
+        Set<String> rulesOff = rulePackages == null ? Set.of() : rulePackages.context(tenant).disabledRuleIds();
         for (CbomRiskFinding prior : beforeFindings) {
-            if (!LIVE.contains(prior.getStatus())) continue;
+            if (!LIVE.contains(prior.getStatus()) && prior.getStatus() != CbomFindingStatus.RULE_OFF) continue;
             String identity = identityOf.get(prior.getComponent().getId());
             if (identity == null) {
                 outcomes.add(outcome("AMBIGUOUS", identity(prior.getComponent()), prior, null, null));
@@ -143,6 +149,10 @@ public class CbomSemanticDiffService {
             CbomRiskFinding now = afterByKey.get(key);
             if (next == null) {
                 outcomes.add(outcome("NOT_OBSERVED", identity, prior, null, null));
+            } else if (rulesOff.contains(prior.getRuleId())) {
+                // The rule did not check the new document, so nothing shows the risk was fixed.
+                matched.add(key);
+                outcomes.add(outcome("RULE_OFF", identity, prior, null, null));
             } else if (now == null) {
                 outcomes.add(outcome("REMEDIATED", identity, prior, null, null));
             } else {

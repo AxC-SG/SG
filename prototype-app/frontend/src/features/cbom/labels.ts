@@ -24,6 +24,7 @@ export const FINDING_OUTCOMES: Record<string, { label: string; description: stri
   ACCEPTED_RISK: { label: 'Accepted risk', description: 'The condition remains under a valid suppression.' },
   PERSISTING: { label: 'Still open', description: 'The condition is present in both documents.' },
   INTRODUCED: { label: 'Introduced', description: 'The condition is new in this document.' },
+  RULE_OFF: { label: 'Rule switched off', description: 'The rule did not check the new document; this is not proof of remediation.' },
   AMBIGUOUS: { label: 'Ambiguous match', description: 'The component identity matched more than one asset, so no outcome is guessed.' },
 };
 

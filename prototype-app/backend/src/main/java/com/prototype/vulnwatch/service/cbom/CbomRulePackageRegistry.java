@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -27,21 +26,20 @@ import org.springframework.stereotype.Component;
 
 /**
  * Immutable, application-packaged CBOM rule packages (ADR-0001). Loads the release index, verifies
- * every package's schema and canonical digest at startup, and exposes the release-configured
- * rollout stage and deprecation/retirement dates. Tenants choose among these packages; they never
- * supply rule content.
+ * every package's schema and canonical digest at startup, and exposes the one live version that runs
+ * for every tenant: the highest released one. Older versions stay packaged so past assessments can be
+ * explained. Tenants never supply rule content.
  */
 @Component
 public class CbomRulePackageRegistry {
 
-    public enum Stage { OBSERVE, CANARY, BATCHED, GENERAL }
+    /** A draft is not used yet; a retired version is never live again. */
+    public enum Status { DRAFT, RELEASED, RETIRED }
 
     /** Evaluator majors this binary can execute. Major 2 classifies by algorithm identity. */
     public static final Set<Integer> SUPPORTED_EVALUATOR_MAJORS = Set.of(2);
-    /** Minimum notice a pinned tenant gets between deprecation and retirement. */
-    public static final Duration MINIMUM_DEPRECATION_NOTICE = Duration.ofDays(90);
     private static final Pattern SEMVER = Pattern.compile("^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$");
-    /** {@code mandatory} rules always run; {@code optional} rules run unless the tenant disables them. */
+    /** A label only: a tenant can switch any rule off. */
     private static final Set<String> MODES = Set.of("mandatory", "optional");
 
     /**
@@ -66,7 +64,7 @@ public class CbomRulePackageRegistry {
      */
     public record RulePackage(String packageId, String version, String title, int evaluatorMajor,
             String evaluatorVersion, List<Rule> rules, Map<String, Parameter> parameters, String digest,
-            Instant releasedAt, Stage stage, Instant deprecatedAt, Instant retiresAt,
+            Instant releasedAt, Status status, String releaseNotes,
             CbomAlgorithmIdentity identity, Map<String, Map<CbomCryptoFunctionClass, String>> severityMatrix,
             CbomPqcEligibility eligibility) {
         public String key() { return packageId + "@" + version; }
@@ -76,23 +74,6 @@ public class CbomRulePackageRegistry {
             Map<CbomCryptoFunctionClass, String> row = severityMatrix.get(ruleId);
             if (row != null && function != null && row.containsKey(function)) return row.get(function);
             return rule(ruleId).map(Rule::severity).orElse(null);
-        }
-        public boolean deprecated(Instant now) { return deprecatedAt != null && !now.isBefore(deprecatedAt); }
-        public boolean retired(Instant now) { return retiresAt != null && !now.isBefore(retiresAt); }
-        public Set<String> mandatoryRuleIds() {
-            Set<String> ids = new LinkedHashSet<>();
-            for (Rule rule : rules) if (rule.mandatory()) ids.add(rule.id());
-            return ids;
-        }
-        /** True when every supplied parameter is declared and within this package's hard bounds. */
-        public boolean accepts(Map<String, Integer> values) {
-            if (values == null) return true;
-            for (var entry : values.entrySet()) {
-                Parameter parameter = parameters.get(entry.getKey());
-                if (parameter == null || entry.getValue() == null
-                        || entry.getValue() < parameter.min() || entry.getValue() > parameter.max()) return false;
-            }
-            return true;
         }
         public Map<String, Integer> defaults() {
             Map<String, Integer> values = new LinkedHashMap<>();
@@ -105,13 +86,8 @@ public class CbomRulePackageRegistry {
 
     @org.springframework.beans.factory.annotation.Autowired
     public CbomRulePackageRegistry(ObjectMapper mapper,
-            @Value("${app.cbom.rules.index:classpath:cbom-rules/index.json}") String indexLocation,
-            @Value("${app.cbom.rules.rollout.stage-overrides:}") String stageOverrides) {
-        this(mapper, new DefaultResourceLoader(), indexLocation, stageOverrides);
-    }
-
-    CbomRulePackageRegistry(ObjectMapper mapper, ResourceLoader loader, String indexLocation, String stageOverrides) {
-        this.packages = load(mapper, loader, indexLocation, parseOverrides(stageOverrides));
+            @Value("${app.cbom.rules.index:classpath:cbom-rules/index.json}") String indexLocation) {
+        this.packages = load(mapper, new DefaultResourceLoader(), indexLocation);
     }
 
     public List<RulePackage> all() { return packages; }
@@ -120,20 +96,10 @@ public class CbomRulePackageRegistry {
         return packages.stream().filter(p -> p.packageId().equals(packageId) && p.version().equals(version)).findFirst();
     }
 
-    /** Newest released version of a package regardless of stage (the rollout target). */
-    public Optional<RulePackage> newest(String packageId) {
-        return packages.stream().filter(p -> p.packageId().equals(packageId)).max(VERSION_ORDER);
-    }
-
-    /** The original baseline version of a package: what an unreconciled tenant was assessed with. */
-    public Optional<RulePackage> oldest(String packageId) {
-        return packages.stream().filter(p -> p.packageId().equals(packageId)).min(VERSION_ORDER);
-    }
-
-    /** Newest GENERAL-stage version: the effective default for a tenant the rollout has not reached. */
-    public Optional<RulePackage> generalDefault(String packageId, Instant now) {
-        return packages.stream().filter(p -> p.packageId().equals(packageId))
-                .filter(p -> p.stage() == Stage.GENERAL && !p.retired(now)).max(VERSION_ORDER);
+    /** The version that runs for every tenant: the highest released one. */
+    public RulePackage live(String packageId) {
+        return packages.stream().filter(p -> p.packageId().equals(packageId) && p.status() == Status.RELEASED).max(VERSION_ORDER)
+                .orElseThrow(() -> new IllegalStateException("No released CBOM rule package: " + packageId));
     }
 
     public static final Comparator<RulePackage> VERSION_ORDER = Comparator.comparing(RulePackage::version, CbomRulePackageRegistry::compareVersions);
@@ -214,18 +180,7 @@ public class CbomRulePackageRegistry {
         return copy;
     }
 
-    private static Map<String, Stage> parseOverrides(String value) {
-        Map<String, Stage> overrides = new LinkedHashMap<>();
-        if (value == null || value.isBlank()) return overrides;
-        for (String part : value.split(",")) {
-            String[] pair = part.trim().split("=");
-            if (pair.length != 2) throw new IllegalStateException("Invalid CBOM rollout stage override: " + part);
-            overrides.put(pair[0].trim(), Stage.valueOf(pair[1].trim().toUpperCase(Locale.ROOT)));
-        }
-        return overrides;
-    }
-
-    private static List<RulePackage> load(ObjectMapper mapper, ResourceLoader loader, String indexLocation, Map<String, Stage> overrides) {
+    private static List<RulePackage> load(ObjectMapper mapper, ResourceLoader loader, String indexLocation) {
         JsonNode index = read(mapper, loader, indexLocation);
         String base = indexLocation.substring(0, indexLocation.lastIndexOf('/') + 1);
         List<RulePackage> loaded = new ArrayList<>();
@@ -281,18 +236,17 @@ public class CbomRulePackageRegistry {
             if (!digest.equals(text(entry, "digest", where))) {
                 throw invalid(where, "digest mismatch: packaged content changed after release (computed " + digest + ")");
             }
-            Instant deprecatedAt = instant(entry, "deprecatedAt");
-            Instant retiresAt = instant(entry, "retiresAt");
-            if (retiresAt != null && (deprecatedAt == null || retiresAt.isBefore(deprecatedAt.plus(MINIMUM_DEPRECATION_NOTICE)))) {
-                throw invalid(where, "retirement requires deprecation at least 90 days earlier");
+            Status status;
+            try { status = Status.valueOf(text(entry, "status", where).toUpperCase(Locale.ROOT)); }
+            catch (IllegalArgumentException unknown) { throw invalid(where, "status must be draft, released or retired"); }
+            String releaseNotes = optional(entry, "releaseNotes");
+            Instant releasedAt = instant(entry, "releasedAt");
+            if (status != Status.DRAFT && (releaseNotes == null || releasedAt == null)) {
+                throw invalid(where, "a released version needs releaseNotes and releasedAt");
             }
-            Stage stage = overrides.getOrDefault(where, Stage.valueOf(text(entry, "rolloutStage", where)));
             loaded.add(new RulePackage(packageId, version, text(body, "title", where), major,
                     evaluatorVersion, List.copyOf(rules), Map.copyOf(parameters), digest,
-                    instant(entry, "releasedAt"), stage, deprecatedAt, retiresAt, identity, matrix, eligibility));
-        }
-        for (String key : overrides.keySet()) {
-            if (!keys.contains(key)) throw new IllegalStateException("CBOM rollout stage override names an unknown package: " + key);
+                    releasedAt, status, releaseNotes, identity, matrix, eligibility));
         }
         if (loaded.isEmpty()) throw new IllegalStateException("No CBOM rule packages are packaged");
         loaded.sort(Comparator.comparing(RulePackage::packageId).thenComparing(VERSION_ORDER));

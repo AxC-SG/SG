@@ -23,7 +23,8 @@ public class CbomLibraryUsageReviewService {
     public record Stored(Review review, String reviewedBy) { }
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
-    public CbomLibraryUsageReviewService(JdbcTemplate jdbc, ObjectMapper mapper) { this.jdbc=jdbc; this.mapper=mapper; }
+    private final CryptoLibraryCatalogService libraries;
+    public CbomLibraryUsageReviewService(JdbcTemplate jdbc, ObjectMapper mapper, CryptoLibraryCatalogService libraries) { this.jdbc=jdbc; this.mapper=mapper; this.libraries=libraries; }
 
     static void validate(Review review) {
         if (review==null || review.bomId()==null || !hex(review.checksum(),64) || review.usage()==null
@@ -56,7 +57,8 @@ public class CbomLibraryUsageReviewService {
             """,tenant.getId(),assetId,componentId,review.bomId());
         if(rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Active application library revision not found");
         var purl = CryptoLibraryCatalogService.Purl.parse((String)rows.get(0).get("library_purl")).orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,"A versioned catalog library is required"));
-        if(!Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from platform.crypto_library_catalog where purl_type=? and purl_name=? and assessment_scope='CONTEXT_REQUIRED')",Boolean.class,purl.type(),purl.name()))) invalid("Source usage reviews apply only to context-required libraries");
+        if(libraries.catalog().stream().noneMatch(entry->purl.type().equals(entry.purlType())&&purl.name().equals(entry.purlName())
+                &&entry.assessmentScope()==CryptoLibraryCatalogService.AssessmentScope.CONTEXT_REQUIRED)) invalid("Source usage reviews apply only to context-required libraries");
         if(!Objects.equals(rows.get(0).get("checksum_sha256"),review.checksum()))
             throw new ResponseStatusException(HttpStatus.CONFLICT,"CBOM checksum changed; review its current evidence");
         for(UUID algorithm:review.algorithmIds()) {

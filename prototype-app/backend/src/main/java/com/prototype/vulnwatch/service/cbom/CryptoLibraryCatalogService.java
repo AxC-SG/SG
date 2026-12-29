@@ -6,11 +6,9 @@ import com.prototype.vulnwatch.util.VersionUtil;
 import java.net.URI;
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -20,9 +18,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * The cryptographic library catalog (plan B5): which version of each common library first supports
- * ML-KEM, ML-DSA, SLH-DSA and hybrid TLS key exchange. The catalog is platform reference data
- * ({@code platform.crypto_library_catalog}) and never holds tenant data; a tenant's in-house forks are
- * described by its own overrides ({@code crypto_library_overrides}).
+ * ML-KEM, ML-DSA, SLH-DSA and hybrid TLS key exchange. The catalog ships with the release as versioned files
+ * ({@link CbomPolicyCatalog}) and never holds tenant data; a tenant's in-house forks are described by its own overrides ({@code crypto_library_overrides}).
  */
 @Service
 public class CryptoLibraryCatalogService {
@@ -203,54 +200,16 @@ public class CryptoLibraryCatalogService {
 
     private static final Pattern KEY = Pattern.compile("[a-z0-9][a-z0-9-]{1,62}");
     private final JdbcTemplate jdbc;
+    private final CbomPolicyCatalog catalog;
 
-    public CryptoLibraryCatalogService(JdbcTemplate jdbc) {
+    public CryptoLibraryCatalogService(JdbcTemplate jdbc, CbomPolicyCatalog catalog) {
+        this.catalog = catalog;
         this.jdbc = jdbc;
     }
 
-    public List<Entry> catalog() {
-        return jdbc.query("""
-                select library_key, display_name, purl_type, purl_name, cpe_vendor, cpe_product, version_scheme,
-                       ml_kem_min_version, ml_dsa_min_version, slh_dsa_min_version, hybrid_tls_min_version,
-                       pqc_supported, source_url, reviewed_at, catalog_version, note, assessment_scope,
-                       key_establishment_support, signature_support, parameter_sets, build_condition, build_condition_status, build_condition_evidence
-                  from platform.crypto_library_catalog order by display_name
-                """, (rs, row) -> new Entry(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
-                rs.getString(5), rs.getString(6), VersionScheme.valueOf(rs.getString(7)), rs.getString(8), rs.getString(9),
-                rs.getString(10), rs.getString(11), rs.getBoolean(12), rs.getString(13),
-                rs.getDate(14).toLocalDate(), rs.getInt(15), rs.getString(16), AssessmentScope.valueOf(rs.getString(17)),
-                new Capabilities(FunctionSupport.valueOf(rs.getString(18)), FunctionSupport.valueOf(rs.getString(19)), rs.getString(20),
-                        rs.getString(21), ConditionStatus.valueOf(rs.getString(22)), rs.getString(23))));
-    }
+    public List<Entry> catalog() { return catalog.libraries(); }
 
-    /** Replaces the whole catalog (platform owner). Each changed entry's catalog version increases by one. */
-    @Transactional
-    public List<Entry> replace(List<Entry> entries) {
-        validate(entries);
-        Map<String, Entry> current = new HashMap<>();
-        for (Entry entry : catalog()) current.put(entry.libraryKey(), entry);
-        jdbc.update("delete from platform.crypto_library_catalog");
-        for (Entry entry : entries) {
-            Entry before = current.get(entry.libraryKey());
-            int version = before == null ? 1 : sameContent(before, entry) ? before.catalogVersion() : before.catalogVersion() + 1;
-            jdbc.update("""
-                    insert into platform.crypto_library_catalog (library_key, display_name, purl_type, purl_name, cpe_vendor,
-                        cpe_product, version_scheme, ml_kem_min_version, ml_dsa_min_version, slh_dsa_min_version,
-                        hybrid_tls_min_version, pqc_supported, source_url, reviewed_at, catalog_version, note, assessment_scope,
-                        key_establishment_support, signature_support, parameter_sets, build_condition, build_condition_status,
-                        build_condition_evidence, updated_at)
-                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now())
-                    """, entry.libraryKey(), entry.displayName().trim(), lower(entry.purlType()), lower(entry.purlName()),
-                    lower(entry.cpeVendor()), lower(entry.cpeProduct()), entry.versionScheme().name(), blank(entry.mlKemMinVersion()),
-                    blank(entry.mlDsaMinVersion()), blank(entry.slhDsaMinVersion()), blank(entry.hybridTlsMinVersion()),
-                    entry.pqcSupported(), entry.sourceUrl().trim(), java.sql.Date.valueOf(entry.reviewedAt()), version,
-                    blank(entry.note()), entry.assessmentScope().name(), entry.capabilities().keyEstablishment().name(),
-                    entry.capabilities().signature().name(), blank(entry.capabilities().parameterSets()), blank(entry.capabilities().condition()),
-                    entry.capabilities().conditionStatus().name(), blank(entry.capabilities().conditionEvidence()));
-        }
-        return catalog();
-    }
-
+    /** Checked when the shipped catalog is loaded. */
     static void validate(List<Entry> entries) {
         List<String> problems = new ArrayList<>();
         Set<String> keys = new HashSet<>();
@@ -589,19 +548,6 @@ public class CryptoLibraryCatalogService {
         return new Assessment(name, version, LibraryStatus.UPGRADE_NEEDED,
                 "Upgrade " + name + " from " + version + " to " + ready + " or later; your workspace marks it PQC-ready from there.",
                 ready, null);
-    }
-
-    private static boolean sameContent(Entry a, Entry b) {
-        return a.assessmentScope() == b.assessmentScope() && a.capabilities().equals(b.capabilities())
-                && java.util.Objects.equals(a.displayName(), b.displayName()) && java.util.Objects.equals(a.purlType(), lower(b.purlType()))
-                && java.util.Objects.equals(a.purlName(), lower(b.purlName())) && java.util.Objects.equals(a.cpeVendor(), lower(b.cpeVendor()))
-                && java.util.Objects.equals(a.cpeProduct(), lower(b.cpeProduct())) && a.versionScheme() == b.versionScheme()
-                && java.util.Objects.equals(a.mlKemMinVersion(), blank(b.mlKemMinVersion()))
-                && java.util.Objects.equals(a.mlDsaMinVersion(), blank(b.mlDsaMinVersion()))
-                && java.util.Objects.equals(a.slhDsaMinVersion(), blank(b.slhDsaMinVersion()))
-                && java.util.Objects.equals(a.hybridTlsMinVersion(), blank(b.hybridTlsMinVersion()))
-                && a.pqcSupported() == b.pqcSupported() && java.util.Objects.equals(a.sourceUrl(), b.sourceUrl())
-                && java.util.Objects.equals(a.reviewedAt(), b.reviewedAt()) && java.util.Objects.equals(a.note(), blank(b.note()));
     }
 
     private static String note(Override override) {

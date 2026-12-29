@@ -21,6 +21,7 @@ public class CbomAssessmentService {
     private final CbomValidationIssueRepository issues;
     private final CbomClaimAssuranceRepository assurances;
     private final CbomRulePackageService packages;
+    private final CbomPolicySnapshotService policy;
     private CbomFindingMirrorService mirror;
     @org.springframework.beans.factory.annotation.Autowired(required=false) public void setMirror(CbomFindingMirrorService value){mirror=value;}
     private com.prototype.vulnwatch.service.FindingDeltaQueueService deltaQueue;
@@ -33,9 +34,9 @@ public class CbomAssessmentService {
     public CbomAssessmentService(BomIngestionRecordRepository boms,CbomComponentRepository components,
             CbomRiskFindingRepository findings,CbomAssessmentRunRepository runs,
             CbomValidationIssueRepository issues,CbomClaimAssuranceRepository assurances,
-            CbomRulePackageService packages){
+            CbomRulePackageService packages,CbomPolicySnapshotService policy){
         this.boms=boms;this.components=components;this.findings=findings;this.runs=runs;
-        this.issues=issues;this.assurances=assurances;this.packages=packages;
+        this.issues=issues;this.assurances=assurances;this.packages=packages;this.policy=policy;
     }
 
     @Transactional
@@ -44,18 +45,21 @@ public class CbomAssessmentService {
                 .orElseThrow(()->new IllegalArgumentException("CBOM artifact not found"));
         if(bom.getBomType()!=BomType.CBOM) throw new IllegalArgumentException("Assessment requires a CBOM artifact");
         CbomRulePackageService.EffectivePackage pkg=packages.effective(tenant);
-        Optional<CbomAssessmentRun> prior=runs.findFirstByBom_IdAndRulePackageDigestAndEvaluatorVersionAndStatusOrderByCreatedAtDesc(
-                bomId,pkg.digest(),pkg.evaluatorVersion(),"SUCCEEDED");
+        CbomPolicySnapshotService.Snapshot used=policy.current(tenant);
+        Optional<CbomAssessmentRun> prior=runs.findCurrent(
+                bomId,pkg.digest(),pkg.evaluatorVersion(),used.profileId(),used.profileVersion());
         // A re-read of the original file replaced the stored details after that run, so its result no longer describes them.
         if(prior.isPresent()&&Objects.equals(prior.get().getCbomExtractorVersion(),bom.getCbomExtractorVersion())) return response(prior.get());
-        // A rule-package rollout only queues this job, so the stored classes, findings and readiness still follow the
-        // package and evaluator of the last run; they are brought to those this run records.
+        // A released rule package or profile only queues this job, so the stored classes, findings and readiness still
+        // follow those of the last run; they are brought to those this run records.
         if(ingestion!=null&&bom.getStatus()==com.prototype.vulnwatch.domain.BomStatus.ACTIVE
-                &&stale(bom,pkg,runs.findByTenant_IdAndBom_IdOrderByCreatedAtDesc(tenant.getId(),bomId,PageRequest.of(0,1))))ingestion.reevaluate(tenant,bom);
+                &&stale(bom,pkg,used,runs.findByTenant_IdAndBom_IdOrderByCreatedAtDesc(tenant.getId(),bomId,PageRequest.of(0,1))))ingestion.reevaluate(tenant,bom);
 
         CbomAssessmentRun run=new CbomAssessmentRun(); run.setTenant(tenant);run.setBom(bom);
         run.setArtifactChecksum(Objects.requireNonNullElse(bom.getChecksumSha256(),"unknown"));
         run.setRulePackageId(pkg.id());run.setRulePackageVersion(pkg.version());run.setRulePackageDigest(pkg.digest());
+        run.setProfileId(used.profileId());run.setProfileVersion(used.profileVersion());
+        run.setLibraryCatalogVersion(used.libraryVersion());run.setPolicyInputs(used.inputs());
         run.setEvaluatorVersion(pkg.evaluatorVersion());run.setCbomExtractorVersion(bom.getCbomExtractorVersion());run.setStatus("RUNNING");run.setStartedAt(Instant.now());run=runs.save(run);
 
         List<CbomComponent> items=components.findByTenant_IdAndSourceBom_IdAndActiveTrueOrderByRiskScoreDescNameAsc(tenant.getId(),bomId);
@@ -109,10 +113,13 @@ public class CbomAssessmentService {
      * True when the stored classes may come from other rules than the ones this run records. Ingestion classifies with
      * the rules of that moment, so a first run right after it is current; a first run long after it may not be.
      */
-    private static boolean stale(BomIngestionRecord bom,CbomRulePackageService.EffectivePackage pkg,List<CbomAssessmentRun> latest){
+    private static boolean stale(BomIngestionRecord bom,CbomRulePackageService.EffectivePackage pkg,
+            CbomPolicySnapshotService.Snapshot used,List<CbomAssessmentRun> latest){
         if(latest.isEmpty())return bom.getIngestedAt()!=null&&bom.getIngestedAt().isBefore(Instant.now().minus(FIRST_RUN_WINDOW));
         CbomAssessmentRun last=latest.get(0);
-        return !pkg.digest().equals(last.getRulePackageDigest())||!pkg.evaluatorVersion().equals(last.getEvaluatorVersion());
+        return !pkg.digest().equals(last.getRulePackageDigest())||!pkg.evaluatorVersion().equals(last.getEvaluatorVersion())
+                ||used.profileVersion()!=(last.getProfileVersion()==null?1:last.getProfileVersion())
+                ||last.getProfileId()!=null&&!used.profileId().equals(last.getProfileId());
     }
 
     private int claim(Tenant tenant,CbomAssessmentRun run,List<CbomClaimAssurance> target,CbomComponent component,String path,Object value,String declared){

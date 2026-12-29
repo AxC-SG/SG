@@ -2,8 +2,10 @@ package com.prototype.vulnwatch.controller;
 
 import static com.prototype.vulnwatch.support.AuthRequest.asPlatformOwner;
 import static com.prototype.vulnwatch.support.AuthRequest.authedGet;
+import static com.prototype.vulnwatch.support.AuthRequest.authedPost;
 import static com.prototype.vulnwatch.support.AuthRequest.authedPut;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -12,22 +14,27 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.service.TenantContext;
 import com.prototype.vulnwatch.service.TenantService;
-import com.prototype.vulnwatch.service.cbom.CbomRuleRolloutReconciler;
+import com.prototype.vulnwatch.service.cbom.CbomAssessmentService;
+import com.prototype.vulnwatch.service.cbom.CbomPolicyRefreshService;
+import com.prototype.vulnwatch.service.cbom.CbomPolicyRefreshService.Outcome;
 import com.prototype.vulnwatch.support.LocalPostgresTestDatabase;
 import com.prototype.vulnwatch.support.PostgresControllerIntegrationTest;
 import com.prototype.vulnwatch.support.PostgresITSupport;
+import java.util.List;
+import java.util.UUID;
 import java.util.function.Supplier;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * Rule-package lifecycle against real PostgreSQL: the governance read model exposes the packaged
- * versions and tenant lifecycle state, the reconciler records availability under the durable lease
- * without reassessing on the baseline, and non-administrators cannot change rule configuration.
+ * One rule package for every tenant against real PostgreSQL: the live version and its release notes are visible, a tenant
+ * already on it gets no work, and a tenant whose CBOMs were checked with an older one is moved within the job limit.
  */
 @PostgresControllerIntegrationTest
 class CbomRuleLifecyclePostgresIntegrationTest {
@@ -42,66 +49,122 @@ class CbomRuleLifecyclePostgresIntegrationTest {
 
     @Autowired private MockMvc mockMvc;
     @Autowired private ObjectMapper objectMapper;
-    @Autowired private CbomRuleRolloutReconciler reconciler;
+    @Autowired private CbomPolicyRefreshService refresh;
+    @Autowired private CbomAssessmentService assessments;
     @Autowired private TenantService tenantService;
     @Autowired private JdbcTemplate jdbc;
-    @Autowired private com.prototype.vulnwatch.service.cbom.CbomRuleLifecycleStore lifecycle;
+
+    @BeforeEach
+    void noActiveCbom() {
+        inTenant(() -> jdbc.update("update bom_ingestion_records set status = 'SUPERSEDED' where bom_type = 'CBOM'"));
+        inTenant(() -> jdbc.update("delete from cbom_policy_state"));
+        inTenant(() -> jdbc.update("delete from ingestion_jobs"));
+    }
 
     @Test
-    void reconcilerRecordsBaselineAvailabilityUnderTheLeaseAndOnlyAdminsChangeRules() throws Exception {
+    void aTenantOnTheLivePackageGetsNoWorkAndAnOlderOneIsMovedWithinTheJobLimit() throws Exception {
         JsonNode initial = rules();
         assertEquals("scoutgrid-baseline", initial.path("packageId").asText());
         assertEquals("2.3.0", initial.path("effectiveVersion").asText());
-        assertEquals("CURRENT", initial.path("pinState").asText());
-        assertEquals("2.3.0", initial.path("availableVersions").get(3).path("version").asText());
-        assertTrue(initial.path("availableVersions").get(3).path("pinnable").asBoolean());
+        assertEquals(List.of("2.3.0", "2.2.0", "2.1.0", "2.0.0"), initial.path("versions").findValuesAsText("version"));
+        assertTrue(initial.path("versions").findValuesAsText("releaseNotes").stream().noneMatch(String::isBlank));
+        assertFalse(initial.has("versionPolicy"));
         assertEquals(2048, initial.path("parameters").path("minimumRsaBits").asInt());
         assertEquals(12, initial.path("rules").size(), "every packaged rule is visible to the workspace");
-        JsonNode rsaRule = null;
-        for (JsonNode rule : initial.path("rules")) if ("CBOM-WEAK-KEY".equals(rule.path("id").asText())) rsaRule = rule;
-        assertTrue(rsaRule != null && rsaRule.path("condition").asText().contains("2048 bits"));
-        assertEquals("HIGH", rsaRule.path("severity").asText());
-        assertTrue(rsaRule.path("openFindings").isNumber());
 
-        var summary = reconciler.rollout();
-        assertTrue(summary.tenantsVisited() >= 1);
-        assertTrue(summary.tenantsUpgraded() >= 1, "tenants on the first baseline move to the newest general package");
-        assertEquals("2.3.0", rules().path("effectiveVersion").asText());
+        push("lifecycle-a");
+        push("lifecycle-b");
+        assertEquals(2L, count("select count(*) from cbom_assessment_runs r join bom_ingestion_records b on b.id = r.bom_id and b.status = 'ACTIVE'"
+                + " where r.status = 'SUCCEEDED' and r.rule_package_version = '2.3.0'"));
+        assertEquals(new Outcome(false, 0, true), refresh(200), "a tenant already on the live package gets no work");
+        assertEquals("2.3.0", state());
+        assertEquals(0L, jobs());
+        assertEquals(0L, count("select count(*) from cbom_rule_selection_history"));
 
-        var lease = TenantContext.runAsPlatform(() -> jdbc.queryForMap(
-                "select owner, stage, completed_stage, tenants_processed from platform.cbom_rule_rollout_leases where package_key = ?",
-                "scoutgrid-baseline@2.3.0"));
-        assertEquals(null, lease.get("owner"), "the lease is released after the run");
-        assertEquals("GENERAL", lease.get("completed_stage"));
-        assertEquals("EFFECTIVE", rules().path("availableVersions").get(3).path("tenantStatus").asText());
-        assertEquals(0, reconciler.rollout().tenantsVisited(), "a completed stage is not revisited");
+        // The uploads' own assessment jobs, which no worker runs in this test, would count as already queued.
+        inTenant(() -> jdbc.update("delete from ingestion_jobs where status = 'QUEUED'"));
+        // As an upgrade finds it: no recorded state, and CBOMs last checked with an older package.
+        inTenant(() -> jdbc.update("update cbom_assessment_runs set rule_package_version = '2.2.0', rule_package_digest = 'sha256:older'"));
+        inTenant(() -> jdbc.update("delete from cbom_policy_state"));
+        assertEquals(new Outcome(true, 1, false), refresh(1));
+        assertEquals("2.2.0", state(), "the update is recorded only when every CBOM is queued");
+        assertEquals(new Outcome(true, 1, true), refresh(200));
+        assertEquals("2.3.0", state());
+        assertEquals(2L, jobs());
+        assertEquals(new Outcome(false, 0, true), refresh(200), "repeating it changes nothing");
 
-        // A pin change by a direct tenant administrator is recorded; others are refused.
-        // The local API-key identity has no direct tenant membership, so it is refused with 403
-        // (not 500) and nothing is recorded.
-        mockMvc.perform(asPlatformOwner(authedPut("/api/bom/cbom/governance/rules"))
-                        .contentType("application/json")
-                        .content("{\"versionPolicy\":\"PINNED\",\"pinnedVersion\":\"2.0.0\",\"reason\":\"freeze\"}"))
-                .andExpect(status().isForbidden());
-        assertEquals(0L, (long) inTenant(() -> jdbc.queryForObject("select count(*) from cbom_rule_selection_history where action <> 'ROLLOUT_UPGRADE'", Long.class)));
-
-        // The selection history store itself works against the real tenant table.
-        inTenant(() -> {
-            lifecycle.recordHistory(tenantService.getDefaultTenant().getId(), "scoutgrid-baseline", "TENANT_UPDATE", "2.0.0", "2.0.0",
-                    "PINNED", "admin", "freeze", "{\"minimumRsaBits\":3072}", null);
-            return null;
-        });
         JsonNode recorded = rules().path("history").get(0);
-        assertEquals("TENANT_UPDATE", recorded.path("action").asText());
-        assertEquals("admin", recorded.path("actor").asText());
+        assertEquals("ROLLOUT_UPGRADE", recorded.path("action").asText());
+        assertEquals("2.2.0", recorded.path("fromVersion").asText());
+        assertEquals("2.3.0", recorded.path("toVersion").asText());
+        assertEquals(1L, count("select count(*) from audit_events where action = 'cbom.policy.updated'"));
 
+        // The local API-key identity has no direct tenant membership, so it cannot change rules.
         mockMvc.perform(asPlatformOwner(authedPut("/api/bom/cbom/governance/rules"))
-                        .contentType("application/json")
-                        .content("{\"versionPolicy\":\"PINNED\",\"pinnedVersion\":\"9.9.9\",\"reason\":\"bad\"}"))
-                .andExpect(status().is4xxClientError());
-        assertEquals(0L, (long) inTenant(() -> jdbc.queryForObject(
-                "select count(*) from cbom_rule_selection_history where to_version = '9.9.9'", Long.class)));
+                        .contentType("application/json").content("{\"parameters\":{\"minimumRsaBits\":3072},\"reason\":\"raise\"}"))
+                .andExpect(status().isForbidden());
+        assertEquals(1L, count("select count(*) from cbom_rule_selection_history"));
     }
+
+    @Test
+    void aNewProfileOrLibraryCatalogVersionRefreshesResultsFromTheOldOne() throws Exception {
+        push("policy-versions");
+        refresh(200);
+        String recorded = "select profile_id || '@' || profile_version || ' ' || library_catalog_version from ";
+        assertEquals("NIST-IR-8547@1 1", text(recorded + "cbom_assessment_runs order by created_at desc limit 1"));
+        assertEquals("NIST-IR-8547@1 1", text(recorded + "cbom_application_readiness limit 1"));
+        assertEquals("2.3.0 2048", text("select rule_package_version || ' ' || (policy_inputs->'parameters'->>'minimumRsaBits') from cbom_application_readiness limit 1"));
+        inTenant(() -> jdbc.update("delete from ingestion_jobs where status = 'QUEUED'"));
+        long applications = count("select count(*) from cbom_application_readiness");
+        long cboms = count("select count(*) from bom_ingestion_records where bom_type = 'CBOM' and status = 'ACTIVE'");
+
+        // Results of an earlier library catalog are computed again; no CBOM is.
+        inTenant(() -> jdbc.update("update cbom_policy_state set library_version = 0"));
+        inTenant(() -> jdbc.update("update cbom_application_readiness set library_catalog_version = 0"));
+        assertEquals(new Outcome(true, 0, true), refresh(200));
+        assertEquals(applications, count("select count(*) from cbom_application_readiness where library_catalog_version = 1"));
+
+        // A profile the tenant did not select changes nothing for it.
+        inTenant(() -> jdbc.update("update cbom_policy_state set profile_versions = replace(profile_versions, 'CNSA-2.0@1', 'CNSA-2.0@0')"));
+        inTenant(() -> jdbc.update("update cbom_assessment_runs set profile_version = 0"));
+        assertEquals(new Outcome(true, 0, true), refresh(200));
+
+        // Its own profile checks every CBOM again.
+        inTenant(() -> jdbc.update("update cbom_policy_state set profile_versions = replace(profile_versions, 'NIST-IR-8547@1', 'NIST-IR-8547@0')"));
+        assertEquals(new Outcome(true, (int) cboms, true), refresh(200));
+        assertEquals(new Outcome(false, 0, true), refresh(200));
+
+        // Results from before the versions were recorded came from version 1, so an upgrade queues nothing.
+        inTenant(() -> jdbc.update("delete from ingestion_jobs where status = 'QUEUED'"));
+        inTenant(() -> jdbc.update("update cbom_assessment_runs set profile_id = null, profile_version = null, library_catalog_version = null"));
+        inTenant(() -> jdbc.update("update cbom_application_readiness set library_catalog_version = null, rule_package_version = null"));
+        inTenant(() -> jdbc.update("delete from cbom_policy_state"));
+        assertEquals(new Outcome(false, 0, true), refresh(200));
+        assertEquals(0L, count("select count(*) from cbom_application_readiness where library_catalog_version is not null"));
+
+        mockMvc.perform(asPlatformOwner(authedGet("/api/platform/crypto-library-catalog"))).andExpect(status().isOk());
+        mockMvc.perform(asPlatformOwner(authedPut("/api/platform/crypto-library-catalog")).contentType("application/json").content("[]"))
+                .andExpect(status().is4xxClientError());
+    }
+
+    private String text(String sql) { return inTenant(() -> jdbc.queryForObject(sql, String.class)); }
+
+    private void push(String application) throws Exception {
+        UUID bomId = UUID.fromString(objectMapper.readTree(mockMvc.perform(asPlatformOwner(authedPost("/api/bom/ingest?bomType=CBOM&assetType=APPLICATION"))
+                        .param("assetName", application).param("assetIdentifier", application).contentType(MediaType.APPLICATION_JSON).content("""
+                        {"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[{"type":"cryptographic-asset","name":"MD5",
+                         "bom-ref":"md5","cryptoProperties":{"assetType":"algorithm","algorithmProperties":{"primitive":"hash"}}}]}
+                        """)).andExpect(status().is2xxSuccessful()).andReturn().getResponse().getContentAsString()).path("bomId").asText());
+        inTenant(() -> assessments.assess(tenantService.getDefaultTenant(), bomId));
+    }
+
+    private Outcome refresh(int limit) { return refresh.refresh(tenantService.getDefaultTenant(), limit); }
+
+    private String state() { return inTenant(() -> jdbc.queryForObject("select package_version from cbom_policy_state", String.class)); }
+
+    private long jobs() { return count("select count(*) from ingestion_jobs where requested_by = 'cbom-policy-refresh'"); }
+
+    private long count(String sql) { return inTenant(() -> jdbc.queryForObject(sql, Long.class)); }
 
     private JsonNode rules() throws Exception {
         return objectMapper.readTree(mockMvc.perform(asPlatformOwner(authedGet("/api/bom/cbom/governance/rules")))
