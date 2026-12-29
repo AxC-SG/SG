@@ -3,6 +3,7 @@ package com.prototype.vulnwatch.service.cbom;
 import com.prototype.vulnwatch.domain.CbomComponent;
 import com.prototype.vulnwatch.domain.CbomRelationship;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -40,8 +41,17 @@ public final class CbomComponentGraph {
             edges.computeIfAbsent(r.getSourceId(), k -> new ArrayList<>()).add(new Edge(r.getTargetId(), r.getRelationshipType()));
         }
         CbomComponentGraph graph = new CbomComponentGraph(components, edges);
+        // The database returns relationships in any order. A finding about several algorithms names the first one, and
+        // that name is part of its identity, so the order must not change between two checks of the same document.
+        edges.values().forEach(declared -> declared.sort(Comparator
+                .comparing((Edge edge) -> graph.byId.containsKey(edge.target()) ? sortKey(graph.byId.get(edge.target())) : "")
+                .thenComparing(Edge::type)));
         graph.offered.addAll(offered);
         return graph;
+    }
+
+    private static String sortKey(CbomComponent component) {
+        return component.getName() + "|" + component.getComponentFingerprint();
     }
 
     public List<Edge> edges(UUID source) {
