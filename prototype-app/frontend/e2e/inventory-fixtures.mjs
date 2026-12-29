@@ -862,6 +862,33 @@ function overviewOperatingSystem(software) {
   return 'Unknown';
 }
 
+// AI tools on endpoints (GET /inventory/ai-tools); shapes follow EndpointAiToolsSummary in src/api/client.ts.
+const endpointAiTools = {
+  machineCount: 3,
+  sources: ['intune', 'sccm'],
+  truncated: false,
+  coverageNote: 'Command-line installs and editor extensions are usually not reported by host-software sources.',
+  tools: [
+    {
+      key: 'ollama', name: 'Ollama', aiSoftwareClass: 'MODEL_SERVING', aiSoftwareClassLabel: 'Model serving or ML platform',
+      machineCount: 2, openFindings: 1, sources: ['intune', 'sccm'], lastObservedAt: '2026-12-01T09:30:00Z',
+      versions: [{ version: '0.5.7', machineCount: 1, openFindings: 1 }, { version: '0.6.2', machineCount: 1, openFindings: 0 }],
+    },
+    {
+      key: 'claude_desktop', name: 'Claude Desktop', aiSoftwareClass: 'CODING_AGENT', aiSoftwareClassLabel: 'Coding agent or AI desktop app',
+      machineCount: 1, openFindings: 0, sources: ['intune'], lastObservedAt: '2026-12-01T09:30:00Z',
+      versions: [{ version: '1.2.0', machineCount: 1, openFindings: 0 }],
+    },
+  ],
+};
+
+const endpointAiToolMachines = [
+  {
+    machineId: 'machine-api-gw-01', assetId: PRIMARY_HOST_ID, assetName: PRIMARY_HOST_ID, version: '0.5.7',
+    sources: ['intune', 'sccm'], reportingHosts: 2, openFindings: 1, lastObservedAt: '2026-12-01T09:30:00Z',
+  },
+];
+
 /** Returns { status, json } for an Inventory/lifecycle request, or undefined when outside the family. */
 export function inventoryFixtureFor(rawUrl, method = 'GET') {
   const url = new URL(rawUrl);
@@ -1037,6 +1064,12 @@ export function inventoryFixtureFor(rawUrl, method = 'GET') {
   if (path === '/ai-security/artifacts') return ok(aiPage(narrowAiSummaries(params).map((entry) => entry.artifact), params));
   if (path === '/ai-security/inventory/knowledge-data') return ok(aiInventoryList('knowledge-data', params));
   if (path === '/ai-security/inventory/mcp') return ok(aiInventoryList('mcp', params));
+  if (path === '/inventory/ai-tools') return ok(endpointAiTools);
+  if (path.startsWith('/inventory/ai-tools/') && path.endsWith('/machines')) {
+    const key = decodeURIComponent(path.slice('/inventory/ai-tools/'.length, -'/machines'.length));
+    const tool = endpointAiTools.tools.find((entry) => entry.key === key);
+    return tool ? ok({ tool, machines: endpointAiToolMachines, truncated: false }) : notFound;
+  }
   if (path === '/ai-security/graph') {
     const root = params.get('rootArtifactId');
     if (!root) return ok({ nodes: aiArtifacts.slice(0, 22).map((entry) => entry.artifact), edges: AI_EDGES, truncated: false });
