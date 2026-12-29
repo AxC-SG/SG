@@ -39,6 +39,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class CbomExportService {
 
     public static final String SOURCE_PROPERTY = "scoutgrid:source-bom";
+    /** Names the fields this component has that the requested specification version cannot carry. */
+    public static final String OMITTED_PROPERTY = "scoutgrid:omitted-fields";
     private static final String APPLICATION_REF = "application";
 
     public static class ExportInvalidException extends IllegalStateException {
@@ -52,6 +54,7 @@ public class CbomExportService {
         public List<CbomSchemaValidator.Issue> issues() { return issues; }
     }
 
+    private static final ObjectMapper DETAILS = new ObjectMapper();
     private final JdbcTemplate jdbc;
     private final CbomComponentRepository components;
     private final CbomRelationshipRepository relationships;
@@ -178,10 +181,28 @@ public class CbomExportService {
 
     /** Canonical identity: the same algorithm, certificate, protocol, material or library declared twice is one component. */
     static String identity(CbomComponent c) {
+        // Two protocols that offer different suites, groups or transforms are two configurations.
+        String offered = c.getAssetType() == CbomAssetType.PROTOCOL
+                ? "|" + withoutReferences(c.getCipherSuites()) + "|" + withoutReferences(c.getIkev2TransformTypes()) : "";
         return String.join("|", String.valueOf(c.getAssetType()), lower(c.getName()), lower(c.getPrimitive()),
                 lower(c.getParameterSetIdentifier()), String.valueOf(c.getKeySize()), lower(c.getCurve()), lower(c.getMode()),
                 lower(c.getPadding()), lower(c.getProtocolVersion()), lower(c.getComponentType()), lower(c.getLibraryPurl()),
-                lower(c.getLibraryVersion()), lower(c.getSubject()), lower(c.getIssuer()), String.valueOf(c.getNotAfter()));
+                lower(c.getLibraryVersion()), lower(c.getSubject()), lower(c.getIssuer()), String.valueOf(c.getNotAfter())) + offered;
+    }
+
+    /** Declared details without their references, whose names belong to one document. */
+    private static String withoutReferences(String json) {
+        if (json == null || json.isBlank()) return "";
+        try {
+            JsonNode node = DETAILS.readTree(json);
+            for (JsonNode suite : node.isArray() ? node : List.<JsonNode>of()) ((ObjectNode) suite).remove("algorithms");
+            if (node.isObject()) for (JsonNode transform : node) for (JsonNode method : transform) {
+                if (method instanceof ObjectNode fields) fields.remove("algorithm");
+            }
+            return node.toString();
+        } catch (java.io.IOException | ClassCastException unreadable) {
+            return json;
+        }
     }
 
     private ObjectNode build(String spec, String appName, String appIdentifier, Map<String, Merged> merged, Links links) {
@@ -198,17 +219,18 @@ public class CbomExportService {
         app.put("name", appName);
         if (appIdentifier != null) app.putArray("properties").addObject().put("name", "scoutgrid:asset-identifier").put("value", appIdentifier);
         ArrayNode out = root.putArray("components");
-        for (Merged entry : merged.values()) out.add(component(entry, links));
+        for (Merged entry : merged.values()) out.add(component(spec, entry, links));
         links.write(root.putArray("dependencies"));
         return root;
     }
 
-    private ObjectNode component(Merged entry, Links links) {
+    private ObjectNode component(String spec, Merged entry, Links links) {
         CbomComponent c = entry.component();
         ObjectNode node = mapper.createObjectNode();
         String ref = entry.ref();
         node.put("bom-ref", ref);
         node.put("name", c.getName());
+        Set<String> omitted = new java.util.TreeSet<>();
         JsonNode locations = CbomSourceLocations.read(c.getSourceLocations());
         if (!locations.isEmpty()) {
             for (JsonNode location : locations) ((ObjectNode) location).remove("endLine");
@@ -264,8 +286,10 @@ public class CbomExportService {
                     put(protocol, "type", c.getComponentType());
                     put(protocol, "version", c.getProtocolVersion());
                     Set<String> inSuites = new HashSet<>();
-                    JsonNode suites = cipherSuites(c.getCipherSuites(), entry.sources().get(0), links, inSuites);
+                    JsonNode suites = cipherSuites(c.getCipherSuites(), entry.sources().get(0), links, inSuites, spec, omitted);
                     if (suites != null) protocol.set("cipherSuites", suites);
+                    ObjectNode transforms = ikev2(c.getIkev2TransformTypes(), entry.sources().get(0), links, inSuites, spec, omitted);
+                    if (transforms != null) protocol.set("ikev2TransformTypes", transforms);
                     List<String> algorithms = new ArrayList<>(links.take(ref, CbomRelationshipExtractor.USES_ALGORITHM));
                     algorithms.removeAll(inSuites);
                     if (!algorithms.isEmpty()) algorithms.forEach(protocol.putArray("cryptoRefArray")::add);
@@ -292,16 +316,22 @@ public class CbomExportService {
         if (c.getAssetType() == CbomAssetType.UNKNOWN) {
             properties.addObject().put("name", "scoutgrid:historical-asset-type").put("value", "UNKNOWN");
         }
+        if (!omitted.isEmpty()) properties.addObject().put("name", OMITTED_PROPERTY).put("value", String.join(", ", omitted));
         for (UUID source : entry.sources()) properties.addObject().put("name", SOURCE_PROPERTY).put("value", source.toString());
         return node;
     }
 
     /** The stored cipher suites, their algorithm references renamed to the refs used in this export. */
-    private JsonNode cipherSuites(String json, UUID bom, Links links, Set<String> referenced) {
+    private JsonNode cipherSuites(String json, UUID bom, Links links, Set<String> referenced, String spec, Set<String> omitted) {
         if (json == null || json.isBlank()) return null;
         try {
             JsonNode node = mapper.readTree(json);
             if (!node.isArray() || node.isEmpty()) return null;
+            if ("1.6".equals(spec)) {
+                for (JsonNode suite : node) for (String field : List.of("tlsGroups", "tlsSignatureSchemes")) {
+                    if (suite instanceof ObjectNode fields && fields.remove(field) != null) omitted.add("cipherSuites." + field);
+                }
+            }
             for (JsonNode suite : node) {
                 if (!(suite instanceof ObjectNode fields) || !suite.path("algorithms").isArray()) continue;
                 Set<String> renamed = new LinkedHashSet<>();
@@ -317,6 +347,44 @@ public class CbomExportService {
         } catch (java.io.IOException e) {
             return null;
         }
+    }
+
+    /** The stored IKEv2 transforms. 1.6 knows only algorithm references, so names, key lengths and groups stay out of it. */
+    private ObjectNode ikev2(String json, UUID bom, Links links, Set<String> referenced, String spec, Set<String> omitted) {
+        if (json == null || json.isBlank()) return null;
+        JsonNode stored;
+        try {
+            stored = mapper.readTree(json);
+        } catch (java.io.IOException e) {
+            return null;
+        }
+        boolean referencesOnly = "1.6".equals(spec);
+        ObjectNode out = mapper.createObjectNode();
+        for (String type : List.of("encr", "prf", "integ", "ke", "auth")) {
+            // A 1.7 list holds either references or objects, so one object makes every entry an object.
+            boolean plain = true;
+            for (JsonNode method : stored.path(type)) plain &= method.isTextual();
+            ArrayNode methods = mapper.createArrayNode();
+            for (JsonNode method : stored.path(type)) {
+                String declared = method.isTextual() ? method.asText() : method.path("algorithm").asText(null);
+                String ref = declared == null ? null : links.declaredRefs.get(bom + "|" + declared);
+                if (ref != null) referenced.add(ref);
+                if (referencesOnly || plain) {
+                    if (ref != null) methods.add(ref);
+                    if (method.isObject()) method.fieldNames().forEachRemaining(field -> {
+                        if (!"algorithm".equals(field)) omitted.add("ikev2TransformTypes." + type + "." + field);
+                    });
+                    continue;
+                }
+                ObjectNode copy = method.isObject() ? method.deepCopy() : mapper.createObjectNode();
+                copy.remove("algorithm");
+                if (ref != null) copy.put("algorithm", ref);
+                if (!copy.isEmpty()) methods.add(copy);
+            }
+            if (!methods.isEmpty()) out.set(type, methods);
+        }
+        if (stored.path("esn").isBoolean()) out.put("esn", stored.path("esn").asBoolean());
+        return out.isEmpty() ? null : out;
     }
 
     private static void put(ObjectNode node, String field, String value) {

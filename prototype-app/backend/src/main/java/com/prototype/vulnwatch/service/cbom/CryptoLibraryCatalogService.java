@@ -63,12 +63,38 @@ public class CryptoLibraryCatalogService {
         }
     }
 
+    /** Whether a build or runtime condition of a capability holds. Only MET and NOT_APPLICABLE let the capability count. */
+    public enum ConditionStatus { MET, NOT_MET, UNKNOWN, NOT_APPLICABLE }
+
+    /**
+     * What backs a PQC-ready override: the source, the algorithms with their parameter sets and operations, the review
+     * date, and any condition the build must meet (a provider, a build option).
+     */
+    public record OverrideEvidence(String sourceUrl, String scope, LocalDate reviewedAt, String condition, ConditionStatus conditionStatus) {
+        boolean complete() {
+            return https(sourceUrl) && blank(scope) != null && reviewedAt != null
+                    && (conditionStatus == ConditionStatus.NOT_APPLICABLE || conditionStatus == ConditionStatus.MET && blank(condition) != null);
+        }
+        boolean empty() {
+            return blank(sourceUrl) == null && blank(scope) == null && reviewedAt == null && blank(condition) == null && conditionStatus == null;
+        }
+    }
+
     /**
      * A tenant's verdict on a package. The optional minimum versions describe the tenant's own build: with a
      * PQC_READY status and a key-establishment version (ML-KEM, else hybrid TLS) the package is PQC-ready only from there.
+     * Without complete {@link OverrideEvidence} a PQC_READY status is the tenant's assertion, not a verified capability.
      */
     public record Override(String purlName, OverrideStatus status, String note, String updatedBy, java.time.Instant updatedAt,
-                           String mlKemMinVersion, String mlDsaMinVersion, String slhDsaMinVersion, String hybridTlsMinVersion) {
+                           String mlKemMinVersion, String mlDsaMinVersion, String slhDsaMinVersion, String hybridTlsMinVersion,
+                           OverrideEvidence evidence) {
+
+        public Override(String purlName, OverrideStatus status, String note, String updatedBy, java.time.Instant updatedAt,
+                        String mlKemMinVersion, String mlDsaMinVersion, String slhDsaMinVersion, String hybridTlsMinVersion) {
+            this(purlName, status, note, updatedBy, updatedAt, mlKemMinVersion, mlDsaMinVersion, slhDsaMinVersion, hybridTlsMinVersion, null);
+        }
+
+        boolean verified() { return evidence != null && evidence.complete() && readyVersion() != null; }
 
         public Override(String purlName, OverrideStatus status, String note, String updatedBy, java.time.Instant updatedAt) {
             this(purlName, status, note, updatedBy, updatedAt, null, null, null, null);
@@ -186,11 +212,37 @@ public class CryptoLibraryCatalogService {
     public List<Override> overrides(Tenant tenant) {
         return jdbc.query("""
                 select purl_name, status, note, updated_by, updated_at, ml_kem_min_version, ml_dsa_min_version,
-                       slh_dsa_min_version, hybrid_tls_min_version
+                       slh_dsa_min_version, hybrid_tls_min_version, evidence_url, evidence_scope, evidence_reviewed_at,
+                       evidence_condition, evidence_condition_status
                   from crypto_library_overrides where tenant_id = ? order by purl_name
                 """, (rs, row) -> new Override(rs.getString(1), OverrideStatus.valueOf(rs.getString(2)), rs.getString(3),
                 rs.getString(4), rs.getTimestamp(5).toInstant(), rs.getString(6), rs.getString(7), rs.getString(8),
-                rs.getString(9)), tenant.getId());
+                rs.getString(9), evidence(rs)), tenant.getId());
+    }
+
+    private static OverrideEvidence evidence(java.sql.ResultSet rs) throws java.sql.SQLException {
+        java.sql.Date reviewed = rs.getDate(12);
+        String status = rs.getString(14);
+        OverrideEvidence evidence = new OverrideEvidence(rs.getString(10), rs.getString(11), reviewed == null ? null : reviewed.toLocalDate(),
+                rs.getString(13), status == null ? null : ConditionStatus.valueOf(status));
+        return evidence.empty() ? null : evidence;
+    }
+
+    private static void validateEvidence(String name, Override override) {
+        OverrideEvidence evidence = override.evidence();
+        if (evidence == null || evidence.empty()) return;
+        if (override.status() != OverrideStatus.PQC_READY) {
+            throw new IllegalArgumentException("Override " + name + ": evidence applies only to a PQC-ready status.");
+        }
+        if (blank(evidence.sourceUrl()) != null && (!https(evidence.sourceUrl()) || evidence.sourceUrl().trim().length() > 500)) {
+            throw new IllegalArgumentException("Override " + name + ": the evidence source must be an https URL of at most 500 characters.");
+        }
+        if (evidence.scope() != null && evidence.scope().length() > 500 || evidence.condition() != null && evidence.condition().length() > 500) {
+            throw new IllegalArgumentException("Override " + name + ": evidence text is at most 500 characters.");
+        }
+        if (evidence.reviewedAt() != null && evidence.reviewedAt().isAfter(LocalDate.now().plusDays(1))) {
+            throw new IllegalArgumentException("Override " + name + ": the evidence review date cannot be in the future.");
+        }
     }
 
     /** Replaces the tenant's overrides. The purl name is the package's namespace/name, lowercased. */
@@ -212,15 +264,20 @@ public class CryptoLibraryCatalogService {
                 if (version.trim().length() > 64) throw new IllegalArgumentException("Override " + name + ": a version is at most 64 characters.");
             }
         }
+        for (Override override : overrides) validateEvidence(lower(override.purlName()), override);
         jdbc.update("delete from crypto_library_overrides where tenant_id = ?", tenant.getId());
         for (Override override : overrides) {
+            OverrideEvidence evidence = override.evidence() == null ? new OverrideEvidence(null, null, null, null, null) : override.evidence();
             jdbc.update("""
                     insert into crypto_library_overrides (tenant_id, purl_name, status, note, updated_by, updated_at,
-                        ml_kem_min_version, ml_dsa_min_version, slh_dsa_min_version, hybrid_tls_min_version)
-                    values (?, ?, ?, ?, ?, now(), ?, ?, ?, ?)
+                        ml_kem_min_version, ml_dsa_min_version, slh_dsa_min_version, hybrid_tls_min_version, evidence_url,
+                        evidence_scope, evidence_reviewed_at, evidence_condition, evidence_condition_status)
+                    values (?, ?, ?, ?, ?, now(), ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, tenant.getId(), lower(override.purlName()), override.status().name(), blank(override.note()), actor,
                     blank(override.mlKemMinVersion()), blank(override.mlDsaMinVersion()), blank(override.slhDsaMinVersion()),
-                    blank(override.hybridTlsMinVersion()));
+                    blank(override.hybridTlsMinVersion()), blank(evidence.sourceUrl()), blank(evidence.scope()),
+                    evidence.reviewedAt() == null ? null : java.sql.Date.valueOf(evidence.reviewedAt()), blank(evidence.condition()),
+                    evidence.conditionStatus() == null ? null : evidence.conditionStatus().name());
         }
         return overrides(tenant);
     }
@@ -268,6 +325,13 @@ public class CryptoLibraryCatalogService {
                     null, entry.libraryKey()));
         }
         String ready = entry.readyVersion();
+        String signatures = entry.mlDsaMinVersion() != null ? "ML-DSA from " + entry.mlDsaMinVersion()
+                : entry.slhDsaMinVersion() != null ? "SLH-DSA from " + entry.slhDsaMinVersion() : null;
+        if (ready == null && signatures != null) {
+            return Optional.of(new Assessment(entry.displayName(), resolvedVersion, LibraryStatus.UNKNOWN,
+                    entry.displayName() + " supports post-quantum signatures (" + signatures + "); the catalog records no post-quantum "
+                            + "key exchange for it. Confirm which of the two the application uses it for.", null, entry.libraryKey()));
+        }
         if (entry.versionScheme() == VersionScheme.NONE || ready == null) {
             return Optional.of(new Assessment(entry.displayName(), resolvedVersion, LibraryStatus.UNKNOWN,
                     entry.displayName() + " is not versioned; confirm the build includes ML-KEM.", ready, entry.libraryKey()));
@@ -298,6 +362,14 @@ public class CryptoLibraryCatalogService {
 
     /** A PQC-ready override is plain, or PQC-ready only from the tenant's own minimum version. */
     private static Assessment assessReadyOverride(String name, String version, Override override) {
+        Assessment claimed = claimedByOverride(name, version, override);
+        if (claimed.status() != LibraryStatus.OK || override.verified()) return claimed;
+        return new Assessment(name, version, LibraryStatus.UNKNOWN, "Marked PQC-ready by you; not independently verified. To count it, record the "
+                + "source, the algorithms and operations, the first supporting version, the review date and any build condition" + note(override),
+                claimed.readyVersion(), null);
+    }
+
+    private static Assessment claimedByOverride(String name, String version, Override override) {
         String ready = override.readyVersion();
         if (ready == null) {
             return new Assessment(name, version, LibraryStatus.OK, "Marked PQC-ready by your workspace" + note(override), null, null);

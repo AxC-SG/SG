@@ -22,7 +22,7 @@ class CbomRelationshipExtractorTest {
 
     private static Set<String> capability(String dependencies, String... assets) {
         String json = "{\"dependencies\":[" + dependencies + "]}";
-        return CbomRelationshipExtractor.capabilityOnly(Set.of(assets),
+        return CbomRelationshipExtractor.capabilityOnly(Set.of(assets), Set.of(),
                 new CbomRelationshipExtractor(new ObjectMapper()).extract(json.getBytes(StandardCharsets.UTF_8)));
     }
 
@@ -32,6 +32,39 @@ class CbomRelationshipExtractorTest {
         // An algorithm that only an unused algorithm needs is not used either.
         assertThat(capability(provides+",{\"ref\":\"kem\",\"dependsOn\":[\"sha3\"]}","kem","sig","sha3"))
                 .containsExactlyInAnyOrder("kem","sig","sha3");
+    }
+
+    private static com.prototype.vulnwatch.domain.CbomComponent found(String name, String version, String... files) {
+        var component = new com.prototype.vulnwatch.domain.CbomComponent();
+        component.setName(name);
+        component.setLibraryVersion(version);
+        component.setSourceLocations(java.util.Arrays.stream(files).map(file -> "{\"location\":\"" + file + "\"}")
+                .collect(java.util.stream.Collectors.joining(",", "[", "]")));
+        return component;
+    }
+
+    private static Set<String> located(com.prototype.vulnwatch.domain.CbomComponent library, com.prototype.vulnwatch.domain.CbomComponent asset) {
+        return CbomRelationshipExtractor.usedWhereProviderIs(java.util.Map.of("lib", library, "rsa", asset), java.util.List.of(
+                new CbomRelationshipExtractor.DeclaredRelationship("lib", "rsa", CbomRelationshipExtractor.PROVIDES, "")));
+    }
+
+    @Test void aProvidedAssetFoundWhereItsLibraryIsCalledIsUsed(){
+        assertThat(located(found("jws","0.2.6","lib/insecurity.ts"), found("RSA",null,"lib/insecurity.ts"))).containsExactly("rsa");
+        // Another package that calls the library ships with the application.
+        assertThat(located(found("crypto-js","3.3.0","dependencies/npm/pdfkit@0.11.0/js/pdfkit.js"),
+                found("MD5",null,"dependencies/npm/pdfkit@0.11.0/js/pdfkit.js"))).containsExactly("rsa");
+        // The application's own folder may be named like the library.
+        assertThat(located(found("jwt","1.0","src/jwt/sign.ts"), found("RSA",null,"src/jwt/sign.ts"))).containsExactly("rsa");
+        String provides="{\"dependencies\":[{\"ref\":\"lib\",\"provides\":[\"rsa\",\"kem\"]},{\"ref\":\"rsa\",\"dependsOn\":[\"sha\"]}]}";
+        assertThat(CbomRelationshipExtractor.capabilityOnly(Set.of("rsa","kem","sha"), Set.of("rsa","lib"),
+                new CbomRelationshipExtractor(new ObjectMapper()).extract(provides.getBytes(StandardCharsets.UTF_8)))).containsExactly("kem");
+    }
+
+    @Test void theLinesThatImplementAnAlgorithmAreNotAUse(){
+        assertThat(located(found("circl","1.6"), found("Dilithium2",null,"sign/schemes/schemes.go"))).isEmpty();
+        assertThat(located(found("jws","0.2.6","lib/insecurity.ts"), found("RSA",null,"lib/other.ts"))).isEmpty();
+        for (String own : new String[] {"dependencies/npm/jws@0.2.6/index.js","node_modules/jws/index.js","jws-0.2.6/index.js"})
+            assertThat(located(found("@scope/jws","0.2.6",own), found("RSA",null,own))).isEmpty();
     }
 
     @Test void anythingThatDependsOnAProvidedAssetMakesItUsed(){

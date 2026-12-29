@@ -1,0 +1,2091 @@
+{
+  "packageId": "scoutgrid-baseline",
+  "version": "2.3.0",
+  "title": "ScoutGrid Recommended Cryptography Baseline",
+  "evaluatorMajor": 2,
+  "evaluatorVersion": "2.2",
+  "rules": [
+    {
+      "id": "CBOM-QUANTUM-VULNERABLE",
+      "version": 2,
+      "mode": "mandatory",
+      "tags": [
+        "PQC"
+      ],
+      "title": "Quantum-vulnerable public-key cryptography",
+      "severity": "MEDIUM",
+      "condition": "An algorithm is classical public-key cryptography (RSA, DSA, Diffie-Hellman, elliptic curve, EdDSA), which a cryptographically relevant quantum computer can break. Severity follows the algorithm's function: key establishment is the highest because recorded traffic can be decrypted later.",
+      "recommendation": "Plan migration to ML-KEM for key establishment and ML-DSA or SLH-DSA for signatures; use hybrid key exchange during the transition."
+    },
+    {
+      "id": "CBOM-PQC-TRANSITION",
+      "version": 2,
+      "mode": "optional",
+      "tags": [
+        "PQC"
+      ],
+      "title": "Hybrid key exchange alongside classical-only paths",
+      "severity": "MEDIUM",
+      "condition": "A protocol offers a hybrid post-quantum key exchange but still allows classical-only key exchange.",
+      "recommendation": "Remove the classical-only key exchange groups and cipher suites once every peer supports the hybrid group."
+    },
+    {
+      "id": "CBOM-WEAK-ALGORITHM",
+      "version": 2,
+      "mode": "mandatory",
+      "tags": [
+        "ALGORITHM"
+      ],
+      "title": "Weak cryptographic algorithm",
+      "severity": "HIGH",
+      "condition": "An algorithm is MD5, MD4, SHA-1, DES, 3DES, RC4, RC2 or another algorithm that is broken or deprecated today.",
+      "recommendation": "Replace with AES-GCM or ChaCha20-Poly1305 for encryption and SHA-256 or stronger for hashing and signatures."
+    },
+    {
+      "id": "CBOM-WEAK-KEY",
+      "version": 2,
+      "mode": "mandatory",
+      "tags": [
+        "KEY_MANAGEMENT"
+      ],
+      "title": "Key size below the minimum",
+      "severity": "HIGH",
+      "condition": "An RSA, DSA or Diffie-Hellman key is shorter than {minimumRsaBits} bits, a symmetric key is shorter than 128 bits, or an elliptic curve is smaller than 224 bits.",
+      "recommendation": "Rotate to RSA-{minimumRsaBits} or stronger, 128-bit or longer symmetric keys and P-256 or stronger curves, or move to a post-quantum algorithm."
+    },
+    {
+      "id": "CBOM-CERT-EXPIRED",
+      "version": 2,
+      "mode": "mandatory",
+      "tags": [
+        "CERTIFICATE"
+      ],
+      "title": "Certificate is expired",
+      "severity": "CRITICAL",
+      "condition": "A certificate's notValidAfter date is in the past.",
+      "recommendation": "Replace or renew the certificate immediately."
+    },
+    {
+      "id": "CBOM-CERT-EXPIRING",
+      "version": 2,
+      "mode": "optional",
+      "tags": [
+        "CERTIFICATE"
+      ],
+      "title": "Certificate expires soon",
+      "severity": "MEDIUM",
+      "condition": "A certificate expires within {certificateExpiryWarningDays} days.",
+      "recommendation": "Schedule certificate renewal before expiry."
+    },
+    {
+      "id": "CBOM-CERT-WEAK-SIGNATURE",
+      "version": 2,
+      "mode": "mandatory",
+      "tags": [
+        "CERTIFICATE"
+      ],
+      "title": "Weak certificate signature algorithm",
+      "severity": "HIGH",
+      "condition": "A certificate's signatureAlgorithmRef names a weak algorithm, such as SHA-1 or MD5 with RSA.",
+      "recommendation": "Reissue the certificate with SHA-256 or stronger."
+    },
+    {
+      "id": "CBOM-DEPRECATED-PROTOCOL",
+      "version": 2,
+      "mode": "mandatory",
+      "tags": [
+        "TLS"
+      ],
+      "title": "Deprecated protocol or cipher suite",
+      "severity": "HIGH",
+      "condition": "A protocol declares SSL, TLS 1.0 or TLS 1.1, or a cipher suite with NULL, EXPORT, RC4, DES or 3DES.",
+      "recommendation": "Require TLS 1.2 or TLS 1.3 and remove weak cipher suites."
+    },
+    {
+      "id": "CBOM-MATERIAL-COMPROMISED",
+      "version": 2,
+      "mode": "mandatory",
+      "tags": [
+        "KEY_MANAGEMENT"
+      ],
+      "title": "Cryptographic material is marked compromised",
+      "severity": "CRITICAL",
+      "condition": "Key material is declared with state compromised.",
+      "recommendation": "Revoke, rotate, and investigate all dependent systems."
+    },
+    {
+      "id": "CBOM-MATERIAL-EXPIRED",
+      "version": 2,
+      "mode": "mandatory",
+      "tags": [
+        "KEY_MANAGEMENT"
+      ],
+      "title": "Cryptographic material is past its expiration date",
+      "severity": "HIGH",
+      "condition": "Key material's expirationDate is in the past.",
+      "recommendation": "Rotate the material and retire the expired key."
+    },
+    {
+      "id": "CBOM-SECRET-ENV-STORAGE",
+      "version": 2,
+      "mode": "optional",
+      "tags": [
+        "KEY_MANAGEMENT"
+      ],
+      "title": "Sensitive material stored in environment variables",
+      "severity": "MEDIUM",
+      "condition": "A key, secret or credential declares environment-variable storage.",
+      "recommendation": "Move sensitive material to a managed secret store with rotation and audit controls."
+    },
+    {
+      "id": "CBOM-MISSING-USAGE",
+      "version": 2,
+      "mode": "optional",
+      "tags": [
+        "COMPLETENESS"
+      ],
+      "title": "Cryptographic material usage is not documented",
+      "severity": "LOW",
+      "condition": "A key, secret or credential does not declare where it is used (usedIn).",
+      "recommendation": "Document consuming systems so rotation and incident response can be targeted."
+    }
+  ],
+  "severityMatrix": {
+    "CBOM-QUANTUM-VULNERABLE": {
+      "KEY_ESTABLISHMENT": "HIGH",
+      "SIGNATURE": "MEDIUM",
+      "ENCRYPTION": "HIGH",
+      "HASH_MAC": "LOW",
+      "OTHER": "LOW"
+    }
+  },
+  "identities": [
+    {
+      "family": "RSA",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "KEY_ESTABLISHMENT",
+      "sizeRule": "FACTORING",
+      "algorithmFamilies": [
+        "RSAES-OAEP",
+        "RSAES-PKCS1"
+      ],
+      "oids": [
+        "1.2.840.113549.1.1.1",
+        "1.2.840.113549.1.1.7"
+      ],
+      "names": [
+        "rsa",
+        "rsaencryption",
+        "rsaesoaep",
+        "rsaespkcs1",
+        "rsaoaep",
+        "rsapkcs1"
+      ]
+    },
+    {
+      "family": "RSA",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "SIGNATURE",
+      "sizeRule": "FACTORING",
+      "algorithmFamilies": [
+        "RSASSA-PKCS1",
+        "RSASSA-PSS"
+      ],
+      "oids": [
+        "1.2.840.113549.1.1.10",
+        "1.2.840.113549.1.1.11",
+        "1.2.840.113549.1.1.12",
+        "1.2.840.113549.1.1.13",
+        "1.2.840.113549.1.1.14"
+      ],
+      "names": [
+        "rsassapss",
+        "rsassapkcs1",
+        "rsapss",
+        "sha224withrsaencryption",
+        "sha256withrsaencryption",
+        "sha384withrsaencryption",
+        "sha512withrsaencryption",
+        "sha256withrsa",
+        "sha384withrsa",
+        "sha512withrsa",
+        "rs256",
+        "rs384",
+        "rs512",
+        "ps256",
+        "ps384",
+        "ps512",
+        "sshrsa",
+        "rsasha2256",
+        "rsasha2512"
+      ]
+    },
+    {
+      "family": "DSA",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "SIGNATURE",
+      "sizeRule": "FACTORING",
+      "algorithmFamilies": [
+        "DSA"
+      ],
+      "oids": [
+        "1.2.840.10040.4.1",
+        "2.16.840.1.101.3.4.3.2"
+      ],
+      "names": [
+        "dsa",
+        "dsawithsha256"
+      ]
+    },
+    {
+      "family": "FFDH",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "KEY_ESTABLISHMENT",
+      "sizeRule": "FACTORING",
+      "algorithmFamilies": [
+        "FFDH"
+      ],
+      "oids": [
+        "1.2.840.113549.1.3.1",
+        "1.2.840.10046.2.1"
+      ],
+      "names": [
+        "dh",
+        "dhe",
+        "ffdh",
+        "ffdhe",
+        "diffiehellman",
+        "dhkeyagreement"
+      ]
+    },
+    {
+      "family": "ECDH",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "KEY_ESTABLISHMENT",
+      "sizeRule": "CURVE",
+      "algorithmFamilies": [
+        "ECDH",
+        "ECIES",
+        "MQV",
+        "X3DH",
+        "HPKE"
+      ],
+      "oids": [
+        "1.3.132.1.12",
+        "1.3.101.110",
+        "1.3.101.111"
+      ],
+      "names": [
+        "ecdh",
+        "ecdhe",
+        "ecies",
+        "ecmqv",
+        "x3dh",
+        "hpke",
+        "x25519",
+        "x448",
+        "curve25519",
+        "curve448"
+      ]
+    },
+    {
+      "family": "ECDSA",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "SIGNATURE",
+      "sizeRule": "CURVE",
+      "algorithmFamilies": [
+        "ECDSA"
+      ],
+      "oids": [
+        "1.2.840.10045.2.1",
+        "1.2.840.10045.4.3.2",
+        "1.2.840.10045.4.3.3",
+        "1.2.840.10045.4.3.4"
+      ],
+      "names": [
+        "ecdsa",
+        "ecpublickey",
+        "ecdsawithsha256",
+        "ecdsawithsha384",
+        "ecdsawithsha512",
+        "es256",
+        "es384",
+        "es512",
+        "ecdsasha2",
+        "ecdsasha2nistp256",
+        "ecdsasha2nistp384",
+        "ecdsasha2nistp521"
+      ]
+    },
+    {
+      "family": "Elliptic curve key",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "OTHER",
+      "sizeRule": "CURVE",
+      "algorithmFamilies": [],
+      "oids": [],
+      "names": [
+        "ec",
+        "ecc",
+        "ellipticcurve",
+        "secp256r1",
+        "secp384r1",
+        "secp521r1",
+        "secp256k1",
+        "prime256v1",
+        "nistp256",
+        "nistp384",
+        "nistp521",
+        "p256",
+        "p384",
+        "p521"
+      ]
+    },
+    {
+      "family": "EdDSA",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "SIGNATURE",
+      "sizeRule": "CURVE",
+      "algorithmFamilies": [
+        "EdDSA"
+      ],
+      "oids": [
+        "1.3.101.112",
+        "1.3.101.113"
+      ],
+      "names": [
+        "eddsa",
+        "ed25519",
+        "ed448",
+        "sshed25519",
+        "sshed448",
+        "sked25519",
+        "sshed25519cert"
+      ]
+    },
+    {
+      "family": "ElGamal",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "ENCRYPTION",
+      "sizeRule": "FACTORING",
+      "algorithmFamilies": [
+        "ElGamal"
+      ],
+      "oids": [],
+      "names": [
+        "elgamal"
+      ]
+    },
+    {
+      "family": "SM2",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "SIGNATURE",
+      "sizeRule": "CURVE",
+      "algorithmFamilies": [
+        "SM2"
+      ],
+      "oids": [
+        "1.2.156.10197.1.301"
+      ],
+      "names": [
+        "sm2"
+      ]
+    },
+    {
+      "family": "SM9",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [
+        "SM9"
+      ],
+      "oids": [],
+      "names": [
+        "sm9"
+      ]
+    },
+    {
+      "family": "BLS",
+      "class": "QUANTUM_VULNERABLE",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [
+        "BLS"
+      ],
+      "oids": [],
+      "names": [
+        "bls",
+        "bls12381"
+      ]
+    },
+    {
+      "family": "Hybrid ML-KEM",
+      "class": "HYBRID",
+      "function": "KEY_ESTABLISHMENT",
+      "algorithmFamilies": [],
+      "oids": [],
+      "names": [
+        "x25519mlkem768",
+        "secp256r1mlkem768",
+        "secp384r1mlkem1024"
+      ],
+      "parameterSets": {
+        "X25519MLKEM768": [
+          "x25519mlkem768"
+        ],
+        "SecP256r1MLKEM768": [
+          "secp256r1mlkem768"
+        ],
+        "SecP384r1MLKEM1024": [
+          "secp384r1mlkem1024"
+        ]
+      }
+    },
+    {
+      "family": "ML-KEM",
+      "class": "PQC",
+      "function": "KEY_ESTABLISHMENT",
+      "algorithmFamilies": [
+        "ML-KEM"
+      ],
+      "oids": [
+        "2.16.840.1.101.3.4.4.1",
+        "2.16.840.1.101.3.4.4.2",
+        "2.16.840.1.101.3.4.4.3"
+      ],
+      "names": [
+        "mlkem",
+        "mlkem512",
+        "mlkem768",
+        "mlkem1024"
+      ],
+      "parameterSets": {
+        "ML-KEM-512": [
+          "mlkem512",
+          "512",
+          "2.16.840.1.101.3.4.4.1"
+        ],
+        "ML-KEM-768": [
+          "mlkem768",
+          "768",
+          "2.16.840.1.101.3.4.4.2"
+        ],
+        "ML-KEM-1024": [
+          "mlkem1024",
+          "1024",
+          "2.16.840.1.101.3.4.4.3"
+        ]
+      }
+    },
+    {
+      "family": "Kyber (pre-standard ML-KEM)",
+      "class": "PQC",
+      "function": "KEY_ESTABLISHMENT",
+      "algorithmFamilies": [],
+      "oids": [],
+      "names": [
+        "kyber",
+        "kyber512",
+        "kyber768",
+        "kyber1024"
+      ],
+      "refines": [
+        "ML-KEM"
+      ]
+    },
+    {
+      "family": "ML-DSA",
+      "class": "PQC",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [
+        "ML-DSA"
+      ],
+      "oids": [
+        "2.16.840.1.101.3.4.3.17",
+        "2.16.840.1.101.3.4.3.18",
+        "2.16.840.1.101.3.4.3.19"
+      ],
+      "names": [
+        "mldsa",
+        "mldsa44",
+        "mldsa65",
+        "mldsa87"
+      ],
+      "parameterSets": {
+        "ML-DSA-44": [
+          "mldsa44",
+          "44",
+          "2.16.840.1.101.3.4.3.17"
+        ],
+        "ML-DSA-65": [
+          "mldsa65",
+          "65",
+          "2.16.840.1.101.3.4.3.18"
+        ],
+        "ML-DSA-87": [
+          "mldsa87",
+          "87",
+          "2.16.840.1.101.3.4.3.19"
+        ]
+      }
+    },
+    {
+      "family": "HashML-DSA",
+      "class": "PQC",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [],
+      "oids": [
+        "2.16.840.1.101.3.4.3.32",
+        "2.16.840.1.101.3.4.3.33",
+        "2.16.840.1.101.3.4.3.34"
+      ],
+      "names": [
+        "hashmldsa",
+        "hashmldsa44",
+        "hashmldsa44withsha512",
+        "hashmldsa65",
+        "hashmldsa65withsha512",
+        "hashmldsa87",
+        "hashmldsa87withsha512"
+      ],
+      "refines": [
+        "ML-DSA"
+      ],
+      "parameterSets": {
+        "HashML-DSA-44": [
+          "hashmldsa44",
+          "hashmldsa44withsha512",
+          "44",
+          "mldsa44",
+          "2.16.840.1.101.3.4.3.32"
+        ],
+        "HashML-DSA-65": [
+          "hashmldsa65",
+          "hashmldsa65withsha512",
+          "65",
+          "mldsa65",
+          "2.16.840.1.101.3.4.3.33"
+        ],
+        "HashML-DSA-87": [
+          "hashmldsa87",
+          "hashmldsa87withsha512",
+          "87",
+          "mldsa87",
+          "2.16.840.1.101.3.4.3.34"
+        ]
+      }
+    },
+    {
+      "family": "Dilithium (pre-standard ML-DSA)",
+      "class": "PQC",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [],
+      "oids": [],
+      "names": [
+        "dilithium",
+        "dilithium2",
+        "dilithium3",
+        "dilithium5"
+      ],
+      "refines": [
+        "ML-DSA"
+      ]
+    },
+    {
+      "family": "SLH-DSA",
+      "class": "PQC",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [
+        "SLH-DSA"
+      ],
+      "oids": [
+        "2.16.840.1.101.3.4.3.20",
+        "2.16.840.1.101.3.4.3.21",
+        "2.16.840.1.101.3.4.3.22",
+        "2.16.840.1.101.3.4.3.23",
+        "2.16.840.1.101.3.4.3.24",
+        "2.16.840.1.101.3.4.3.25",
+        "2.16.840.1.101.3.4.3.26",
+        "2.16.840.1.101.3.4.3.27",
+        "2.16.840.1.101.3.4.3.28",
+        "2.16.840.1.101.3.4.3.29",
+        "2.16.840.1.101.3.4.3.30",
+        "2.16.840.1.101.3.4.3.31"
+      ],
+      "names": [
+        "slhdsa",
+        "slhdsasha2128s",
+        "slhdsasha2128f",
+        "slhdsasha2192s",
+        "slhdsasha2192f",
+        "slhdsasha2256s",
+        "slhdsasha2256f",
+        "slhdsashake128s",
+        "slhdsashake128f",
+        "slhdsashake192s",
+        "slhdsashake192f",
+        "slhdsashake256s",
+        "slhdsashake256f"
+      ],
+      "parameterSets": {
+        "SLH-DSA-SHA2-128s": [
+          "slhdsasha2128s",
+          "sha2128s",
+          "2.16.840.1.101.3.4.3.20"
+        ],
+        "SLH-DSA-SHA2-128f": [
+          "slhdsasha2128f",
+          "sha2128f",
+          "2.16.840.1.101.3.4.3.21"
+        ],
+        "SLH-DSA-SHA2-192s": [
+          "slhdsasha2192s",
+          "sha2192s",
+          "2.16.840.1.101.3.4.3.22"
+        ],
+        "SLH-DSA-SHA2-192f": [
+          "slhdsasha2192f",
+          "sha2192f",
+          "2.16.840.1.101.3.4.3.23"
+        ],
+        "SLH-DSA-SHA2-256s": [
+          "slhdsasha2256s",
+          "sha2256s",
+          "2.16.840.1.101.3.4.3.24"
+        ],
+        "SLH-DSA-SHA2-256f": [
+          "slhdsasha2256f",
+          "sha2256f",
+          "2.16.840.1.101.3.4.3.25"
+        ],
+        "SLH-DSA-SHAKE-128s": [
+          "slhdsashake128s",
+          "shake128s",
+          "2.16.840.1.101.3.4.3.26"
+        ],
+        "SLH-DSA-SHAKE-128f": [
+          "slhdsashake128f",
+          "shake128f",
+          "2.16.840.1.101.3.4.3.27"
+        ],
+        "SLH-DSA-SHAKE-192s": [
+          "slhdsashake192s",
+          "shake192s",
+          "2.16.840.1.101.3.4.3.28"
+        ],
+        "SLH-DSA-SHAKE-192f": [
+          "slhdsashake192f",
+          "shake192f",
+          "2.16.840.1.101.3.4.3.29"
+        ],
+        "SLH-DSA-SHAKE-256s": [
+          "slhdsashake256s",
+          "shake256s",
+          "2.16.840.1.101.3.4.3.30"
+        ],
+        "SLH-DSA-SHAKE-256f": [
+          "slhdsashake256f",
+          "shake256f",
+          "2.16.840.1.101.3.4.3.31"
+        ]
+      }
+    },
+    {
+      "family": "HashSLH-DSA",
+      "class": "PQC",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [],
+      "oids": [
+        "2.16.840.1.101.3.4.3.35",
+        "2.16.840.1.101.3.4.3.36",
+        "2.16.840.1.101.3.4.3.37",
+        "2.16.840.1.101.3.4.3.38",
+        "2.16.840.1.101.3.4.3.39",
+        "2.16.840.1.101.3.4.3.40",
+        "2.16.840.1.101.3.4.3.41",
+        "2.16.840.1.101.3.4.3.42",
+        "2.16.840.1.101.3.4.3.43",
+        "2.16.840.1.101.3.4.3.44",
+        "2.16.840.1.101.3.4.3.45",
+        "2.16.840.1.101.3.4.3.46"
+      ],
+      "names": [
+        "hashslhdsa",
+        "hashslhdsasha2128s",
+        "hashslhdsasha2128swithsha256",
+        "hashslhdsasha2128f",
+        "hashslhdsasha2128fwithsha256",
+        "hashslhdsasha2192s",
+        "hashslhdsasha2192swithsha512",
+        "hashslhdsasha2192f",
+        "hashslhdsasha2192fwithsha512",
+        "hashslhdsasha2256s",
+        "hashslhdsasha2256swithsha512",
+        "hashslhdsasha2256f",
+        "hashslhdsasha2256fwithsha512",
+        "hashslhdsashake128s",
+        "hashslhdsashake128swithshake128",
+        "hashslhdsashake128f",
+        "hashslhdsashake128fwithshake128",
+        "hashslhdsashake192s",
+        "hashslhdsashake192swithshake256",
+        "hashslhdsashake192f",
+        "hashslhdsashake192fwithshake256",
+        "hashslhdsashake256s",
+        "hashslhdsashake256swithshake256",
+        "hashslhdsashake256f",
+        "hashslhdsashake256fwithshake256"
+      ],
+      "refines": [
+        "SLH-DSA"
+      ],
+      "parameterSets": {
+        "HashSLH-DSA-SHA2-128s": [
+          "hashslhdsasha2128s",
+          "hashslhdsasha2128swithsha256",
+          "sha2128s",
+          "slhdsasha2128s",
+          "2.16.840.1.101.3.4.3.35"
+        ],
+        "HashSLH-DSA-SHA2-128f": [
+          "hashslhdsasha2128f",
+          "hashslhdsasha2128fwithsha256",
+          "sha2128f",
+          "slhdsasha2128f",
+          "2.16.840.1.101.3.4.3.36"
+        ],
+        "HashSLH-DSA-SHA2-192s": [
+          "hashslhdsasha2192s",
+          "hashslhdsasha2192swithsha512",
+          "sha2192s",
+          "slhdsasha2192s",
+          "2.16.840.1.101.3.4.3.37"
+        ],
+        "HashSLH-DSA-SHA2-192f": [
+          "hashslhdsasha2192f",
+          "hashslhdsasha2192fwithsha512",
+          "sha2192f",
+          "slhdsasha2192f",
+          "2.16.840.1.101.3.4.3.38"
+        ],
+        "HashSLH-DSA-SHA2-256s": [
+          "hashslhdsasha2256s",
+          "hashslhdsasha2256swithsha512",
+          "sha2256s",
+          "slhdsasha2256s",
+          "2.16.840.1.101.3.4.3.39"
+        ],
+        "HashSLH-DSA-SHA2-256f": [
+          "hashslhdsasha2256f",
+          "hashslhdsasha2256fwithsha512",
+          "sha2256f",
+          "slhdsasha2256f",
+          "2.16.840.1.101.3.4.3.40"
+        ],
+        "HashSLH-DSA-SHAKE-128s": [
+          "hashslhdsashake128s",
+          "hashslhdsashake128swithshake128",
+          "shake128s",
+          "slhdsashake128s",
+          "2.16.840.1.101.3.4.3.41"
+        ],
+        "HashSLH-DSA-SHAKE-128f": [
+          "hashslhdsashake128f",
+          "hashslhdsashake128fwithshake128",
+          "shake128f",
+          "slhdsashake128f",
+          "2.16.840.1.101.3.4.3.42"
+        ],
+        "HashSLH-DSA-SHAKE-192s": [
+          "hashslhdsashake192s",
+          "hashslhdsashake192swithshake256",
+          "shake192s",
+          "slhdsashake192s",
+          "2.16.840.1.101.3.4.3.43"
+        ],
+        "HashSLH-DSA-SHAKE-192f": [
+          "hashslhdsashake192f",
+          "hashslhdsashake192fwithshake256",
+          "shake192f",
+          "slhdsashake192f",
+          "2.16.840.1.101.3.4.3.44"
+        ],
+        "HashSLH-DSA-SHAKE-256s": [
+          "hashslhdsashake256s",
+          "hashslhdsashake256swithshake256",
+          "shake256s",
+          "slhdsashake256s",
+          "2.16.840.1.101.3.4.3.45"
+        ],
+        "HashSLH-DSA-SHAKE-256f": [
+          "hashslhdsashake256f",
+          "hashslhdsashake256fwithshake256",
+          "shake256f",
+          "slhdsashake256f",
+          "2.16.840.1.101.3.4.3.46"
+        ]
+      }
+    },
+    {
+      "family": "SPHINCS+ (pre-standard SLH-DSA)",
+      "class": "PQC",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [],
+      "oids": [],
+      "names": [
+        "sphincs",
+        "sphincsplus"
+      ],
+      "refines": [
+        "SLH-DSA"
+      ]
+    },
+    {
+      "family": "LMS",
+      "class": "PQC",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [
+        "LMS"
+      ],
+      "oids": [],
+      "names": [
+        "lms"
+      ],
+      "parameterSets": {
+        "LMS_SHA256_M32_H5": [
+          "lmssha256m32h5"
+        ],
+        "LMS_SHA256_M32_H10": [
+          "lmssha256m32h10"
+        ],
+        "LMS_SHA256_M32_H15": [
+          "lmssha256m32h15"
+        ],
+        "LMS_SHA256_M32_H20": [
+          "lmssha256m32h20"
+        ],
+        "LMS_SHA256_M32_H25": [
+          "lmssha256m32h25"
+        ],
+        "LMS_SHA256_M24_H5": [
+          "lmssha256m24h5"
+        ],
+        "LMS_SHA256_M24_H10": [
+          "lmssha256m24h10"
+        ],
+        "LMS_SHA256_M24_H15": [
+          "lmssha256m24h15"
+        ],
+        "LMS_SHA256_M24_H20": [
+          "lmssha256m24h20"
+        ],
+        "LMS_SHA256_M24_H25": [
+          "lmssha256m24h25"
+        ],
+        "LMS_SHAKE_M32_H5": [
+          "lmsshakem32h5"
+        ],
+        "LMS_SHAKE_M32_H10": [
+          "lmsshakem32h10"
+        ],
+        "LMS_SHAKE_M32_H15": [
+          "lmsshakem32h15"
+        ],
+        "LMS_SHAKE_M32_H20": [
+          "lmsshakem32h20"
+        ],
+        "LMS_SHAKE_M32_H25": [
+          "lmsshakem32h25"
+        ],
+        "LMS_SHAKE_M24_H5": [
+          "lmsshakem24h5"
+        ],
+        "LMS_SHAKE_M24_H10": [
+          "lmsshakem24h10"
+        ],
+        "LMS_SHAKE_M24_H15": [
+          "lmsshakem24h15"
+        ],
+        "LMS_SHAKE_M24_H20": [
+          "lmsshakem24h20"
+        ],
+        "LMS_SHAKE_M24_H25": [
+          "lmsshakem24h25"
+        ]
+      }
+    },
+    {
+      "family": "HSS",
+      "class": "PQC",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [],
+      "oids": [],
+      "names": [
+        "hss"
+      ],
+      "refines": [
+        "LMS"
+      ],
+      "parameterSets": {
+        "LMS_SHA256_M32_H5": [
+          "lmssha256m32h5"
+        ],
+        "LMS_SHA256_M32_H10": [
+          "lmssha256m32h10"
+        ],
+        "LMS_SHA256_M32_H15": [
+          "lmssha256m32h15"
+        ],
+        "LMS_SHA256_M32_H20": [
+          "lmssha256m32h20"
+        ],
+        "LMS_SHA256_M32_H25": [
+          "lmssha256m32h25"
+        ],
+        "LMS_SHA256_M24_H5": [
+          "lmssha256m24h5"
+        ],
+        "LMS_SHA256_M24_H10": [
+          "lmssha256m24h10"
+        ],
+        "LMS_SHA256_M24_H15": [
+          "lmssha256m24h15"
+        ],
+        "LMS_SHA256_M24_H20": [
+          "lmssha256m24h20"
+        ],
+        "LMS_SHA256_M24_H25": [
+          "lmssha256m24h25"
+        ],
+        "LMS_SHAKE_M32_H5": [
+          "lmsshakem32h5"
+        ],
+        "LMS_SHAKE_M32_H10": [
+          "lmsshakem32h10"
+        ],
+        "LMS_SHAKE_M32_H15": [
+          "lmsshakem32h15"
+        ],
+        "LMS_SHAKE_M32_H20": [
+          "lmsshakem32h20"
+        ],
+        "LMS_SHAKE_M32_H25": [
+          "lmsshakem32h25"
+        ],
+        "LMS_SHAKE_M24_H5": [
+          "lmsshakem24h5"
+        ],
+        "LMS_SHAKE_M24_H10": [
+          "lmsshakem24h10"
+        ],
+        "LMS_SHAKE_M24_H15": [
+          "lmsshakem24h15"
+        ],
+        "LMS_SHAKE_M24_H20": [
+          "lmsshakem24h20"
+        ],
+        "LMS_SHAKE_M24_H25": [
+          "lmsshakem24h25"
+        ]
+      }
+    },
+    {
+      "family": "HSS/LMS",
+      "class": "PQC",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [],
+      "oids": [
+        "1.2.840.113549.1.9.16.3.17"
+      ],
+      "names": [
+        "hsslms"
+      ],
+      "refines": [
+        "LMS",
+        "HSS"
+      ],
+      "parameterSets": {
+        "LMS_SHA256_M32_H5": [
+          "lmssha256m32h5"
+        ],
+        "LMS_SHA256_M32_H10": [
+          "lmssha256m32h10"
+        ],
+        "LMS_SHA256_M32_H15": [
+          "lmssha256m32h15"
+        ],
+        "LMS_SHA256_M32_H20": [
+          "lmssha256m32h20"
+        ],
+        "LMS_SHA256_M32_H25": [
+          "lmssha256m32h25"
+        ],
+        "LMS_SHA256_M24_H5": [
+          "lmssha256m24h5"
+        ],
+        "LMS_SHA256_M24_H10": [
+          "lmssha256m24h10"
+        ],
+        "LMS_SHA256_M24_H15": [
+          "lmssha256m24h15"
+        ],
+        "LMS_SHA256_M24_H20": [
+          "lmssha256m24h20"
+        ],
+        "LMS_SHA256_M24_H25": [
+          "lmssha256m24h25"
+        ],
+        "LMS_SHAKE_M32_H5": [
+          "lmsshakem32h5"
+        ],
+        "LMS_SHAKE_M32_H10": [
+          "lmsshakem32h10"
+        ],
+        "LMS_SHAKE_M32_H15": [
+          "lmsshakem32h15"
+        ],
+        "LMS_SHAKE_M32_H20": [
+          "lmsshakem32h20"
+        ],
+        "LMS_SHAKE_M32_H25": [
+          "lmsshakem32h25"
+        ],
+        "LMS_SHAKE_M24_H5": [
+          "lmsshakem24h5"
+        ],
+        "LMS_SHAKE_M24_H10": [
+          "lmsshakem24h10"
+        ],
+        "LMS_SHAKE_M24_H15": [
+          "lmsshakem24h15"
+        ],
+        "LMS_SHAKE_M24_H20": [
+          "lmsshakem24h20"
+        ],
+        "LMS_SHAKE_M24_H25": [
+          "lmsshakem24h25"
+        ]
+      }
+    },
+    {
+      "family": "XMSS",
+      "class": "PQC",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [
+        "XMSS"
+      ],
+      "oids": [
+        "1.3.6.1.5.5.7.6.34"
+      ],
+      "names": [
+        "xmss"
+      ],
+      "parameterSets": {
+        "XMSS-SHA2_10_256": [
+          "xmsssha210256"
+        ],
+        "XMSS-SHA2_16_256": [
+          "xmsssha216256"
+        ],
+        "XMSS-SHA2_20_256": [
+          "xmsssha220256"
+        ],
+        "XMSS-SHA2_10_192": [
+          "xmsssha210192"
+        ],
+        "XMSS-SHA2_16_192": [
+          "xmsssha216192"
+        ],
+        "XMSS-SHA2_20_192": [
+          "xmsssha220192"
+        ],
+        "XMSS-SHAKE256_10_256": [
+          "xmssshake25610256"
+        ],
+        "XMSS-SHAKE256_16_256": [
+          "xmssshake25616256"
+        ],
+        "XMSS-SHAKE256_20_256": [
+          "xmssshake25620256"
+        ],
+        "XMSS-SHAKE256_10_192": [
+          "xmssshake25610192"
+        ],
+        "XMSS-SHAKE256_16_192": [
+          "xmssshake25616192"
+        ],
+        "XMSS-SHAKE256_20_192": [
+          "xmssshake25620192"
+        ]
+      }
+    },
+    {
+      "family": "XMSSMT",
+      "class": "PQC",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [],
+      "oids": [
+        "1.3.6.1.5.5.7.6.35"
+      ],
+      "names": [
+        "xmssmt"
+      ],
+      "refines": [
+        "XMSS"
+      ],
+      "parameterSets": {
+        "XMSSMT-SHA2_20/2_256": [
+          "xmssmtsha2202256"
+        ],
+        "XMSSMT-SHA2_20/4_256": [
+          "xmssmtsha2204256"
+        ],
+        "XMSSMT-SHA2_40/2_256": [
+          "xmssmtsha2402256"
+        ],
+        "XMSSMT-SHA2_40/4_256": [
+          "xmssmtsha2404256"
+        ],
+        "XMSSMT-SHA2_40/8_256": [
+          "xmssmtsha2408256"
+        ],
+        "XMSSMT-SHA2_60/3_256": [
+          "xmssmtsha2603256"
+        ],
+        "XMSSMT-SHA2_60/6_256": [
+          "xmssmtsha2606256"
+        ],
+        "XMSSMT-SHA2_60/12_256": [
+          "xmssmtsha26012256"
+        ],
+        "XMSSMT-SHA2_20/2_192": [
+          "xmssmtsha2202192"
+        ],
+        "XMSSMT-SHA2_20/4_192": [
+          "xmssmtsha2204192"
+        ],
+        "XMSSMT-SHA2_40/2_192": [
+          "xmssmtsha2402192"
+        ],
+        "XMSSMT-SHA2_40/4_192": [
+          "xmssmtsha2404192"
+        ],
+        "XMSSMT-SHA2_40/8_192": [
+          "xmssmtsha2408192"
+        ],
+        "XMSSMT-SHA2_60/3_192": [
+          "xmssmtsha2603192"
+        ],
+        "XMSSMT-SHA2_60/6_192": [
+          "xmssmtsha2606192"
+        ],
+        "XMSSMT-SHA2_60/12_192": [
+          "xmssmtsha26012192"
+        ],
+        "XMSSMT-SHAKE256_20/2_256": [
+          "xmssmtshake256202256"
+        ],
+        "XMSSMT-SHAKE256_20/4_256": [
+          "xmssmtshake256204256"
+        ],
+        "XMSSMT-SHAKE256_40/2_256": [
+          "xmssmtshake256402256"
+        ],
+        "XMSSMT-SHAKE256_40/4_256": [
+          "xmssmtshake256404256"
+        ],
+        "XMSSMT-SHAKE256_40/8_256": [
+          "xmssmtshake256408256"
+        ],
+        "XMSSMT-SHAKE256_60/3_256": [
+          "xmssmtshake256603256"
+        ],
+        "XMSSMT-SHAKE256_60/6_256": [
+          "xmssmtshake256606256"
+        ],
+        "XMSSMT-SHAKE256_60/12_256": [
+          "xmssmtshake2566012256"
+        ],
+        "XMSSMT-SHAKE256_20/2_192": [
+          "xmssmtshake256202192"
+        ],
+        "XMSSMT-SHAKE256_20/4_192": [
+          "xmssmtshake256204192"
+        ],
+        "XMSSMT-SHAKE256_40/2_192": [
+          "xmssmtshake256402192"
+        ],
+        "XMSSMT-SHAKE256_40/4_192": [
+          "xmssmtshake256404192"
+        ],
+        "XMSSMT-SHAKE256_40/8_192": [
+          "xmssmtshake256408192"
+        ],
+        "XMSSMT-SHAKE256_60/3_192": [
+          "xmssmtshake256603192"
+        ],
+        "XMSSMT-SHAKE256_60/6_192": [
+          "xmssmtshake256606192"
+        ],
+        "XMSSMT-SHAKE256_60/12_192": [
+          "xmssmtshake2566012192"
+        ]
+      }
+    },
+    {
+      "family": "FN-DSA",
+      "class": "PQC",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [],
+      "oids": [],
+      "names": [
+        "fndsa",
+        "falcon",
+        "falcon512",
+        "falcon1024",
+        "falconpadded512",
+        "falconpadded1024"
+      ]
+    },
+    {
+      "family": "Code-based KEM",
+      "class": "PQC",
+      "function": "KEY_ESTABLISHMENT",
+      "algorithmFamilies": [],
+      "oids": [],
+      "names": [
+        "hqc",
+        "mceliece",
+        "classicmceliece"
+      ]
+    },
+    {
+      "family": "FrodoKEM",
+      "class": "PQC",
+      "function": "KEY_ESTABLISHMENT",
+      "algorithmFamilies": [],
+      "oids": [],
+      "names": [
+        "frodokem",
+        "frodo",
+        "efrodokem",
+        "efrodo",
+        "frodo640aes",
+        "frodo640shake",
+        "frodo976aes",
+        "frodo976shake",
+        "frodo1344aes",
+        "frodo1344shake",
+        "efrodo640aes",
+        "efrodo640shake",
+        "efrodo976aes",
+        "efrodo976shake",
+        "efrodo1344aes",
+        "efrodo1344shake",
+        "frodokem640aes",
+        "frodokem640shake",
+        "frodokem976aes",
+        "frodokem976shake",
+        "frodokem1344aes",
+        "frodokem1344shake",
+        "efrodokem640aes",
+        "efrodokem640shake",
+        "efrodokem976aes",
+        "efrodokem976shake",
+        "efrodokem1344aes",
+        "efrodokem1344shake"
+      ]
+    },
+    {
+      "family": "NTRU Prime",
+      "class": "PQC",
+      "function": "KEY_ESTABLISHMENT",
+      "algorithmFamilies": [],
+      "oids": [],
+      "names": [
+        "sntrup761",
+        "sntrup",
+        "ntruprime"
+      ]
+    },
+    {
+      "family": "MD5",
+      "class": "CLASSICALLY_WEAK",
+      "function": "HASH_MAC",
+      "algorithmFamilies": [
+        "MD5"
+      ],
+      "oids": [
+        "1.2.840.113549.2.5"
+      ],
+      "names": [
+        "md5"
+      ]
+    },
+    {
+      "family": "MD2/MD4",
+      "class": "CLASSICALLY_WEAK",
+      "function": "HASH_MAC",
+      "algorithmFamilies": [
+        "MD2",
+        "MD4"
+      ],
+      "oids": [
+        "1.2.840.113549.2.2",
+        "1.2.840.113549.2.4"
+      ],
+      "names": [
+        "md2",
+        "md4"
+      ]
+    },
+    {
+      "family": "RIPEMD-128",
+      "class": "CLASSICALLY_WEAK",
+      "function": "HASH_MAC",
+      "algorithmFamilies": [],
+      "oids": [
+        "1.3.36.3.2.2"
+      ],
+      "names": [
+        "ripemd128",
+        "ripemd256",
+        "rmd128"
+      ]
+    },
+    {
+      "family": "SHA-1",
+      "class": "CLASSICALLY_WEAK",
+      "function": "HASH_MAC",
+      "algorithmFamilies": [
+        "SHA-1"
+      ],
+      "oids": [
+        "1.3.14.3.2.26"
+      ],
+      "names": [
+        "sha1"
+      ]
+    },
+    {
+      "family": "RSA with SHA-1",
+      "class": "CLASSICALLY_WEAK",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [],
+      "oids": [
+        "1.2.840.113549.1.1.5"
+      ],
+      "names": [
+        "sha1withrsaencryption",
+        "sha1withrsa"
+      ]
+    },
+    {
+      "family": "RSA with MD5",
+      "class": "CLASSICALLY_WEAK",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [],
+      "oids": [
+        "1.2.840.113549.1.1.4"
+      ],
+      "names": [
+        "md5withrsaencryption",
+        "md5withrsa"
+      ]
+    },
+    {
+      "family": "ECDSA with SHA-1",
+      "class": "CLASSICALLY_WEAK",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [],
+      "oids": [
+        "1.2.840.10045.4.1"
+      ],
+      "names": [
+        "ecdsawithsha1"
+      ]
+    },
+    {
+      "family": "DSA with SHA-1",
+      "class": "CLASSICALLY_WEAK",
+      "function": "SIGNATURE",
+      "algorithmFamilies": [],
+      "oids": [
+        "1.2.840.10040.4.3"
+      ],
+      "names": [
+        "dsawithsha1"
+      ]
+    },
+    {
+      "family": "DES",
+      "class": "CLASSICALLY_WEAK",
+      "function": "ENCRYPTION",
+      "algorithmFamilies": [
+        "DES"
+      ],
+      "oids": [
+        "1.3.14.3.2.7"
+      ],
+      "names": [
+        "des",
+        "descbc",
+        "des40"
+      ]
+    },
+    {
+      "family": "3DES",
+      "class": "CLASSICALLY_WEAK",
+      "function": "ENCRYPTION",
+      "algorithmFamilies": [
+        "3DES"
+      ],
+      "oids": [
+        "1.2.840.113549.3.7"
+      ],
+      "names": [
+        "3des",
+        "tripledes",
+        "desede",
+        "desedecbc",
+        "tdea"
+      ]
+    },
+    {
+      "family": "RC4",
+      "class": "CLASSICALLY_WEAK",
+      "function": "ENCRYPTION",
+      "algorithmFamilies": [
+        "RC4"
+      ],
+      "oids": [
+        "1.2.840.113549.3.4"
+      ],
+      "names": [
+        "rc4",
+        "arcfour"
+      ]
+    },
+    {
+      "family": "RC2",
+      "class": "CLASSICALLY_WEAK",
+      "function": "ENCRYPTION",
+      "algorithmFamilies": [
+        "RC2"
+      ],
+      "oids": [
+        "1.2.840.113549.3.2"
+      ],
+      "names": [
+        "rc2"
+      ]
+    },
+    {
+      "family": "Legacy cipher",
+      "class": "CLASSICALLY_WEAK",
+      "function": "ENCRYPTION",
+      "algorithmFamilies": [
+        "A5/1",
+        "A5/2",
+        "Skipjack"
+      ],
+      "oids": [],
+      "names": [
+        "a51",
+        "a52",
+        "skipjack"
+      ]
+    },
+    {
+      "family": "AES",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "ENCRYPTION",
+      "sizeRule": "SYMMETRIC",
+      "algorithmFamilies": [
+        "AES"
+      ],
+      "oids": [
+        "2.16.840.1.101.3.4.1.1",
+        "2.16.840.1.101.3.4.1.2",
+        "2.16.840.1.101.3.4.1.21",
+        "2.16.840.1.101.3.4.1.22",
+        "2.16.840.1.101.3.4.1.25",
+        "2.16.840.1.101.3.4.1.26",
+        "2.16.840.1.101.3.4.1.41",
+        "2.16.840.1.101.3.4.1.42",
+        "2.16.840.1.101.3.4.1.45",
+        "2.16.840.1.101.3.4.1.46",
+        "2.16.840.1.101.3.4.1.5",
+        "2.16.840.1.101.3.4.1.6"
+      ],
+      "names": [
+        "aes",
+        "aesgcm",
+        "aescbc",
+        "aesctr",
+        "aesccm",
+        "aeskw",
+        "aesgcmsiv"
+      ],
+      "oidSizes": {
+        "2.16.840.1.101.3.4.1.1": 128,
+        "2.16.840.1.101.3.4.1.2": 128,
+        "2.16.840.1.101.3.4.1.5": 128,
+        "2.16.840.1.101.3.4.1.6": 128,
+        "2.16.840.1.101.3.4.1.21": 192,
+        "2.16.840.1.101.3.4.1.22": 192,
+        "2.16.840.1.101.3.4.1.25": 192,
+        "2.16.840.1.101.3.4.1.26": 192,
+        "2.16.840.1.101.3.4.1.41": 256,
+        "2.16.840.1.101.3.4.1.42": 256,
+        "2.16.840.1.101.3.4.1.45": 256,
+        "2.16.840.1.101.3.4.1.46": 256
+      }
+    },
+    {
+      "family": "ChaCha20",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "ENCRYPTION",
+      "sizeRule": "SYMMETRIC",
+      "defaultSize": 256,
+      "algorithmFamilies": [
+        "ChaCha20",
+        "ChaCha",
+        "Salsa20"
+      ],
+      "oids": [],
+      "names": [
+        "chacha20",
+        "chacha20poly1305",
+        "xchacha20",
+        "xchacha20poly1305",
+        "chacha",
+        "salsa20"
+      ]
+    },
+    {
+      "family": "Block cipher",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "ENCRYPTION",
+      "sizeRule": "SYMMETRIC",
+      "algorithmFamilies": [
+        "ARIA",
+        "CAMELLIA",
+        "SM4",
+        "Serpent",
+        "Twofish",
+        "SEED",
+        "Ascon"
+      ],
+      "oids": [],
+      "names": [
+        "aria",
+        "camellia",
+        "sm4",
+        "serpent",
+        "twofish",
+        "seed",
+        "ascon"
+      ]
+    },
+    {
+      "family": "Fernet",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "ENCRYPTION",
+      "algorithmFamilies": [],
+      "oids": [],
+      "names": [
+        "fernet"
+      ]
+    },
+    {
+      "family": "SHA-2",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "HASH_MAC",
+      "algorithmFamilies": [
+        "SHA-2"
+      ],
+      "oids": [
+        "2.16.840.1.101.3.4.2.1",
+        "2.16.840.1.101.3.4.2.2",
+        "2.16.840.1.101.3.4.2.3",
+        "2.16.840.1.101.3.4.2.4",
+        "2.16.840.1.101.3.4.2.6"
+      ],
+      "names": [
+        "sha2",
+        "sha224",
+        "sha256",
+        "sha384",
+        "sha512",
+        "sha512224",
+        "sha512256"
+      ]
+    },
+    {
+      "family": "SHA-3",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "HASH_MAC",
+      "algorithmFamilies": [
+        "SHA-3"
+      ],
+      "oids": [
+        "2.16.840.1.101.3.4.2.7",
+        "2.16.840.1.101.3.4.2.8",
+        "2.16.840.1.101.3.4.2.9",
+        "2.16.840.1.101.3.4.2.10",
+        "2.16.840.1.101.3.4.2.11",
+        "2.16.840.1.101.3.4.2.12"
+      ],
+      "names": [
+        "sha3",
+        "sha3224",
+        "sha3256",
+        "sha3384",
+        "sha3512",
+        "shake128",
+        "shake256"
+      ]
+    },
+    {
+      "family": "Hash",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "HASH_MAC",
+      "algorithmFamilies": [
+        "BLAKE2",
+        "BLAKE3",
+        "SM3",
+        "Whirlpool"
+      ],
+      "oids": [],
+      "names": [
+        "blake2",
+        "blake2b",
+        "blake2s",
+        "blake3",
+        "sm3",
+        "ripemd160",
+        "whirlpool",
+        "ripemd320"
+      ]
+    },
+    {
+      "family": "MAC",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "HASH_MAC",
+      "algorithmFamilies": [
+        "HMAC",
+        "CMAC",
+        "Poly1305",
+        "SipHash",
+        "UMAC",
+        "PBMAC1"
+      ],
+      "oids": [
+        "1.2.840.113549.2.7",
+        "1.2.840.113549.2.9",
+        "1.2.840.113549.2.10",
+        "1.2.840.113549.2.11"
+      ],
+      "names": [
+        "hmac",
+        "hmacsha1",
+        "hmacsha256",
+        "hmacsha384",
+        "hmacsha512",
+        "cmac",
+        "gmac",
+        "kmac",
+        "kmac128",
+        "kmac256",
+        "poly1305",
+        "siphash",
+        "umac",
+        "hs256",
+        "hs384",
+        "hs512"
+      ]
+    },
+    {
+      "family": "KDF",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "OTHER",
+      "algorithmFamilies": [
+        "HKDF",
+        "PBKDF2",
+        "Argon2",
+        "scrypt",
+        "bcrypt",
+        "yescrypt",
+        "SP800-108",
+        "PBES2"
+      ],
+      "oids": [
+        "1.2.840.113549.1.5.12",
+        "1.2.840.113549.1.5.13"
+      ],
+      "names": [
+        "hkdf",
+        "pbkdf2",
+        "argon2",
+        "argon2id",
+        "argon2i",
+        "scrypt",
+        "bcrypt",
+        "yescrypt",
+        "pbes2"
+      ]
+    },
+    {
+      "family": "DRBG",
+      "class": "QUANTUM_SAFE_SYMMETRIC",
+      "function": "OTHER",
+      "algorithmFamilies": [
+        "CTR_DRBG",
+        "HMAC_DRBG",
+        "Hash_DRBG",
+        "Fortuna",
+        "Yarrow"
+      ],
+      "oids": [],
+      "names": [
+        "drbg",
+        "ctrdrbg",
+        "hmacdrbg",
+        "hashdrbg",
+        "fortuna",
+        "yarrow"
+      ]
+    }
+  ],
+  "parameters": {
+    "minimumRsaBits": {
+      "type": "integer",
+      "default": 2048,
+      "min": 2048,
+      "max": 16384
+    },
+    "certificateExpiryWarningDays": {
+      "type": "integer",
+      "default": 90,
+      "min": 1,
+      "max": 365
+    },
+    "pqcDataLifetimeYears": {
+      "type": "integer",
+      "default": 10,
+      "min": 1,
+      "max": 100
+    }
+  },
+  "digestFormat": 2,
+  "eligibility": {
+    "defaultProfile": "NIST-IR-8547",
+    "profiles": {
+      "NIST-IR-8547": {
+        "name": "NIST",
+        "authority": "ScoutGrid rule based on FIPS 203, FIPS 204, FIPS 205 and SP 800-208; TLS hybrids in RFC 10024",
+        "accepted": [
+          {
+            "family": "ML-KEM",
+            "parameterSets": [
+              "ML-KEM-512",
+              "ML-KEM-768",
+              "ML-KEM-1024"
+            ]
+          },
+          {
+            "family": "ML-DSA",
+            "parameterSets": [
+              "ML-DSA-44",
+              "ML-DSA-65",
+              "ML-DSA-87"
+            ]
+          },
+          {
+            "family": "HashML-DSA",
+            "parameterSets": [
+              "HashML-DSA-44",
+              "HashML-DSA-65",
+              "HashML-DSA-87"
+            ]
+          },
+          {
+            "family": "SLH-DSA",
+            "parameterSets": [
+              "SLH-DSA-SHA2-128s",
+              "SLH-DSA-SHA2-128f",
+              "SLH-DSA-SHA2-192s",
+              "SLH-DSA-SHA2-192f",
+              "SLH-DSA-SHA2-256s",
+              "SLH-DSA-SHA2-256f",
+              "SLH-DSA-SHAKE-128s",
+              "SLH-DSA-SHAKE-128f",
+              "SLH-DSA-SHAKE-192s",
+              "SLH-DSA-SHAKE-192f",
+              "SLH-DSA-SHAKE-256s",
+              "SLH-DSA-SHAKE-256f"
+            ]
+          },
+          {
+            "family": "HashSLH-DSA",
+            "parameterSets": [
+              "HashSLH-DSA-SHA2-128s",
+              "HashSLH-DSA-SHA2-128f",
+              "HashSLH-DSA-SHA2-192s",
+              "HashSLH-DSA-SHA2-192f",
+              "HashSLH-DSA-SHA2-256s",
+              "HashSLH-DSA-SHA2-256f",
+              "HashSLH-DSA-SHAKE-128s",
+              "HashSLH-DSA-SHAKE-128f",
+              "HashSLH-DSA-SHAKE-192s",
+              "HashSLH-DSA-SHAKE-192f",
+              "HashSLH-DSA-SHAKE-256s",
+              "HashSLH-DSA-SHAKE-256f"
+            ]
+          },
+          {
+            "family": "LMS",
+            "parameterSets": [
+              "LMS_SHA256_M32_H5",
+              "LMS_SHA256_M32_H10",
+              "LMS_SHA256_M32_H15",
+              "LMS_SHA256_M32_H20",
+              "LMS_SHA256_M32_H25",
+              "LMS_SHA256_M24_H5",
+              "LMS_SHA256_M24_H10",
+              "LMS_SHA256_M24_H15",
+              "LMS_SHA256_M24_H20",
+              "LMS_SHA256_M24_H25",
+              "LMS_SHAKE_M32_H5",
+              "LMS_SHAKE_M32_H10",
+              "LMS_SHAKE_M32_H15",
+              "LMS_SHAKE_M32_H20",
+              "LMS_SHAKE_M32_H25",
+              "LMS_SHAKE_M24_H5",
+              "LMS_SHAKE_M24_H10",
+              "LMS_SHAKE_M24_H15",
+              "LMS_SHAKE_M24_H20",
+              "LMS_SHAKE_M24_H25"
+            ]
+          },
+          {
+            "family": "HSS",
+            "parameterSets": [
+              "LMS_SHA256_M32_H5",
+              "LMS_SHA256_M32_H10",
+              "LMS_SHA256_M32_H15",
+              "LMS_SHA256_M32_H20",
+              "LMS_SHA256_M32_H25",
+              "LMS_SHA256_M24_H5",
+              "LMS_SHA256_M24_H10",
+              "LMS_SHA256_M24_H15",
+              "LMS_SHA256_M24_H20",
+              "LMS_SHA256_M24_H25",
+              "LMS_SHAKE_M32_H5",
+              "LMS_SHAKE_M32_H10",
+              "LMS_SHAKE_M32_H15",
+              "LMS_SHAKE_M32_H20",
+              "LMS_SHAKE_M32_H25",
+              "LMS_SHAKE_M24_H5",
+              "LMS_SHAKE_M24_H10",
+              "LMS_SHAKE_M24_H15",
+              "LMS_SHAKE_M24_H20",
+              "LMS_SHAKE_M24_H25"
+            ]
+          },
+          {
+            "family": "HSS/LMS",
+            "parameterSets": [
+              "LMS_SHA256_M32_H5",
+              "LMS_SHA256_M32_H10",
+              "LMS_SHA256_M32_H15",
+              "LMS_SHA256_M32_H20",
+              "LMS_SHA256_M32_H25",
+              "LMS_SHA256_M24_H5",
+              "LMS_SHA256_M24_H10",
+              "LMS_SHA256_M24_H15",
+              "LMS_SHA256_M24_H20",
+              "LMS_SHA256_M24_H25",
+              "LMS_SHAKE_M32_H5",
+              "LMS_SHAKE_M32_H10",
+              "LMS_SHAKE_M32_H15",
+              "LMS_SHAKE_M32_H20",
+              "LMS_SHAKE_M32_H25",
+              "LMS_SHAKE_M24_H5",
+              "LMS_SHAKE_M24_H10",
+              "LMS_SHAKE_M24_H15",
+              "LMS_SHAKE_M24_H20",
+              "LMS_SHAKE_M24_H25"
+            ]
+          },
+          {
+            "family": "XMSS",
+            "parameterSets": [
+              "XMSS-SHA2_10_256",
+              "XMSS-SHA2_16_256",
+              "XMSS-SHA2_20_256",
+              "XMSS-SHA2_10_192",
+              "XMSS-SHA2_16_192",
+              "XMSS-SHA2_20_192",
+              "XMSS-SHAKE256_10_256",
+              "XMSS-SHAKE256_16_256",
+              "XMSS-SHAKE256_20_256",
+              "XMSS-SHAKE256_10_192",
+              "XMSS-SHAKE256_16_192",
+              "XMSS-SHAKE256_20_192"
+            ]
+          },
+          {
+            "family": "XMSSMT",
+            "parameterSets": [
+              "XMSSMT-SHA2_20/2_256",
+              "XMSSMT-SHA2_20/4_256",
+              "XMSSMT-SHA2_40/2_256",
+              "XMSSMT-SHA2_40/4_256",
+              "XMSSMT-SHA2_40/8_256",
+              "XMSSMT-SHA2_60/3_256",
+              "XMSSMT-SHA2_60/6_256",
+              "XMSSMT-SHA2_60/12_256",
+              "XMSSMT-SHA2_20/2_192",
+              "XMSSMT-SHA2_20/4_192",
+              "XMSSMT-SHA2_40/2_192",
+              "XMSSMT-SHA2_40/4_192",
+              "XMSSMT-SHA2_40/8_192",
+              "XMSSMT-SHA2_60/3_192",
+              "XMSSMT-SHA2_60/6_192",
+              "XMSSMT-SHA2_60/12_192",
+              "XMSSMT-SHAKE256_20/2_256",
+              "XMSSMT-SHAKE256_20/4_256",
+              "XMSSMT-SHAKE256_40/2_256",
+              "XMSSMT-SHAKE256_40/4_256",
+              "XMSSMT-SHAKE256_40/8_256",
+              "XMSSMT-SHAKE256_60/3_256",
+              "XMSSMT-SHAKE256_60/6_256",
+              "XMSSMT-SHAKE256_60/12_256",
+              "XMSSMT-SHAKE256_20/2_192",
+              "XMSSMT-SHAKE256_20/4_192",
+              "XMSSMT-SHAKE256_40/2_192",
+              "XMSSMT-SHAKE256_40/4_192",
+              "XMSSMT-SHAKE256_40/8_192",
+              "XMSSMT-SHAKE256_60/3_192",
+              "XMSSMT-SHAKE256_60/6_192",
+              "XMSSMT-SHAKE256_60/12_192"
+            ]
+          },
+          {
+            "family": "Hybrid ML-KEM",
+            "parameterSets": [
+              "X25519MLKEM768",
+              "SecP256r1MLKEM768",
+              "SecP384r1MLKEM1024"
+            ]
+          }
+        ],
+        "reasons": {
+          "FN-DSA": "it has no final NIST standard",
+          "Code-based KEM": "it has no final NIST standard",
+          "FrodoKEM": "it is not a NIST standard",
+          "NTRU Prime": "it is not a NIST standard"
+        }
+      },
+      "CNSA-2.0": {
+        "name": "CNSA 2.0",
+        "authority": "NSA CNSA 2.0 FAQ, version 2.1, December 2024",
+        "accepted": [
+          {
+            "family": "ML-KEM",
+            "parameterSets": [
+              "ML-KEM-1024"
+            ]
+          },
+          {
+            "family": "ML-DSA",
+            "parameterSets": [
+              "ML-DSA-87"
+            ]
+          },
+          {
+            "family": "LMS",
+            "parameterSets": [
+              "LMS_SHA256_M32_H5",
+              "LMS_SHA256_M32_H10",
+              "LMS_SHA256_M32_H15",
+              "LMS_SHA256_M32_H20",
+              "LMS_SHA256_M32_H25",
+              "LMS_SHA256_M24_H5",
+              "LMS_SHA256_M24_H10",
+              "LMS_SHA256_M24_H15",
+              "LMS_SHA256_M24_H20",
+              "LMS_SHA256_M24_H25",
+              "LMS_SHAKE_M32_H5",
+              "LMS_SHAKE_M32_H10",
+              "LMS_SHAKE_M32_H15",
+              "LMS_SHAKE_M32_H20",
+              "LMS_SHAKE_M32_H25",
+              "LMS_SHAKE_M24_H5",
+              "LMS_SHAKE_M24_H10",
+              "LMS_SHAKE_M24_H15",
+              "LMS_SHAKE_M24_H20",
+              "LMS_SHAKE_M24_H25"
+            ],
+            "condition": "CNSA 2.0 accepts LMS only for signing software and firmware; confirm that is its use"
+          },
+          {
+            "family": "XMSS",
+            "parameterSets": [
+              "XMSS-SHA2_10_256",
+              "XMSS-SHA2_16_256",
+              "XMSS-SHA2_20_256",
+              "XMSS-SHA2_10_192",
+              "XMSS-SHA2_16_192",
+              "XMSS-SHA2_20_192",
+              "XMSS-SHAKE256_10_256",
+              "XMSS-SHAKE256_16_256",
+              "XMSS-SHAKE256_20_256",
+              "XMSS-SHAKE256_10_192",
+              "XMSS-SHAKE256_16_192",
+              "XMSS-SHAKE256_20_192"
+            ],
+            "condition": "CNSA 2.0 accepts XMSS only for signing software and firmware; confirm that is its use"
+          },
+          {
+            "family": "HSS/LMS",
+            "parameterSets": [
+              "LMS_SHA256_M32_H5",
+              "LMS_SHA256_M32_H10",
+              "LMS_SHA256_M32_H15",
+              "LMS_SHA256_M32_H20",
+              "LMS_SHA256_M32_H25",
+              "LMS_SHA256_M24_H5",
+              "LMS_SHA256_M24_H10",
+              "LMS_SHA256_M24_H15",
+              "LMS_SHA256_M24_H20",
+              "LMS_SHA256_M24_H25",
+              "LMS_SHAKE_M32_H5",
+              "LMS_SHAKE_M32_H10",
+              "LMS_SHAKE_M32_H15",
+              "LMS_SHAKE_M32_H20",
+              "LMS_SHAKE_M32_H25",
+              "LMS_SHAKE_M24_H5",
+              "LMS_SHAKE_M24_H10",
+              "LMS_SHAKE_M24_H15",
+              "LMS_SHAKE_M24_H20",
+              "LMS_SHAKE_M24_H25"
+            ],
+            "condition": "CNSA 2.0 accepts single-tree LMS but not multi-tree HSS; confirm which one is used"
+          }
+        ],
+        "reasons": {
+          "HashML-DSA": "it is not in the CNSA 2.0 suite",
+          "SLH-DSA": "it is not in the CNSA 2.0 suite",
+          "HashSLH-DSA": "it is not in the CNSA 2.0 suite",
+          "HSS": "it is not in the CNSA 2.0 suite",
+          "XMSSMT": "it is not in the CNSA 2.0 suite",
+          "FN-DSA": "it is not in the CNSA 2.0 suite",
+          "Code-based KEM": "it is not in the CNSA 2.0 suite",
+          "FrodoKEM": "it is not in the CNSA 2.0 suite",
+          "NTRU Prime": "it is not in the CNSA 2.0 suite"
+        }
+      }
+    }
+  }
+}

@@ -87,6 +87,10 @@ export const BLOCKER_LABELS: Record<string, string> = {
   INCOMPLETE_LIBRARY_COVERAGE: 'Incomplete library coverage',
   LIBRARY_COVERAGE_UNKNOWN: 'Library coverage not known',
   PRE_STANDARD_PQC: 'Pre-standard post-quantum algorithm',
+  ALGORITHM_NOT_ACCEPTED: 'Algorithm not accepted by the profile',
+  ALGORITHM_ELIGIBILITY_UNKNOWN: 'Not enough detail to check the profile',
+  CONFLICTING_ALGORITHM_EVIDENCE: 'Contradicting algorithm evidence',
+  PROTOCOL_DETAILS_NOT_CAPTURED: 'Protocol details not captured',
 };
 
 export const HNDL_COPY = 'Harvest now, decrypt later: data protected by quantum-vulnerable key establishment must stay secret '

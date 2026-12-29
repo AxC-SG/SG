@@ -4,9 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.prototype.vulnwatch.service.cbom.CryptoLibraryCatalogService.ConditionStatus;
 import com.prototype.vulnwatch.service.cbom.CryptoLibraryCatalogService.Entry;
 import com.prototype.vulnwatch.service.cbom.CryptoLibraryCatalogService.LibraryStatus;
 import com.prototype.vulnwatch.service.cbom.CryptoLibraryCatalogService.Override;
+import com.prototype.vulnwatch.service.cbom.CryptoLibraryCatalogService.OverrideEvidence;
 import com.prototype.vulnwatch.service.cbom.CryptoLibraryCatalogService.OverrideStatus;
 import com.prototype.vulnwatch.service.cbom.CryptoLibraryCatalogService.VersionScheme;
 import java.time.LocalDate;
@@ -102,10 +104,10 @@ class CryptoLibraryCatalogServiceTest {
 
     @Test
     void tenantOverridesWinOverTheCatalog() {
-        var ready = List.of(new Override("org.bouncycastle/bcprov-jdk18on", OverrideStatus.PQC_READY, "backported", null, null));
+        var ready = List.of(verified("org.bouncycastle/bcprov-jdk18on", "1.70", null, "backported"));
         var assessment = CryptoLibraryCatalogService.assess("pkg:maven/org.bouncycastle/bcprov-jdk18on@1.70", null, null, CATALOG, ready);
         assertThat(assessment.orElseThrow().status()).isEqualTo(LibraryStatus.OK);
-        assertThat(assessment.orElseThrow().reason()).endsWith(": backported");
+        assertThat(assessment.orElseThrow().reason()).contains("1.70");
         var notCrypto = List.of(new Override("libsodium", OverrideStatus.NOT_CRYPTO, null, null, null));
         assertThat(CryptoLibraryCatalogService.assess("pkg:generic/libsodium@1.0.20", null, null, CATALOG, notCrypto)).isEmpty();
         var fork = List.of(new Override("acme/crypto", OverrideStatus.UPGRADE_NEEDED, null, null, null));
@@ -115,7 +117,7 @@ class CryptoLibraryCatalogServiceTest {
 
     @Test
     void aVersionedOverrideIsReadyOnlyFromTheTenantsOwnMinimumVersion() {
-        var fork = List.of(new Override("acme/crypto", OverrideStatus.PQC_READY, null, null, null, "2.1", null, null, null));
+        var fork = List.of(verified("acme/crypto", "2.1", null, null));
         var below = CryptoLibraryCatalogService.assess("pkg:maven/acme/crypto@2.0", null, null, CATALOG, fork).orElseThrow();
         assertThat(below.status()).isEqualTo(LibraryStatus.UPGRADE_NEEDED);
         assertThat(below.readyVersion()).isEqualTo("2.1");
@@ -123,9 +125,50 @@ class CryptoLibraryCatalogServiceTest {
                 .isEqualTo(LibraryStatus.OK);
         assertThat(CryptoLibraryCatalogService.assess("pkg:maven/acme/crypto", null, null, CATALOG, fork).orElseThrow().status())
                 .isEqualTo(LibraryStatus.UNKNOWN);
-        var hybridOnly = List.of(new Override("acme/crypto", OverrideStatus.PQC_READY, null, null, null, null, null, null, "3.0"));
+        var hybridOnly = List.of(verified("acme/crypto", null, "3.0", null));
         assertThat(CryptoLibraryCatalogService.assess("pkg:maven/acme/crypto@2.9", null, null, CATALOG, hybridOnly).orElseThrow().status())
                 .isEqualTo(LibraryStatus.UPGRADE_NEEDED);
+    }
+
+    @Test
+    void aReadyOverrideWithoutCompleteEvidenceIsAnAssertionNotACapability() {
+        LocalDate reviewed = LocalDate.of(2026, 12, 20);
+        String url = "https://example.test/fork";
+        String scope = "ML-KEM-768 encapsulation";
+        assertThat(rated(null, "2.1")).isEqualTo(LibraryStatus.UNKNOWN);
+        assertThat(rated(new OverrideEvidence(url, null, null, null, null), "2.1")).as("a link alone").isEqualTo(LibraryStatus.UNKNOWN);
+        assertThat(rated(new OverrideEvidence("http://example.test", scope, reviewed, null, ConditionStatus.NOT_APPLICABLE), "2.1"))
+                .isEqualTo(LibraryStatus.UNKNOWN);
+        assertThat(rated(new OverrideEvidence(url, scope, null, null, ConditionStatus.NOT_APPLICABLE), "2.1")).isEqualTo(LibraryStatus.UNKNOWN);
+        assertThat(rated(new OverrideEvidence(url, scope, reviewed, "built with liboqs", ConditionStatus.NOT_MET), "2.1")).isEqualTo(LibraryStatus.UNKNOWN);
+        assertThat(rated(new OverrideEvidence(url, scope, reviewed, "built with liboqs", ConditionStatus.UNKNOWN), "2.1")).isEqualTo(LibraryStatus.UNKNOWN);
+        assertThat(rated(new OverrideEvidence(url, scope, reviewed, null, ConditionStatus.MET), "2.1")).as("met, but which?").isEqualTo(LibraryStatus.UNKNOWN);
+        assertThat(rated(new OverrideEvidence(url, scope, reviewed, null, ConditionStatus.NOT_APPLICABLE), null)).as("no first version")
+                .isEqualTo(LibraryStatus.UNKNOWN);
+        assertThat(rated(new OverrideEvidence(url, scope, reviewed, "built with liboqs", ConditionStatus.MET), "2.1")).isEqualTo(LibraryStatus.OK);
+        assertThat(rated(new OverrideEvidence(url, scope, reviewed, null, ConditionStatus.NOT_APPLICABLE), "2.1")).isEqualTo(LibraryStatus.OK);
+        var asserted = List.of(new Override("acme/crypto", OverrideStatus.PQC_READY, "trust me", null, null));
+        assertThat(CryptoLibraryCatalogService.assess("pkg:maven/acme/crypto@3", null, null, CATALOG, asserted).orElseThrow().reason())
+                .startsWith("Marked PQC-ready by you; not independently verified").contains("trust me");
+    }
+
+    private static LibraryStatus rated(OverrideEvidence evidence, String mlKem) {
+        var fork = List.of(new Override("acme/crypto", OverrideStatus.PQC_READY, null, null, null, mlKem, null, null, null, evidence));
+        return CryptoLibraryCatalogService.assess("pkg:maven/acme/crypto@3.0", null, null, CATALOG, fork).orElseThrow().status();
+    }
+
+    private static Override verified(String name, String mlKem, String hybrid, String note) {
+        return new Override(name, OverrideStatus.PQC_READY, note, null, null, mlKem, null, null, hybrid, new OverrideEvidence(
+                "https://example.test/fork", "ML-KEM-768 encapsulation", LocalDate.of(2026, 12, 20), null, ConditionStatus.NOT_APPLICABLE));
+    }
+
+    @Test
+    void aSignatureOnlyLibraryReportsItsSignaturesWithoutKeyExchange() {
+        var signer = new Entry("signer", "Signer", "maven", "acme/signer", null, "signer", VersionScheme.SEMVER, null, "2.0", null, null, true,
+                "https://example.test/signer", LocalDate.of(2026, 12, 20), 1, null);
+        var rated = CryptoLibraryCatalogService.assess("pkg:maven/acme/signer@2.1", null, null, List.of(signer), List.of()).orElseThrow();
+        assertThat(rated.status()).isEqualTo(LibraryStatus.UNKNOWN);
+        assertThat(rated.reason()).contains("ML-DSA from 2.0").contains("no post-quantum key exchange");
     }
 
     @Test

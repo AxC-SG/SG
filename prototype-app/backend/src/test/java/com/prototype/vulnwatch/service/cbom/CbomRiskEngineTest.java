@@ -19,7 +19,7 @@ class CbomRiskEngineTest {
 
     @Test
     void baselineIsPackageTwoWithItsRenamedRules() {
-        assertThat(baseline.rulePackage().version()).isEqualTo("2.1.0");
+        assertThat(baseline.rulePackage().version()).isEqualTo("2.3.0");
         assertThat(baseline.rulePackage().rules()).extracting(CbomRulePackageRegistry.Rule::id)
                 .contains("CBOM-WEAK-ALGORITHM", "CBOM-WEAK-KEY", "CBOM-PQC-TRANSITION", "CBOM-MATERIAL-EXPIRED")
                 .doesNotContain("CBOM-WEAK-ALGO", "CBOM-RSA-SMALL-KEY", "CBOM-WEAK-CRYPTO");

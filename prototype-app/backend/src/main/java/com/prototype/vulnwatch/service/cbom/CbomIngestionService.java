@@ -37,6 +37,11 @@ public class CbomIngestionService {
 
     /** The per-document component cap ({@code app.cbom.max-components}). */
     public static final int DEFAULT_MAX_COMPONENTS = 100_000;
+    /**
+     * What the reader keeps of a document. Raise it when the reader starts to store something it discarded before.
+     * 2: TLS groups and signature schemes, IKEv2 transforms.
+     */
+    public static final int EXTRACTOR_VERSION = 2;
     /** JDBC batch size for one document's component and finding writes. */
     static final int WRITE_BATCH_SIZE = 500;
 
@@ -176,6 +181,7 @@ public class CbomIngestionService {
     public CbomIngestionResult ingestPrepared(Tenant tenant, Asset asset, BomIngestionRecord sourceBom,
                                               PreparedContent content) {
         recordSecretWarnings(sourceBom, content.secrets());
+        sourceBom.setCbomExtraction(EXTRACTOR_VERSION, Instant.now());
         List<CbomParsedComponent> parsedComponents = content.components();
         CbomRiskEngine.RuleContext ruleContext = context(tenant);
         List<java.util.UUID> touchedComponents = new java.util.ArrayList<>();
@@ -249,7 +255,7 @@ public class CbomIngestionService {
             component.touch();
             CbomDeadlineService.stamp(evaluation.findings(), evaluation.classification().function(), profile);
             reconcileFindings(tenant, component, evaluation.findings(),
-                    stored.getOrDefault(component.getId(), List.of()), writes);
+                    stored.getOrDefault(component.getId(), List.of()), writes, evaluation.classification().conflicting());
             touched.add(component.getId());
             findings += evaluation.findings().size();
         }
@@ -281,7 +287,8 @@ public class CbomIngestionService {
         // CBOM shows only as something a library could provide.
         java.util.Set<String> assetRefs=new java.util.HashSet<>();
         for(CbomComponent component:byRef.values())if(component.getAssetType()!=com.prototype.vulnwatch.domain.CbomAssetType.LIBRARY)assetRefs.add(component.getBomRef());
-        java.util.Set<String> capability=CbomRelationshipExtractor.capabilityOnly(assetRefs,relationships);
+        java.util.Set<String> capability=CbomRelationshipExtractor.capabilityOnly(assetRefs,
+                CbomRelationshipExtractor.usedWhereProviderIs(byRef,relationships),relationships);
         java.util.Set<String> hybrids=new java.util.HashSet<>();
         for(String ref:assetRefs)if(CbomQuantumClassifier.classifyOwn(byRef.get(ref),identity).quantumClass()==com.prototype.vulnwatch.domain.CbomQuantumClass.HYBRID)hybrids.add(ref);
         CbomRelationshipExtractor.hybridParts(assetRefs,hybrids,relationships).forEach((part,hybrid)->{
@@ -397,6 +404,7 @@ public class CbomIngestionService {
         component.setAlgorithmFamily(parsed.algorithmFamily());
         component.setCertificateFormat(parsed.certificateFormat());
         component.setCipherSuites(parsed.cipherSuitesJson());
+        component.setIkev2TransformTypes(parsed.ikev2TransformTypesJson());
         component.setSourceLocations(parsed.sourceLocations());
         component.setLibraryPurl(parsed.libraryPurl());
         component.setLibraryVersion(parsed.libraryVersion());
@@ -420,7 +428,7 @@ public class CbomIngestionService {
     }
 
     private void reconcileFindings(Tenant tenant, CbomComponent component, List<CbomRiskFinding> evaluated,
-            List<CbomRiskFinding> stored, List<CbomRiskFinding> writes) {
+            List<CbomRiskFinding> stored, List<CbomRiskFinding> writes, boolean conflicting) {
         java.util.Map<String, CbomRiskFinding> byFingerprint = new java.util.HashMap<>();
         for (CbomRiskFinding finding : stored) byFingerprint.put(finding.getFindingFingerprint(), finding);
         Set<String> currentFingerprints = new HashSet<>();
@@ -453,6 +461,8 @@ public class CbomIngestionService {
             writes.add(persisted);
         }
 
+        // Evidence that contradicts itself does not show that a risk was fixed, so its open findings stay open.
+        if (conflicting) return;
         for (CbomRiskFinding existing : stored) {
             if (!currentFingerprints.contains(existing.getFindingFingerprint())
                     && existing.getStatus() == CbomFindingStatus.OPEN) {

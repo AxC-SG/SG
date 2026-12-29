@@ -227,7 +227,7 @@ public class CbomRiskEngine {
         if (result.identity() != null && component.getKeySize() != null) {
             CbomAlgorithmIdentity.Identity identity = result.identity();
             weakKey(rules, new CbomAlgorithmIdentity.Identity(identity.entry(), identity.matchedBy(), identity.matchedValue(),
-                    component.getKeySize(), identity.parameterSet(), identity.curve()), p);
+                    component.getKeySize(), identity.parameterSet(), identity.curve(), identity.variant()), p);
         }
     }
 

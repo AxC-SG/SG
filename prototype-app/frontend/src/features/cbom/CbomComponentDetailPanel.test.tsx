@@ -71,4 +71,31 @@ describe('CbomComponentDetailPanel cryptographic properties', () => {
     expect(panel.getByText('base64')).toBeInTheDocument();
     expect(panel.queryByText('Mode')).not.toBeInTheDocument();
   });
+
+  it('shows the TLS and IKE options a protocol declares', async () => {
+    vi.spyOn(api, 'getCbomComponentDetail').mockResolvedValue(detail('PROTOCOL', 'Gateway', { protocolVersion: '1.3' }, {
+      cipherSuites: [
+        { name: 'TLS_AES_256_GCM_SHA384', tlsGroups: ['X25519MLKEM768', 'x25519'], tlsSignatureSchemes: ['mldsa65'] },
+        { name: 'TLS_AES_128_GCM_SHA256', tlsGroups: ['x25519'] },
+      ],
+      ikev2TransformTypes: { ke: [{ group: 36 }, { group: 19, algorithm: 'ecdh' }], auth: [{ name: 'RSA' }], encr: [{ name: 'ENCR_AES_GCM_16', keyLength: 256 }, 'aes'] },
+    }));
+    renderWithProviders(<CbomComponentDetailPanel componentId="c-1" onClose={() => undefined} />);
+    const panel = await overview();
+    expect(await screen.findByText('X25519MLKEM768, x25519')).toBeInTheDocument();
+    expect(panel.getByText('mldsa65')).toBeInTheDocument();
+    expect(panel.getByText('Group 36; Group 19')).toBeInTheDocument();
+    expect(panel.getByText('RSA')).toBeInTheDocument();
+    expect(panel.getByText('ENCR_AES_GCM_16, 256 bits; aes')).toBeInTheDocument();
+  });
+
+  it('leaves out protocol options that were not declared', async () => {
+    vi.spyOn(api, 'getCbomComponentDetail').mockResolvedValue(detail('PROTOCOL', 'Gateway', { protocolVersion: '1.3' }, {
+      cipherSuites: [{ name: 'TLS_AES_256_GCM_SHA384' }], ikev2TransformTypes: { esn: true } }));
+    renderWithProviders(<CbomComponentDetailPanel componentId="c-1" onClose={() => undefined} />);
+    const panel = await overview();
+    await screen.findByText(/TLS_AES_256_GCM_SHA384/);
+    expect(panel.queryByText('TLS groups offered')).not.toBeInTheDocument();
+    expect(panel.queryByText('IKE key exchange offered')).not.toBeInTheDocument();
+  });
 });

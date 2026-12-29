@@ -29,7 +29,9 @@ import java.util.UUID;
  *       one is quantum-safe.</li>
  *   <li><b>Protocols</b> take the class of their key exchange, from cipher-suite names and the
  *       algorithms their suites and {@code cryptoRefArray} reference. A hybrid group next to a
- *       classical one leaves the protocol {@code QUANTUM_VULNERABLE} and marks it transitional.</li>
+ *       classical one leaves the protocol {@code QUANTUM_VULNERABLE} and marks it transitional.
+ *       From evaluator 2.2 the TLS groups and IKEv2 methods it declares count too; its signatures are
+ *       judged apart ({@link CbomProtocolDetails}).</li>
  *   <li><b>Libraries</b> are not classified here (the library catalog decides them).</li>
  * </ul>
  * Anything undecided is {@code UNKNOWN}; nothing is guessed.
@@ -41,7 +43,12 @@ public final class CbomQuantumClassifier {
         static Result unknown(CbomCryptoFunctionClass function, String reason) {
             return new Result(CbomQuantumClass.UNKNOWN, function, null, reason, false, List.of());
         }
+
+        /** The declared fields contradict each other: nothing was remediated, the evidence became ambiguous. */
+        public boolean conflicting() { return reason != null && reason.startsWith(CONFLICT_REASON); }
     }
+
+    static final String CONFLICT_REASON = "The declared fields contradict each other: ";
 
     /** Hard floors for {@code CLASSICALLY_WEAK}. */
     public static final int FACTORING_FLOOR_BITS = 2048;
@@ -110,6 +117,11 @@ public final class CbomQuantumClassifier {
         CbomCryptoFunctionClass declared = declaredFunction(c);
         Optional<CbomAlgorithmIdentity.Identity> resolved = table.resolve(c);
         if (resolved.isEmpty()) {
+            Optional<String> conflict = table.conflict(c);
+            if (conflict.isPresent()) {
+                return new Result(CbomQuantumClass.UNKNOWN, declared == null ? CbomCryptoFunctionClass.OTHER : declared, null,
+                        CONFLICT_REASON + conflict.get(), false, List.of());
+            }
             return Result.unknown(declared == null ? CbomCryptoFunctionClass.OTHER : declared,
                     "The identity table does not recognise this algorithm (OID, algorithmFamily or name)");
         }
@@ -117,6 +129,10 @@ public final class CbomQuantumClassifier {
         CbomCryptoFunctionClass function = declared == null ? identity.defaultFunction() : declared;
         String family = identity.family();
         CbomQuantumClass base = identity.baseClass();
+        if (base == CbomQuantumClass.QUANTUM_VULNERABLE && function == CbomCryptoFunctionClass.OTHER
+                && identity.defaultFunction() == CbomCryptoFunctionClass.OTHER) {
+            return Result.unknown(function, "The CBOM names an elliptic curve but does not say whether it is used for key exchange or signatures");
+        }
         CbomAlgorithmIdentity.SizeRule rule = identity.entry().sizeRule();
         if (base == CbomQuantumClass.QUANTUM_VULNERABLE && rule == CbomAlgorithmIdentity.SizeRule.FACTORING
                 && identity.keySize() != null && identity.keySize() < FACTORING_FLOOR_BITS) {
@@ -191,6 +207,14 @@ public final class CbomQuantumClassifier {
                 table.resolveName(tokens.get(1)).ifPresent(identity -> exchanges.add(new KeyExchange(suite, identity.baseClass(), identity)));
             }
         }
+        List<String> undecided = new ArrayList<>();
+        if (table.protocolDetails()) {
+            weakSuites.addAll(CbomProtocolDetails.weakEncryption(c, table));
+            for (CbomProtocolDetails.Option option : CbomProtocolDetails.keyExchanges(c, table)) {
+                if (option.quantumClass() == CbomQuantumClass.UNKNOWN) undecided.add(option.name());
+                else exchanges.add(new KeyExchange(option.name(), option.quantumClass(), option.result().identity()));
+            }
+        }
         for (Referenced ref : referenced) {
             Result r = ref.result();
             if (r.quantumClass() == CbomQuantumClass.CLASSICALLY_WEAK && r.function() != CbomCryptoFunctionClass.KEY_ESTABLISHMENT) {
@@ -204,6 +228,10 @@ public final class CbomQuantumClassifier {
         if (!weak.isEmpty()) {
             return new Result(CbomQuantumClass.CLASSICALLY_WEAK, CbomCryptoFunctionClass.KEY_ESTABLISHMENT, null,
                     "Weak cipher suite or algorithm: " + String.join(", ", weak), false, weak);
+        }
+        if (exchanges.isEmpty() && !undecided.isEmpty()) {
+            return Result.unknown(CbomCryptoFunctionClass.KEY_ESTABLISHMENT,
+                    "The protocol's key exchange is not recognised: " + String.join(", ", undecided));
         }
         if (exchanges.isEmpty()) {
             return Result.unknown(CbomCryptoFunctionClass.KEY_ESTABLISHMENT,
@@ -223,6 +251,10 @@ public final class CbomQuantumClassifier {
                             : "Offers " + modern.name() + " but still allows classical key exchange (" + classical.name() + ")",
                     modern != null, List.of());
         }
+        if (!undecided.isEmpty()) {
+            return Result.unknown(CbomCryptoFunctionClass.KEY_ESTABLISHMENT, "The protocol also allows key exchange that is not recognised: "
+                    + String.join(", ", undecided));
+        }
         boolean hybrid = exchanges.stream().anyMatch(k -> k.quantumClass() == CbomQuantumClass.HYBRID);
         if (modern != null) {
             return new Result(hybrid ? CbomQuantumClass.HYBRID : CbomQuantumClass.PQC, CbomCryptoFunctionClass.KEY_ESTABLISHMENT,
@@ -232,6 +264,16 @@ public final class CbomQuantumClassifier {
     }
 
     private record KeyExchange(String name, CbomQuantumClass quantumClass, CbomAlgorithmIdentity.Identity identity) { }
+
+    /** The key-exchange token of each cipher suite that names one ({@code ECDHE} in {@code TLS_ECDHE_RSA_WITH_...}). */
+    static List<String> suiteKeyExchanges(String json) {
+        List<String> exchanges = new ArrayList<>();
+        for (String suite : cipherSuiteNames(json)) {
+            List<String> tokens = List.of(suite.toUpperCase(Locale.ROOT).split("_"));
+            if (tokens.indexOf("WITH") > 1) exchanges.add(tokens.get(1));
+        }
+        return exchanges;
+    }
 
     static List<String> cipherSuiteNames(String json) {
         List<String> names = new ArrayList<>();

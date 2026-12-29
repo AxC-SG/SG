@@ -341,7 +341,7 @@ public final class CbomStreamingParser {
                     /* algorithmRefBomRef */ null,
                     text(component, "purl"),
                     text(component, "version"),
-                    null, null, List.of(), null, null, CbomSourceLocations.extract(component));
+                    null, null, List.of(), null, null, CbomSourceLocations.extract(component), null);
         }
         CbomAssetType assetType = assetType(text(crypto, "assetType"));
         JsonNode algorithm = crypto.path("algorithmProperties");
@@ -393,7 +393,8 @@ public final class CbomStreamingParser {
                 strings(algorithm, "certificationLevel", "certificationLevels"),
                 text(material, "id"),
                 text(certificate, "serialNumber"),
-                CbomSourceLocations.extract(component));
+                CbomSourceLocations.extract(component),
+                ikev2TransformTypes(protocol));
     }
 
     static CbomAssetType assetType(String raw) {
@@ -420,8 +421,37 @@ public final class CbomStreamingParser {
             out.put("name", text(suite, "name"));
             out.set("algorithms", arrayOf(strings(suite, "algorithms", "algorithm")));
             out.set("identifiers", arrayOf(strings(suite, "identifiers", "identifier")));
+            List<String> groups = strings(suite, "tlsGroups", "group");
+            if (!groups.isEmpty()) out.set("tlsGroups", arrayOf(groups));
+            List<String> schemes = strings(suite, "tlsSignatureSchemes", "signatureScheme");
+            if (!schemes.isEmpty()) out.set("tlsSignatureSchemes", arrayOf(schemes));
         }
         return normalized.toString();
+    }
+
+    /** Each transform as the document gives it: an object in 1.7, or a plain algorithm reference (1.6, deprecated in 1.7). */
+    private static String ikev2TransformTypes(JsonNode protocol) {
+        JsonNode declared = protocol.path("ikev2TransformTypes");
+        if (!declared.isObject()) return null;
+        ObjectNode normalized = JsonNodeFactory.instance.objectNode();
+        for (String type : List.of("encr", "prf", "integ", "ke", "auth")) {
+            ArrayNode methods = JsonNodeFactory.instance.arrayNode();
+            for (JsonNode method : items(declared, type, null)) {
+                if (method.isTextual()) {
+                    if (!method.asText().isBlank()) methods.add(method.asText().trim());
+                    continue;
+                }
+                ObjectNode out = JsonNodeFactory.instance.objectNode();
+                if (text(method, "name") != null) out.put("name", text(method, "name"));
+                if (integer(method, "keyLength") != null) out.put("keyLength", integer(method, "keyLength"));
+                if (integer(method, "group") != null) out.put("group", integer(method, "group"));
+                if (text(method, "algorithm") != null) out.put("algorithm", text(method, "algorithm"));
+                if (!out.isEmpty()) methods.add(out);
+            }
+            if (!methods.isEmpty()) normalized.set(type, methods);
+        }
+        if (text(declared, "esn") != null) normalized.put("esn", Boolean.parseBoolean(text(declared, "esn")));
+        return normalized.isEmpty() ? null : normalized.toString();
     }
 
     private static ArrayNode arrayOf(List<String> values) {
