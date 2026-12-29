@@ -143,6 +143,37 @@ describe('ApplicationPqcTab', () => {
     expect(screen.getByText('Not enough detail to check the profile:')).toBeInTheDocument();
     expect(screen.getByText('Contradicting algorithm evidence:')).toBeInTheDocument();
   });
+  const NOT_CAPTURED: CbomApplicationDetail = { ...DETAIL,
+    blockers: [{ kind: 'PROTOCOL_DETAILS_NOT_CAPTURED', detail: 'Gateway: re-read the original file.' }] };
+  const readFile = (file: File) => fireEvent.change(screen.getByLabelText('Original CBOM file'), { target: { files: [file] } });
+
+  it('re-reads the original file when protocol details were not kept', async () => {
+    vi.spyOn(api, 'getCbomPolicyProfile').mockResolvedValue(SELECTION);
+    vi.spyOn(api, 'getCbomApplication').mockResolvedValueOnce(NOT_CAPTURED).mockResolvedValue({ ...DETAIL, blockers: [] });
+    const reread = vi.spyOn(api, 'rereadCbom').mockResolvedValue({ bomId: 'b-1', outcome: 'REREAD', componentCount: 3, extractorVersion: 2 });
+    renderAs(ADMIN, <ApplicationPqcTab assetId="a-1" />);
+    expect(await screen.findByText('Protocol details not captured:')).toBeInTheDocument();
+    const file = new File(['{}'], 'cbom.json');
+    readFile(file);
+    await waitFor(() => expect(reread).toHaveBeenCalledWith('a-1', file));
+    expect(await screen.findByText('The file was read again and readiness was updated.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByLabelText('Original CBOM file')).not.toBeInTheDocument());
+  });
+
+  it('says why a different file was refused and offers no re-read to an auditor', async () => {
+    vi.spyOn(api, 'getCbomPolicyProfile').mockResolvedValue(SELECTION);
+    vi.spyOn(api, 'getCbomApplication').mockResolvedValue(NOT_CAPTURED);
+    vi.spyOn(api, 'rereadCbom').mockRejectedValue(new Error('This file is not the original.'));
+    const view = renderAs(ADMIN, <ApplicationPqcTab assetId="a-1" />);
+    await screen.findByLabelText('Original CBOM file');
+    readFile(new File(['x'], 'other.json'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('This file is not the original.');
+    view.unmount();
+    renderAs(AUDITOR, <ApplicationPqcTab assetId="a-1" />);
+    expect(await screen.findByText('Protocol details not captured:')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Original CBOM file')).not.toBeInTheDocument();
+  });
+
   it('shows a vulnerable application with blockers, replacements, libraries and stale evidence, and saves the data lifetime', async () => {
     vi.spyOn(api, 'getCbomApplication').mockResolvedValue(DETAIL);
     vi.spyOn(api, 'getCbomPolicyProfile').mockResolvedValue(SELECTION);

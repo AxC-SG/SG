@@ -9,6 +9,7 @@ import java.util.UUID;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.prototype.vulnwatch.service.cbom.CbomExportService;
 import com.prototype.vulnwatch.service.cbom.CbomReadinessReportService;
+import com.prototype.vulnwatch.service.cbom.CbomRereadService;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -37,15 +39,17 @@ public class CbomReadinessController {
     private final CbomApplicationReadinessService readiness;
     private final CbomExportService exports;
     private final CbomReadinessReportService reports;
+    private final CbomRereadService rereads;
 
     public CbomReadinessController(WorkspaceService workspace, CbomReadinessQueryService queries,
                                    CbomApplicationReadinessService readiness, CbomExportService exports,
-                                   CbomReadinessReportService reports) {
+                                   CbomReadinessReportService reports, CbomRereadService rereads) {
         this.workspace = workspace;
         this.queries = queries;
         this.readiness = readiness;
         this.exports = exports;
         this.reports = reports;
+        this.rereads = rereads;
     }
 
     /** The application's active CBOMs merged into one CycloneDX document, validated against the requested schema. */
@@ -110,6 +114,14 @@ public class CbomReadinessController {
     public CbomReadinessQueryService.Detail detail(@PathVariable UUID assetId) {
         return queries.detail(workspace.getWorkspace(), assetId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No readiness for this application."));
+    }
+
+    /** Reads the original file of one of the application's CBOMs again, for details an older reader did not keep. */
+    @PostMapping("/{assetId}/cbom/reread")
+    @PreAuthorize("hasAnyRole('TENANT_ADMIN','INVENTORY_ADMIN')")
+    @SensitiveTenantAction("cbom.document.reread_requested")
+    public CbomRereadService.Result reread(@PathVariable UUID assetId, @RequestBody(required = false) byte[] body) throws java.io.IOException {
+        return rereads.reread(workspace.getWorkspace(), assetId, body);
     }
 
     @PutMapping("/{assetId}/data-secrecy")

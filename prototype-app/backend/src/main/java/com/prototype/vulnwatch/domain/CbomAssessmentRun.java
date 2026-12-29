@@ -16,6 +16,7 @@ public class CbomAssessmentRun {
     @Column(name = "rule_package_version", nullable = false, length = 40) private String rulePackageVersion;
     @Column(name = "rule_package_digest", nullable = false, length = 128) private String rulePackageDigest;
     @Column(name = "evaluator_version", nullable = false, length = 40) private String evaluatorVersion;
+    @Column(name = "cbom_extractor_version") private Integer cbomExtractorVersion;
     @Column(nullable = false, length = 24) private String status = "QUEUED";
     @Column(name = "validation_outcome", nullable = false, length = 24) private String validationOutcome = "NOT_RUN";
     @Column(name = "component_count", nullable = false) private int componentCount;
@@ -36,6 +37,7 @@ public class CbomAssessmentRun {
     public String getRulePackageVersion(){return rulePackageVersion;} public void setRulePackageVersion(String v){rulePackageVersion=v;}
     public String getRulePackageDigest(){return rulePackageDigest;} public void setRulePackageDigest(String v){rulePackageDigest=v;}
     public String getEvaluatorVersion(){return evaluatorVersion;} public void setEvaluatorVersion(String v){evaluatorVersion=v;}
+    public Integer getCbomExtractorVersion(){return cbomExtractorVersion;} public void setCbomExtractorVersion(Integer v){cbomExtractorVersion=v;}
     public String getStatus(){return status;} public void setStatus(String v){status=v; touch();}
     public String getValidationOutcome(){return validationOutcome;} public void setValidationOutcome(String v){validationOutcome=v;}
     public int getComponentCount(){return componentCount;} public void setComponentCount(int v){componentCount=v;}

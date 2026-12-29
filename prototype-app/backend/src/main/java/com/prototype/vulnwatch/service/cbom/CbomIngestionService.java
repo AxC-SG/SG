@@ -37,6 +37,11 @@ public class CbomIngestionService {
 
     /** The per-document component cap ({@code app.cbom.max-components}). */
     public static final int DEFAULT_MAX_COMPONENTS = 100_000;
+    /**
+     * What the reader keeps of a document. Raise it when the reader starts to store something it discarded before.
+     * 2: TLS groups and signature schemes, IKEv2 transforms.
+     */
+    public static final int EXTRACTOR_VERSION = 2;
     /** JDBC batch size for one document's component and finding writes. */
     static final int WRITE_BATCH_SIZE = 500;
 
@@ -176,6 +181,7 @@ public class CbomIngestionService {
     public CbomIngestionResult ingestPrepared(Tenant tenant, Asset asset, BomIngestionRecord sourceBom,
                                               PreparedContent content) {
         recordSecretWarnings(sourceBom, content.secrets());
+        sourceBom.setCbomExtraction(EXTRACTOR_VERSION, Instant.now());
         List<CbomParsedComponent> parsedComponents = content.components();
         CbomRiskEngine.RuleContext ruleContext = context(tenant);
         List<java.util.UUID> touchedComponents = new java.util.ArrayList<>();
@@ -397,6 +403,7 @@ public class CbomIngestionService {
         component.setAlgorithmFamily(parsed.algorithmFamily());
         component.setCertificateFormat(parsed.certificateFormat());
         component.setCipherSuites(parsed.cipherSuitesJson());
+        component.setIkev2TransformTypes(parsed.ikev2TransformTypesJson());
         component.setSourceLocations(parsed.sourceLocations());
         component.setLibraryPurl(parsed.libraryPurl());
         component.setLibraryVersion(parsed.libraryVersion());

@@ -21,8 +21,8 @@ class CbomRulePackageRegistryTest {
     @Test
     void packagedBaselineIsPackageTwoWithItsIdentityTableAndSeverityMatrix() {
         var production = new CbomRulePackageRegistry(MAPPER, "classpath:cbom-rules/index.json", "");
-        assertThat(production.all()).extracting(CbomRulePackageRegistry.RulePackage::version).containsExactly("2.0.0", "2.1.0", "2.2.0");
-        assertThat(production.generalDefault("scoutgrid-baseline", Instant.parse("2027-01-01T00:00:00Z")).orElseThrow().version()).isEqualTo("2.2.0");
+        assertThat(production.all()).extracting(CbomRulePackageRegistry.RulePackage::version).containsExactly("2.0.0", "2.1.0", "2.2.0", "2.3.0");
+        assertThat(production.generalDefault("scoutgrid-baseline", Instant.parse("2027-01-01T00:00:00Z")).orElseThrow().version()).isEqualTo("2.3.0");
         var baseline = production.find("scoutgrid-baseline", "2.2.0").orElseThrow();
         assertThat(baseline.rules()).isEqualTo(production.find("scoutgrid-baseline", "2.0.0").orElseThrow().rules());
         assertThat(baseline.evaluatorMajor()).isEqualTo(2);
@@ -63,6 +63,7 @@ class CbomRulePackageRegistryTest {
         assertThat(production.find("scoutgrid-baseline", "2.1.0").orElseThrow().digest())
                 .isEqualTo("sha256:a5742a8e45933bd9bf9cf1f73a38fbf8c15a9b48a315d33db91bea9e433afdb0");
         var current = production.find("scoutgrid-baseline", "2.2.0").orElseThrow();
+        assertThat(current.digest()).isEqualTo("sha256:2cf60195cfe4859d7e66788e6d7fffc62963c6456a736b6968b201cc3d7f26b1");
         assertThat(digest(current, current.eligibility(), "2.1")).isEqualTo(current.digest());
         assertThat(digest(current, current.eligibility(), "2.2")).isNotEqualTo(current.digest());
         var nist = current.eligibility().profile("NIST-IR-8547");

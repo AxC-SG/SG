@@ -29,7 +29,9 @@ import java.util.UUID;
  *       one is quantum-safe.</li>
  *   <li><b>Protocols</b> take the class of their key exchange, from cipher-suite names and the
  *       algorithms their suites and {@code cryptoRefArray} reference. A hybrid group next to a
- *       classical one leaves the protocol {@code QUANTUM_VULNERABLE} and marks it transitional.</li>
+ *       classical one leaves the protocol {@code QUANTUM_VULNERABLE} and marks it transitional.
+ *       From evaluator 2.2 the TLS groups and IKEv2 methods it declares count too; its signatures are
+ *       judged apart ({@link CbomProtocolDetails}).</li>
  *   <li><b>Libraries</b> are not classified here (the library catalog decides them).</li>
  * </ul>
  * Anything undecided is {@code UNKNOWN}; nothing is guessed.
@@ -205,6 +207,14 @@ public final class CbomQuantumClassifier {
                 table.resolveName(tokens.get(1)).ifPresent(identity -> exchanges.add(new KeyExchange(suite, identity.baseClass(), identity)));
             }
         }
+        List<String> undecided = new ArrayList<>();
+        if (table.protocolDetails()) {
+            weakSuites.addAll(CbomProtocolDetails.weakEncryption(c, table));
+            for (CbomProtocolDetails.Option option : CbomProtocolDetails.keyExchanges(c, table)) {
+                if (option.quantumClass() == CbomQuantumClass.UNKNOWN) undecided.add(option.name());
+                else exchanges.add(new KeyExchange(option.name(), option.quantumClass(), option.result().identity()));
+            }
+        }
         for (Referenced ref : referenced) {
             Result r = ref.result();
             if (r.quantumClass() == CbomQuantumClass.CLASSICALLY_WEAK && r.function() != CbomCryptoFunctionClass.KEY_ESTABLISHMENT) {
@@ -218,6 +228,10 @@ public final class CbomQuantumClassifier {
         if (!weak.isEmpty()) {
             return new Result(CbomQuantumClass.CLASSICALLY_WEAK, CbomCryptoFunctionClass.KEY_ESTABLISHMENT, null,
                     "Weak cipher suite or algorithm: " + String.join(", ", weak), false, weak);
+        }
+        if (exchanges.isEmpty() && !undecided.isEmpty()) {
+            return Result.unknown(CbomCryptoFunctionClass.KEY_ESTABLISHMENT,
+                    "The protocol's key exchange is not recognised: " + String.join(", ", undecided));
         }
         if (exchanges.isEmpty()) {
             return Result.unknown(CbomCryptoFunctionClass.KEY_ESTABLISHMENT,
@@ -236,6 +250,10 @@ public final class CbomQuantumClassifier {
                     modern == null ? "Classical key exchange (" + classical.name() + ") is broken by Shor's algorithm"
                             : "Offers " + modern.name() + " but still allows classical key exchange (" + classical.name() + ")",
                     modern != null, List.of());
+        }
+        if (!undecided.isEmpty()) {
+            return Result.unknown(CbomCryptoFunctionClass.KEY_ESTABLISHMENT, "The protocol also allows key exchange that is not recognised: "
+                    + String.join(", ", undecided));
         }
         boolean hybrid = exchanges.stream().anyMatch(k -> k.quantumClass() == CbomQuantumClass.HYBRID);
         if (modern != null) {

@@ -129,6 +129,17 @@ public class BomIngestionRecord {
     @Column(name = "ingested_by", length = 255)
     private String ingestedBy;
 
+    /** The CBOM reader version that produced this document's stored assets; null for rows older than the marker. */
+    @Column(name = "cbom_extractor_version")
+    private Integer cbomExtractorVersion;
+
+    @Column(name = "cbom_extracted_at")
+    private Instant cbomExtractedAt;
+
+    public Integer getCbomExtractorVersion() { return cbomExtractorVersion; }
+    public Instant getCbomExtractedAt() { return cbomExtractedAt; }
+    public void setCbomExtraction(int version, Instant at) { this.cbomExtractorVersion = version; this.cbomExtractedAt = at; }
+
     public UUID getId() { return id; }
 
     public Tenant getTenant() { return tenant; }

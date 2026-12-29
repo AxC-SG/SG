@@ -15,7 +15,7 @@ import org.w3c.dom.Node;
  * <ul>
  *   <li>{@code DEPENDS_ON}: the CycloneDX dependency graph (JSON and XML).</li>
  *   <li>{@code USES_ALGORITHM}: key/secret {@code algorithmRef}, certificate {@code signatureAlgorithmRef},
- *       protocol {@code cryptoRefArray} and cipher-suite algorithms (usage relationships).</li>
+ *       protocol {@code cryptoRefArray}, cipher-suite and IKEv2 transform algorithms (usage relationships).</li>
  *   <li>{@code SECURED_BY}: key material protected by another algorithm ({@code securedBy.algorithmRef}, custody).</li>
  *   <li>{@code CERTIFIES_KEY}: a certificate's {@code subjectPublicKeyRef} (certificate-to-key).</li>
  * </ul>
@@ -66,6 +66,11 @@ public class CbomRelationshipExtractor {
                 add(result,ref,target.asText(),USES_ALGORITHM,"Protocol references this algorithm (cryptoRefArray)");
             for(JsonNode suite:protocol.path("cipherSuites"))for(JsonNode target:suite.path("algorithms"))if(target.isTextual())
                 add(result,ref,target.asText(),USES_ALGORITHM,"Cipher suite "+Objects.requireNonNullElse(text(suite,"name"),"")+" uses this algorithm");
+            // 1.7 deprecates cryptoRefArray in favour of typed references.
+            for(JsonNode related:protocol.path("relatedCryptographicAssets"))if("algorithm".equalsIgnoreCase(text(related,"type")))
+                add(result,ref,text(related,"ref"),USES_ALGORITHM,"Protocol references this algorithm (relatedCryptographicAssets)");
+            for(JsonNode transform:protocol.path("ikev2TransformTypes"))for(JsonNode method:transform)
+                add(result,ref,method.isTextual()?method.asText():text(method,"algorithm"),USES_ALGORITHM,"IKEv2 transform uses this algorithm");
         }
         return List.copyOf(result);
     }

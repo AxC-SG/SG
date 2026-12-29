@@ -8,7 +8,8 @@ import java.util.List;
  * One CycloneDX component as read from a CBOM, with spec field names only.
  *
  * <p>{@code keySize} is the related-crypto-material {@code size}. {@code cipherSuitesJson} is the
- * protocol's cipher-suite list as JSON. {@code algorithmRefBomRef} points at the referenced
+ * protocol's cipher-suite list as JSON, with the TLS groups and signature schemes of each suite;
+ * {@code ikev2TransformTypesJson} holds its IKEv2 transforms. {@code algorithmRefBomRef} points at the referenced
  * algorithm component, resolved to an entity after ingestion.
  */
 public record CbomParsedComponent(
@@ -50,7 +51,8 @@ public record CbomParsedComponent(
         List<String> certificationLevels,
         String materialId,
         String serialNumber,
-        String sourceLocations
+        String sourceLocations,
+        String ikev2TransformTypesJson
 ) {
     public CbomParsedComponent {
         cryptoFunctions = cryptoFunctions == null ? List.of() : List.copyOf(cryptoFunctions);

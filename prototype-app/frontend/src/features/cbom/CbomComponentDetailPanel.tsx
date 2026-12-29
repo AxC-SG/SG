@@ -24,7 +24,23 @@ const prop = (d: CbomComponentDetail, key: string): unknown => d.properties[key]
 const list = (value: unknown): string | null => Array.isArray(value) && value.length > 0 ? value.join(', ') : null;
 const bits = (value: unknown): string | null => value == null ? null : `${value} bits`;
 
-type CipherSuite = { name?: string | null; algorithms?: string[]; identifiers?: string[] };
+type CipherSuite = { name?: string | null; algorithms?: string[]; identifiers?: string[]; tlsGroups?: string[]; tlsSignatureSchemes?: string[] };
+type IkeMethod = string | { name?: string; keyLength?: number; group?: number; algorithm?: string };
+
+/** Every value the suites list for one field, once. */
+function suiteOptions(value: unknown, field: 'tlsGroups' | 'tlsSignatureSchemes'): string | null {
+  if (!Array.isArray(value)) return null;
+  return [...new Set((value as CipherSuite[]).flatMap((suite) => suite[field] ?? []))].join(', ') || null;
+}
+
+function ikeMethods(value: unknown, kind: string): string | null {
+  const methods = (value as Record<string, IkeMethod[]> | null | undefined)?.[kind];
+  if (!Array.isArray(methods)) return null;
+  return methods.map((method) => typeof method === 'string' ? method
+    : [method.name ?? (method.group == null ? method.algorithm : `Group ${method.group}`), method.keyLength && `${method.keyLength} bits`].filter(Boolean).join(', '))
+    .filter(Boolean).join('; ') || null;
+}
+
 function cipherSuites(value: unknown): string | null {
   if (!Array.isArray(value) || value.length === 0) return null;
   return (value as CipherSuite[]).map((suite) => suite.name || (suite.algorithms ?? []).join(' + ')).filter(Boolean).join('; ') || null;
@@ -52,6 +68,11 @@ const CRYPTO_FIELDS: CryptoField[] = [
   { label: 'Protocol type', core: ['PROTOCOL'], value: (d) => d.component.assetType === 'PROTOCOL' ? prop(d, 'componentType') : null },
   { label: 'Protocol version', core: ['PROTOCOL'], value: (d) => d.component.protocolVersion },
   { label: 'Cipher suites', value: (d) => cipherSuites(prop(d, 'cipherSuites')) },
+  { label: 'TLS groups offered', value: (d) => suiteOptions(prop(d, 'cipherSuites'), 'tlsGroups') },
+  { label: 'TLS signature schemes offered', value: (d) => suiteOptions(prop(d, 'cipherSuites'), 'tlsSignatureSchemes') },
+  { label: 'IKE key exchange offered', value: (d) => ikeMethods(prop(d, 'ikev2TransformTypes'), 'ke') },
+  { label: 'IKE authentication offered', value: (d) => ikeMethods(prop(d, 'ikev2TransformTypes'), 'auth') },
+  { label: 'IKE encryption offered', value: (d) => ikeMethods(prop(d, 'ikev2TransformTypes'), 'encr') },
   { label: 'Material type', core: ['RELATED_CRYPTO_MATERIAL'], value: (d) => d.component.assetType === 'RELATED_CRYPTO_MATERIAL' ? prop(d, 'componentType') : null },
   { label: 'Identifier', value: (d) => prop(d, 'materialId') },
   { label: 'Key size', core: ['RELATED_CRYPTO_MATERIAL'], value: (d) => d.component.keySize == null ? null : `${d.component.keySize} bits` },

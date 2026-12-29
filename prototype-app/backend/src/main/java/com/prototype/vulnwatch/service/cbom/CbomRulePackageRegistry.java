@@ -270,7 +270,7 @@ public class CbomRulePackageRegistry {
             });
             Map<String, Map<CbomCryptoFunctionClass, String>> matrix = severityMatrix(body, ruleIds, where);
             CbomAlgorithmIdentity identity = identities(required(body, "identities", where),
-                    crossChecked(text(body, "evaluatorVersion", where)), where);
+                    text(body, "evaluatorVersion", where), where);
             int digestFormat = body.path("digestFormat").asInt(1);
             if (digestFormat != 1 && digestFormat != 2) throw invalid(where, "unsupported digestFormat " + digestFormat);
             CbomPqcEligibility eligibility = eligibility(body.path("eligibility"), identity, where);
@@ -318,7 +318,7 @@ public class CbomRulePackageRegistry {
         return Map.copyOf(matrix);
     }
 
-    private static CbomAlgorithmIdentity identities(JsonNode node, boolean crossChecked, String where) {
+    private static CbomAlgorithmIdentity identities(JsonNode node, String evaluatorVersion, String where) {
         if (!node.isArray()) throw invalid(where, "identities must be an array");
         List<CbomAlgorithmIdentity.Entry> entries = new ArrayList<>();
         for (JsonNode e : node) {
@@ -343,17 +343,20 @@ public class CbomRulePackageRegistry {
             }
         }
         try {
-            return new CbomAlgorithmIdentity(entries, crossChecked);
+            return new CbomAlgorithmIdentity(entries, atLeast(evaluatorVersion, 1), atLeast(evaluatorVersion, 2));
         } catch (IllegalStateException duplicate) {
             throw invalid(where, duplicate.getMessage());
         }
     }
 
-    /** Evaluator 2.1 cross-checks declared fields; packages released for 2.0 keep their original resolution. */
-    private static boolean crossChecked(String evaluatorVersion) {
+    /**
+     * Evaluator 2.1 cross-checks declared fields and 2.2 reads protocol details; a package keeps the behaviour of the
+     * evaluator it was released for.
+     */
+    private static boolean atLeast(String evaluatorVersion, int minor) {
         String[] parts = evaluatorVersion.split("\\.");
         try {
-            return parts.length > 1 && (Integer.parseInt(parts[0]) > 2 || (Integer.parseInt(parts[0]) == 2 && Integer.parseInt(parts[1]) >= 1));
+            return parts.length > 1 && (Integer.parseInt(parts[0]) > 2 || (Integer.parseInt(parts[0]) == 2 && Integer.parseInt(parts[1]) >= minor));
         } catch (NumberFormatException notNumeric) {
             return false;
         }
