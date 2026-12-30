@@ -132,6 +132,7 @@ public class AzureAiGridFactProducer implements AiGridFactProducer {
                 {"retrievalModeApproved", "search.retrieval_mode_approved"},
                 {"encryptionCustomerManagedKey", "search.encryption_customer_managed_key"},
                 {"outboundSharedPrivateLinkConfigured", "search.outbound_shared_private_link_configured"},
+                {"searchDatabaseWithoutPrivateLink", "search.database_source_without_private_link"},
                 {"storagePublicBlobAccess", "data.storage_public_blob_access"},
                 {"storageSharedKeyAccess", "data.storage_shared_key_access"},
                 {"storageSecureTransferTlsBaseline", "data.storage_secure_transfer_tls_baseline"},

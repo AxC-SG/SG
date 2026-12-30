@@ -73,7 +73,7 @@ public final class AiSecurityFieldContract {
             "s3TlsEnforced", "s3DefaultEncryptionConfigured", "s3CustomerManagedKeyConfigured",
             "vectorStoreEncryptionConfigured", "vectorStorePrincipalBoundaryConfigured",
             "sagemakerStorageCustomerManagedKey", "storageSecureTransferTlsBaseline", "storageCustomerManagedKey",
-            "encryptionCustomerManagedKey", "outboundSharedPrivateLinkConfigured", "azureMlManagedNetworkEnabled",
+            "encryptionCustomerManagedKey", "outboundSharedPrivateLinkConfigured", "searchDatabaseWithoutPrivateLink", "azureMlManagedNetworkEnabled",
             "azureMlOutboundEgressRestricted",
             // Standard SBOM/CycloneDX component metadata surfaced on an AI-BOM's declared
             // resources (AiBomDeclaredResourceService). Not secrets: these are the same

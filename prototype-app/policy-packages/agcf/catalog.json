@@ -84,6 +84,7 @@
     {"policyId":"AGCF-SVC-013","version":"1.0.0","digest":"e00e1b32ccb7ff0d4ec67433aef55b00fc029dc1df387c9f212539630560c3b8","status":"draft","severity":"MEDIUM","reasonCode":"AGCF_AGCF_SVC_013"},
     {"policyId":"AGCF-SVC-014","version":"1.0.0","digest":"e1d05fcc0e24eb62d847bc62f13c8d88a4a55e92abd3f828370fce8b8b21be4e","status":"draft","severity":"MEDIUM","reasonCode":"AGCF_AGCF_SVC_014"},
     {"policyId":"AGCF-SVC-015","version":"1.0.0","digest":"1828e738a91f949cb95b4c338722be65ac05eaf89778171d612132fa400fc9ca","status":"draft","severity":"LOW","reasonCode":"AGCF_AGCF_SVC_015"},
+    {"policyId":"AGCF-SVC-015","version":"2.0.0","status":"draft","severity":"LOW","reasonCode":"AGCF_AGCF_SVC_015","releaseNotes":"Fails only when an indexer reads a database without an approved private link, instead of failing every Search service that has none.","digest":"0d6e99a4fb37270429ba49aca087ecb19ca64025c771a65e38aa56eea0df92a6"},
     {"policyId":"AGCF-XSP-001","version":"1.0.0","digest":"d311d98fcd7392f408a5038eb9920c3ca5b19df0b629302a7c48bddf3b73d61d","status":"draft","severity":"HIGH","reasonCode":"AGCF_AGCF_XSP_001"},
     {"policyId":"AGCF-XSP-002","version":"1.0.0","digest":"3a6f6cf3c53b9856bcd30668108b25cf9f32db319c3a33ba5c2dbfb839c2fb21","status":"draft","severity":"HIGH","reasonCode":"AGCF_AGCF_XSP_002"},
     {"policyId":"AGCF-XSP-003","version":"1.0.0","digest":"21cfbb65b0510a89abe66c7540751caffb55c00e1f5ffbfdbf12790f2ef6619b","status":"draft","severity":"HIGH","reasonCode":"AGCF_AGCF_XSP_003"},
