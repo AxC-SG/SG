@@ -77,6 +77,7 @@
     {"policyId":"AGCF-SVC-007","version":"2.0.0","digest":"b00a19d3fece4755c990d27ae642ccf96f7c2202bb952c61b1d69d639f306e47","status":"draft","severity":"MEDIUM","reasonCode":"AGCF_AGCF_SVC_007"},
     {"policyId":"AGCF-SVC-008","version":"1.0.0","digest":"1e0ad7d363731f146329b65edb6c788acd213c533ed7d43fc15dbba8961ca384","status":"draft","severity":"MEDIUM","reasonCode":"AGCF_AGCF_SVC_008"},
     {"policyId":"AGCF-SVC-009","version":"1.0.0","digest":"7f1bddaef2fe3a00a9b79f8ec6110013dc2bd24da052ee0c27393cb1b837cc92","status":"draft","severity":"MEDIUM","reasonCode":"AGCF_AGCF_SVC_009"},
+    {"policyId":"AGCF-SVC-009","version":"2.0.0","status":"draft","severity":"MEDIUM","reasonCode":"AGCF_AGCF_SVC_009","releaseNotes":"Checks how the domain reaches the network, not only that it names a VPC. A domain in internet mode, the AWS default, now fails.","digest":"e944b000eccfdee30f3be634e40ba14beac68f6c12a3432a4b5bb2259fcd4671"},
     {"policyId":"AGCF-SVC-010","version":"1.0.0","digest":"ee855b1e433f5a057b475bc99a4ee373ce7c2f1ec59a7f7ddad93de7fbe3c380","status":"draft","severity":"MEDIUM","reasonCode":"AGCF_AGCF_SVC_010"},
     {"policyId":"AGCF-SVC-011","version":"1.0.0","digest":"abfc22b4dd4690a36230d2794016d260c01eb113694c9ddd70fe7ef86f220d5b","status":"draft","severity":"MEDIUM","reasonCode":"AGCF_AGCF_SVC_011"},
     {"policyId":"AGCF-SVC-012","version":"1.0.0","digest":"de5f85c4c51737a678d0e41b6863207d412a15c86a0a64a77e252bcd42a9fccf","status":"draft","severity":"LOW","reasonCode":"AGCF_AGCF_SVC_012"},

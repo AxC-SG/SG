@@ -96,6 +96,7 @@ public class AwsAiGridFactProducer implements AiGridFactProducer {
                     "nativeKind"));
         }
         AiGridFactProducerSupport.copy(input, "vpcId", "network.vpc_id_configured", facts);
+        AiGridFactProducerSupport.copyWord(input, "appNetworkAccessType", "network.app_access_type_configured", facts);
         AiGridFactProducerSupport.copy(input, "instanceType", "compute.instance_type_configured", facts);
         AiGridFactProducerSupport.copy(input, "aclSupport", "data.source_acl_enforced", facts);
         AiGridFactProducerSupport.copy(input, "retrievalMode", "data.retrieval_mode", facts);

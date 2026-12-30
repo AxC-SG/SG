@@ -410,6 +410,9 @@ class AiGridProvenRulesPostgresIntegrationTest {
                 Map.of("approvedDeletionPolicies", "DELETE"), Map.of("DELETE", "PASS", "RETAIN", "FAIL"));
         corrected(tenant, "AGCF-SVC-009", "SAGEMAKER_DOMAINS", "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_DOMAIN", "vpcId",
                 Map.of(), Map.of("", "FAIL", "vpc-1", "PASS"));
+        // A domain can name a VPC and still use internet mode, so version 2.0.0 reads the network mode.
+        corrected(tenant, "AGCF-SVC-009@2.0.0", "SAGEMAKER_DOMAINS", "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_DOMAIN", "appNetworkAccessType",
+                Map.of(), Map.of("PublicInternetOnly", "FAIL", "VpcOnly", "PASS", "NewMode", "UNKNOWN", "", "UNKNOWN"));
         corrected(tenant, "AGCF-SVC-008", "SAGEMAKER_COMPUTE", "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_NOTEBOOK_INSTANCE", "instanceType",
                 Map.of("approvedComputeTypes", "ml.t3.medium"), Map.of("ml.t3.medium", "PASS", "ml.p5.48xlarge", "FAIL"));
     }

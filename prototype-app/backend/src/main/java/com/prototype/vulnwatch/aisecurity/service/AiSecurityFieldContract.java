@@ -66,7 +66,7 @@ public final class AiSecurityFieldContract {
             "storagePrivateNetworkBoundary", "storagePublicBlobAccess", "storageSharedKeyAccess",
             "promptLength", "promptType", "roleArn", "routedVersions", "runtimeId", "sagemakerNetworkIsolationEnabled", "sagemakerRootAccessEnabled", "scaleType", "scopeKey", "searchLocalAuthEnabled", "sensitivity", "sensitiveRegexCount", "signature", "source", "state", "trustConditionsPresent", "type",
             "sourceType", "stableMembershipObserved", "stableRuntimeArnObserved", "status", "storeType", "tags", "toolType", "traffic", "routesTraffic", "updatedAt", "version",
-            "versionUpgradeOption", "vpcId", "vectorStorePublicNetworkAccess", "aclSupport",
+            "versionUpgradeOption", "vpcId", "appNetworkAccessType", "vectorStorePublicNetworkAccess", "aclSupport",
             // AgentCore harness and runtime settings: counts, modes and names only, never values.
             "harnessId", "managedByHarness", "modelProvider", "codeExecutionEnabled", "networkMode", "environmentVariableCount",
             // Store and ML hardening settings (platform V43 rules): booleans only, no policy bodies.

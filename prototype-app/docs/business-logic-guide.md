@@ -593,6 +593,8 @@ AGCF-AWS-044 (no S3 default encryption) is folded into AGCF-DAT-014: S3 has encr
 
 **Approved lists (AGCF-AGT-010, GRD-008 and MDL-003, version 2.0.0).** The policy page saves a list as one text value. These three policies compared lists with `in`, which accepts only an array, so saving any setting was refused; they now use `not_in_list`, and `AiPolicyCasesTest` fails the build if the newest version of any policy refuses a saved list. MDL-003 decides nothing until the approved model versions are set (version 1.0.0 failed every deployment). GRD-008 approves the modes `Default` and `Blocking` and the base policies `Microsoft.Default` and `Microsoft.DefaultV2`. A blank value from Azure never fails or passes GRD-008 or MDL-003 on its own.
 
+**AGCF-SVC-009 (SageMaker domain network, version 2.0.0).** Version 1.0.0 failed only a domain without a VPC. A domain normally names a VPC even in internet mode (`PublicInternetOnly`, the AWS default), so open domains passed. The scan now also records the domain's network access type (`sagemaker:DescribeDomain`, no new permission; fact `network.app_access_type_configured`, platform V61). Version 2.0.0 fails `PublicInternetOnly`, passes `VpcOnly` and decides nothing for any other value. This is the condition AWS Config uses in `sagemaker-domain-in-vpc`. Whether the VPC itself allows internet access is not checked. A domain scanned before this change is not assessed until its next scan.
+
 ### AgentCore coverage (platform V53)
 
 AgentCore agents are an ordinary agent source beside Bedrock agents, Foundry agents and Copilot Studio.

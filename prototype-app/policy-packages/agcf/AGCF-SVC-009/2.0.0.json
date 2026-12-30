@@ -1,0 +1,79 @@
+{
+  "policyId": "AGCF-SVC-009",
+  "version": "2.0.0",
+  "name": "AI workspace is not in a private network",
+  "description": "The domain uses internet mode (PublicInternetOnly, the AWS default), so its notebooks and apps reach the internet through a network AWS manages instead of your VPC. Covers SageMaker domains.",
+  "trueMeans": "The domain uses internet mode.",
+  "falseMeans": "The domain sends all its traffic through your VPC (VpcOnly). The rule does not check whether that VPC allows internet access.",
+  "securityIntent": "Keep AI workspaces inside a private network, so their traffic follows network rules you control.",
+  "remediationIntent": "Change the domain's network access to VPC only. AWS allows this only while none of the domain's apps are running, and not for a domain that has RStudio set up. Give the VPC a NAT gateway or VPC endpoints first, or the apps lose access to what they need. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-SVC-009",
+  "provider": "AWS",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "network.app_access_type_configured",
+        "eq": "PublicInternetOnly"
+      },
+      "passRequires": {
+        "fact": "network.app_access_type_configured",
+        "in": [
+          "VpcOnly"
+        ]
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "ENABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [
+    "OTHER_AI_ARTIFACT"
+  ],
+  "nativeKinds": [
+    "AWS_SAGEMAKER_DOMAIN"
+  ],
+  "requiredCapabilities": [
+    "SAGEMAKER_DOMAINS_MODELS_ENDPOINTS"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "network.app_access_type_configured",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM02",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    },
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM04",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-SVC-009/2.0.0.json"
+}
