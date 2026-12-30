@@ -1579,9 +1579,13 @@
 :where(html[data-ui='2']) .ai-policy-governance .ai-policy-condition-value-select,
 :where(html[data-ui='2']) .ai-policy-governance .ai-policy-add-exception select,
 :where(html[data-ui='2']) .ai-policy-governance .ai-policy-add-exception input,
-:where(html[data-ui='2']) .ai-policy-governance .ai-policy-param-row select {
+:where(html[data-ui='2']) .ai-policy-governance .ai-policy-param-row :is(select, input) {
   min-height: 38px;
   font-size: 0.88rem;
+}
+:where(html[data-ui='2']) .ai-policy-governance .ai-policy-param-row input {
+  width: 100%;
+  max-width: 520px;
 }
 :where(html[data-ui='2']) .ai-policy-governance .ai-policy-scope-preview {
   margin-top: 16px;
