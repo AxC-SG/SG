@@ -60,4 +60,14 @@ class CbomSchemaValidatorTest {
         assertThat(result.valid()).isFalse();
         assertThat(result.issues()).anySatisfy(issue -> assertThat(issue.path()).contains("/components/0/cryptoProperties"));
     }
+
+    @Test
+    void namesTheExactFieldOnceAndTheDocumentRootAsASlash() throws Exception {
+        CbomSchemaValidator.Result result = validate("{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\",\"unknownField\":1,"
+                + "\"components\":[{\"type\":\"library\",\"name\":7}]}");
+
+        assertThat(result.issues()).extracting(CbomSchemaValidator.Issue::path).containsExactly("/", "/components/0/name");
+        assertThat(result.issues()).extracting(CbomSchemaValidator.Issue::message)
+                .allSatisfy(message -> assertThat(message).doesNotContain("$.", "/components"));
+    }
 }
