@@ -32,6 +32,9 @@ function buildComponent(overrides: Partial<BomComponentSummaryItem> = {}): BomCo
   };
 }
 
+const renderList = () => renderWithProviders(<BomComponents />, { route: '/?tab=components' });
+const openTab = (name: 'Reports' | 'Components') => fireEvent.click(screen.getByRole('tab', { name }));
+
 describe('BomComponents', () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -43,7 +46,7 @@ describe('BomComponents', () => {
       buildComponent({ componentId: 'current', packageName: 'current-tls', ecosystem: 'crypto', bomTypes: ['CBOM'], expiredCertificate: false }),
       buildComponent({ componentId: 'unknown', packageName: 'undated-tls', ecosystem: 'crypto', bomTypes: ['CBOM'] }),
     ]);
-    renderWithProviders(<BomComponents />);
+    renderList();
     const label = await screen.findByText('Expired Certificates', { exact: true });
     expect(label.parentElement).toHaveTextContent('1');
     fireEvent.click(label);
@@ -79,7 +82,7 @@ describe('BomComponents', () => {
       buildComponent({componentId:'two',packageName:'ruled-out-package',correlationState:'NOT_APPLICABLE',bomEvidenceState:'CONFLICTING',isEol:false,eolDate:'2028-01-01'}),
       buildComponent({componentId:'three',packageName:'pending-package',correlationState:'NOT_EVALUATED',bomEvidenceState:null,isEol:false,eolDate:null}),
     ]);
-    renderWithProviders(<BomComponents/>);
+    renderList();
     await screen.findByRole('button',{name:'selected-package'});
     expect(screen.getByText('Inventory Components',{exact:true})).toBeInTheDocument();
     for (const text of ['BOM-mapped Components','AI/ML Libraries','Crypto Libraries','Show package intelligence']) expect(screen.queryByText(text,{exact:true})).not.toBeInTheDocument();
@@ -109,7 +112,7 @@ describe('BomComponents', () => {
       buildComponent({ componentId: 'c', packageName: 'inconclusive', correlationState: 'UNKNOWN' }),
       buildComponent({ componentId: 'd', packageName: 'ruled-out', correlationState: 'NOT_APPLICABLE' }),
     ]);
-    renderWithProviders(<BomComponents />);
+    renderList();
     expect(await screen.findAllByText('No match')).toHaveLength(2);
     expect(screen.queryByText('NOT APPLICABLE')).not.toBeInTheDocument();
     expect(screen.getByTitle('Matched advisories were evaluated as not applicable. See evaluation details.')).toHaveTextContent('No match');
@@ -128,12 +131,13 @@ describe('BomComponents', () => {
       buildComponent({ componentId: 'comp-2', packageName: 'gpt-4.1-mini', ecosystem: 'generic', bomTypes: ['AI_BOM'] }),
     ]);
 
-    renderWithProviders(<BomComponents />);
+    renderList();
     await screen.findByText('left-pad');
 
     // Select the GENERIC ecosystem facet — narrows the table to the one generic/AI_BOM row.
     // (Text content is lowercase "generic"; uppercase display is CSS text-transform only.
     // Scope to the Ecosystem Breakdown panel since "generic" also appears as a table cell pill.)
+    openTab('Reports');
     const ecosystemPanel = (await screen.findByText('Ecosystem Breakdown')).closest('.panel') as HTMLElement;
     fireEvent.click(within(ecosystemPanel).getByText('generic'));
     await waitFor(() => {
@@ -156,7 +160,7 @@ describe('BomComponents', () => {
       buildComponent({ componentId: 'comp-2', packageName: 'right-pad' }),
     ]);
 
-    renderWithProviders(<BomComponents />);
+    renderList();
     await screen.findByText('left-pad');
 
     const vulnerableCard = (await screen.findByText('Vulnerable')).closest('.panel') as HTMLElement;
@@ -165,9 +169,9 @@ describe('BomComponents', () => {
       expect(screen.queryByText('right-pad')).not.toBeInTheDocument();
     });
 
-    const licenseBar = screen.getByRole('button', { name: 'MIT: 2 components' });
-    fireEvent.click(licenseBar);
-    expect(licenseBar).toHaveAttribute('aria-pressed', 'true');
+    openTab('Reports');
+    fireEvent.click(screen.getByRole('button', { name: 'MIT: 2 components' }));
+    expect(screen.getByRole('tab', { name: 'Components' })).toHaveAttribute('aria-selected', 'true');
 
     await waitFor(() => {
       expect(screen.getByText('left-pad')).toBeInTheDocument();
@@ -189,14 +193,57 @@ describe('BomComponents', () => {
     expect(screen.getByText('mit-first')).toBeInTheDocument();
     expect(screen.queryByText('apache-only')).not.toBeInTheDocument();
     expect(screen.queryByText('unknown-license')).not.toBeInTheDocument();
-    fireEvent.click(mit);
-    expect(screen.getByText('apache-only')).toBeInTheDocument();
+    openTab('Reports');
+    expect(screen.getByRole('button', { name: 'MIT: 2 components' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Not declared: 1 component' }));
     expect(screen.getByText('unknown-license')).toBeInTheDocument();
     expect(screen.queryByText('mit-first')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByText('mit-first')).toBeInTheDocument();
     expect(screen.getByText('apache-only')).toBeInTheDocument();
+  });
+
+  it('keeps every report in the first tab and the list with its navigation in the second', async () => {
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([buildComponent()]);
+    const reports = vi.spyOn(api, 'getCryptoInventoryReports').mockResolvedValue({ generatedAt: '2026-12-30T00:00:00Z', components: [], applications: [] });
+    renderWithProviders(<BomComponents />);
+    const panel = await screen.findByRole('tabpanel', { name: 'Reports' });
+    for (const name of ['License distribution', 'Ecosystem breakdown', 'BOM type distribution', 'Cryptography reports']) {
+      expect(within(panel).getByRole('region', { name })).toBeInTheDocument();
+    }
+    expect(await within(panel).findByText('Risk and readiness')).toBeInTheDocument();
+    expect(reports).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Inventory Components')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'left-pad' })).not.toBeInTheDocument();
+
+    openTab('Components');
+    expect(screen.getByRole('tabpanel', { name: 'Components' })).toBeInTheDocument();
+    expect(screen.getByText('Inventory Components')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'left-pad' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'License distribution' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Cryptography reports' })).not.toBeInTheDocument();
+  });
+
+  it('opens the list on exactly the components a report row counts, including those without an ecosystem', async () => {
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
+      buildComponent({ componentId: 'a', packageName: 'npm-package' }),
+      buildComponent({ componentId: 'b', packageName: 'no-ecosystem', ecosystem: null }),
+    ]);
+    renderList();
+    fireEvent.change(await screen.findByPlaceholderText('Filter component name…'), { target: { value: 'npm-package' } });
+    openTab('Reports');
+    fireEvent.click(screen.getByRole('button', { name: 'other: 1 component' }));
+    expect(screen.getByRole('button', { name: 'no-ecosystem' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'npm-package' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Ecosystem filter')).toHaveValue('other');
+  });
+
+  it('opens the list first inside an application and still offers its reports', async () => {
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([buildComponent()]);
+    renderWithProviders(<BomComponents applicationId="asset-1" />);
+    expect(await screen.findByRole('button', { name: 'left-pad' })).toBeInTheDocument();
+    openTab('Reports');
+    expect(screen.getByRole('region', { name: 'License distribution' })).toBeInTheDocument();
   });
 
   it('renders the Findings column as critical/high/other severity chips', async () => {
@@ -210,7 +257,7 @@ describe('BomComponents', () => {
       }),
     ]);
 
-    renderWithProviders(<BomComponents />);
+    renderList();
     const row = (await screen.findByText('left-pad')).closest('tr') as HTMLElement;
 
     // other = findingCount(4) - critical(1) - high(2) = 1
@@ -225,7 +272,7 @@ describe('BomComponents', () => {
       buildComponent({ componentId: 'comp-2', packageName: 'right-pad', totalCveCount: 2, criticalCveCount: 1 }),
     ]);
 
-    renderWithProviders(<BomComponents />);
+    renderList();
 
     await screen.findByText('left-pad');
 
@@ -266,7 +313,7 @@ describe('BomComponents', () => {
       buildComponent({ componentId: 'comp-1', packageName: 'left-pad' }),
     ]);
 
-    renderWithProviders(<BomComponents />);
+    renderList();
     const cell = await screen.findByText('AES-GCM');
     expect(screen.queryByText('Crypto Libraries')).not.toBeInTheDocument();
 
@@ -291,7 +338,7 @@ describe('BomComponents', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'Relationships (1)' }));
     expect(screen.getByRole('link', { name: 'Credential key' }))
-      .toHaveAttribute('href', '/inventory/bom-components/cbom/c-2?returnTo=%2F');
+      .toHaveAttribute('href', '/inventory/bom-components/cbom/c-2?returnTo=%2F%3Ftab%3Dcomponents');
 
     fireEvent.click(screen.getByRole('button', { name: '← Back to BOM Components' }));
     expect(await screen.findByText('left-pad')).toBeInTheDocument();
@@ -303,7 +350,7 @@ describe('BomComponents', () => {
     }));
     const summary = vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue(rows);
     const pages = vi.spyOn(api, 'listBomComponents');
-    renderWithProviders(<BomComponents />);
+    renderList();
     expect(await screen.findByText(/Showing 1–100 of 2001 components/)).toBeInTheDocument();
     expect(summary).toHaveBeenCalledTimes(1);
     expect(pages).not.toHaveBeenCalled();
@@ -317,7 +364,7 @@ describe('BomComponents', () => {
       .mockRejectedValueOnce(new Error('boom'))
       .mockResolvedValue([buildComponent()]);
 
-    renderWithProviders(<BomComponents />);
+    renderList();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load BOM components.');
     fireEvent.click(screen.getByRole('button', { name: 'Retry BOM components' }));
@@ -332,7 +379,7 @@ describe('BomComponents', () => {
       buildComponent({ componentId: `comp-${i}`, packageName: i === 0 ? 'needle' : `pkg-${String(i).padStart(3, '0')}` }));
     vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue(rows);
 
-    renderWithProviders(<BomComponents />);
+    renderList();
     await screen.findByText('needle');
 
     fireEvent.click(screen.getByRole('button', { name: /Next/ }));
@@ -351,7 +398,7 @@ describe('BomComponents', () => {
       buildComponent({ componentId: 'child-a', assetId: 'app-a', packageName: 'child', version: '2.0.0', purl: 'pkg:npm/child@2.0.0', directDependencyKeys: [] }),
       buildComponent({ componentId: 'unrelated', assetId: 'app-c', assetName: 'Unrelated', packageName: 'other', directDependencyKeys: [] }),
     ]);
-    renderWithProviders(<BomComponents />);
+    renderList();
     fireEvent.click(await screen.findByRole('button', { name: 'Show 2 applications for left-pad' }));
     let list = screen.getByRole('region', { name: 'Applications for left-pad' });
     const parentRow = screen.getByRole('button', { name: 'Show 2 applications for left-pad' }).closest('tr');
@@ -393,7 +440,7 @@ describe('BomComponents', () => {
       assetIdentifier: 'dependency-exact-app', assetType: 'APPLICATION', cves: [], eolReleases: [],
     });
     vi.spyOn(api, 'getBomComponentFindings').mockResolvedValue([]);
-    renderWithProviders(<BomComponents />);
+    renderList();
     fireEvent.click(await screen.findByRole('button', { name: 'Show 2 dependencies for left-pad' }));
     let list = screen.getByRole('region', { name: 'Dependencies for left-pad' });
     fireEvent.change(within(list).getByRole('textbox'), { target: { value: 'child' } });
@@ -422,7 +469,7 @@ describe('BomComponents', () => {
     };
     vi.spyOn(api, 'getApplicationRisk').mockResolvedValue([application]);
     vi.spyOn(api, 'getApplicationCves').mockResolvedValue([]);
-    renderWithProviders(<BomComponents />);
+    renderList();
     fireEvent.click(await screen.findByRole('button', { name: 'Show 2 applications for left-pad' }));
     let list = screen.getByRole('region', { name: 'Applications for left-pad' });
     fireEvent.change(within(list).getByRole('textbox'), { target: { value: 'Billing' } });
@@ -440,7 +487,7 @@ describe('BomComponents', () => {
   it('keeps the list open with an error when the selected application is unavailable', async () => {
     vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([buildComponent()]);
     vi.spyOn(api, 'getApplicationRisk').mockResolvedValue([]);
-    renderWithProviders(<BomComponents />);
+    renderList();
     fireEvent.click(await screen.findByRole('button', { name: 'Show 1 applications for left-pad' }));
     const list = screen.getByRole('region', { name: 'Applications for left-pad' });
     fireEvent.click(within(list).getByRole('button', { name: 'kanra-mobile' }));
@@ -456,8 +503,9 @@ describe('BomComponents', () => {
       buildComponent({ componentId: 'comp-3', assetId: 'asset-3', assetName: 'solo-app', packageName: 'right-pad', version: '2.0.0' }),
     ]);
 
-    renderWithProviders(<BomComponents />);
+    renderList();
     const rows = await screen.findAllByText('left-pad');
+    expect(screen.getByText(/Showing 1–2 of 2 components · 4 inventory rows/)).toBeInTheDocument();
     const first = rows[0].closest('tr') as HTMLElement;
     expect(rows).toHaveLength(1);
     expect(within(first).getByTitle('kanra-mobile, billing-api')).toHaveTextContent('2');

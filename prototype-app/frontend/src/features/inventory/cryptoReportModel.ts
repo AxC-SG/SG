@@ -19,8 +19,8 @@ export type CryptoInventoryReport = { generatedAt: string; components: CryptoRep
 /** What the declaration cards count. Readiness and library coverage always count applications. */
 export type ReportBasis = 'applications' | 'declarations';
 /** Kept by the page, so opening a component and coming back returns to the same report. */
-export type CryptoReportsView = { expanded: boolean; basis: ReportBasis; selected: { card: string; row: string } | null };
-export const INITIAL_REPORTS_VIEW: CryptoReportsView = { expanded: false, basis: 'applications', selected: null };
+export type CryptoReportsView = { basis: ReportBasis; selected: { card: string; row: string } | null };
+export const INITIAL_REPORTS_VIEW: CryptoReportsView = { basis: 'applications', selected: null };
 export type ReportRow = BreakdownRow & { components: CryptoReportComponent[]; applications: CryptoReportApplication[] };
 export type ReportCard = {
   id: string; group: 'risk' | 'inventory'; title: string; caption: string; emptyText?: string;

@@ -106,7 +106,7 @@ describe('Application detail interactions', () => {
     renderWithProviders(<ApplicationDetailPanel app={{ ...app, totalComponents: 2 }} onBack={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Components: 2' }));
     await screen.findByRole('button', { name: 'shared-lib' });
-    expect(screen.getByText('Showing 1–1 of 1 components')).toBeInTheDocument();
+    expect(screen.getByText(/^Showing 1–1 of 1 components/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Show 1 applications for shared-lib' })).toBeInTheDocument();
     expect(screen.queryByText('Foreign-only license')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '3.0' })).not.toBeInTheDocument();

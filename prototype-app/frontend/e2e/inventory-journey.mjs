@@ -155,6 +155,14 @@ for (const theme of themes) {
   await shot(page, tag('sbom'));
   await page.goto(`${base}/inventory/bom-components`, { waitUntil: 'networkidle' });
   await settle(page);
+  const bomTabs = page.getByRole('tablist', { name: 'BOM component sections' });
+  check(tag('BOM Components opens on the reports without the list'), await page.getByRole('region', { name: 'Cryptography reports' }).getByText('Risk and readiness').isVisible()
+    && await page.getByRole('region', { name: 'License distribution' }).isVisible() && await page.getByPlaceholder('Filter component name…').count() === 0);
+  await shot(page, tag('bom-components-reports'));
+  await bomTabs.getByRole('tab', { name: 'Components' }).click();
+  await settle(page);
+  check(tag('BOM Components keeps the list and its navigation in the second tab'), new URL(page.url()).searchParams.get('tab') === 'components'
+    && await page.getByPlaceholder('Filter component name…').isVisible() && await page.getByRole('region', { name: 'Cryptography reports' }).count() === 0);
   await shot(page, tag('bom-components'));
   requests.length = 0;
   await page.goto(`${base}/inventory/bom-inventory`, { waitUntil: 'networkidle' });

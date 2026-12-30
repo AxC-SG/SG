@@ -89,13 +89,11 @@ describe('Breakdown bars', () => {
 });
 
 describe('Crypto inventory reports', () => {
-  it('loads on demand, drills down with links, and toggles a row off', async () => {
+  it('loads, drills down with links, and toggles a row off', async () => {
     const algorithm = component();
-    const request = vi.spyOn(api, 'getCryptoInventoryReports').mockResolvedValue(report([algorithm], apps));
+    vi.spyOn(api, 'getCryptoInventoryReports').mockResolvedValue(report([algorithm], apps));
     const onComponent = vi.fn(), onApplication = vi.fn();
     renderWithProviders(<Harness onComponent={onComponent} onApplication={onApplication} />);
-    expect(request).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Show reports' }));
     const family = await screen.findByRole('button', { name: 'Algorithm families, Example algorithm: 1 application' });
     fireEvent.click(family);
     expect(family).toHaveAttribute('aria-pressed', 'true');
@@ -114,7 +112,6 @@ describe('Crypto inventory reports', () => {
   it('switches the declaration cards between applications and declarations', async () => {
     vi.spyOn(api, 'getCryptoInventoryReports').mockResolvedValue(report([component(), component()], apps));
     renderWithProviders(<Harness />);
-    fireEvent.click(screen.getByRole('button', { name: 'Show reports' }));
     await screen.findByRole('button', { name: 'Algorithm families, Example algorithm: 1 application' });
     fireEvent.click(screen.getByRole('button', { name: 'Declarations' }));
     expect(screen.getByRole('button', { name: 'Algorithm families, Example algorithm: 2 declarations' })).toBeInTheDocument();
@@ -123,7 +120,6 @@ describe('Crypto inventory reports', () => {
   it('counts declarations inside one application and leaves out the application-level cards', async () => {
     vi.spyOn(api, 'getCryptoInventoryReports').mockResolvedValue(report([component()], [apps[0]]));
     renderWithProviders(<Harness applicationId="app-1" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Show reports' }));
     expect(await screen.findByRole('button', { name: 'Algorithm families, Example algorithm: 1 declaration' })).toBeInTheDocument();
     expect(screen.queryByText('PQC readiness')).not.toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Count reports by' })).not.toBeInTheDocument();
@@ -131,7 +127,6 @@ describe('Crypto inventory reports', () => {
   it('offers a retry when the report cannot be loaded', async () => {
     vi.spyOn(api, 'getCryptoInventoryReports').mockRejectedValue(new Error('down'));
     renderWithProviders(<Harness />);
-    fireEvent.click(screen.getByRole('button', { name: 'Show reports' }));
     expect(await screen.findByText('Reports could not be loaded.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry reports' })).toBeInTheDocument();
   });

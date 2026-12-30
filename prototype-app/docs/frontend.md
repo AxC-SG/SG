@@ -1060,9 +1060,11 @@ Inventory and application Depends on share BOM component facets, active source m
 
 An Expired Certificates widget follows EOL Components in the shared inventory/Depends on view. Application headers expose the same scoped count; Risk Summary places Expired certificates immediately after EOL components. Clicking a count opens the expired-certificate dependency subset and clears stale secondary facets. Counts come from server lifecycle projections; absent expiry dates are not inferred.
 
-### Cryptography reports in BOM Components
+### Reports and Components tabs in BOM Components
 
-BOM Components includes an on-demand **Cryptography reports** panel, also scoped to the application in its Depends on tab. Risk and readiness holds PQC readiness, Quantum risk, What needs replacing (quantum-vulnerable or weak cryptography by purpose) and Library coverage. Inventory and evidence holds Algorithm families, Keys by algorithm and size, Certificate expiry and Evidence gaps. Asset-type totals sit above the cards. The application scope leaves out readiness and library coverage, which its header already shows.
+BOM Components has two tabs. **Reports** holds every report: License, Ecosystem and BOM Type under Component reports, then Cryptography reports. **Components** holds the list with its navigation: the count cards, search, filters and pages. Selecting a Component reports row clears the list filters, applies that row and opens Components. The page opens on Reports and keeps the tab in the URL (`?tab=components`). An application's Depends on tab has the same two tabs without the URL parameter and opens on Components, because the application's counts link to the list.
+
+Cryptography reports are also scoped to the application in Depends on, and load when the Reports tab opens. Risk and readiness holds PQC readiness, Quantum risk, What needs replacing (quantum-vulnerable or weak cryptography by purpose) and Library coverage. Inventory and evidence holds Algorithm families, Keys by algorithm and size, Certificate expiry and Evidence gaps. Asset-type totals sit above the cards. The application scope leaves out readiness and library coverage, which its header already shows.
 
 Cards count applications by default, so one large capability CBOM does not decide the ranking; **Count by** switches the declaration cards to declarations. Inside one application they always count declarations. Status cards keep risk order, other cards sort by count. Selecting a row opens its applications and declarations, and the open report survives opening a component and coming back.
 
