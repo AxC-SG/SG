@@ -1,5 +1,6 @@
 package com.prototype.vulnwatch.service.vulningestion;
 
+import com.prototype.vulnwatch.client.http.OutboundHostPolicy;
 import com.prototype.vulnwatch.domain.*;
 import com.prototype.vulnwatch.service.*;
 import com.prototype.vulnwatch.support.*;
@@ -11,16 +12,21 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestTemplate;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 @PostgresIntegrationTest
 class CrossSpawnGhsaPostgresIntegrationTest {
     static final LocalPostgresTestDatabase.DatabaseConfig DB=LocalPostgresTestDatabase.provision("cross_spawn_ghsa");
     @DynamicPropertySource static void db(DynamicPropertyRegistry r){PostgresITSupport.registerDatabaseProperties(r,DB);}
+    // The host check resolves names before the mocked request, so the real policy would need live DNS.
+    @TestBean OutboundHostPolicy hostPolicy;
+    static OutboundHostPolicy hostPolicy(){return OutboundHostPolicy.forTests();}
     @Autowired GhsaSyncService ghsa;
     @Autowired VulnerabilitySyncRunService runs;
     @Autowired RestTemplate rest;
@@ -37,9 +43,7 @@ class CrossSpawnGhsaPostgresIntegrationTest {
         String fixture=new String(new ClassPathResource("feeds/cross-spawn-ghsa.json").getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
         server.expect(requestTo(org.hamcrest.Matchers.containsString("/advisories?"))).andRespond(withSuccess(fixture,org.springframework.http.MediaType.APPLICATION_JSON));
         TenantContext.runAsPlatform(()->{
-            var queued=runs.prepareQueuedRun("GHSA",List.of("GHSA"));var claimed=runs.markRunningIfQueued(queued.run().getId()).orElseThrow();
-            try(var owned=runs.openAttempt(claimed)){ghsa.executeGhsaSyncAsync(claimed.getId());}
-            assertEquals("completed",jdbc.queryForObject("select status from platform.sync_runs where id=?",String.class,claimed.getId()));
+            assertSyncCompletes();
             ReviewedIntelligenceTestSupport.publishAll(context);return null;
         });
         server.verify();
@@ -69,5 +73,18 @@ class CrossSpawnGhsaPostgresIntegrationTest {
                 assertEquals(expected.getValue().intValue(),documentDetail.cves().size());
             }
         });
+    }
+    @Test void aServerErrorWithoutRetryAfterIsRetried() {
+        var server=MockRestServiceServer.bindTo(rest).build();
+        server.expect(requestTo(org.hamcrest.Matchers.containsString("/advisories?"))).andRespond(withServerError());
+        server.expect(requestTo(org.hamcrest.Matchers.containsString("/advisories?"))).andRespond(withSuccess("[]",org.springframework.http.MediaType.APPLICATION_JSON));
+        TenantContext.runAsPlatform(this::assertSyncCompletes);
+        server.verify();
+    }
+    private void assertSyncCompletes() {
+        var queued=runs.prepareQueuedRun("GHSA",List.of("GHSA"));var claimed=runs.markRunningIfQueued(queued.run().getId()).orElseThrow();
+        try(var owned=runs.openAttempt(claimed)){ghsa.executeGhsaSyncAsync(claimed.getId());}
+        var run=jdbc.queryForMap("select status,error_message from platform.sync_runs where id=?",claimed.getId());
+        assertEquals("completed",run.get("status"),()->"sync error: "+run.get("error_message"));
     }
 }
