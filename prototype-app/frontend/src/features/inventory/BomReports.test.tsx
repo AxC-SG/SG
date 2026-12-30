@@ -1,11 +1,10 @@
-import React from 'react';
 import { fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api } from '../../api/client';
+import { api, type BomComponentSummaryItem } from '../../api/client';
 import { renderWithProviders } from '../../test/test-utils';
 import { BreakdownBars } from './BreakdownBars';
-import { CryptoInventoryReports } from './CryptoInventoryReports';
-import { buildReportCards, evidenceGaps, expiryBucket, INITIAL_REPORTS_VIEW, type CryptoInventoryReport, type CryptoReportApplication, type CryptoReportComponent, type ReportBasis } from './cryptoReportModel';
+import { BomReports } from './BomReports';
+import { buildReportCards, evidenceGaps, expiryBucket, type CryptoInventoryReport, type CryptoReportApplication, type CryptoReportComponent } from './cryptoReportModel';
 
 let nextId = 0;
 const component = (overrides: Partial<CryptoReportComponent> = {}): CryptoReportComponent => ({
@@ -20,23 +19,23 @@ const apps = [
   application('app-3', 'SBOM-only application', 'NO_CRYPTO_EVIDENCE', { library_status: 'UPGRADE_NEEDED' }),
   application('app-4', 'New application', 'NOT_ASSESSED'),
 ];
-const rows = (data: CryptoInventoryReport, id: string, basis: ReportBasis = 'applications') =>
-  buildReportCards(data, basis).find(card => card.id === id)!.rows.map(row => [row.label, row.count]);
+const rows = (data: CryptoInventoryReport, id: string) =>
+  buildReportCards(data).find(card => card.id === id)!.rows.map(row => [row.label, row.count]);
 
-function Harness({ applicationId, onComponent = vi.fn(), onApplication = vi.fn() }: { applicationId?: string; onComponent?: (id: string) => void; onApplication?: (id: string) => void }) {
-  const [view, setView] = React.useState(INITIAL_REPORTS_VIEW);
-  return <CryptoInventoryReports applicationId={applicationId} view={view} onViewChange={setView} onComponent={onComponent} onApplication={onApplication} />;
-}
+const item = (componentId: string, overrides: Partial<BomComponentSummaryItem> = {}) => ({ componentId, packageName: componentId, ecosystem: 'npm', license: 'MIT',
+  assetId: 'app-1', assetName: 'Lab application', bomTypes: ['SBOM'], ...overrides }) as BomComponentSummaryItem;
+
 afterEach(() => vi.restoreAllMocks());
 
 describe('Crypto report model', () => {
-  it('counts applications by default, so one large declaration list does not decide the ranking', () => {
+  it('counts components and says how many applications hold them, so one large declaration list is visible as such', () => {
     const data = report([
       ...Array.from({ length: 5 }, () => component({ name: 'SLH-DSA', algorithm_family: 'SLH-DSA' })),
       component({ name: 'RSA-2048', algorithm_family: 'RSA' }), component({ name: 'RSA', algorithm_family: 'RSA', application_id: 'app-2' }),
     ], apps);
-    expect(rows(data, 'families')).toEqual([['RSA', 2], ['SLH-DSA', 1]]);
-    expect(rows(data, 'families', 'declarations')).toEqual([['SLH-DSA', 5], ['RSA', 2]]);
+    const families = buildReportCards(data).find(card => card.id === 'families')!;
+    expect(families.rows.map(row => [row.label, row.count, row.applications])).toEqual([['SLH-DSA', 5, 1], ['RSA', 2, 2]]);
+    expect(families.total).toBe(7);
   });
   it('keeps every status in risk order, including unassessed applications', () => {
     expect(rows(report([], apps), 'readiness')).toEqual([['Quantum-vulnerable', 1], ['No crypto evidence', 1], ['PQC-ready', 1], ['Not assessed', 1]]);
@@ -78,56 +77,56 @@ describe('Crypto report model', () => {
 describe('Breakdown bars', () => {
   it('shows the share a bar stands for and collapses long lists', () => {
     const onSelect = vi.fn();
-    renderWithProviders(<BreakdownBars total={200} unit="component" onSelect={onSelect} rows={Array.from({ length: 8 }, (_, i) => ({ key: `k${i}`, label: `Row ${i}`, count: i === 7 ? 1 : 50 }))} />);
+    renderWithProviders(<BreakdownBars total={200} unit="component" onSelect={onSelect} rows={Array.from({ length: 8 }, (_, i) => ({ key: `k${i}`, label: `Row ${i}`, count: i === 7 ? 1 : 50, applications: i === 0 ? 2 : undefined }))} />);
     expect(screen.queryByText('Row 7')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show all 8' }));
     fireEvent.click(screen.getByRole('button', { name: 'Row 7: 1 component' }));
     expect(onSelect).toHaveBeenCalledWith('k7');
     expect(screen.getByRole('button', { name: 'Row 7: 1 component' })).toHaveTextContent('<1%');
-    expect(screen.getByRole('button', { name: 'Row 0: 50 components' })).toHaveTextContent('25%');
+    expect(screen.getByRole('button', { name: 'Row 0: 50 components in 2 applications' })).toHaveTextContent('25%');
   });
 });
 
-describe('Crypto inventory reports', () => {
-  it('loads, drills down with links, and toggles a row off', async () => {
-    const algorithm = component();
-    vi.spyOn(api, 'getCryptoInventoryReports').mockResolvedValue(report([algorithm], apps));
-    const onComponent = vi.fn(), onApplication = vi.fn();
-    renderWithProviders(<Harness onComponent={onComponent} onApplication={onApplication} />);
-    const family = await screen.findByRole('button', { name: 'Algorithm families, Example algorithm: 1 application' });
-    fireEvent.click(family);
-    expect(family).toHaveAttribute('aria-pressed', 'true');
-    const details = within(screen.getByRole('region', { name: 'Report details' }));
-    expect(details.queryByText('SBOM-only application')).not.toBeInTheDocument();
-    fireEvent.click(details.getByRole('button', { name: 'Example algorithm' }));
-    expect(onComponent).toHaveBeenCalledWith(algorithm.id);
-    fireEvent.click(details.getAllByRole('button', { name: 'Lab application' })[0]);
-    expect(onApplication).toHaveBeenCalledWith('app-1');
-    fireEvent.click(family);
-    expect(screen.queryByRole('region', { name: 'Report details' })).not.toBeInTheDocument();
+describe('BOM reports', () => {
+  it('shows every report in one section, in order, without a count switch', async () => {
+    vi.spyOn(api, 'getCryptoInventoryReports').mockResolvedValue(report([component()], apps));
+    renderWithProviders(<BomReports items={[item('left-pad')]} onOpen={vi.fn()} />);
+    await screen.findByRole('region', { name: 'PQC readiness' });
+    const section = screen.getByRole('region', { name: 'BOM reports' });
+    expect(within(section).getAllByRole('heading', { level: 5 }).map(heading => heading.textContent)).toEqual([
+      'BOM types', 'Ecosystems', 'Licenses', 'Crypto asset types',
+      'PQC readiness', 'Library coverage', 'Quantum risk', 'What needs replacing',
+      'Algorithm families', 'Keys by algorithm and size', 'Certificate expiry', 'Evidence gaps']);
+    expect(screen.queryByRole('button', { name: 'Applications' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Declarations' })).not.toBeInTheDocument();
+  });
+  it('hands each row over to the list that holds what it counts', async () => {
+    const vulnerable = component({ quantum_class: 'QUANTUM_VULNERABLE' });
+    vi.spyOn(api, 'getCryptoInventoryReports').mockResolvedValue(report([vulnerable, component()], apps));
+    const onOpen = vi.fn();
+    renderWithProviders(<BomReports items={[item('left-pad'), item('other', { ecosystem: null })]} onOpen={onOpen} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Quantum risk, Quantum-vulnerable: 1 component in 1 application' }));
+    expect(onOpen).toHaveBeenLastCalledWith({ kind: 'report', label: 'Quantum risk: Quantum-vulnerable', componentIds: [vulnerable.id] });
     fireEvent.click(screen.getByRole('button', { name: 'PQC readiness, No crypto evidence: 1 application' }));
-    expect(screen.getByRole('button', { name: 'SBOM-only application' })).toBeInTheDocument();
-    expect(screen.getByText('These applications have no CBOM declarations.')).toBeInTheDocument();
+    expect(onOpen).toHaveBeenLastCalledWith({ kind: 'applications', filter: 'readiness', key: 'NO_CRYPTO_EVIDENCE' });
+    fireEvent.click(screen.getByRole('button', { name: 'Library coverage, Upgrade needed: 1 application' }));
+    expect(onOpen).toHaveBeenLastCalledWith({ kind: 'applications', filter: 'library', key: 'UPGRADE_NEEDED' });
+    fireEvent.click(screen.getByRole('button', { name: 'Ecosystems, other: 1 component in 1 application' }));
+    expect(onOpen).toHaveBeenLastCalledWith({ kind: 'ecosystem', key: 'other' });
   });
-  it('switches the declaration cards between applications and declarations', async () => {
-    vi.spyOn(api, 'getCryptoInventoryReports').mockResolvedValue(report([component(), component()], apps));
-    renderWithProviders(<Harness />);
-    await screen.findByRole('button', { name: 'Algorithm families, Example algorithm: 1 application' });
-    fireEvent.click(screen.getByRole('button', { name: 'Declarations' }));
-    expect(screen.getByRole('button', { name: 'Algorithm families, Example algorithm: 2 declarations' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'PQC readiness, PQC-ready: 1 application' })).toBeInTheDocument();
-  });
-  it('counts declarations inside one application and leaves out the application-level cards', async () => {
+  it('leaves out application counts and application-level cards inside one application', async () => {
     vi.spyOn(api, 'getCryptoInventoryReports').mockResolvedValue(report([component()], [apps[0]]));
-    renderWithProviders(<Harness applicationId="app-1" />);
-    expect(await screen.findByRole('button', { name: 'Algorithm families, Example algorithm: 1 declaration' })).toBeInTheDocument();
+    renderWithProviders(<BomReports items={[item('left-pad')]} applicationId="app-1" onOpen={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'Algorithm families, Example algorithm: 1 component' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Licenses, MIT: 1 component' })).toBeInTheDocument();
     expect(screen.queryByText('PQC readiness')).not.toBeInTheDocument();
-    expect(screen.queryByRole('group', { name: 'Count reports by' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Library coverage')).not.toBeInTheDocument();
   });
-  it('offers a retry when the report cannot be loaded', async () => {
+  it('keeps the other reports and offers a retry when the cryptography reports cannot be loaded', async () => {
     vi.spyOn(api, 'getCryptoInventoryReports').mockRejectedValue(new Error('down'));
-    renderWithProviders(<Harness />);
-    expect(await screen.findByText('Reports could not be loaded.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Retry reports' })).toBeInTheDocument();
+    renderWithProviders(<BomReports items={[item('left-pad')]} onOpen={vi.fn()} />);
+    expect(await screen.findByText('Cryptography reports could not be loaded.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry cryptography reports' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Licenses' })).toBeInTheDocument();
   });
 });

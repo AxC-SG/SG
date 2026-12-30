@@ -156,13 +156,23 @@ for (const theme of themes) {
   await page.goto(`${base}/inventory/bom-components`, { waitUntil: 'networkidle' });
   await settle(page);
   const bomTabs = page.getByRole('tablist', { name: 'BOM component sections' });
-  check(tag('BOM Components opens on the reports without the list'), await page.getByRole('region', { name: 'Cryptography reports' }).getByText('Risk and readiness').isVisible()
-    && await page.getByRole('region', { name: 'License distribution' }).isVisible() && await page.getByPlaceholder('Filter component name…').count() === 0);
+  check(tag('BOM Components opens on the reports without the list'), await page.getByRole('region', { name: 'Quantum risk' }).isVisible()
+    && await page.getByRole('region', { name: 'Licenses' }).isVisible() && await page.getByPlaceholder('Filter component name…').count() === 0);
   await shot(page, tag('bom-components-reports'));
+  await page.getByRole('button', { name: /^Library coverage, Upgrade needed:/ }).click();
+  await settle(page);
+  check(tag('a library coverage row opens the application list'), new URL(page.url()).pathname === '/inventory/sbom' && await page.getByRole('heading', { name: 'All Applications' }).isVisible()
+    && await page.getByRole('combobox', { name: 'Library coverage filter' }).inputValue() === 'UPGRADE_NEEDED');
+  await page.goBack({ waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: /^Ecosystems, apk:/ }).click();
+  await settle(page);
+  check(tag('an ecosystem row opens the filtered component list'), await page.getByRole('combobox', { name: 'Ecosystem filter' }).inputValue() === 'apk');
+  await page.goBack({ waitUntil: 'networkidle' });
+  check(tag('Back returns from the list to the reports'), await bomTabs.getByRole('tab', { name: 'Reports' }).getAttribute('aria-selected') === 'true');
   await bomTabs.getByRole('tab', { name: 'Components' }).click();
   await settle(page);
   check(tag('BOM Components keeps the list and its navigation in the second tab'), new URL(page.url()).searchParams.get('tab') === 'components'
-    && await page.getByPlaceholder('Filter component name…').isVisible() && await page.getByRole('region', { name: 'Cryptography reports' }).count() === 0);
+    && await page.getByPlaceholder('Filter component name…').isVisible() && await page.getByRole('region', { name: 'BOM reports' }).count() === 0);
   await shot(page, tag('bom-components'));
   requests.length = 0;
   await page.goto(`${base}/inventory/bom-inventory`, { waitUntil: 'networkidle' });

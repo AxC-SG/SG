@@ -71,6 +71,24 @@ describe('ApplicationsDashboard coverage', () => {
     expect(screen.getByRole('combobox', { name: 'PQC readiness filter' })).toHaveValue('');
   });
 
+  it('opens the applications a BOM report row counts, by readiness or library coverage', async () => {
+    vi.spyOn(api, 'getApplicationRisk').mockResolvedValue([
+      { ...app, assetId: 'old', assetName: 'Old libraries' }, { ...app, assetId: 'new', assetName: 'New libraries' }, { ...app, assetId: 'none', assetName: 'Never assessed' },
+    ]);
+    vi.spyOn(api, 'getCryptoInventoryReports').mockResolvedValue({ generatedAt: '2026-12-30T00:00:00Z', components: [], applications: [
+      { id: 'old', name: 'Old libraries', state: 'IN_TRANSITION', library_status: 'UPGRADE_NEEDED' },
+      { id: 'new', name: 'New libraries', state: 'PQC_READY', library_status: 'OK' }, { id: 'none', name: 'Never assessed', state: 'NOT_ASSESSED' },
+    ] });
+    renderWithProviders(<ApplicationsDashboard />, { route: '/inventory/sbom?library=UPGRADE_NEEDED' });
+    expect(await screen.findByText('1 of 3 applications')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Old libraries' })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Library coverage filter' }), { target: { value: 'NOT_ASSESSED' } });
+    expect(screen.getByRole('button', { name: 'Never assessed' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Old libraries' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByText('3 of 3 applications')).toBeInTheDocument();
+  });
+
   it('opens an empty filtered list when a readiness count is zero', async () => {
     vi.spyOn(api, 'getApplicationRisk').mockResolvedValue([app]);
     renderWithProviders(<ApplicationsDashboard />);

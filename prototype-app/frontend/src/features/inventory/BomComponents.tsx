@@ -1,10 +1,9 @@
-import { BreakdownBars } from './BreakdownBars';
-import { CryptoInventoryReports } from './CryptoInventoryReports';
-import { INITIAL_REPORTS_VIEW } from './cryptoReportModel';
+import { BomReports, type BomReportTarget } from './BomReports';
 import { isVulnerableComponent } from './componentSecurity';
 import React from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { componentIdentity } from './componentIdentity';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { pathForInventoryView } from '../../app/routes';
+import { componentIdentity, ecosystemOf } from './componentIdentity';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ApplicationRiskSummary, type BomComponentSummaryItem } from '../../api/client';
 import { AsyncSection } from '../../components/AsyncSection';
@@ -20,11 +19,6 @@ const CRYPTO_ECOSYSTEM = 'crypto';
 
 function isCrypto(item: BomComponentSummaryItem): boolean {
   return item.ecosystem === CRYPTO_ECOSYSTEM;
-}
-
-/** One name for a missing ecosystem, so its report row and the list filter select the same components. */
-function ecosystemOf(item: BomComponentSummaryItem): string {
-  return (item.ecosystem || 'other').toLowerCase();
 }
 
 function bomLabel(type: string): string {
@@ -176,93 +170,6 @@ function WidgetRow({
   );
 }
 
-function LicenseBreakdown({ items, activeLicense, onLicenseFilter }: {
-  items: BomComponentSummaryItem[];
-  activeLicense: string | null;
-  onLicenseFilter: (license: string) => void;
-}) {
-  const counts = new Map<string, number>();
-  for (const component of items) {
-    const license = component.license?.trim() ?? '';
-    counts.set(license, (counts.get(license) ?? 0) + 1);
-  }
-  const rows = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([license, count]) => ({ key: license, label: license || 'Not declared', count }));
-  return <section className="panel" aria-label="License distribution">
-    <div className="panel-header"><div>
-      <h4>Licenses</h4>
-      <span className="panel-caption">Components by declared license</span>
-    </div></div>
-    <BreakdownBars rows={rows} total={items.length} unit="component" activeKey={activeLicense}
-      emptyText="No component license data available."
-      onSelect={onLicenseFilter} />
-  </section>;
-}
-
-function EcosystemBreakdown({
-  items,
-  activeEcosystem,
-  onEcosystemFilter,
-}: {
-  items: BomComponentSummaryItem[];
-  activeEcosystem: string;
-  onEcosystemFilter: (eco: string) => void;
-}) {
-  const counts: Record<string, number> = {};
-  for (const c of items) {
-    const eco = ecosystemOf(c);
-    counts[eco] = (counts[eco] ?? 0) + 1;
-  }
-  const rows = Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([name, count]) => ({ key: name, label: name, count }));
-  return <section className="panel" aria-label="Ecosystem breakdown">
-    <div className="panel-header"><div>
-      <h4>Ecosystem Breakdown</h4>
-      <span className="panel-caption">Components by package ecosystem</span>
-    </div></div>
-    <BreakdownBars rows={rows} total={items.length} unit="component" activeKey={activeEcosystem || null}
-      onSelect={onEcosystemFilter} />
-  </section>;
-}
-
-function BomTypeBreakdown({
-  items,
-  activeBomType,
-  onBomTypeFilter,
-}: {
-  items: BomComponentSummaryItem[];
-  activeBomType: string;
-  onBomTypeFilter: (t: string) => void;
-}) {
-  const bomTypeDefs = [
-    { key: 'SBOM',   label: 'SBOM' },
-    { key: 'AI_BOM', label: 'AI BOM' },
-    { key: 'CBOM',   label: 'CBOM' },
-    { key: 'VENDOR', label: 'Vendor' },
-  ];
-  const counts: Record<string, number> = {};
-  for (const c of items) {
-    for (const t of c.bomTypes) {
-      counts[t] = (counts[t] ?? 0) + 1;
-    }
-  }
-  const mappedCount = items.filter(c => c.bomTypes.length > 0).length;
-  const unmappedCount = items.length - mappedCount;
-  const rows = bomTypeDefs.filter(type => counts[type.key]).map(type => ({ ...type, count: counts[type.key] }))
-    .sort((a, b) => b.count - a.count);
-  return <section className="panel" aria-label="BOM type distribution">
-    <div className="panel-header"><div>
-      <h4>BOM Type Distribution</h4>
-      <span className="panel-caption">
-        {mappedCount.toLocaleString()} mapped · {unmappedCount.toLocaleString()} unmapped inventory rows
-        <br />Components shared by multiple BOM types are counted in each type.
-      </span>
-    </div></div>
-    <BreakdownBars rows={rows} total={items.length} unit="component" activeKey={activeBomType || null}
-      onSelect={onBomTypeFilter} />
-  </section>;
-}
-
 type BomTab = 'reports' | 'components';
 const BOM_TABS: { key: BomTab; label: string }[] = [
   { key: 'reports', label: 'Reports' },
@@ -285,15 +192,15 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
   const [searchParams, setSearchParams] = useSearchParams();
   const [scopedTab, setScopedTab] = React.useState<BomTab>('components');
   const tab: BomTab = applicationId ? scopedTab : searchParams.get('tab') === 'components' ? 'components' : 'reports';
-  const selectTab = (next: BomTab) => {
+  const selectTab = (next: BomTab, keepHistory = false) => {
     if (applicationId) { setScopedTab(next); return; }
     setSearchParams(current => {
       const params = new URLSearchParams(current);
       if (next === 'components') params.set('tab', next); else params.delete('tab');
       return params;
-    }, { replace: true });
+    }, { replace: !keepHistory });
   };
-  const [reportsView, setReportsView] = React.useState(INITIAL_REPORTS_VIEW);
+  const navigate = useNavigate();
   const [selectedComponent, setSelectedComponent] = React.useState<BomComponentSummaryItem | null>(null);
   const [initialComponentVersion, setInitialComponentVersion] = React.useState<string | undefined>();
   const [componentFromDependencies, setComponentFromDependencies] = React.useState(false);
@@ -329,6 +236,8 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
   const [riskFilter, setRiskFilter] = React.useState('');
   const [bomTypeFilter, setBomTypeFilter] = React.useState(initialBomType);
   const [licenseFilter, setLicenseFilter] = React.useState<string | null>(null);
+  // The components behind a cryptography report row.
+  const [reportFilter, setReportFilter] = React.useState<{ label: string; ids: Set<string> } | null>(null);
   const [correlations, setCorrelations] = React.useState<string[]>([]);
   const [evidenceStates, setEvidenceStates] = React.useState<string[]>([]);
   const [eolStates, setEolStates] = React.useState<string[]>([]);
@@ -370,6 +279,7 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
     if (ecosystemFilter && ecosystemOf(c) !== ecosystemFilter) return false;
     if (riskFilter && c.riskLevel !== riskFilter) return false;
     if (licenseFilter !== null && (c.license?.trim() ?? '') !== licenseFilter) return false;
+    if (reportFilter && !reportFilter.ids.has(c.componentId)) return false;
     if (bomTypeFilter && !c.bomTypes.includes(bomTypeFilter)) return false;
     if (widgetFilter === 'unmapped' && c.bomTypes.length > 0) return false;
     if (widgetFilter === 'vulnerable' && !isVulnerableComponent(c)) return false;
@@ -388,15 +298,27 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
   const totalPages = Math.ceil(grouped.length / PAGE_SIZE);
   const paginated = grouped.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
-  const hasFilters = correlations.length > 0 || evidenceStates.length > 0 || eolStates.length > 0 || query || ecosystemFilter || riskFilter || bomTypeFilter || licenseFilter !== null || widgetFilter !== 'all';
+  const hasFilters = correlations.length > 0 || evidenceStates.length > 0 || eolStates.length > 0 || query || ecosystemFilter || riskFilter || bomTypeFilter || licenseFilter !== null || reportFilter !== null || widgetFilter !== 'all';
 
   const resetPage = () => setPage(0);
   const clearFilters = () => {
-    setQuery(''); setEcosystemFilter(''); setRiskFilter(''); setBomTypeFilter(''); setLicenseFilter(null); setWidgetFilter('all');
+    setQuery(''); setEcosystemFilter(''); setRiskFilter(''); setBomTypeFilter(''); setLicenseFilter(null); setReportFilter(null); setWidgetFilter('all');
     setCorrelations([]); setEvidenceStates([]); setEolStates([]); resetPage();
   };
-  // A report row replaces every list filter: the old ones are out of sight on the other tab, and the list must match the row.
-  const openInList = (applyFilter: () => void) => { clearFilters(); applyFilter(); selectTab('components'); };
+  // A report row opens the list it counts. It replaces every list filter, because the old ones are out of sight on the
+  // other tab, and Back returns to the reports.
+  const openFromReport = (target: BomReportTarget) => {
+    if (target.kind === 'applications') {
+      navigate(`${pathForInventoryView('sbom')}?${target.filter}=${encodeURIComponent(target.key)}`, { state: { fromReports: true } });
+      return;
+    }
+    clearFilters();
+    if (target.kind === 'report') setReportFilter({ label: target.label, ids: new Set(target.componentIds) });
+    else if (target.kind === 'license') setLicenseFilter(target.key);
+    else if (target.kind === 'ecosystem') setEcosystemFilter(target.key);
+    else setBomTypeFilter(target.key);
+    selectTab('components', true);
+  };
 
   if (view === 'app-detail' && selectedApp && applicationReturnView !== 'component-detail') {
     return (
@@ -469,28 +391,8 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
         ))}
       </div>
 
-      {openApplication.isError && <p role="alert">Unable to open application details. Please try again.</p>}
-      {openApplication.isPending && <p role="status">Loading application details…</p>}
-
       <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`}>
-      {tab === 'reports' && <>
-        <section className="panel crypto-reports" aria-label="Component reports">
-          <div className="panel-header"><div>
-            <h3>Component reports</h3>
-            <span className="panel-caption">Licenses, ecosystems and BOM types. Select a row to open its components in the list.</span>
-          </div></div>
-          <div className="inventory-component-breakdowns">
-            <LicenseBreakdown items={items} activeLicense={licenseFilter}
-              onLicenseFilter={license => openInList(() => setLicenseFilter(license))} />
-            <EcosystemBreakdown items={items} activeEcosystem={ecosystemFilter}
-              onEcosystemFilter={eco => openInList(() => setEcosystemFilter(eco))} />
-            <BomTypeBreakdown items={items} activeBomType={bomTypeFilter}
-              onBomTypeFilter={type => openInList(() => setBomTypeFilter(type))} />
-          </div>
-        </section>
-        <CryptoInventoryReports applicationId={applicationId} view={reportsView} onViewChange={setReportsView}
-          onApplication={id => openApplication.mutate(id)} onComponent={id => { const item = items.find(c => c.componentId === id); if (item) openComponent(item); }} />
-      </>}
+      {tab === 'reports' && <BomReports items={items} applicationId={applicationId} onOpen={openFromReport} />}
 
       {tab === 'components' && <>
       <WidgetRow
@@ -546,6 +448,9 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
           </select>
           {licenseFilter !== null && <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setLicenseFilter(null); resetPage(); }}>
             License: {licenseFilter || 'Not declared'} ×
+          </button>}
+          {reportFilter && <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setReportFilter(null); resetPage(); }}>
+            {reportFilter.label} ×
           </button>}
           {hasFilters && (
             <button type="button" className="btn btn-secondary btn-sm"
