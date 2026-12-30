@@ -10,6 +10,7 @@ import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 /**
  * Creates the databases of the PostgreSQL integration tests and drops them again.
@@ -18,7 +19,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * when its context leaves the context cache ({@link LocalPostgresTestDatabaseCleanup}). Whatever is left is dropped when
  * the JVM exits. The server may also hold databases that people use, so cleanup never searches it by name pattern: it
  * drops only databases this JVM created, by exact name, and only while the name still belongs to the database it created.
- * A JVM that is killed leaves its databases behind; the next run of the same classes replaces them.
+ * {@code -Dpostgres.test.keep-databases=true} turns cleanup off. CI sets it, because its server is discarded after the job
+ * and each drop forces a checkpoint that slows the classes running beside it. A JVM that is killed leaves its databases behind; the next run of the same classes replaces them.
  */
 public final class LocalPostgresTestDatabase {
 
@@ -27,6 +29,7 @@ public final class LocalPostgresTestDatabase {
 
     private static final String DEFAULT_ADMIN_URL = "jdbc:postgresql://localhost:5432/postgres";
     private static final String NAME_PREFIX = "vulnwatch_it_";
+    private static final boolean KEEP_DATABASES = Boolean.getBoolean("postgres.test.keep-databases");
     private static final long EXIT_WAIT_NANOS = Duration.ofSeconds(5).toNanos();
     private static final Map<String, DatabaseConfig> DATABASES = new ConcurrentHashMap<>();
     /** Databases this JVM created and still has to drop. */
@@ -41,8 +44,10 @@ public final class LocalPostgresTestDatabase {
     private static volatile boolean exiting;
 
     static {
-        Runtime.getRuntime().addShutdownHook(
-                new Thread(LocalPostgresTestDatabase::dropAllAtExit, "drop-test-databases"));
+        if (!KEEP_DATABASES) {
+            Runtime.getRuntime().addShutdownHook(
+                    new Thread(LocalPostgresTestDatabase::dropAllAtExit, "drop-test-databases"));
+        }
     }
 
     private LocalPostgresTestDatabase() {
@@ -64,7 +69,15 @@ public final class LocalPostgresTestDatabase {
      * running class can be between two connections.
      */
     static void dropUnused() {
-        CREATED.values().forEach(database -> dropQuietly(database, false));
+        if (!KEEP_DATABASES) {
+            dropUnused(key -> true);
+        }
+    }
+
+    /** Drops the unused databases among the matching keys, also when cleanup is off. */
+    static void dropUnused(Predicate<String> keys) {
+        CREATED.values().stream().filter(database -> keys.test(database.key()))
+                .forEach(database -> dropQuietly(database, false));
     }
 
     private static void dropAllAtExit() {

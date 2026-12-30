@@ -31,11 +31,11 @@ class LocalPostgresTestDatabasePostgresIntegrationTest {
     void dropsAnUnusedDatabaseAndCreatesItAgainOnRequest() throws SQLException {
         LocalPostgresTestDatabase.provision("cleanup_unused");
 
-        LocalPostgresTestDatabase.dropUnused();
-        assertThat(exists("vulnwatch_it_cleanup_unused")).isFalse();
+        dropUnusedOfThisClass();
+        assertThat(exists(name("cleanup_unused"))).isFalse();
 
         LocalPostgresTestDatabase.provision("cleanup_unused");
-        assertThat(exists("vulnwatch_it_cleanup_unused")).isTrue();
+        assertThat(exists(name("cleanup_unused"))).isTrue();
     }
 
     @Test
@@ -43,36 +43,45 @@ class LocalPostgresTestDatabasePostgresIntegrationTest {
         var database = LocalPostgresTestDatabase.provision("cleanup_connected");
 
         try (Connection open = connect(database)) {
-            LocalPostgresTestDatabase.dropUnused();
+            dropUnusedOfThisClass();
             assertThat(open.isValid(5)).isTrue();
         }
-        awaitNoClients("vulnwatch_it_cleanup_connected");
-        LocalPostgresTestDatabase.dropUnused();
+        awaitNoClients(name("cleanup_connected"));
+        dropUnusedOfThisClass();
 
-        assertThat(exists("vulnwatch_it_cleanup_connected")).isFalse();
+        assertThat(exists(name("cleanup_connected"))).isFalse();
     }
 
     @Test
     void neverDropsADatabaseItDidNotCreate() throws SQLException {
-        createOutsideTheHelper("vulnwatch_it_cleanup_foreign");
+        createOutsideTheHelper(name("cleanup_foreign"));
         LocalPostgresTestDatabase.provision("cleanup_replaced");
-        admin("DROP DATABASE vulnwatch_it_cleanup_replaced");
-        createOutsideTheHelper("vulnwatch_it_cleanup_replaced");
+        admin("DROP DATABASE " + name("cleanup_replaced"));
+        createOutsideTheHelper(name("cleanup_replaced"));
 
-        LocalPostgresTestDatabase.dropUnused();
+        dropUnusedOfThisClass();
 
-        assertThat(exists("vulnwatch_it_cleanup_foreign")).isTrue();
-        assertThat(exists("vulnwatch_it_cleanup_replaced")).isTrue();
+        assertThat(exists(name("cleanup_foreign"))).isTrue();
+        assertThat(exists(name("cleanup_replaced"))).isTrue();
     }
 
     @Test
     void keepsADatabaseThatALaterRunResumes() throws SQLException {
         LocalPostgresTestDatabase.provisionAndKeep("cleanup_kept");
-        leftOnPurpose.add("vulnwatch_it_cleanup_kept");
+        leftOnPurpose.add(name("cleanup_kept"));
 
-        LocalPostgresTestDatabase.dropUnused();
+        dropUnusedOfThisClass();
 
-        assertThat(exists("vulnwatch_it_cleanup_kept")).isTrue();
+        assertThat(exists(name("cleanup_kept"))).isTrue();
+    }
+
+    /** Leaves the databases of other classes in this JVM alone. */
+    private static void dropUnusedOfThisClass() {
+        LocalPostgresTestDatabase.dropUnused(key -> key.startsWith("cleanup_"));
+    }
+
+    private static String name(String key) {
+        return LocalPostgresTestDatabase.databaseName(key);
     }
 
     private void createOutsideTheHelper(String name) throws SQLException {

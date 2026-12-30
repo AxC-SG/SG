@@ -21,6 +21,8 @@
         <openhtmltopdf.version>1.0.10</openhtmltopdf.version>
         <run.postgres.it>false</run.postgres.it>
         <postgres.test.db-prefix></postgres.test.db-prefix>
+        <!-- Integration test databases are dropped after use; true keeps them. -->
+        <postgres.test.keep-databases>false</postgres.test.keep-databases>
         <!-- Scale and benchmark switches for PostgreSQL integration tests. Empty means each test's own default; the
              performance lane passes the ownership budget, and benchmark runs pass the directory size. -->
         <ownership.perf.budget-ms></ownership.perf.budget-ms>
@@ -312,6 +314,7 @@
                         <postgres.test.username>${postgres.test.username}</postgres.test.username>
                         <postgres.test.password>${postgres.test.password}</postgres.test.password>
                         <postgres.test.db-prefix>${postgres.test.db-prefix}</postgres.test.db-prefix>
+                        <postgres.test.keep-databases>${postgres.test.keep-databases}</postgres.test.keep-databases>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>
@@ -332,6 +335,7 @@
                         <postgres.test.username>${postgres.test.username}</postgres.test.username>
                         <postgres.test.password>${postgres.test.password}</postgres.test.password>
                         <postgres.test.db-prefix>${postgres.test.db-prefix}</postgres.test.db-prefix>
+                        <postgres.test.keep-databases>${postgres.test.keep-databases}</postgres.test.keep-databases>
                         <ownership.perf.budget-ms>${ownership.perf.budget-ms}</ownership.perf.budget-ms>
                         <ownership.perf.runs>${ownership.perf.runs}</ownership.perf.runs>
                         <directory.perf>${directory.perf}</directory.perf>
@@ -429,6 +433,8 @@
                 <run.postgres.it>true</run.postgres.it>
                 <jacoco.skip>true</jacoco.skip>
                 <it.forkCount>2</it.forkCount>
+                <!-- The job's PostgreSQL server is discarded, and each drop forces a checkpoint. -->
+                <postgres.test.keep-databases>true</postgres.test.keep-databases>
             </properties>
             <build>
                 <plugins>

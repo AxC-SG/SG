@@ -81,9 +81,10 @@ class FooControllerPostgresIntegrationTest {
   pollution.
 - **Databases are removed for you.** A class's database is dropped after the
   class finishes and its connections close, and the rest when the JVM exits.
-  Only databases that JVM created are dropped, never by name pattern. To look at
-  one after a failure, pause the test in a debugger. A killed JVM leaves its
-  databases behind until the same classes run again.
+  Only databases that JVM created are dropped, never by name pattern. Add
+  `-Dpostgres.test.keep-databases=true` to look at them after a run; CI does so
+  because its server is discarded. A killed JVM leaves its databases behind until
+  the same classes run again.
 - **Don't add `@Transactional` to controller tests.** HTTP requests run in their
   own transactions; class-level `@Transactional` does not roll them back and
   causes confusing leaks. Use `@Transactional` only on service- or repo-layer
