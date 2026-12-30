@@ -433,8 +433,6 @@
                 <run.postgres.it>true</run.postgres.it>
                 <jacoco.skip>true</jacoco.skip>
                 <it.forkCount>2</it.forkCount>
-                <!-- The job's PostgreSQL server is discarded, and each drop forces a checkpoint. -->
-                <postgres.test.keep-databases>true</postgres.test.keep-databases>
             </properties>
             <build>
                 <plugins>

@@ -16,6 +16,8 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -137,6 +139,8 @@ class FindingSubjectAdapterPostgresIntegrationTest {
         UUID finding = vulnerabilityFinding(host, null);
         CountDownLatch locked = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
+        // Not the common pool: with two CPUs it has one thread, which the holder would keep from the caller.
+        ExecutorService threads = Executors.newFixedThreadPool(2);
         CompletableFuture<Void> holder = CompletableFuture.runAsync(() -> {
             enter();
             try {
@@ -152,7 +156,7 @@ class FindingSubjectAdapterPostgresIntegrationTest {
             } finally {
                 TenantContext.clear();
             }
-        });
+        }, threads);
         try {
             assertThat(locked.await(30, TimeUnit.SECONDS)).isTrue();
             assertThat(CompletableFuture.supplyAsync(() -> {
@@ -162,10 +166,11 @@ class FindingSubjectAdapterPostgresIntegrationTest {
                 } finally {
                     TenantContext.clear();
                 }
-            }).get(10, TimeUnit.SECONDS)).as("the held row is skipped, not waited on").isZero();
+            }, threads).get(10, TimeUnit.SECONDS)).as("the held row is skipped, not waited on").isZero();
         } finally {
             release.countDown();
             holder.get(30, TimeUnit.SECONDS);
+            threads.shutdown();
         }
         assertThat(registry.linkFindings(List.of(finding))).isEqualTo(1);
     }

@@ -19,8 +19,8 @@ import java.util.function.Predicate;
  * when its context leaves the context cache ({@link LocalPostgresTestDatabaseCleanup}). Whatever is left is dropped when
  * the JVM exits. The server may also hold databases that people use, so cleanup never searches it by name pattern: it
  * drops only databases this JVM created, by exact name, and only while the name still belongs to the database it created.
- * {@code -Dpostgres.test.keep-databases=true} turns cleanup off. CI sets it, because its server is discarded after the job
- * and each drop forces a checkpoint that slows the classes running beside it. A JVM that is killed leaves its databases behind; the next run of the same classes replaces them.
+ * {@code -Dpostgres.test.keep-databases=true} turns cleanup off, to look at a database after a run. A JVM
+ * that is killed leaves its databases behind; the next run of the same classes replaces them.
  */
 public final class LocalPostgresTestDatabase {
 
