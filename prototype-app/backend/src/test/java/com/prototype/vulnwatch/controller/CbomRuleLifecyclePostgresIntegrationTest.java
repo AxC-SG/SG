@@ -76,7 +76,10 @@ class CbomRuleLifecyclePostgresIntegrationTest {
         push("lifecycle-b");
         assertEquals(2L, count("select count(*) from cbom_assessment_runs r join bom_ingestion_records b on b.id = r.bom_id and b.status = 'ACTIVE'"
                 + " where r.status = 'SUCCEEDED' and r.rule_package_version = '2.3.0'"));
-        assertEquals(new Outcome(false, 0, true), refresh(200), "a tenant already on the live package gets no work");
+        assertEquals(new Outcome(true, 0, true), refresh(200), "the first run only records the live library catalog");
+        assertEquals(new Outcome(false, 0, true), refresh(200), "a tenant already on the live versions gets no work");
+        String updates = "select count(*) from audit_events where action = 'cbom.policy.updated'";
+        long updatesBefore = count(updates);
         assertEquals("2.3.0", state());
         assertEquals(0L, jobs());
         assertEquals(0L, count("select count(*) from cbom_rule_selection_history"));
@@ -97,7 +100,7 @@ class CbomRuleLifecyclePostgresIntegrationTest {
         assertEquals("ROLLOUT_UPGRADE", recorded.path("action").asText());
         assertEquals("2.2.0", recorded.path("fromVersion").asText());
         assertEquals("2.3.0", recorded.path("toVersion").asText());
-        assertEquals(1L, count("select count(*) from audit_events where action = 'cbom.policy.updated'"));
+        assertEquals(updatesBefore + 1, count(updates));
 
         // The local API-key identity has no direct tenant membership, so it cannot change rules.
         mockMvc.perform(asPlatformOwner(authedPut("/api/bom/cbom/governance/rules"))
@@ -111,18 +114,18 @@ class CbomRuleLifecyclePostgresIntegrationTest {
         push("policy-versions");
         refresh(200);
         String recorded = "select profile_id || '@' || profile_version || ' ' || library_catalog_version from ";
-        assertEquals("NIST-IR-8547@1 1", text(recorded + "cbom_assessment_runs order by created_at desc limit 1"));
-        assertEquals("NIST-IR-8547@1 1", text(recorded + "cbom_application_readiness limit 1"));
+        assertEquals("NIST-IR-8547@1 2", text(recorded + "cbom_assessment_runs order by created_at desc limit 1"));
+        assertEquals("NIST-IR-8547@1 2", text(recorded + "cbom_application_readiness limit 1"));
         assertEquals("2.3.0 2048", text("select rule_package_version || ' ' || (policy_inputs->'parameters'->>'minimumRsaBits') from cbom_application_readiness limit 1"));
         inTenant(() -> jdbc.update("delete from ingestion_jobs where status = 'QUEUED'"));
         long applications = count("select count(*) from cbom_application_readiness");
         long cboms = count("select count(*) from bom_ingestion_records where bom_type = 'CBOM' and status = 'ACTIVE'");
 
-        // Results of an earlier library catalog are computed again; no CBOM is.
-        inTenant(() -> jdbc.update("update cbom_policy_state set library_version = 0"));
-        inTenant(() -> jdbc.update("update cbom_application_readiness set library_catalog_version = 0"));
+        // Results of library catalog version 1 are computed again with version 2; no CBOM is.
+        inTenant(() -> jdbc.update("update cbom_policy_state set library_version = 1"));
+        inTenant(() -> jdbc.update("update cbom_application_readiness set library_catalog_version = 1"));
         assertEquals(new Outcome(true, 0, true), refresh(200));
-        assertEquals(applications, count("select count(*) from cbom_application_readiness where library_catalog_version = 1"));
+        assertEquals(applications, count("select count(*) from cbom_application_readiness where library_catalog_version = 2"));
 
         // A profile the tenant did not select changes nothing for it.
         inTenant(() -> jdbc.update("update cbom_policy_state set profile_versions = replace(profile_versions, 'CNSA-2.0@1', 'CNSA-2.0@0')"));
@@ -134,13 +137,15 @@ class CbomRuleLifecyclePostgresIntegrationTest {
         assertEquals(new Outcome(true, (int) cboms, true), refresh(200));
         assertEquals(new Outcome(false, 0, true), refresh(200));
 
-        // Results from before the versions were recorded came from version 1, so an upgrade queues nothing.
+        // Results from before the versions were recorded came from version 1: an upgrade checks no CBOM and
+        // computes readiness once with the live library catalog.
         inTenant(() -> jdbc.update("delete from ingestion_jobs where status = 'QUEUED'"));
         inTenant(() -> jdbc.update("update cbom_assessment_runs set profile_id = null, profile_version = null, library_catalog_version = null"));
         inTenant(() -> jdbc.update("update cbom_application_readiness set library_catalog_version = null, rule_package_version = null"));
         inTenant(() -> jdbc.update("delete from cbom_policy_state"));
+        assertEquals(new Outcome(true, 0, true), refresh(200));
+        assertEquals(applications, count("select count(*) from cbom_application_readiness where library_catalog_version = 2"));
         assertEquals(new Outcome(false, 0, true), refresh(200));
-        assertEquals(0L, count("select count(*) from cbom_application_readiness where library_catalog_version is not null"));
 
         mockMvc.perform(asPlatformOwner(authedGet("/api/platform/crypto-library-catalog"))).andExpect(status().isOk());
         mockMvc.perform(asPlatformOwner(authedPut("/api/platform/crypto-library-catalog")).contentType("application/json").content("[]"))

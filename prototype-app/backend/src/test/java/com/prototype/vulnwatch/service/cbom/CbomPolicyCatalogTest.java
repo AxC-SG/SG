@@ -19,8 +19,22 @@ class CbomPolicyCatalogTest {
         var catalog = new CbomPolicyCatalog("classpath:cbom-policy/index.json");
         assertThat(catalog.profiles()).extracting(PqcPolicyProfileService.Profile::id).containsExactly("CNSA-2.0", "NIST-IR-8547", "CUSTOM");
         assertThat(catalog.profileVersions()).isEqualTo("CNSA-2.0@1,CUSTOM@1,NIST-IR-8547@1");
-        assertThat(catalog.libraryVersion()).isEqualTo(1);
-        assertThat(catalog.libraries()).hasSize(66).extracting(CryptoLibraryCatalogService.Entry::libraryKey).contains("openssl").doesNotHaveDuplicates();
+        assertThat(catalog.libraryVersion()).isEqualTo(2);
+        assertThat(catalog.libraries()).hasSize(86).extracting(CryptoLibraryCatalogService.Entry::libraryKey).contains("openssl").doesNotHaveDuplicates();
+    }
+
+    @Test
+    void libraryCatalogVersion2OnlyAddsToVersion1() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        java.util.List<java.util.List<com.fasterxml.jackson.databind.JsonNode>> versions = new java.util.ArrayList<>();
+        for (int version : new int[] {1, 2}) {
+            var entries = new java.util.ArrayList<com.fasterxml.jackson.databind.JsonNode>();
+            try (var file = getClass().getResourceAsStream("/cbom-policy/library-catalog/" + version + ".json")) {
+                mapper.readTree(file).path("libraries").forEach(entries::add);
+            }
+            versions.add(entries);
+        }
+        assertThat(versions.get(1)).containsAll(versions.get(0)).hasSize(versions.get(0).size() + 20);
     }
 
     @Test
