@@ -38,6 +38,8 @@ public final class LocalPostgresTestDatabase {
         }
     }
 
+    private static volatile boolean exiting;
+
     static {
         Runtime.getRuntime().addShutdownHook(
                 new Thread(LocalPostgresTestDatabase::dropAllAtExit, "drop-test-databases"));
@@ -66,6 +68,10 @@ public final class LocalPostgresTestDatabase {
     }
 
     private static void dropAllAtExit() {
+        // After an interrupt the test thread can go on to the next class while the JVM is still closing.
+        synchronized (CREATED) {
+            exiting = true;
+        }
         // Spring closes the cached contexts in its own shutdown hook at the same time, so give their pools a moment.
         long deadline = System.nanoTime() + EXIT_WAIT_NANOS;
         dropUnused();
@@ -135,10 +141,15 @@ public final class LocalPostgresTestDatabase {
 
         try (Connection connection = DriverManager.getConnection(adminUrl, username, password);
              Statement statement = connection.createStatement()) {
-            statement.execute("DROP DATABASE IF EXISTS " + databaseName + " WITH (FORCE)");
-            statement.execute("CREATE DATABASE " + databaseName);
-            CREATED.put(key, new CreatedDatabase(
-                    key, databaseName, oidOf(connection, databaseName), adminUrl, username, password));
+            synchronized (CREATED) {
+                if (exiting) {
+                    throw new IllegalStateException("The JVM is exiting; not creating test database " + databaseName);
+                }
+                statement.execute("DROP DATABASE IF EXISTS " + databaseName + " WITH (FORCE)");
+                statement.execute("CREATE DATABASE " + databaseName);
+                CREATED.put(key, new CreatedDatabase(
+                        key, databaseName, oidOf(connection, databaseName), adminUrl, username, password));
+            }
         } catch (SQLException exception) {
             throw new IllegalStateException("Failed to provision local Postgres test database " + databaseName, exception);
         }
