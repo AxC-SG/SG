@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.prototype.vulnwatch.client.http.OutboundHostPolicy;
 import com.prototype.vulnwatch.domain.Asset;
 import com.prototype.vulnwatch.domain.AssetType;
 import com.prototype.vulnwatch.domain.ApplicabilityState;
@@ -56,6 +57,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -158,6 +160,14 @@ class SbomUploadPostgresIntegrationTest {
 
     @Autowired
     private FindingDeltaQueueService findingDeltaQueueService;
+
+    // The host check resolves names before the mocked request, so the real policy would need live DNS.
+    @TestBean
+    private OutboundHostPolicy hostPolicy;
+
+    static OutboundHostPolicy hostPolicy() {
+        return OutboundHostPolicy.forTests("sbom-endpoint=example.com");
+    }
 
     private MockRestServiceServer server;
 
