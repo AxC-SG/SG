@@ -1,13 +1,18 @@
 package com.prototype.vulnwatch.service.vulningestion;
 
+import com.prototype.vulnwatch.client.http.OutboundHostPolicy;
 import com.prototype.vulnwatch.domain.*;
 import com.prototype.vulnwatch.service.*;
 import com.prototype.vulnwatch.support.*;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -15,12 +20,15 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestTemplate;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 @PostgresIntegrationTest
 class CrossSpawnGhsaPostgresIntegrationTest {
     static final LocalPostgresTestDatabase.DatabaseConfig DB=LocalPostgresTestDatabase.provision("cross_spawn_ghsa");
-    @DynamicPropertySource static void db(DynamicPropertyRegistry r){PostgresITSupport.registerDatabaseProperties(r,DB);}
+    @DynamicPropertySource static void db(DynamicPropertyRegistry r){PostgresITSupport.registerDatabaseProperties(r,DB);r.add("app.github.retry-base-backoff-ms",()->"1");}
+    /** Resolves api.github.com without DNS, so the test needs no network. */
+    @TestConfiguration(proxyBeanMethods=false) static class OfflineHttp {@Bean @Primary OutboundHostPolicy offlineHostPolicy(){return OutboundHostPolicy.forTests();}}
     @Autowired GhsaSyncService ghsa;
     @Autowired VulnerabilitySyncRunService runs;
     @Autowired RestTemplate rest;
@@ -35,6 +43,8 @@ class CrossSpawnGhsaPostgresIntegrationTest {
     @Test void reviewedPackageRangesMatchAffectedVersionsAndExcludePatchedVersions() throws Exception {
         var server=MockRestServiceServer.bindTo(rest).build();
         String fixture=new String(new ClassPathResource("feeds/cross-spawn-ghsa.json").getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+        // GitHub fails once without a Retry-After header: the sync must try again instead of stopping.
+        server.expect(requestTo(org.hamcrest.Matchers.containsString("/advisories?"))).andRespond(withStatus(HttpStatus.BAD_GATEWAY));
         server.expect(requestTo(org.hamcrest.Matchers.containsString("/advisories?"))).andRespond(withSuccess(fixture,org.springframework.http.MediaType.APPLICATION_JSON));
         TenantContext.runAsPlatform(()->{
             var queued=runs.prepareQueuedRun("GHSA",List.of("GHSA"));var claimed=runs.markRunningIfQueued(queued.run().getId()).orElseThrow();

@@ -3,6 +3,7 @@ package com.prototype.vulnwatch.service.vulningestion;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.client.GithubTokenProvider;
+import com.prototype.vulnwatch.client.http.OutboundFailureContext;
 import com.prototype.vulnwatch.client.http.OutboundFailureDecision;
 import com.prototype.vulnwatch.client.http.OutboundHttpClient;
 import com.prototype.vulnwatch.client.http.OutboundPolicy;
@@ -520,9 +521,7 @@ public class GhsaSyncService {
                     outboundPolicy(),
                     context -> new OutboundFailureDecision<>(
                             context.isRetryableByDefault(),
-                            Integer.valueOf(429).equals(context.statusCodeValue())
-                                    ? Math.max(60_000L, context.retryAfterDelayMs() == null ? 0L : context.retryAfterDelayMs())
-                                    : context.retryAfterDelayMs(),
+                            retryDelayMs(context),
                             context.error() instanceof RuntimeException runtimeException
                                     ? runtimeException
                                     : new RuntimeException(context.error())
@@ -533,6 +532,15 @@ public class GhsaSyncService {
         } catch (Exception checkedException) {
             throw new RuntimeException(checkedException);
         }
+    }
+
+    /** The wait GitHub asked for, at least a minute when rate limited; null leaves the wait to the standard backoff. */
+    private Long retryDelayMs(OutboundFailureContext context) {
+        Long requested = context.retryAfterDelayMs();
+        if (!Integer.valueOf(429).equals(context.statusCodeValue())) {
+            return requested;
+        }
+        return Math.max(60_000L, requested == null ? 0L : requested);
     }
 
     private String parseLinkNext(String linkHeader) {
