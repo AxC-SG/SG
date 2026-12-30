@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"Users have root access","facts":{"model.sagemaker_root_access_enabled":true},"expect":"FAIL"},
+    {"name":"Users have no root access","facts":{"model.sagemaker_root_access_enabled":false},"expect":"PASS"},
+    {"name":"Root access was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

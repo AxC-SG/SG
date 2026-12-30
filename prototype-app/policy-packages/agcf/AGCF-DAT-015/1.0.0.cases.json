@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"A principal outside the account has access","facts":{"data.vector_store_principal_boundary_configured":false},"expect":"FAIL"},
+    {"name":"Only principals in the account have access","facts":{"data.vector_store_principal_boundary_configured":true},"expect":"PASS"},
+    {"name":"The access policies were not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

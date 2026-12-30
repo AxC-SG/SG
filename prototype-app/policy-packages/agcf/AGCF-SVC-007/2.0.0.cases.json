@@ -1,0 +1,9 @@
+{
+  "cases": [
+    {"name":"No private endpoint is approved","nativeKind":"AZURE_AI_ACCOUNTS","facts":{"network.private_endpoint_approved":false,"network.effective_public_network_exposure":false},"expect":"FAIL"},
+    {"name":"A private endpoint is approved","nativeKind":"AZURE_AI_ACCOUNTS","facts":{"network.private_endpoint_approved":true,"network.effective_public_network_exposure":false},"expect":"PASS"},
+    {"name":"A service open to the internet is reported by AGCF-SVC-006","nativeKind":"AZURE_AI_ACCOUNTS","facts":{"network.private_endpoint_approved":false,"network.effective_public_network_exposure":true},"expect":"NOT_APPLICABLE"},
+    {"name":"It is still reported when nobody could read whether the service is open","nativeKind":"AZURE_AI_ACCOUNTS","facts":{"network.private_endpoint_approved":false},"expect":"FAIL"},
+    {"name":"The private endpoints were not read","nativeKind":"AZURE_AI_ACCOUNTS","facts":{"network.effective_public_network_exposure":false},"expect":"NO_DECISION"}
+  ]
+}

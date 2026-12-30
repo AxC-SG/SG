@@ -1,0 +1,9 @@
+{
+  "cases": [
+    {"name":"The last change was 91 days ago","asOf":"2026-12-30T00:00:00Z","facts":{"guardrail.updated_at_observed":"2026-09-30T00:00:00Z"},"expect":"FAIL"},
+    {"name":"The last change was exactly 90 days ago","asOf":"2026-12-30T00:00:00Z","facts":{"guardrail.updated_at_observed":"2026-10-01T00:00:00Z"},"expect":"PASS"},
+    {"name":"The last change was yesterday","asOf":"2026-12-30T00:00:00Z","facts":{"guardrail.updated_at_observed":"2026-12-29T00:00:00Z"},"expect":"PASS"},
+    {"name":"The tenant allows a year","asOf":"2026-12-30T00:00:00Z","parameters":{"maximumReviewAgeSeconds":31536000},"facts":{"guardrail.updated_at_observed":"2026-09-30T00:00:00Z"},"expect":"PASS"},
+    {"name":"The date was not read","asOf":"2026-12-30T00:00:00Z","facts":{},"expect":"NO_DECISION"}
+  ]
+}

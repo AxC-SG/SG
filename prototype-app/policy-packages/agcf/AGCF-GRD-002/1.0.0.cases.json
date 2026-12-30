@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"There are no content filters","facts":{"guardrail.content_filter_count_configured":0},"expect":"FAIL"},
+    {"name":"There is one content filter","facts":{"guardrail.content_filter_count_configured":1},"expect":"PASS"},
+    {"name":"The filters were not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

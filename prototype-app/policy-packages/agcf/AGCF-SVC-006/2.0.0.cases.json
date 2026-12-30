@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"The whole internet can reach the service","facts":{"network.effective_public_network_exposure":true},"expect":"FAIL"},
+    {"name":"Network rules limit who can reach the service","facts":{"network.effective_public_network_exposure":false},"expect":"PASS"},
+    {"name":"The network settings were not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

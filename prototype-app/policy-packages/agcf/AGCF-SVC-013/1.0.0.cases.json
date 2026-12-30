@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"The managed network is off","facts":{"model.azure_ml_managed_network_enabled":false},"expect":"FAIL"},
+    {"name":"The managed network is on","facts":{"model.azure_ml_managed_network_enabled":true},"expect":"PASS"},
+    {"name":"The managed network was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"The cloud provider manages the key","facts":{"data.store_customer_managed_key_configured":false},"expect":"FAIL"},
+    {"name":"The customer manages the key","facts":{"data.store_customer_managed_key_configured":true},"expect":"PASS"},
+    {"name":"The encryption setting was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

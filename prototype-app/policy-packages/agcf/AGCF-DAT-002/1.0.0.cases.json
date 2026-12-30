@@ -1,0 +1,9 @@
+{
+  "cases": [
+    {"name":"The public can read the bucket","facts":{"data.s3_effective_public_access":true},"expect":"FAIL"},
+    {"name":"The bucket is not public","facts":{"data.s3_effective_public_access":false},"expect":"PASS"},
+    {"name":"A public bucket with no sensitive data is still reported","facts":{"data.s3_effective_public_access":true,"data.source_sensitivity":"NO_SENSITIVE_SIGNAL"},"expect":"FAIL"},
+    {"name":"A public bucket with sensitive data is reported by AGCF-DAT-004","facts":{"data.s3_effective_public_access":true,"data.source_sensitivity":"SENSITIVE_CONFIRMED"},"expect":"NOT_APPLICABLE"},
+    {"name":"Public access was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

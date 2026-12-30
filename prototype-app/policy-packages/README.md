@@ -24,7 +24,15 @@ A platform owner can pause a live policy for every tenant at once, without a dep
 ] }
 ```
 
-A case may also set `parameters`. `AiPolicyCasesTest` runs every case through the real predicate engine, and the catalog check refuses to release a version without at least one `FAIL`, one `PASS` and one `NO_DECISION` case. The case runner covers policies that read one resource's own facts. A policy that follows relationships (attack paths, `requiredRelationships`, `onlyWhenUsersReach`) is refused by the runner, so it cannot be released until its cases can be run; test it with a Postgres integration test.
+A case may also set:
+
+- `parameters`: the tenant's settings. Write a list the way the settings page saves it: `"one, two"`.
+- `nativeKind`: the kind of resource. A policy that covers several kinds needs it when it has `coveredBy` or a per-kind `onlyWithFact`.
+- `asOf`: the time of the check, for a policy that compares dates.
+
+`expect` may also be `NOT_APPLICABLE`: the resource is outside the policy, or another policy already reports the problem (the runner assumes that policy is on). A fact the policy does not read, or a value of the wrong type, fails the test, so a misspelled name cannot pass as "not collected".
+
+`AiPolicyCasesTest` runs every case through the real predicate engine, and the catalog check refuses to release a version without at least one `FAIL`, one `PASS` and one `NO_DECISION` case. The case runner covers policies that read one resource's own facts. A policy that follows relationships (attack paths, `requiredRelationships`, `onlyWhenUsersReach`) is refused by the runner, so it cannot be released until its cases can be run; test it with a Postgres integration test.
 
 ## What the build checks
 

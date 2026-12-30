@@ -1,0 +1,9 @@
+{
+  "cases": [
+    {"name":"The guardrail has failed","facts":{"resource.state_observed":"FAILED"},"expect":"FAIL"},
+    {"name":"The guardrail is ready","facts":{"resource.state_observed":"READY"},"expect":"PASS"},
+    {"name":"The guardrail is being updated","facts":{"resource.state_observed":"UPDATING"},"expect":"PASS"},
+    {"name":"AWS returned a state this policy does not know","facts":{"resource.state_observed":"NEWSTATE"},"expect":"NO_DECISION"},
+    {"name":"The state was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

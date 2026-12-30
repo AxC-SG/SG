@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"No shared private link is approved","facts":{"search.outbound_shared_private_link_configured":false},"expect":"FAIL"},
+    {"name":"A shared private link is approved","facts":{"search.outbound_shared_private_link_configured":true},"expect":"PASS"},
+    {"name":"The private links were not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

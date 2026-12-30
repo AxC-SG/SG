@@ -1,0 +1,11 @@
+{
+  "cases": [
+    {"name":"A public-access block is off but the bucket is not public","nativeKind":"AWS_S3_BUCKET","facts":{"data.public_access_allowed_configured":true,"data.s3_effective_public_access":false},"expect":"FAIL"},
+    {"name":"Every public-access block is on","nativeKind":"AWS_S3_BUCKET","facts":{"data.public_access_allowed_configured":false,"data.s3_effective_public_access":false},"expect":"PASS"},
+    {"name":"A bucket that is already public is reported by AGCF-DAT-002","nativeKind":"AWS_S3_BUCKET","facts":{"data.public_access_allowed_configured":true,"data.s3_effective_public_access":true},"expect":"NOT_APPLICABLE"},
+    {"name":"A public bucket with sensitive data is reported by AGCF-DAT-004","nativeKind":"AWS_S3_BUCKET","facts":{"data.public_access_allowed_configured":true,"data.s3_effective_public_access":true,"data.source_sensitivity":"SENSITIVE_CONFIRMED"},"expect":"NOT_APPLICABLE"},
+    {"name":"The storage account allows public blobs","nativeKind":"AZURE_STORAGE_ACCOUNTS","facts":{"data.public_access_allowed_configured":true},"expect":"FAIL"},
+    {"name":"The storage account does not allow public blobs","nativeKind":"AZURE_STORAGE_ACCOUNTS","facts":{"data.public_access_allowed_configured":false},"expect":"PASS"},
+    {"name":"The setting was not read","nativeKind":"AZURE_STORAGE_ACCOUNTS","facts":{},"expect":"NO_DECISION"}
+  ]
+}

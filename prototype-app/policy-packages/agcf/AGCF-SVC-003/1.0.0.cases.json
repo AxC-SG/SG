@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"Model activity is not logged","facts":{"logging.model_activity_enabled_configured":false},"expect":"FAIL"},
+    {"name":"Model activity is logged","facts":{"logging.model_activity_enabled_configured":true},"expect":"PASS"},
+    {"name":"The log setting was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

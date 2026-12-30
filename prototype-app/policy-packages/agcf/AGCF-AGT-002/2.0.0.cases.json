@@ -1,0 +1,9 @@
+{
+  "cases": [
+    {"name":"The function URL needs no login","facts":{"compute.lambda_url_auth_type_configured":"NONE"},"expect":"FAIL"},
+    {"name":"The function URL needs an IAM login","facts":{"compute.lambda_url_auth_type_configured":"AWS_IAM"},"expect":"PASS"},
+    {"name":"The function has no URL","facts":{"compute.lambda_url_auth_type_configured":"ABSENT"},"expect":"PASS"},
+    {"name":"AWS returned a login type this policy does not know","facts":{"compute.lambda_url_auth_type_configured":"NEW_TYPE"},"expect":"NO_DECISION"},
+    {"name":"The function URL was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

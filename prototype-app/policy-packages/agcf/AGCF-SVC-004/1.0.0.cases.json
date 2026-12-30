@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"The log setting names no destination","facts":{"logging.diagnostic_destination_configured":false},"expect":"FAIL"},
+    {"name":"The log setting names a destination","facts":{"logging.diagnostic_destination_configured":true},"expect":"PASS"},
+    {"name":"The log setting was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

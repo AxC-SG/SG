@@ -1,0 +1,8 @@
+{
+  "cases": [
+    {"name":"The identity can assign roles","facts":{"identity.ai_runtime_role":true,"identity.can_elevate_access":true},"expect":"FAIL"},
+    {"name":"The identity cannot raise its access","facts":{"identity.ai_runtime_role":true,"identity.can_elevate_access":false},"expect":"PASS"},
+    {"name":"An identity that no AI resource runs as","facts":{"identity.can_elevate_access":true},"expect":"NOT_APPLICABLE"},
+    {"name":"The roles of the identity were not read","facts":{"identity.ai_runtime_role":true},"expect":"NO_DECISION"}
+  ]
+}

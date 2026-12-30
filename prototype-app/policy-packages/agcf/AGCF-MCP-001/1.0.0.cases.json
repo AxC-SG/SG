@@ -1,0 +1,9 @@
+{
+  "cases": [
+    {"name":"The gateway needs no login","facts":{"mcp.inbound_auth_type":"NONE"},"expect":"FAIL"},
+    {"name":"The gateway needs an IAM login","facts":{"mcp.inbound_auth_type":"AWS_IAM"},"expect":"PASS"},
+    {"name":"The gateway needs a token","facts":{"mcp.inbound_auth_type":"CUSTOM_JWT"},"expect":"PASS"},
+    {"name":"AWS returned a login type this policy does not know","facts":{"mcp.inbound_auth_type":"NEW_TYPE"},"expect":"NO_DECISION"},
+    {"name":"The login type was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "cases": [
+    {"name":"The resource has failed","facts":{"resource.state_observed":"FAILED"},"expect":"FAIL"},
+    {"name":"Azure setup was canceled","facts":{"resource.state_observed":"CANCELED"},"expect":"FAIL"},
+    {"name":"A gateway target could not be updated","facts":{"resource.state_observed":"UPDATE_UNSUCCESSFUL"},"expect":"FAIL"},
+    {"name":"A gateway target could not be synchronized","facts":{"resource.state_observed":"SYNCHRONIZE_UNSUCCESSFUL"},"expect":"FAIL"},
+    {"name":"A data source could not be deleted","facts":{"resource.state_observed":"DELETE_UNSUCCESSFUL"},"expect":"FAIL"},
+    {"name":"A SageMaker endpoint is out of service","facts":{"resource.state_observed":"OUTOFSERVICE"},"expect":"FAIL"},
+    {"name":"A SageMaker endpoint could not be rolled back","facts":{"resource.state_observed":"UPDATEROLLBACKFAILED"},"expect":"FAIL"},
+    {"name":"A runtime could not be created","facts":{"resource.state_observed":"CREATE_FAILED"},"expect":"FAIL"},
+    {"name":"A runtime could not be updated","facts":{"resource.state_observed":"UPDATE_FAILED"},"expect":"FAIL"},
+    {"name":"A SageMaker space could not be deleted","facts":{"resource.state_observed":"DELETE_FAILED"},"expect":"FAIL"},
+    {"name":"The resource is active","facts":{"resource.state_observed":"ACTIVE"},"expect":"PASS"},
+    {"name":"Azure setup succeeded","facts":{"resource.state_observed":"SUCCEEDED"},"expect":"PASS"},
+    {"name":"A SageMaker endpoint is in service","facts":{"resource.state_observed":"INSERVICE"},"expect":"PASS"},
+    {"name":"The resource is being updated","facts":{"resource.state_observed":"UPDATING"},"expect":"PASS"},
+    {"name":"A job was stopped on purpose","facts":{"resource.state_observed":"STOPPED"},"expect":"PASS"},
+    {"name":"An agent that is not prepared has not failed","facts":{"resource.state_observed":"NOT_PREPARED"},"expect":"PASS"},
+    {"name":"The provider returned a state this policy does not know","facts":{"resource.state_observed":"NEWSTATE"},"expect":"NO_DECISION"},
+    {"name":"The state was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

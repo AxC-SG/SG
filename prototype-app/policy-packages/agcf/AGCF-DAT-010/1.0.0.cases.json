@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"A network policy allows the public network","facts":{"data.vector_store_public_network_access":true},"expect":"FAIL"},
+    {"name":"No network policy allows the public network","facts":{"data.vector_store_public_network_access":false},"expect":"PASS"},
+    {"name":"The network policies were not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}
