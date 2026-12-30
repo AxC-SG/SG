@@ -80,7 +80,7 @@ export const BLOCKER_LABELS: Record<string, string> = {
   LIBRARY_UPGRADE_NEEDED: 'Library upgrade needed',
   LIBRARY_VERSION_UNKNOWN: 'Library version unknown',
   UNASSESSED_CRYPTO_LIBRARY: 'Unassessed cryptographic library',
-  LIBRARY_FUNCTION_NOT_SUPPORTED: 'Library support missing for a use',
+  LIBRARY_FUNCTION_NOT_SUPPORTED: 'Library support not confirmed for a use',
   STALE_EVIDENCE: 'Stale evidence',
   UNKNOWN_CRYPTO_CLASSIFICATIONS: 'Unknown crypto classifications',
   EMPTY_CRYPTO_EVIDENCE: 'Empty crypto evidence',

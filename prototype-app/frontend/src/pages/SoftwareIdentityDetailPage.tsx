@@ -707,8 +707,8 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
             ['Total CVEs', detail.openVulnerabilityCount, 'vulnerabilities'],
             ['EOL Releases', detail.versions.filter(version => version.isEol).length, 'assets'],
           ] as const).map(([label, value, tab]) => (
-            <button key={label} type="button" className="panel software-component-stat" aria-label={`${value.toLocaleString()} ${label}`} onClick={() => setActiveTab(tab)}>
-              <strong>{value.toLocaleString()}</strong><span className="panel-caption">{label}</span>
+            <button key={label} type="button" className="panel software-component-stat" onClick={() => setActiveTab(tab)}>
+              <strong>{value.toLocaleString()}</strong>{' '}<span className="panel-caption">{label}</span>
             </button>
           ))}
         </div>
@@ -776,10 +776,10 @@ export function SoftwareIdentityDetailPage({ softwareIdentityId }: Props) {
           ) : <Panel title={tabLabel}>
             {activeTab === 'assets' ? (
               <>
-                <h5>Version breakdown</h5>
+                <h4>Version breakdown</h4>
                 <TableOrEmpty rows={versionRows} columns={VERSION_COLUMNS} storageKey={`software-identity-versions:v3:${softwareIdentityId}`} empty="No versions are currently associated with this software identity." />
                 <div ref={assetListRef}>
-                <h5>Installed assets</h5>
+                <h4>Installed assets</h4>
                 <div className="button-row" style={{ flexWrap: 'wrap', marginBottom: 12 }}>
                   <label>Version <select aria-label="Filter assets by version" value={assetVersion} onChange={event => setAssetFilter({ identity: softwareIdentityId, version: event.target.value, search: assetSearch })}>
                     <option value="">All versions</option>
@@ -1174,7 +1174,7 @@ function KVRow({ label, children }: { label: string; children: React.ReactNode }
 function Panel({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="panel software-component-panel">
-      <h4>{title}</h4>
+      <h3>{title}</h3>
       <div>{children}</div>
     </div>
   );

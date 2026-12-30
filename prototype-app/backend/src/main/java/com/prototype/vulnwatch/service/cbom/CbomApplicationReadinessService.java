@@ -582,8 +582,8 @@ public class CbomApplicationReadinessService {
                 + assets(ke) + alternativeText(keAlternative)));
         if (signature > 0) blockers.add(new Blocker("VULNERABLE_SIGNATURE", signature + " quantum-vulnerable signature "
                 + assets(signature) + alternativeText(signatureAlternative)));
-        libraryGap(allLibraries, false, ke > 0 || keAlternative).ifPresent(blockers::add);
-        libraryGap(allLibraries, true, signature > 0 || signatureAlternative).ifPresent(blockers::add);
+        libraryGap(allLibraries, false, ke > 0 || keAlternative, ke > 0).ifPresent(blockers::add);
+        libraryGap(allLibraries, true, signature > 0 || signatureAlternative, signature > 0).ifPresent(blockers::add);
         if (weak > 0) blockers.add(new Blocker("WEAK_ALGORITHM", weak + " classically weak " + assets(weak) + " to replace now."));
 
         State state;
@@ -656,15 +656,18 @@ public class CbomApplicationReadinessService {
 
     /**
      * A function the application uses that none of its otherwise ready libraries is known to support. A library the
-     * CBOM ties to this function has already been judged for it in its own status.
+     * CBOM ties to this function has already been judged for it in its own status. Support the catalog has no answer on
+     * holds back an application that would otherwise be ready, but adds nothing where the function is already vulnerable.
      */
-    private static java.util.Optional<Blocker> libraryGap(List<CryptoLibraryCatalogService.Assessment> libraries, boolean signing, boolean used) {
+    private static java.util.Optional<Blocker> libraryGap(List<CryptoLibraryCatalogService.Assessment> libraries, boolean signing, boolean used,
+                                                          boolean vulnerable) {
         if (!used) return java.util.Optional.empty();
         List<String> reasons = new ArrayList<>();
         for (CryptoLibraryCatalogService.Assessment library : libraries) {
             var function = signing ? library.signature() : library.keyEstablishment();
             if (function == null) continue;
             if (function.status() == CryptoLibraryCatalogService.LibraryStatus.OK) return java.util.Optional.empty();
+            if (vulnerable && function.status() == CryptoLibraryCatalogService.LibraryStatus.UNKNOWN) continue;
             if (library.status() == CryptoLibraryCatalogService.LibraryStatus.OK && !library.usedFor().contains(signing ? "SIGNATURE" : "KEY_ESTABLISHMENT")) reasons.add(function.reason());
         }
         return reasons.isEmpty() ? java.util.Optional.empty() : java.util.Optional.of(new Blocker("LIBRARY_FUNCTION_NOT_SUPPORTED",

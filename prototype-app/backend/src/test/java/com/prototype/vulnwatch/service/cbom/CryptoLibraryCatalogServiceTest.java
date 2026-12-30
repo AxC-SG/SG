@@ -271,6 +271,25 @@ class CryptoLibraryCatalogServiceTest {
     }
 
     @Test
+    void slhDsaIsJudgedByItsOwnFirstVersion() {
+        Entry later = new Entry("lib", "Lib", "maven", "acme/lib", null, null, VersionScheme.SEMVER, "1.0", "1.0", "1.2", null, true,
+                "https://example.test/lib", LocalDate.of(2026, 12, 20), 1, null);
+        assertThat(used(later, "1.1", use(SIGN, "ML-DSA-65")).status()).isEqualTo(LibraryStatus.OK);
+        assertThat(used(later, "1.1", use(SIGN, "ML-DSA-65"), use(SIGN, "SLH-DSA-SHA2-128s")).status()).isEqualTo(LibraryStatus.UPGRADE_NEEDED);
+        assertThat(used(later, "1.2", use(SIGN, "SLH-DSA-SHA2-128s")).status()).isEqualTo(LibraryStatus.OK);
+        assertThat(used(library("1.0", "1.0", null), "1.0", use(SIGN, "SLH-DSA-SHA2-128s")).status()).isEqualTo(LibraryStatus.UNKNOWN);
+    }
+
+    @Test
+    void aLibraryWithoutKeyExchangeIsJudgedOnItsSignatures() {
+        var signer = can(CryptoLibraryCatalogService.FunctionSupport.NOT_APPLICABLE, CryptoLibraryCatalogService.FunctionSupport.SUPPORTED, null,
+                null, ConditionStatus.NOT_APPLICABLE, null);
+        assertThat(used(library(null, "1.0", signer), "1.0").status()).isEqualTo(LibraryStatus.OK);
+        assertThat(used(library(null, "1.0", signer), "0.9").status()).isEqualTo(LibraryStatus.UPGRADE_NEEDED);
+        assertThat(used(library(null, "1.0", signer), "1.0", use(KEY, "ML-KEM-768")).status()).isEqualTo(LibraryStatus.UNKNOWN);
+    }
+
+    @Test
     void capabilitiesMustAgreeWithTheVersionsAndTheirCondition() {
         var supported = CryptoLibraryCatalogService.FunctionSupport.SUPPORTED;
         var unknown = CryptoLibraryCatalogService.FunctionSupport.UNKNOWN;

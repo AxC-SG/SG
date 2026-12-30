@@ -21,7 +21,7 @@ export function CampaignLinkedFindings({ campaignId }: { campaignId: string }) {
   const open = rows.filter((row) => row.outcome === 'OPEN' || row.outcome === 'REOPENED').length;
   return (
     <section className="panel campaign-linked-findings" aria-labelledby="campaign-linked-findings">
-      <h3 id="campaign-linked-findings">Linked findings ({rows.length}{query.data?.nextCursor ? '+' : ''}, {open} open)</h3>
+      <h2 id="campaign-linked-findings">Linked findings ({rows.length}{query.data?.nextCursor ? '+' : ''}, {open} open)</h2>
       <div className="table-scroll">
         <table className="data-table">
           <thead><tr><th>Finding</th><th>Kind</th><th>Severity</th><th>Outcome</th><th>Owner</th><th>Due</th></tr></thead>

@@ -1155,3 +1155,13 @@ html[data-ui='2'] .ui2-experience-family .vuln-repo-dashboard-primary-action {
   text-align: left;
   text-decoration: none;
 }
+
+/* Linked findings sits above the campaign hero, so its heading is an h2 (axe heading-order);
+   keep the size and weight of the panel h3 it replaced. */
+html[data-ui='2'] .ui2-experience-family .campaign-linked-findings > h2 {
+  margin: 0;
+  color: var(--dp-text);
+  font-family: var(--dp-font);
+  font-size: 1.17em;
+  font-weight: 600;
+}
