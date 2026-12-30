@@ -141,12 +141,13 @@ jobs:
         run: bash .github/scripts/run-secret-scan.sh
       - name: Retain redacted secret scan report
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gitleaks-${{ github.run_id }}
           path: ${{ runner.temp }}/gitleaks.sarif
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
 
   frontend:
     needs: changes
@@ -192,56 +193,18 @@ jobs:
           path: prototype-app/frontend/candidate/
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          retention-days: 3
 
       - name: Retain frontend verification reports
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: frontend-${{ github.run_id }}
           path: |
             prototype-app/frontend/coverage
           if-no-files-found: warn
-          retention-days: 14
-
-  # Fixture-backed user journeys for UI 2. Route and accessibility sweeps run
-  # nightly in frontend-e2e-sweep.yml. The image tag must equal the pinned
-  # @playwright/test version; check-playwright-image.mjs fails the job otherwise.
-  frontend-e2e:
-    needs: changes
-    if: needs.changes.outputs.frontend == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    container:
-      image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
-    env:
-      E2E_PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.66.1-noble
-      E2E_JOURNEY_WORKERS: 2
-      E2E_VERSIONS: ui2
-    defaults:
-      run:
-        working-directory: prototype-app/frontend
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: prototype-app/frontend/package-lock.json
-      - run: npm ci
-      - run: node e2e/check-playwright-image.mjs
-      - run: npm run e2e:build
-      - run: npm run e2e:journeys
-      - name: Retain e2e results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: frontend-e2e-${{ github.run_id }}
-          path: prototype-app/frontend/e2e/.results
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 14
-
+          retention-days: 3
 
   backend:
     needs: changes
@@ -264,6 +227,7 @@ jobs:
 
       - name: Retain backend verification reports
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backend-${{ github.run_id }}
@@ -272,17 +236,23 @@ jobs:
             prototype-app/backend/target/site/jacoco
             prototype-app/backend/target/spotbugs*
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 3
 
   backend-postgres:
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
-    # The suite took about 33 minutes on main in December 2026, and the same commit has measured 1.3-1.9x slower on
-    # some runners.
-    timeout-minutes: 60
+    # Four jobs share the suite, each with its own runner and PostgreSQL; postgres_shards.py assigns the classes. One
+    # job took 28-49 minutes in December 2026. Private repositories get runners with half the CPUs, so the limit
+    # leaves room for that.
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       APP_PLATFORM_OWNER_BOOTSTRAP_ENABLED: "false"
+      SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
     services:
       postgres:
         image: postgres:16@sha256:d4d4f1579fcfba19c2257326f6a93f4bcf677a430619f084ced704e18eb428ce
@@ -307,23 +277,29 @@ jobs:
           distribution: temurin
           java-version: 25
           cache: maven
+      - name: Select this job's test classes
+        run: |
+          classes=$(python3 ../../.github/scripts/postgres_shards.py . "$SHARD")
+          echo "IT_CLASSES=$classes" >> "$GITHUB_ENV"
       - run: >-
           mvn -q -Pci-postgres-it
           -Dpostgres.test.username=postgres
           -Dpostgres.test.password=postgres
+          -Dit.test="$IT_CLASSES"
           verify
       - name: Verify integration tests executed without skips
-        run: python3 ../../.github/scripts/verify-maven-reports.py postgres .
+        run: python3 ../../.github/scripts/verify-maven-reports.py postgres . --shard "$SHARD"
 
       - name: Retain backend-postgres verification reports
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: backend-postgres-${{ github.run_id }}
+          name: backend-postgres-${{ github.run_id }}-${{ matrix.shard }}
           path: |
             prototype-app/backend/target/failsafe-reports
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 3
 
   # Trivy filesystem scan and the ECS image: build, inspect, scan and, on main,
   # the archive that the publish job releases.
@@ -345,7 +321,7 @@ jobs:
   required:
     name: Quality gate
     if: always()
-    needs: [changes, static, secrets, terraform, frontend, frontend-e2e, backend, backend-postgres, security, semgrep, performance]
+    needs: [changes, static, secrets, terraform, frontend, backend, backend-postgres, security, semgrep, performance]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

@@ -2,20 +2,10 @@
 """Check execution evidence, including missing classes and unexpected skips."""
 import argparse
 from pathlib import Path
-import re
 import sys
 import xml.etree.ElementTree as ET
 
-
-def expected_classes(source):
-    result = set()
-    for path in Path(source).rglob("*PostgresIntegrationTest.java"):
-        text = path.read_text()
-        package = re.search(r"package\s+([\w.]+);", text)
-        match = re.search(r"(?:^|\n)\s*(?:public\s+)?(?:final\s+)?class\s+(\w*PostgresIntegrationTest)\b", text)
-        if match and package:
-            result.add(package[1] + "." + match[1])
-    return result
+from postgres_shards import expected_classes, parse_shard, shard_classes
 
 
 def verify(reports, expected, integration=False):
@@ -47,6 +37,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["unit", "postgres"])
     parser.add_argument("backend")
+    parser.add_argument("--shard", type=parse_shard, help="<index>/<total>: expect only this shard's classes")
     args = parser.parse_args()
     backend = Path(args.backend)
     integration = args.mode == "postgres"
@@ -54,6 +45,10 @@ if __name__ == "__main__":
         "com.prototype.vulnwatch.migration.MigrationCatalogTest",
         "com.prototype.vulnwatch.migration.PostgresResetMigrationGuardTest",
     }
+    if args.shard:
+        if not integration:
+            parser.error("--shard applies to the postgres mode")
+        expected = shard_classes(expected, *args.shard)
     try:
         verify(backend / "target" / ("failsafe-reports" if integration else "surefire-reports"), expected, integration)
     except (ValueError, OSError, ET.ParseError) as error:

@@ -8,7 +8,6 @@ import sys
 # Job -> the change-selection output that decides whether it must run.
 SELECTED_JOBS = {
     "frontend": "frontend",
-    "frontend-e2e": "frontend",
     "backend": "backend",
     "backend-postgres": "backend",
     "terraform": "infrastructure",

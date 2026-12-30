@@ -33,6 +33,7 @@ jobs:
           prototype-app/backend/src/main/java prototype-app/frontend/src
       - name: Retain security scan reports
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: semgrep-${{ github.run_id }}
@@ -40,4 +41,4 @@ jobs:
             ${{ runner.temp }}/semgrep.json
             ${{ runner.temp }}/semgrep.sarif
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3

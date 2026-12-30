@@ -2,7 +2,7 @@ name: Publish AWS backend candidate
 
 on:
   # The main Quality run calls this once its gate passes, publishing that exact
-  # commit's image to the lab ECR before its 14-day archive expires. Publication
+  # commit's image to the lab ECR before its two-day archive expires. Publication
   # only: nothing here changes what ECS runs.
   workflow_call:
   # Manual publication of an earlier main commit, or to production.

@@ -31,6 +31,9 @@ updates:
       # this once typescript-eslint supports TypeScript 7.
       - dependency-name: typescript
         versions: [">=7.0.0"]
+      # The browser checks run in a Playwright image whose tag must equal this
+      # version (frontend-e2e.yml). Update both together, by hand.
+      - dependency-name: "@playwright/test"
   - package-ecosystem: maven
     directory: /prototype-app/backend
     schedule:

@@ -1,7 +1,7 @@
 name: Performance Governance
 
 # quality.yml calls this on main pushes only, so a regression blocks that
-# commit's publication; pull requests do not run it. The nightly schedule and
+# commit's publication; pull requests do not run it. The weekly schedule and
 # manual dispatch use the same job. No workflow-level concurrency (see
 # trivy.yml).
 on:
@@ -17,7 +17,7 @@ on:
         required: false
         default: "3"
   schedule:
-    - cron: "15 5 * * *"
+    - cron: "15 5 * * 1"
 
 permissions:
   contents: read
@@ -84,11 +84,12 @@ jobs:
 
       - name: Upload performance governance artifacts
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: performance-governance-${{ github.run_id }}
           path: ${{ runner.temp }}/performance-governance
-          retention-days: 14
+          retention-days: 3
 
   # Pull-request CI runs these classes with a loose ceiling (CveCoverageSeed.budgetMs) because shared runners vary in
   # speed. This job gates the real ownership latency budget, with the same Postgres service and Maven profile as the
