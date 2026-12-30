@@ -36,20 +36,27 @@ final class FirstCustomerQualificationMetrics implements AutoCloseable {
     }
 
     static DatabaseConfig provision(String key) {
-        return database(key, false);
+        requireDisposableServer();
+        return LocalPostgresTestDatabase.provision(key);
     }
 
     static DatabaseConfig database(String key, boolean resume) {
-        String admin = System.getProperty("postgres.test.admin-url", "");
-        if (!admin.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/postgres") || admin.contains(":5432/")) {
-            throw new IllegalStateException("Use an explicit disposable PostgreSQL 16 loopback port");
-        }
+        String admin = requireDisposableServer();
         if (resume) {
             return new DatabaseConfig(admin.replaceFirst("/postgres$", "/" + LocalPostgresTestDatabase.databaseName(key)),
                     System.getProperty("postgres.test.username", System.getProperty("user.name")),
                     System.getProperty("postgres.test.password", ""));
         }
-        return LocalPostgresTestDatabase.provision(key);
+        // Kept after the run: a later run with resume continues on it.
+        return LocalPostgresTestDatabase.provisionAndKeep(key);
+    }
+
+    private static String requireDisposableServer() {
+        String admin = System.getProperty("postgres.test.admin-url", "");
+        if (!admin.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/postgres") || admin.contains(":5432/")) {
+            throw new IllegalStateException("Use an explicit disposable PostgreSQL 16 loopback port");
+        }
+        return admin;
     }
 
     private void sample() {
