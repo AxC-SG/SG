@@ -42,7 +42,7 @@ try {
   const browserErrors = [];
   page.on('pageerror', error => browserErrors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') browserErrors.push(message.text()); });
-  await page.goto(`${base}/inventory/bom-components`, { waitUntil: 'networkidle' });
+  await page.goto(`${base}/inventory/bom-components?tab=components`, { waitUntil: 'networkidle' });
   await page.getByRole('button', { name: 'acorn', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Version filter', exact: true })).toHaveValue('');
   await expect(page.getByRole('region', { name: 'Component details', exact: true }).getByText('8.16.0, 8.19.0')).toBeVisible();

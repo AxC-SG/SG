@@ -8,7 +8,7 @@ try {
  const item=(id,changes={})=>({componentId:id,packageName:id,version:'1.0',purl:`pkg:npm/${id}@1.0`,ecosystem:'npm',license:'MIT',assetId:'app',assetName:'Kanra',bomTypes:['SBOM'],bomEvidenceState:'SUPPORTED',isEol:false,eolDate:null,criticalCveCount:0,highCveCount:0,mediumCveCount:0,lowCveCount:0,totalCveCount:0,correlationState:'NO_MATCH',riskLevel:'NONE',findingCount:0,criticalFindingCount:0,highFindingCount:0,directDependencyKeys:[],...changes});
  await context.route('**/api/bom/components?*',route=>route.fulfill({json:[item('selected-package',{isEol:true,eolDate:'2025-01-01'}),item('ruled-out-package',{correlationState:'NOT_APPLICABLE',bomEvidenceState:'CONFLICTING',eolDate:'2028-01-01'}),item('pending-package',{correlationState:'NOT_EVALUATED',bomEvidenceState:null})]}));
  const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto((process.env.E2E_BASE_URL??'http://127.0.0.1:5173')+'/inventory/bom-components',{waitUntil:'networkidle'});
+ await page.goto((process.env.E2E_BASE_URL??'http://127.0.0.1:5173')+'/inventory/bom-components?tab=components',{waitUntil:'networkidle'});
  await expect(page.getByRole('button',{name:'selected-package',exact:true})).toBeVisible();
  await expect(page.locator('.inventory-component-stats > .panel')).toHaveCount(4);
  for(const label of ['BOM-mapped Components','AI/ML Libraries','Crypto Libraries','Show package intelligence']) await expect(page.getByText(label,{exact:true})).toHaveCount(0);

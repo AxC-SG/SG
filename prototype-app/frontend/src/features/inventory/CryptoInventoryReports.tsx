@@ -22,10 +22,10 @@ export function CryptoInventoryReports({ applicationId, view, onViewChange, onCo
   applicationId?: string; view: CryptoReportsView; onViewChange: (view: CryptoReportsView) => void;
   onComponent: (id: string) => void; onApplication: (id: string) => void;
 }) {
-  const { expanded, selected } = view;
+  const { selected } = view;
   // One application makes "how many applications" meaningless, so its page counts declarations.
   const basis: ReportBasis = applicationId ? 'declarations' : view.basis;
-  const query = useQuery({ queryKey: ['crypto-inventory-reports', applicationId], queryFn: () => api.getCryptoInventoryReports(applicationId), enabled: expanded, staleTime: 60_000 });
+  const query = useQuery({ queryKey: ['crypto-inventory-reports', applicationId], queryFn: () => api.getCryptoInventoryReports(applicationId), staleTime: 60_000 });
   const data = query.data;
   const cards = React.useMemo(() => data ? buildReportCards(data, basis, Boolean(applicationId)) : [], [data, basis, applicationId]);
   const assets = React.useMemo(() => data ? assetSummary(data) : [], [data]);
@@ -50,12 +50,11 @@ export function CryptoInventoryReports({ applicationId, view, onViewChange, onCo
         <h3>Cryptography reports</h3>
         <span className="panel-caption">Quantum risk, readiness, keys, certificates and evidence gaps from active CBOMs</span>
       </div>
-      <button type="button" className="btn btn-secondary" aria-expanded={expanded} onClick={() => onViewChange({ ...view, expanded: !expanded })}>{expanded ? 'Hide reports' : 'Show reports'}</button>
     </div>
-    {expanded && query.isPending && <p role="status" className="panel-caption">Loading cryptography reports…</p>}
-    {expanded && query.isError && !data && <AsyncSection state="error" errorMessage="Reports could not be loaded." onRetry={() => void query.refetch()}
+    {query.isPending && <p role="status" className="panel-caption">Loading cryptography reports…</p>}
+    {query.isError && !data && <AsyncSection state="error" errorMessage="Reports could not be loaded." onRetry={() => void query.refetch()}
       retryLabel="Retry reports" retrying={query.isFetching} />}
-    {expanded && data && <>
+    {data && <>
       <div className="crypto-reports-toolbar">
         <div className="crypto-reports-assets" role="group" aria-label="Declared assets">
           {assets.map(asset => <button type="button" key={asset.type} className="btn btn-secondary btn-sm"

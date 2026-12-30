@@ -890,6 +890,24 @@ const endpointAiToolMachines = [
 ];
 
 /** Returns { status, json } for an Inventory/lifecycle request, or undefined when outside the family. */
+/** Declarations behind the Cryptography reports on the BOM Components Reports tab. */
+function cryptoInventoryReports() {
+  const applications = [
+    { id: 'app-checkout', name: 'checkout-service', state: 'QUANTUM_VULNERABLE', confidence: 62, library_status: 'UPGRADE_NEEDED', blocker_count: 3, assessed_at: iso(0) },
+    { id: 'app-billing', name: 'billing-api', state: 'PQC_READY', confidence: 88, library_status: 'OK', blocker_count: 0, assessed_at: iso(0) },
+    { id: 'app-portal', name: 'customer-portal', state: 'NOT_ASSESSED' },
+  ];
+  const declare = (id, app, name, overrides) => ({ id, application_id: applications[app].id, application: applications[app].name, name,
+    asset_type: 'ALGORITHM', source_locations: '[{"path":"src/crypto"}]', source_document: `${applications[app].name}.cdx.json`, ...overrides });
+  return { generatedAt: iso(0), applications, components: [
+    declare('crypto-rsa', 0, 'RSA-2048', { algorithm_family: 'RSA', quantum_class: 'QUANTUM_VULNERABLE', crypto_function_class: 'SIGNATURE' }),
+    declare('crypto-md5', 0, 'MD5', { algorithm_family: 'MD5', quantum_class: 'CLASSICALLY_WEAK', crypto_function_class: 'HASH_MAC' }),
+    declare('crypto-mlkem', 1, 'ML-KEM-768', { algorithm_family: 'ML-KEM', quantum_class: 'PQC', crypto_function_class: 'KEY_ESTABLISHMENT' }),
+    declare('crypto-key', 0, 'signing-key', { asset_type: 'RELATED_CRYPTO_MATERIAL', component_type: 'private-key', algorithm_family: 'RSA', key_strength: '2048 bits', quantum_class: 'QUANTUM_VULNERABLE' }),
+    declare('crypto-cert', 1, 'billing-tls', { asset_type: 'CERTIFICATE', not_after: '2026-01-31', quantum_class: 'QUANTUM_VULNERABLE' }),
+  ] };
+}
+
 export function inventoryFixtureFor(rawUrl, method = 'GET') {
   const url = new URL(rawUrl);
   const path = url.pathname.replace(/^\/api/, '');
@@ -1001,6 +1019,11 @@ export function inventoryFixtureFor(rawUrl, method = 'GET') {
   }
 
   if (path === '/bom/application-risk') return ok(applicationRisk());
+  if (path === '/bom/components/summary') {
+    const applicationId = params.get('applicationId');
+    return ok(bomComponents().filter((component) => !applicationId || component.assetId === applicationId));
+  }
+  if (path === '/bom/cbom/inventory-reports') return ok(cryptoInventoryReports());
   if (path === '/bom/components') {
     const size = Number(params.get('size') ?? 2000);
     const page = Number(params.get('page') ?? 0);
