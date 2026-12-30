@@ -2987,8 +2987,8 @@ export const api = {
     request<CryptoLibraryOverrides>('/bom/cbom/library-overrides', { method: 'PUT', body: JSON.stringify(payload) }),
   getCryptoLibraryCatalog: () => request<CryptoLibraryCatalogEntry[]>('/crypto-library-catalog'),
   listPlatformCbomRules: () => request<PlatformCbomRule[]>('/platform/cbom/rules'),
-  setPlatformCbomRulePaused: (ruleId: string, paused: boolean, reason: string) => request<PlatformCbomRule>(
-    `/platform/cbom/rules/${encodeURIComponent(ruleId)}/${paused ? 'pause' : 'resume'}`, { method: 'POST', body: JSON.stringify({ reason }) },
+  setPlatformCbomRulesPaused: (ruleIds: string[], paused: boolean, reason: string) => request<PlatformCbomRule[]>(
+    `/platform/cbom/rules/${paused ? 'pause' : 'resume'}`, { method: 'POST', body: JSON.stringify({ ruleIds, reason }) },
   ),
   getCbomRuleConfiguration: () =>
     request<CbomRuleConfiguration>('/bom/cbom/governance/rules'),

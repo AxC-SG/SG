@@ -582,6 +582,53 @@ html[data-ui='2'] .ui2-governance-family .panel > .policy-catalog-header {
   padding: 0;
 }
 
+html[data-ui='2'] .ui2-governance-family .panel > .policy-catalog-header .panel-caption,
+html[data-ui='2'] .ui2-governance-family .platform-ai-policy-studio > .section-tab-row {
+  margin: 0;
+}
+
+/* Status widgets that filter the list: the key-indicator cards of the findings and inventory pages, one row of them. */
+html[data-ui='2'] .ui2-governance-family .policy-status-widgets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-status-widgets .fpl-kpi-card {
+  align-items: flex-start;
+  justify-items: start;
+  padding: 10px 12px;
+  text-align: left;
+  border: 0;
+  border-radius: var(--dp-radius-sm);
+  background: color-mix(in srgb, var(--kpi-color) 8%, var(--dp-surface-2));
+  box-shadow: inset 2px 0 0 var(--kpi-color);
+  cursor: pointer;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-status-widgets .fpl-kpi-card:hover {
+  background: color-mix(in srgb, var(--kpi-color) 14%, var(--dp-surface-2));
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-status-widgets .fpl-kpi-card[aria-pressed='true'] {
+  box-shadow: 0 0 0 1px var(--dp-accent), inset 2px 0 0 var(--kpi-color);
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-status-widgets .fpl-kpi-num {
+  color: var(--dp-text);
+  font-size: var(--dp-text-xl);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-status-widgets .fpl-kpi-label {
+  color: var(--dp-text-2);
+  font-size: var(--dp-text-sm);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
 /* Platform policy catalog: the header row and the actions above the list stay in view while it scrolls. */
 html[data-ui='2'] .ui2-governance-family .policy-catalog-table {
   max-height: 70vh;

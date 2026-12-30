@@ -194,7 +194,7 @@ For saved-source and standalone repository runs, `assetsIngested` counts reposit
 | GET | `/api/crypto-library-catalog` | Reference catalog (tenant roles and `PLATFORM_OWNER`) |
 | GET | `/api/platform/crypto-library-catalog` | The same catalog for `PLATFORM_OWNER`; it changes with a release, not through the API |
 | GET | `/api/platform/cbom/rules` | The rules of the live CBOM rule package and which are paused (`PLATFORM_OWNER`) |
-| POST | `/api/platform/cbom/rules/{ruleId}/pause`, `/resume` | Pause or resume a rule for every tenant; `{reason}` is required and audited (`PLATFORM_OWNER`) |
+| POST | `/api/platform/cbom/rules/pause`, `/resume` | Pause or resume one or more rules for every tenant (`{ruleIds, reason}`): all or nothing, an unknown ID is 404; the reason is required and each rule that changes is audited (`PLATFORM_OWNER`) |
 
 ### Inventory
 

@@ -5,8 +5,9 @@ import { api } from '../api/client';
 import { AsyncSection } from '../components/AsyncSection';
 import { usePageHeader } from '../app/pageHeaderState';
 import { catalogStatus, catalogStatusClass } from '../features/ai-security/catalogStatus';
-import { PolicyLastChange } from '../features/ai-security/PolicyLastChange';
-import { usePolicyPause } from '../features/ai-security/usePolicyPause';
+import { AI_POLICY_PAUSE, policyLastChange } from '../features/ai-security/policyPause';
+import { LastChange } from '../features/platform-policies/LastChange';
+import { usePauseForAllTenants } from '../features/platform-policies/usePauseForAllTenants';
 import type { AiGridCatalogPolicy } from '../features/ai-security/types';
 import { formatDate, formatLabel, severityClassName } from '../features/cve-workbench/formatting';
 
@@ -40,7 +41,7 @@ export function PlatformAiPolicyDetailPage({ policyId }: { policyId: string }) {
   const location = useLocation();
   // The catalog passes its own address, so Back keeps the filters.
   const returnTo = (location.state as { returnTo?: string } | null)?.returnTo ?? '/platform/ai-policies';
-  const pause = usePolicyPause();
+  const pause = usePauseForAllTenants(AI_POLICY_PAUSE);
   const [selectedVersion, setSelectedVersion] = React.useState<string | null>(null);
   const catalog = useQuery({ queryKey: ['platform-ai-grid-policies'], queryFn: api.listPlatformAiGridPolicies });
   const policy: AiGridCatalogPolicy | undefined = catalog.data?.find((item) => item.policyId === policyId);
@@ -72,6 +73,7 @@ export function PlatformAiPolicyDetailPage({ policyId }: { policyId: string }) {
     );
   }
 
+  const lastChange = policyLastChange(policy);
   const status = catalogStatus(policy);
   const definition = detail.data;
   const mappings = frameworkMappings(definition?.frameworkMappings);
@@ -91,7 +93,7 @@ export function PlatformAiPolicyDetailPage({ policyId }: { policyId: string }) {
           <div className="cvd2-panel">
             <div className="cvd-ov-left">
               <div className="cvd-ov-meta"><span className={catalogStatusClass(status)}>{formatLabel(status)}</span><span className="cvd-ov-meta-eval">· {STATUS_EXPLANATION[status]}{status === 'DRAFT' && policy.paused ? ' It is also paused, so it stays off when a release makes it live.' : ''}</span></div>
-              {policy.changeReason ? <p className="panel-caption"><PolicyLastChange policy={policy} /></p> : null}
+              {lastChange ? <p className="panel-caption"><LastChange change={lastChange} /></p> : null}
               <div className="cvd-ov-first-seen">{policy.policyId}</div>
               <h2 className="cvd-ov-cve-id">{policy.name}</h2>
               <div className="cvd-ov-badges">

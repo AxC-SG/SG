@@ -285,15 +285,25 @@ for (const theme of themes) {
   await settle(pp);
   check(tag('clear filters restores 6'), await pp.getByText('6 of 6 policies').isVisible());
 
-  check(tag('crypto rules show which are paused'), await pp.getByText('1 of 2 paused').isVisible());
-  await pp.getByRole('button', { name: 'Pause Weak cryptographic algorithm' }).click();
+  await pp.getByRole('button', { name: '1 Paused', exact: true }).click();
+  await settle(pp);
+  check(tag('status widget filters the policies'), await pp.getByText('1 of 6 policies').isVisible());
+  await pp.getByRole('button', { name: '1 Paused', exact: true }).click();
+
+  await pp.getByRole('tab', { name: 'Crypto Rules' }).click();
+  await pp.getByText('2 of 2 rules').waitFor();
+  check(tag('crypto rules have their own tab'), here(pp) === '/platform/ai-policies?tab=crypto' && (await pp.locator('.policy-catalog-row').count()) === 2, here(pp));
+  await shot(pp, tag('platform-crypto-rules'));
+  await pp.getByLabel('Select all listed rules').check();
+  await pp.getByRole('button', { name: 'Pause 1', exact: true }).click();
   const pauseRule = pp.getByRole('dialog').getByRole('button', { name: 'Pause rule' });
   check(tag('pausing a crypto rule needs a reason'), await pauseRule.isDisabled());
   await pp.getByRole('dialog').getByLabel('Reason').fill('Wrong findings');
   await pauseRule.click();
   await settle(pp);
-  const rulePauses = calls(preq, '/platform/cbom/rules/CBOM-WEAK-ALGORITHM/pause', 'POST').length;
-  check(tag('pause sends one request for the crypto rule'), rulePauses === 1, `${rulePauses} requests`);
+  const rulePauses = calls(preq, '/platform/cbom/rules/pause', 'POST');
+  check(tag('pause sends one request for the crypto rule'), rulePauses.length === 1 && body(rulePauses[0]).ruleIds.join() === 'CBOM-WEAK-ALGORITHM', rulePauses[0]?.body);
+  await pp.getByRole('tab', { name: 'AI Policy Catalog' }).click();
 
   await pp.getByLabel('Select all listed policies').check();
   check(tag('a retired policy is not selected'), await pp.getByText('5 policies selected').isVisible());
@@ -308,7 +318,7 @@ for (const theme of themes) {
   const bulkPauses = calls(preq, '/platform/ai-grid/policies/pause', 'POST');
   check(tag('bulk pause sends one request with 4 policies and the reason'), bulkPauses.length === 1 && body(bulkPauses[0]).policyIds.length === 4 && body(bulkPauses[0]).reason === 'Wrong findings', bulkPauses[0]?.body);
 
-  await pp.getByRole('button', { name: 'Critical', exact: true }).click();
+  await pp.getByLabel('Severity').selectOption('CRITICAL');
   await pp.getByRole('link', { name: 'Unrestricted agent tool permissions', exact: true }).click();
   await pp.waitForURL(new RegExp(`/platform/ai-policies/${PRIMARY_PLATFORM_POLICY_ID}`));
   check(tag('open policy navigates to platform detail'), new URL(pp.url()).pathname === `/platform/ai-policies/${PRIMARY_PLATFORM_POLICY_ID}`, here(pp));

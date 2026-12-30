@@ -358,7 +358,7 @@ Canonical ownership resolves each asset and finding to one accountable **team**.
 
 - **Ship:** CBOM rules are packages in `resources/cbom-rules/`, PQC profiles and the crypto library catalog are files in `resources/cbom-policy/`. Each has an `index.json` with version, digest, `status` (`draft`, `released`, `retired`) and release notes; a wrong digest or a release without notes stops startup. The highest released version runs for every tenant. A released file never changes: add a version.
 - **Refresh:** `CbomPolicyRefreshJob` compares `cbom_policy_state` with what is live and checks a tenant's CBOMs again only when its rules or its own profile changed; a new library catalog recomputes readiness only.
-- **Turn off:** a tenant admin switches a rule off through the rule settings (findings `RULE_OFF`, restored when it is on again); a platform owner pauses one for every tenant (`POST /api/platform/cbom/rules/{ruleId}/pause`, reason required and never shown to tenants).
+- **Turn off:** a tenant admin switches a rule off through the rule settings (findings `RULE_OFF`, restored when it is on again); a platform owner pauses one or more for every tenant (`POST /api/platform/cbom/rules/pause`, `/resume`, reason required and never shown to tenants).
 - There is no pinning, staged rollout, availability or deprecation notice. Tenant tightening of a profile always applies the stricter of the two values.
 
 ### Asset Linking (deduplication, tenant V98–V99)

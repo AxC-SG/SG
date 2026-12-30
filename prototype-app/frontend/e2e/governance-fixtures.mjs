@@ -344,7 +344,7 @@ export function governanceFixtureFor(rawUrl, method = 'GET', body = null) {
   // Platform policy catalog
   if (path === '/platform/ai-grid/policies') return ok(platformPolicies);
   if (path === '/platform/cbom/rules') return ok(platformCbomRules);
-  if (/^\/platform\/cbom\/rules\/[^/]+\/(pause|resume)$/.test(path)) return ok({});
+  if (/^\/platform\/cbom\/rules\/(pause|resume)$/.test(path)) return ok(platformCbomRules);
   const pauseMatch = path.match(/^\/platform\/ai-grid\/policies\/(pause|resume)$/);
   if (pauseMatch && method === 'POST') {
     const { policyIds, reason } = JSON.parse(body ?? '{}');
