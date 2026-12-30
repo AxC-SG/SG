@@ -353,8 +353,8 @@ public class CryptoLibraryCatalogService {
      */
     static Assessment forUse(Assessment assessment, List<Use> uses, List<Entry> catalog) {
         if (uses.isEmpty() || assessment.keyEstablishment() == null && assessment.signature() == null) return assessment;
-        String limits = catalog.stream().filter(entry -> entry.libraryKey().equals(assessment.libraryKey())).findFirst()
-                .map(entry -> entry.capabilities().parameterSets()).orElse(null);
+        Entry recorded = catalog.stream().filter(entry -> entry.libraryKey().equals(assessment.libraryKey())).findFirst().orElse(null);
+        String limits = recorded == null ? null : recorded.capabilities().parameterSets();
         FunctionAssessment worst = null;
         Set<String> functions = new java.util.TreeSet<>();
         for (Use use : uses) {
@@ -367,11 +367,28 @@ public class CryptoLibraryCatalogService {
             } else if (function.status() == LibraryStatus.OK && outside(limits, use.algorithm())) {
                 function = new FunctionAssessment(LibraryStatus.UNKNOWN, assessment.library() + " is recorded with " + limits
                         + " only; the CBOM shows " + use.algorithm() + ".", function.readyVersion());
+            } else if (signing && function.status() == LibraryStatus.OK && recorded != null && slhDsa(use.algorithm())) {
+                function = slhDsaFrom(recorded, assessment.version(), function);
             }
             if (worst == null || severity(function.status()) > severity(worst.status())) worst = function;
         }
         return new Assessment(assessment.library(), assessment.version(), worst.status(), worst.reason(), worst.readyVersion(),
                 assessment.libraryKey(), assessment.keyEstablishment(), assessment.signature(), List.copyOf(functions));
+    }
+
+    private static boolean slhDsa(String algorithm) {
+        return algorithm != null && collapse(algorithm).contains("slhdsa");
+    }
+
+    /** SLH-DSA often arrives later than ML-DSA, whose version answers for signatures in general. */
+    private static FunctionAssessment slhDsaFrom(Entry entry, String version, FunctionAssessment signatures) {
+        String ready = entry.slhDsaMinVersion();
+        if (ready == null) {
+            return new FunctionAssessment(LibraryStatus.UNKNOWN, "The catalog records no SLH-DSA for " + entry.displayName()
+                    + ", but the CBOM shows it used.", null);
+        }
+        return VersionUtil.compare(version, ready) >= 0 ? signatures : new FunctionAssessment(LibraryStatus.UPGRADE_NEEDED,
+                "Upgrade " + entry.displayName() + " from " + version + " to " + ready + " or later for SLH-DSA.", ready);
     }
 
     private static int severity(LibraryStatus status) {
@@ -457,6 +474,12 @@ public class CryptoLibraryCatalogService {
         if (entry.assessmentScope() != AssessmentScope.CONTEXT_REQUIRED) {
             Assessment assessed = assessProvider(entry, resolvedVersion).withFunctions(function(entry, false, resolvedVersion),
                     function(entry, true, resolvedVersion));
+            // A library without any key exchange is judged on its signatures alone.
+            if (entry.capabilities().keyEstablishment() == FunctionSupport.NOT_APPLICABLE && assessed.signature() != null) {
+                FunctionAssessment signing = assessed.signature();
+                return Optional.of(new Assessment(entry.displayName(), resolvedVersion, signing.status(), signing.reason(), signing.readyVersion(),
+                        entry.libraryKey()).withFunctions(null, signing));
+            }
             // A version that would do is not enough when the build condition is open.
             return Optional.of(assessed.status() != LibraryStatus.OK || entry.capabilities().conditionHolds() ? assessed
                     : assessed.with(LibraryStatus.UNKNOWN, assessed.keyEstablishment().reason()));

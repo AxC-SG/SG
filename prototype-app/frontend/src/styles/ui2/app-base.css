@@ -4922,7 +4922,7 @@ html:where([data-ui='2']),
 
 :where(html[data-ui='2']) .status-auto_closed {
   border-color: color-mix(in srgb, #7b8aa6 45%, transparent);
-  color: #7b8aa6;
+  color: var(--dp-text-2);
 }
 
 /* BLG-003/004: UNKNOWN means the engine could not determine applicability —
@@ -5305,7 +5305,7 @@ html:where([data-ui='2']),
 
 :where(html[data-ui='2']) .segmented-control-btn--active {
   background: var(--dp-accent);
-  color: #fff;
+  color: var(--dp-accent-fg);
   font-weight: 600;
 }
 :where(html[data-ui='2']) .segmented-control-btn--active.seg-applicable   { background: var(--dp-low);      }

@@ -184,7 +184,7 @@ describe('ApplicationPqcTab', () => {
     renderAs(ADMIN, <ApplicationPqcTab assetId="a-1" />);
     expect(await screen.findByText('Key exchange: AWS-LC 1.36.0 supports ML-KEM.')).toBeInTheDocument();
     expect(screen.getByText('Signatures (used here): Upgrade AWS-LC to 1.40.0.')).toBeInTheDocument();
-    expect(screen.getByText('Library support missing for a use:')).toBeInTheDocument();
+    expect(screen.getByText('Library support not confirmed for a use:')).toBeInTheDocument();
   });
 
   it('shows a vulnerable application with blockers, replacements, libraries and stale evidence, and saves the data lifetime', async () => {

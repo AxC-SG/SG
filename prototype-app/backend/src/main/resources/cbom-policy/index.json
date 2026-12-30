@@ -8,6 +8,14 @@
       "releasedAt": "2026-12-29T00:00:00Z",
       "status": "released",
       "releaseNotes": "First version: 66 common cryptographic libraries, with key exchange and signature support, parameter sets and build conditions recorded separately."
+    },
+    {
+      "version": 2,
+      "resource": "library-catalog/2.json",
+      "digest": "sha256:e2d0d49e960345385012da3ad61b706d10678fbbdccfd51d48ebdc779c57144c",
+      "releasedAt": "2026-12-30T00:00:00Z",
+      "status": "released",
+      "releaseNotes": "Adds 20 libraries: Botan, Node.js, OpenSSH, NSS, Libgcrypt, SymCrypt, strongSwan, libssh, Conscrypt, Bouncy Castle LTS, Netty QUIC, the Netty tcnative classes, noble curves, SimpleWebAuthn and http-signature. The 66 libraries of version 1 are unchanged."
     }
   ],
   "profiles": [

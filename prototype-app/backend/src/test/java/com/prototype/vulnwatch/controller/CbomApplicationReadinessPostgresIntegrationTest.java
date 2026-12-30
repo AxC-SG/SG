@@ -183,9 +183,36 @@ class CbomApplicationReadinessPostgresIntegrationTest {
                 java.util.Map.entry("pkg:maven/org.sonatype.plexus/plexus-cipher@1.7?type=jar", "UNKNOWN"),
                 java.util.Map.entry("pkg:npm/%40peculiar/asn1-x509-post-quantum@2.11.0", "UNKNOWN"),
                 java.util.Map.entry("pkg:golang/golang.org/x/crypto@v0.54.0", "UNKNOWN"),
-                java.util.Map.entry("pkg:maven/com.nimbusds/nimbus-jose-jwt@10.9.1?type=jar", "UNKNOWN"));
+                java.util.Map.entry("pkg:maven/com.nimbusds/nimbus-jose-jwt@10.9.1?type=jar", "UNKNOWN"),
+                java.util.Map.entry("pkg:npm/%40noble/curves@1.2.0", "UPGRADE_NEEDED"),
+                java.util.Map.entry("pkg:npm/%40simplewebauthn/server@14.0.3", "UNKNOWN"),
+                java.util.Map.entry("pkg:npm/%40simplewebauthn/server@13.2.0", "UPGRADE_NEEDED"),
+                java.util.Map.entry("pkg:npm/http-signature@1.4.0", "UNKNOWN"),
+                java.util.Map.entry("pkg:maven/io.netty/netty-codec-native-quic@4.2.19.Final?classifier=linux-x86_64&type=jar", "UPGRADE_NEEDED"),
+                java.util.Map.entry("pkg:maven/io.netty/netty-codec-native-quic@4.2.22.Final?classifier=linux-x86_64&type=jar", "OK"),
+                java.util.Map.entry("pkg:maven/io.netty/netty-codec-classes-quic@4.2.22.Final?type=jar", "UNKNOWN"),
+                java.util.Map.entry("pkg:maven/io.netty/netty-tcnative-classes@2.0.86.Final?type=jar", "UNKNOWN"),
+                java.util.Map.entry("pkg:generic/botan@3.6.1", "OK"),
+                java.util.Map.entry("pkg:generic/botan@3.5.0", "UPGRADE_NEEDED"),
+                java.util.Map.entry("pkg:generic/node@24.7.0", "OK"),
+                java.util.Map.entry("pkg:generic/node@22.20.0", "UPGRADE_NEEDED"),
+                java.util.Map.entry("pkg:generic/openssh@9.9p1", "OK"),
+                java.util.Map.entry("pkg:generic/openssh@9.8p1", "UPGRADE_NEEDED"),
+                java.util.Map.entry("pkg:generic/nss@3.105", "OK"),
+                java.util.Map.entry("pkg:generic/libgcrypt@1.11.0", "UPGRADE_NEEDED"),
+                java.util.Map.entry("pkg:github/microsoft/SymCrypt@v103.7.0", "OK"),
+                java.util.Map.entry("pkg:generic/strongswan@6.2.0", "UNKNOWN"),
+                java.util.Map.entry("pkg:generic/libssh@0.12.0", "OK"),
+                java.util.Map.entry("pkg:maven/org.conscrypt/conscrypt-openjdk-uber@2.5.2", "UPGRADE_NEEDED"),
+                java.util.Map.entry("pkg:maven/org.conscrypt/conscrypt-android@2.6.0", "OK"),
+                java.util.Map.entry("pkg:maven/org.bouncycastle/bcprov-lts8on@2.73.6", "UPGRADE_NEEDED"),
+                java.util.Map.entry("pkg:maven/org.bouncycastle/bcprov-lts8on@2.73.7", "OK"),
+                java.util.Map.entry("pkg:maven/org.bouncycastle/bctls-lts8on@2.73.7", "UPGRADE_NEEDED"));
         expected.forEach((purl, status) -> assertEquals(status, com.prototype.vulnwatch.service.cbom.CryptoLibraryCatalogService
                 .assess(purl, null, null, catalog, java.util.List.of()).orElseThrow().status().name(), purl));
+        // A distribution's version carries backports, so its packages are not rated by the upstream version.
+        assertTrue(com.prototype.vulnwatch.service.cbom.CryptoLibraryCatalogService
+                .assess("pkg:deb/debian/openssh-server@10.0p1-7", null, null, catalog, java.util.List.of()).isEmpty());
     }
 
     @Test
@@ -208,6 +235,21 @@ class CbomApplicationReadinessPostgresIntegrationTest {
             assertEquals(ready ? "OK" : "UPGRADE_NEEDED", library.path("signature").path("status").asText(), text);
             assertEquals(linked ? 2 : 1, library.path("usedFor").size(), text);
             if (!ready) assertEquals(linked ? "LIBRARY_UPGRADE_NEEDED" : "LIBRARY_FUNCTION_NOT_SUPPORTED", detail.path("blockers").get(0).path("kind").asText(), text);
+        }
+    }
+
+    @Test
+    void unrecordedSignatureSupportHoldsBackReadinessButAddsNothingToAVulnerableSignature() throws Exception {
+        String admin = tokenFor("TENANT_ADMIN");
+        for (String signature : new String[] {"ML-DSA-65", "RSA-2048"}) {
+            String purl = "pkg:maven/io.netty/netty-codec-native-quic@4.2.22.Final";
+            String bom = pushed(admin, cbom("unrecorded-" + UUID.randomUUID().toString().substring(0, 8), alg(signature, "signature"),
+                    "{\"type\":\"library\",\"bom-ref\":\"quic\",\"name\":\"netty-codec-native-quic\",\"version\":\"4.2.22.Final\",\"purl\":\"" + purl + "\"}"));
+            JsonNode detail = json(mockMvc.perform(get("/api/bom/cbom/applications/" + assetOf(bom))
+                    .header("Authorization", "Bearer " + admin)).andExpect(status().isOk()).andReturn());
+            boolean vulnerable = signature.startsWith("RSA");
+            assertEquals(vulnerable ? "QUANTUM_VULNERABLE" : "INSUFFICIENT_EVIDENCE", detail.path("application").path("state").asText(), detail.toString());
+            assertEquals(!vulnerable, detail.path("blockers").toString().contains("LIBRARY_FUNCTION_NOT_SUPPORTED"), detail.toString());
         }
     }
 
