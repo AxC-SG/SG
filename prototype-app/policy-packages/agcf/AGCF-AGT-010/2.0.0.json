@@ -1,0 +1,80 @@
+{
+  "policyId": "AGCF-AGT-010",
+  "version": "2.0.0",
+  "name": "AI bot uses a channel you did not approve",
+  "description": "The bot is connected to a channel that is not on your approved list (Direct Line and Web Chat unless you set others; Azure adds Web Chat to every new bot). Covers Azure Bot channels.",
+  "securityIntent": "Let people reach an AI bot only through the channels the organisation has approved.",
+  "remediationIntent": "Remove the channel from the bot, or add it to your list after review. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-AGT-010",
+  "provider": "AZURE",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "bot.channel_type_configured",
+        "not_in_list": {
+          "parameter": "approvedBotChannels"
+        }
+      },
+      "requiredParameters": [
+        "approvedBotChannels"
+      ]
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "ENABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [],
+  "nativeKinds": [
+    "AZURE_BOT_CHANNELS"
+  ],
+  "requiredCapabilities": [
+    "BOT_CONFIGURATION"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "bot.channel_type_configured",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM04",
+      "mappingType": "PARTIAL",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [
+    {
+      "key": "approvedBotChannels",
+      "label": "Approved channels",
+      "type": "STRING_LIST",
+      "defaultValue": [
+        "DirectLineChannel",
+        "WebChatChannel"
+      ],
+      "helpText": "Azure channel names, for example DirectLineChannel, WebChatChannel or MsTeamsChannel, separated by commas."
+    }
+  ],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-AGT-010/2.0.0.json",
+  "trueMeans": "The channel is not approved.",
+  "falseMeans": "The channel is approved."
+}

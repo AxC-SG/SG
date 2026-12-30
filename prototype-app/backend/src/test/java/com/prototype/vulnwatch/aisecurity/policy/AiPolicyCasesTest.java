@@ -9,11 +9,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 
 /**
@@ -33,6 +37,38 @@ class AiPolicyCasesTest {
         }
         assertFalse(files.isEmpty(), "No policy test cases were found");
         return files.stream().flatMap(this::tests).toList();
+    }
+
+    /** The settings page saves every list as one text value, so the newest version of each policy must accept that. */
+    @Test
+    void everyPolicyAcceptsASavedList() {
+        Map<String, JsonNode> newest = new TreeMap<>();
+        for (JsonNode entry : read(PACKAGES.resolve("catalog.json")).path("policies")) {
+            String id = entry.path("policyId").asText();
+            String version = entry.path("version").asText();
+            if (!newest.containsKey(id) || Arrays.compare(parts(version), parts(newest.get(id).path("version").asText())) > 0) {
+                newest.put(id, read(PACKAGES.resolve(id).resolve(version + ".json")));
+            }
+        }
+        List<String> refused = new ArrayList<>();
+        newest.forEach((id, policy) -> {
+            Map<String, Object> parameters = new HashMap<>();
+            policy.path("parameterDefinitions").forEach(definition -> parameters.put(definition.path("key").asText(),
+                    "STRING_LIST".equals(definition.path("type").asText()) ? "one, two"
+                            : JSON.convertValue(definition.get("defaultValue"), Object.class)));
+            JsonNode predicate = policy.path("evaluationDefinition").path("artifactFacts").path("predicate");
+            if (predicate.isMissingNode()) return;
+            try {
+                engine.validateParameters(predicate, parameters);
+            } catch (IllegalArgumentException error) {
+                refused.add(id + ": " + error.getMessage());
+            }
+        });
+        assertEquals(List.of(), refused, "Use not_in_list or any_not_in for a list setting, not in");
+    }
+
+    private static int[] parts(String version) {
+        return Arrays.stream(version.split("\\.")).mapToInt(Integer::parseInt).toArray();
     }
 
     private Stream<DynamicTest> tests(Path file) {

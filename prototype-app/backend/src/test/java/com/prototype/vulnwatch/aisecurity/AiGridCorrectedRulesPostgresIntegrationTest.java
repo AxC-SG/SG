@@ -7,6 +7,7 @@ import com.prototype.vulnwatch.aisecurity.model.AiSecurityContracts.ObservationE
 import com.prototype.vulnwatch.aisecurity.model.AiSecurityContracts.ScopeStatus;
 import com.prototype.vulnwatch.aisecurity.service.AiGridAssessmentService;
 import com.prototype.vulnwatch.aisecurity.service.AiGridCapabilityService;
+import com.prototype.vulnwatch.aisecurity.service.AiSecurityApiService;
 import com.prototype.vulnwatch.aisecurity.service.AiSecurityObservationService;
 import com.prototype.vulnwatch.aisecurity.service.AiSecuritySyncRunFacade;
 import com.prototype.vulnwatch.domain.Tenant;
@@ -54,6 +55,7 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
     @Autowired private AiSecurityObservationService observations;
     @Autowired private AiGridCapabilityService capabilities;
     @Autowired private AiGridAssessmentService assessments;
+    @Autowired private AiSecurityApiService api;
     @Autowired private NamedParameterJdbcTemplate jdbc;
 
     /** Words are written the way the provider writes them. Unknown is a word the rule must not guess about; null means none. */
@@ -126,7 +128,11 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
                 new Fixture("SVC-007", accounts, OTHER, accounts, "privateEndpointApproved", false, true, null),
                 new Fixture("AGT-006", "AZURE_BOT_SERVICES", "AI_AGENT", "AZURE_BOT_SERVICES", "botManagedIdentityConfigured", false, true, null),
                 // Bot channels are scanned once for the subscription; their capability must be too, or AGT-010 never decides.
-                new Fixture("AGT-010", "AZURE_BOT_CHANNELS", OTHER, "AZURE_BOT_CHANNELS", "channelName", "SlackChannel", "DirectLineChannel", null),
+                new Fixture("AGT-010", "AZURE_BOT_CHANNELS", OTHER, "AZURE_BOT_CHANNELS", "channelName", "SlackChannel", "WebChatChannel", null),
+                new Fixture("GRD-008", "AZURE_RAI_POLICIES", "AI_GUARDRAIL", "AZURE_RAI_POLICIES", "raiPolicyMode", "Asynchronous_filter", "Blocking", ""),
+                new Fixture("GRD-008", "AZURE_RAI_POLICIES", "AI_GUARDRAIL", "AZURE_RAI_POLICIES", "raiBasePolicyName", "team-policy", "Microsoft.DefaultV2", ""),
+                new Fixture("MDL-003", "AZURE_FOUNDRY_DEPLOYMENTS", "AI_MODEL", "AZURE_FOUNDRY_DEPLOYMENTS", "modelVersion", "0613", "2024-11-20", ""),
+                new Fixture("MDL-003", "AZURE_FOUNDRY_DEPLOYMENTS", "AI_MODEL", "AZURE_FOUNDRY_DEPLOYMENTS", "versionUpgradeOption", "NoAutoUpgrade", "OnceNewDefaultVersionAvailable", ""),
                 new Fixture("AGT-007", "AZURE_FOUNDRY_AGENTS", "AI_AGENT", "AZURE_FOUNDRY_AGENTS", "codeInterpreterEnabled", true, false, null),
                 new Fixture("SVC-002", "AZURE_SEARCH_SERVICES", OTHER, "AZURE_SEARCH_SERVICES", "searchLocalAuthEnabled", true, false, null),
                 new Fixture("MDL-001", "AZURE_FOUNDRY_DEPLOYMENTS", "AI_MODEL", "AZURE_FOUNDRY_DEPLOYMENTS", "modelName", "bad.model", "good.model", ""),
@@ -136,7 +142,8 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
 
     private static final Map<String, Object> TAGGED = Map.of("Owner", "team", "environment", "prod", "criticality", "high");
     /** Rules that decide nothing until the tenant sets their lists. */
-    private static final Map<String, String> LISTS = Map.of("MDL-001", "{\"approvedModels\":[\"good.model\"]}");
+    private static final Map<String, String> LISTS = Map.of("MDL-001", "{\"approvedModels\":[\"good.model\"]}",
+            "MDL-003", "{\"approvedModelVersions\":[\"2024-11-20\"]}");
 
     private void check(Tenant tenant, Fixture f) {
         String name = f.rule() + " " + f.kind() + " " + f.setting();
@@ -147,6 +154,10 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
                 case "modelPublisher" -> Map.of("modelName", "good.model");
                 default -> Map.of("modelPublisher", "Microsoft");
             };
+            case "MDL-003" -> "modelVersion".equals(f.setting()) ? Map.of("versionUpgradeOption", "OnceNewDefaultVersionAvailable")
+                    : Map.of("modelVersion", "2024-11-20");
+            case "GRD-008" -> "raiPolicyMode".equals(f.setting()) ? Map.of("raiBasePolicyName", "Microsoft.Default")
+                    : Map.of("raiPolicyMode", "Default");
             case "GRD-004" -> Map.of("raiFilterEvidenceComplete", true);
             case "AGT-005" -> Map.of("iamEvidenceAvailable", true);
             case "SVC-007" -> Map.of("effectivePublicNetworkExposure", false);
@@ -169,6 +180,29 @@ class AiGridCorrectedRulesPostgresIntegrationTest {
         run(tenant, f, with(base, f.setting(), f.good()), Instant.now(), ScopeStatus.COMPLETE);
         assertEquals("UNKNOWN", run(tenant, f, with(base, f.setting(), null), Instant.now(), ScopeStatus.PARTIAL), name + " denied");
         if (LISTS.containsKey(f.rule())) parameters(tenant, f.rule(), "{}");
+    }
+
+    /** The policy page saves a list as one text value; the policy must accept it and use it. */
+    @Test
+    void aSavedListReplacesTheDefaultOne() {
+        Tenant tenant = provision("Saved Lists Co", "saved-lists-co");
+        Fixture channel = new Fixture("AGT-010", "AZURE_BOT_CHANNELS", OTHER, "AZURE_BOT_CHANNELS", "", null, null, null);
+        Fixture filter = new Fixture("GRD-008", "AZURE_RAI_POLICIES", "AI_GUARDRAIL", "AZURE_RAI_POLICIES", "", null, null, null);
+        Fixture model = new Fixture("MDL-003", "AZURE_FOUNDRY_DEPLOYMENTS", "AI_MODEL", "AZURE_FOUNDRY_DEPLOYMENTS", "", null, null, null);
+        checkSavedList(tenant, channel, Map.of("channelName", "SlackChannel"), "FAIL",
+                Map.of("approvedBotChannels", "DirectLineChannel, SlackChannel"));
+        checkSavedList(tenant, filter, Map.of("raiPolicyMode", "Default", "raiBasePolicyName", "team-policy"), "FAIL",
+                Map.of("approvedRaiBasePolicies", "Microsoft.Default, team-policy"));
+        checkSavedList(tenant, model, Map.of("modelVersion", "2024-11-20", "versionUpgradeOption", "NoAutoUpgrade"), "UNKNOWN",
+                Map.of("approvedModelVersions", "2024-11-20", "approvedUpgradeOptions", "NoAutoUpgrade"));
+    }
+
+    private void checkSavedList(Tenant tenant, Fixture f, Map<String, Object> settings, String before, Map<String, String> lists) {
+        resume(f.rule());
+        assertEquals(before, run(tenant, f, settings, Instant.now(), ScopeStatus.COMPLETE), f.rule());
+        api.updatePolicyParameters(tenant, "AGCF-" + f.rule(), lists, "tester");
+        assertEquals("PASS", run(tenant, f, settings, Instant.now(), ScopeStatus.COMPLETE), f.rule() + " saved list");
+        assertEquals(List.of(), open(tenant, f.kind()), f.rule());
     }
 
     @Test
