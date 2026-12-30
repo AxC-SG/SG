@@ -165,7 +165,7 @@ const platformPolicies = PLATFORM_POLICY_ROWS.map(([policyId, name, severity, pr
   policyId, version: `1.${index}.0`, name, description: `${name}. Identifies configurations that fail this control from static provider facts (fixture).`,
   severity, lifecycle, catalogStatus, paused, provider, evaluationMode: 'ARTIFACT_FACTS', controlObjectiveId: `objective.${policyId}`, workflowClass: 'POSTURE_FINDING',
   publishedAt: lifecycle === 'PUBLISHED' ? iso(-5) : null, artifactTypes, nativeKinds: provider === 'AZURE' ? ['FOUNDRY_RAI_POLICY'] : ['BEDROCK_AGENT'], frameworkMappings,
-  updatedBy: 'fixture.owner@example.test', updatedAt: iso(-index - 1), versionCount: index === 0 ? 1 : 2,
+  updatedBy: 'fixture.owner@example.test', updatedAt: iso(-index - 1), changeReason: paused ? 'Too many wrong findings' : null, versionCount: index === 0 ? 1 : 2,
 }));
 
 const platformPolicyVersions = (policy) => [
@@ -345,12 +345,16 @@ export function governanceFixtureFor(rawUrl, method = 'GET', body = null) {
   if (path === '/platform/ai-grid/policies') return ok(platformPolicies);
   if (path === '/platform/cbom/rules') return ok(platformCbomRules);
   if (/^\/platform\/cbom\/rules\/[^/]+\/(pause|resume)$/.test(path)) return ok({});
-  const catalogMatch = path.match(/^\/platform\/ai-grid\/policies\/([^/]+)\/(versions|pause|resume)(?:\/([^/]+))?$/);
+  const pauseMatch = path.match(/^\/platform\/ai-grid\/policies\/(pause|resume)$/);
+  if (pauseMatch && method === 'POST') {
+    const { policyIds, reason } = JSON.parse(body ?? '{}');
+    return ok(platformPolicies.filter((policy) => policyIds.includes(policy.policyId)).map((policy) => ({ ...policy, paused: pauseMatch[1] === 'pause', changeReason: reason })));
+  }
+  const catalogMatch = path.match(/^\/platform\/ai-grid\/policies\/([^/]+)\/versions(?:\/([^/]+))?$/);
   if (catalogMatch) {
     const policy = platformPolicies.find((candidate) => candidate.policyId === decodeURIComponent(catalogMatch[1]));
     if (!policy) return notFound;
-    if (catalogMatch[2] !== 'versions') return method === 'POST' ? ok({ ...policy, paused: catalogMatch[2] === 'pause' }) : notFound;
-    return ok(catalogMatch[3] ? platformPolicyDetail(policy, decodeURIComponent(catalogMatch[3])) : platformPolicyVersions(policy));
+    return ok(catalogMatch[2] ? platformPolicyDetail(policy, decodeURIComponent(catalogMatch[2])) : platformPolicyVersions(policy));
   }
 
   // Tenants and tenant lifecycle

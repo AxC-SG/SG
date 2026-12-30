@@ -1,11 +1,12 @@
 import React from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { AsyncSection } from '../components/AsyncSection';
-import { ConfirmDialog } from '../components/ConfirmDialog';
 import { usePageHeader } from '../app/pageHeaderState';
 import { catalogStatus, catalogStatusClass } from '../features/ai-security/catalogStatus';
+import { PolicyLastChange } from '../features/ai-security/PolicyLastChange';
+import { usePolicyPause } from '../features/ai-security/usePolicyPause';
 import type { AiGridCatalogPolicy } from '../features/ai-security/types';
 import { formatDate, formatLabel, severityClassName } from '../features/cve-workbench/formatting';
 
@@ -36,9 +37,11 @@ const STATUS_EXPLANATION = {
 
 export function PlatformAiPolicyDetailPage({ policyId }: { policyId: string }) {
   const navigate = useNavigate();
-  const client = useQueryClient();
+  const location = useLocation();
+  // The catalog passes its own address, so Back keeps the filters.
+  const returnTo = (location.state as { returnTo?: string } | null)?.returnTo ?? '/platform/ai-policies';
+  const pause = usePolicyPause();
   const [selectedVersion, setSelectedVersion] = React.useState<string | null>(null);
-  const [confirming, setConfirming] = React.useState(false);
   const catalog = useQuery({ queryKey: ['platform-ai-grid-policies'], queryFn: api.listPlatformAiGridPolicies });
   const policy: AiGridCatalogPolicy | undefined = catalog.data?.find((item) => item.policyId === policyId);
   usePageHeader(policy ? { title: policy.name } : null);
@@ -53,11 +56,6 @@ export function PlatformAiPolicyDetailPage({ policyId }: { policyId: string }) {
     queryFn: () => api.listPlatformAiGridPolicyVersions(policyId),
     enabled: Boolean(policy),
   });
-  const pause = useMutation({
-    mutationFn: (paused: boolean) => api.setPlatformAiGridPolicyPaused(policyId, paused),
-    onSettled: () => setConfirming(false),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ['platform-ai-grid-policies'] }),
-  });
 
   if (!policy) {
     return (
@@ -67,7 +65,7 @@ export function PlatformAiPolicyDetailPage({ policyId }: { policyId: string }) {
         ) : (
           <div className="empty-state">
             <p>Policy <strong>{policyId}</strong> was not found.</p>
-            <button type="button" className="btn btn-secondary" onClick={() => navigate('/platform/ai-policies')}>← Back</button>
+            <button type="button" className="btn btn-secondary" onClick={() => navigate(returnTo)}>← Back</button>
           </div>
         )}
       </section>
@@ -80,20 +78,20 @@ export function PlatformAiPolicyDetailPage({ policyId }: { policyId: string }) {
   return (
     <section className="cvd2-page ai-policy-detail-page platform-policy-detail-page ui2-governance-family">
       <div className="ai-policy-detail-topbar">
-        <button type="button" className="cvd-ov-link" onClick={() => navigate('/platform/ai-policies')}>← Back to Policy distribution</button>
+        <button type="button" className="cvd-ov-link" onClick={() => navigate(returnTo)}>← Back to Policy distribution</button>
         {policy.paused ? (
-          <button type="button" className="btn btn-primary" disabled={pause.isPending} onClick={() => pause.mutate(false)}>{pause.isPending ? 'Resuming…' : 'Resume policy'}</button>
+          <button type="button" className="btn btn-primary" disabled={pause.isPending} onClick={() => pause.request([policy], false)}>Resume policy</button>
         ) : status === 'RETIRED' ? null : (
-          <button type="button" className="btn btn-secondary" disabled={pause.isPending} onClick={() => setConfirming(true)}>Pause policy</button>
+          <button type="button" className="btn btn-secondary" disabled={pause.isPending} onClick={() => pause.request([policy], true)}>Pause policy</button>
         )}
       </div>
-      {pause.isError ? <p className="notice error" role="alert">The policy could not be {pause.variables ? 'paused' : 'resumed'}. Its previous state is unchanged.</p> : null}
-      {pause.isSuccess ? <p className="notice success" role="status">Policy {pause.data.paused ? 'paused. Its findings are being deferred in each tenant.' : 'resumed. Its findings are being restored in each tenant.'}</p> : null}
+      {pause.notice}
       <div className="cvd2-tab-content"><div className="cvd2-overview-body">
         <div className="cvd2-overview-main">
           <div className="cvd2-panel">
             <div className="cvd-ov-left">
-              <div className="cvd-ov-meta"><span className={catalogStatusClass(status)}>{formatLabel(status)}</span><span className="cvd-ov-meta-eval">· {STATUS_EXPLANATION[status]}</span></div>
+              <div className="cvd-ov-meta"><span className={catalogStatusClass(status)}>{formatLabel(status)}</span><span className="cvd-ov-meta-eval">· {STATUS_EXPLANATION[status]}{status === 'DRAFT' && policy.paused ? ' It is also paused, so it stays off when a release makes it live.' : ''}</span></div>
+              {policy.changeReason ? <p className="panel-caption"><PolicyLastChange policy={policy} /></p> : null}
               <div className="cvd-ov-first-seen">{policy.policyId}</div>
               <h2 className="cvd-ov-cve-id">{policy.name}</h2>
               <div className="cvd-ov-badges">
@@ -168,16 +166,7 @@ export function PlatformAiPolicyDetailPage({ policyId }: { policyId: string }) {
           </div>
         </aside>
       </div></div>
-      <ConfirmDialog
-        isOpen={confirming}
-        title="Pause this policy for every tenant?"
-        message={<p><strong>{policy.name}</strong> will stop being checked in every tenant and its open findings will be deferred until you resume it.</p>}
-        confirmLabel="Pause policy"
-        busy={pause.isPending}
-        busyMessage="Pausing the policy…"
-        onConfirm={() => pause.mutate(true)}
-        onCancel={() => setConfirming(false)}
-      />
+      {pause.dialog}
     </section>
   );
 }

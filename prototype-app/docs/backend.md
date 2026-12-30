@@ -623,7 +623,7 @@ Controllers under `com.prototype.vulnwatch.aisecurity.controller` (separate pack
 
 **AiGridOperationsGovernanceController — `/api/ai-governance`** — tenant scan budget & retention operations. Reads `TENANT_ADMIN`+`SECURITY_ANALYST`; writes `PLATFORM_OWNER`/`TENANT_ADMIN`. `GET`/`PUT /budget`, `PUT /cadence`, `POST /budget-alerts/{id}/acknowledge`, `GET /retention`, `PUT /retention/policies`, `POST /retention/holds[/…/release]`, `POST /retention/sweep`.
 
-**AiGridPolicyCatalogController — `/api/platform/ai-grid/policies`** (`PLATFORM_OWNER` only) — the platform policy catalog. `GET /` lists every policy with its live version (or its newest version when none is live), `GET /{policyId}/versions` and `GET /{policyId}/versions/{version}` read the version history, and `POST /{policyId}/pause` and `/resume` stop and start a policy for every tenant (audited). There is no import, approval or publish endpoint: the catalog comes from the build (`policy-packages/README.md`).
+**AiGridPolicyCatalogController — `/api/platform/ai-grid/policies`** (`PLATFORM_OWNER` only) — the platform policy catalog. `GET /` lists every policy with its live version (or its newest version when none is live), `GET /{policyId}/versions` and `GET /{policyId}/versions/{version}` read the version history, and `POST /pause` and `/resume` stop and start one or more policies for every tenant (`{policyIds, reason}`; the reason is required, at most 500 characters). An unknown ID is 404 and changes nothing; each policy that changes gets its own audit entry. There is no import, approval or publish endpoint: the catalog comes from the build (`policy-packages/README.md`).
 
 
 ### GCP Cloud Discovery

@@ -223,28 +223,6 @@ html[data-ui='2'] .ui2-governance-family .ai-policy-insight-detail {
   font-size: 11.5px;
 }
 
-/* ── Summary strip (reference `.dp-summary-strip`): the shipping summary spans ran together ── */
-html[data-ui='2'] .ui2-governance-family .summary-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 24px;
-  padding: 14px 16px;
-  border: 1px solid var(--dp-border);
-  border-radius: var(--dp-radius-lg);
-  background: var(--dp-surface);
-  box-shadow: var(--dp-shadow-sm);
-  color: var(--dp-text-3);
-  font-size: var(--dp-text-sm);
-}
-
-html[data-ui='2'] .ui2-governance-family .summary-strip strong {
-  margin-right: 4px;
-  color: var(--dp-text);
-  font-size: var(--dp-text-xl);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
 html[data-ui='2'] .ui2-governance-family .policy-studio-hero > div:first-child {
   flex: 1 1 320px;
 }
@@ -564,7 +542,7 @@ html[data-ui='2'] .ui2-governance-family .data-table td:last-child .btn {
 
 /* The tenant lifecycle table is wider than the console column; its Actions column stays in
  * view at the right edge while the other columns scroll beneath it. */
-html[data-ui='2'] .ui2-governance-family .platform-console-section .data-table :is(th, td):last-child {
+html[data-ui='2'] .ui2-governance-family .platform-console-section .data-table:not(.policy-catalog-list) :is(th, td):last-child {
   position: sticky;
   right: 0;
   z-index: 1;
@@ -598,6 +576,60 @@ html[data-ui='2'] .ui2-governance-family .ai-policy-capability-flag {
   font-size: 11.5px;
 }
 
+/* Panel headers sit on the card edge, as in the other families. */
+html[data-ui='2'] .ui2-governance-family .panel > .policy-catalog-header {
+  margin: 0;
+  padding: 0;
+}
+
+/* Platform policy catalog: the header row and the actions above the list stay in view while it scrolls. */
+html[data-ui='2'] .ui2-governance-family .policy-catalog-table {
+  max-height: 70vh;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-catalog-list :is(th, td):first-child {
+  width: 1%;
+  padding-right: 4px;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-catalog-list td:last-child {
+  white-space: nowrap;
+}
+
+/* Same links as the findings tables. */
+html[data-ui='2'] .ui2-governance-family .policy-catalog-list td a {
+  color: var(--dp-accent);
+  text-decoration: none;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-catalog-list td a:hover {
+  text-decoration: underline;
+}
+
+/* Policies named in the pause confirmation. */
+html[data-ui='2'] .ui2-governance-family .policy-pause-list {
+  display: grid;
+  gap: 8px;
+  max-height: 200px;
+  margin: 0;
+  padding: 10px 12px;
+  overflow-y: auto;
+  border: 1px solid var(--dp-border);
+  border-radius: var(--dp-radius);
+  list-style: none;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-pause-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-pause-list li > :last-child {
+  flex-shrink: 0;
+}
+
 /* ── Status badges: tone plus text (reference `.dp-badge`) ───────────── */
 html[data-ui='2'] .ui2-governance-family .policy-status,
 html[data-ui='2'] .ui2-governance-family .status-badge {
@@ -619,7 +651,7 @@ html[data-ui='2'] .ui2-governance-family .status-badge {
 
 html[data-ui='2'] .ui2-governance-family :is(.policy-status--available, .policy-status--general-availability, .policy-status--completed, .policy-status--effective, .policy-status--pass, .policy-status--published) { --ui2-tone: var(--dp-success); }
 html[data-ui='2'] .ui2-governance-family :is(.policy-status--unavailable, .policy-status--retired, .policy-status--failed, .policy-status--critical, .policy-status--fail, .policy-status--not-covered) { --ui2-tone: var(--dp-critical); }
-html[data-ui='2'] .ui2-governance-family :is(.policy-status--canary, .policy-status--pending, .policy-status--high, .policy-status--partial, .policy-status--unknown) { --ui2-tone: var(--dp-warning); }
+html[data-ui='2'] .ui2-governance-family :is(.policy-status--canary, .policy-status--paused, .policy-status--pending, .policy-status--high, .policy-status--partial, .policy-status--unknown) { --ui2-tone: var(--dp-warning); }
 html[data-ui='2'] .ui2-governance-family :is(.policy-status--required, .policy-status--approved, .policy-status--validated, .policy-status--preview) { --ui2-tone: var(--dp-accent); }
 html[data-ui='2'] .ui2-governance-family .status-badge { --ui2-tone: var(--dp-accent); }
 
