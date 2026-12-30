@@ -56,7 +56,8 @@ class ExecutorSigtermPostgresIntegrationTest {
         builder.redirectErrorStream(true).redirectOutput(signals.resolve("child.log").toFile());
         Process child = builder.start();
         try {
-            Instant deadline = Instant.now().plusSeconds(45);
+            // The child starts the whole application, which takes over 45 seconds on a busy 2-CPU runner.
+            Instant deadline = Instant.now().plusSeconds(150);
             while (!Files.exists(signals.resolve("ready")) && child.isAlive() && Instant.now().isBefore(deadline)) Thread.sleep(20);
             assertTrue(Files.exists(signals.resolve("ready")), () -> readLog(signals));
             child.destroy(); // Unix Process.destroy sends SIGTERM; no simulated ContextClosedEvent.

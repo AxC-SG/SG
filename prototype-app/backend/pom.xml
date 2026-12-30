@@ -21,6 +21,8 @@
         <openhtmltopdf.version>1.0.10</openhtmltopdf.version>
         <run.postgres.it>false</run.postgres.it>
         <postgres.test.db-prefix></postgres.test.db-prefix>
+        <!-- Integration test databases are dropped after use; true keeps them. -->
+        <postgres.test.keep-databases>false</postgres.test.keep-databases>
         <!-- Scale and benchmark switches for PostgreSQL integration tests. Empty means each test's own default; the
              performance lane passes the ownership budget, and benchmark runs pass the directory size. -->
         <ownership.perf.budget-ms></ownership.perf.budget-ms>
@@ -241,6 +243,12 @@
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- Lets LocalPostgresTestDatabaseCleanup learn when a test class has finished. -->
+        <dependency>
+            <groupId>org.junit.platform</groupId>
+            <artifactId>junit-platform-launcher</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc-test</artifactId>
@@ -306,6 +314,7 @@
                         <postgres.test.username>${postgres.test.username}</postgres.test.username>
                         <postgres.test.password>${postgres.test.password}</postgres.test.password>
                         <postgres.test.db-prefix>${postgres.test.db-prefix}</postgres.test.db-prefix>
+                        <postgres.test.keep-databases>${postgres.test.keep-databases}</postgres.test.keep-databases>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>
@@ -326,6 +335,7 @@
                         <postgres.test.username>${postgres.test.username}</postgres.test.username>
                         <postgres.test.password>${postgres.test.password}</postgres.test.password>
                         <postgres.test.db-prefix>${postgres.test.db-prefix}</postgres.test.db-prefix>
+                        <postgres.test.keep-databases>${postgres.test.keep-databases}</postgres.test.keep-databases>
                         <ownership.perf.budget-ms>${ownership.perf.budget-ms}</ownership.perf.budget-ms>
                         <ownership.perf.runs>${ownership.perf.runs}</ownership.perf.runs>
                         <directory.perf>${directory.perf}</directory.perf>

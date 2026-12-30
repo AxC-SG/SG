@@ -182,7 +182,7 @@ Use the composed annotations and helpers from `src/test/java/com/prototype/vulnw
 |---|---|
 | `@PostgresIntegrationTest` | Service/repo-layer IT (no MockMvc) |
 | `@PostgresControllerIntegrationTest` | Controller IT with MockMvc auto-configured |
-| `LocalPostgresTestDatabase.provision("unique_key")` | Creates `vulnwatch_it_<key>` DB; idempotent |
+| `LocalPostgresTestDatabase.provision("unique_key")` | Creates `vulnwatch_it_<key>` DB; idempotent; dropped after the class finishes or at JVM exit |
 | `PostgresITSupport.registerDatabaseProperties(registry, db)` | Wires dynamic Postgres props |
 | `AuthRequest.authedGet/Post/Put/Delete` | Adds `X-API-Key` header automatically |
 | `AuthRequest.asPlatformOwner(request)` | Adds creator key (grants PLATFORM_OWNER) |
