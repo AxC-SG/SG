@@ -148,4 +148,4 @@ Backend: `mvn -q verify` — Surefire units + JaCoCo coverage floor + SpotBugs. 
 
 Frontend: `npm run lint` → `npm run typecheck` → `npm run build` → `npm run test:coverage`.
 
-On pull requests, browser CI builds and checks the UI 2 artifact and runs the fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full responsive route and accessibility sweep.
+Pull requests do not run browser checks. The [Frontend E2E](../.github/workflows/frontend-e2e.yml) workflow runs the fixture journeys nightly on `main` in the pinned Playwright image and on demand for any branch; the full responsive route and accessibility sweep runs on demand only.

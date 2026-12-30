@@ -78,13 +78,15 @@ npm run test:coverage # vitest run --coverage (enforces line/branch thresholds)
 npx vitest run src/pages/FindingsPage.test.tsx  # run a single test file
 ```
 
-Frontend quality gates: `npm run lint` → `npm run typecheck` → `npm run build` → `npm run test:coverage` (Vitest with configured coverage floors). Quality builds and checks the UI 2 artifact and runs fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full route and accessibility sweep.
+Frontend quality gates: `npm run lint` → `npm run typecheck` → `npm run build` → `npm run test:coverage` (Vitest with configured coverage floors). Browser checks are outside the Quality gate: `frontend-e2e.yml` runs the fixture journeys nightly on `main` in the pinned Playwright image, and on demand for any branch (`gh workflow run frontend-e2e.yml --ref <branch>`; add `-f suite=sweep` for the full route and accessibility sweep, which has no schedule). Run the journeys on demand before a frontend release and for risky UI changes.
 
 Backend CI gates: default `mvn -q verify` runs Surefire + JaCoCo `check` + SpotBugs; `mvn -Ppostgres-it verify` additionally runs PostgreSQL Failsafe integration tests. Repo-wide, `gitleaks` (config: `.gitleaks.toml`, also wired as a `pre-commit` hook via `.pre-commit-config.yaml`) scans for committed secrets.
 
 ### CI and lab tooling
 
 Terraform's required CLI version and Linux checksum live in `.github/tool-versions.json`; Quality and lab reconcile share `.github/actions/setup-terraform`. The operator scripts enforce that same version. Run CI contract tests in a virtual environment with `.github/scripts/requirements-ci.txt` installed.
+
+Quality splits the PostgreSQL integration tests across four `backend-postgres` jobs. `.github/scripts/postgres_shards.py` assigns every `*PostgresIntegrationTest` class to exactly one job from the source tree, and each job verifies that all its classes ran, so a new class needs no registration. `postgres-test-seconds.json` holds measured times and only affects balance. `@playwright/test` is excluded from Dependabot: update it by hand together with the image tag in `frontend-e2e.yml`.
 
 Lab runtime configuration is rendered from `infrastructure/lab/config/runtime-common.json` plus a mode JSON by `infrastructure/lab/scripts/release_lib/runtime_config.py`; do not pass mode JSON directly to Terraform. `release.py` retains orchestration and the CLI; `release_lib/` owns checks and adapters, and `scripts/tests/support.py` owns shared fake-lab fixtures. See the [lab operations guide](infrastructure/lab/README.md#runtime-configuration-and-tooling).
 

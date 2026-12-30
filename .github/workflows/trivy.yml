@@ -5,6 +5,10 @@ name: Trivy Security Scan
 # weekly schedule rescans main for newly disclosed vulnerabilities. No
 # workflow-level concurrency: a called workflow sees the caller's
 # github.workflow, so a group here would collide with Quality's own.
+#
+# Results go to GitHub code scanning only while the repository is public: a
+# private personal repository has no code scanning, and the failed upload would
+# block publication. The scans themselves always run and always enforce.
 on:
   workflow_call:
   schedule:
@@ -50,15 +54,16 @@ jobs:
 
       - name: Retain filesystem scan results
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trivy-filesystem-${{ github.run_id }}
           path: trivy-fs.sarif
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
 
       - name: Publish filesystem results to code scanning
-        if: always() && github.event_name != 'pull_request'
+        if: always() && github.event_name != 'pull_request' && !github.event.repository.private
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: trivy-fs.sarif
@@ -124,16 +129,17 @@ jobs:
 
       - name: Retain ECS scan results
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trivy-aws-backend-${{ github.run_id }}
           path: trivy-aws-backend.sarif
           if-no-files-found: warn
           overwrite: true
-          retention-days: 14
+          retention-days: 3
 
       - name: Publish ECS image results to code scanning
-        if: always() && github.event_name != 'pull_request'
+        if: always() && github.event_name != 'pull_request' && !github.event.repository.private
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: trivy-aws-backend.sarif
@@ -160,4 +166,4 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           overwrite: true
-          retention-days: 14
+          retention-days: 2

@@ -518,15 +518,20 @@ public class GhsaSyncService {
                     String.class,
                     "GitHub advisories API",
                     outboundPolicy(),
-                    context -> new OutboundFailureDecision<>(
-                            context.isRetryableByDefault(),
-                            Integer.valueOf(429).equals(context.statusCodeValue())
-                                    ? Math.max(60_000L, context.retryAfterDelayMs() == null ? 0L : context.retryAfterDelayMs())
-                                    : context.retryAfterDelayMs(),
-                            context.error() instanceof RuntimeException runtimeException
-                                    ? runtimeException
-                                    : new RuntimeException(context.error())
-                    )
+                    context -> {
+                        // Null means "use the default backoff"; a conditional expression here would unbox it.
+                        Long retryDelay = context.retryAfterDelayMs();
+                        if (Integer.valueOf(429).equals(context.statusCodeValue())) {
+                            retryDelay = Math.max(60_000L, retryDelay == null ? 0L : retryDelay);
+                        }
+                        return new OutboundFailureDecision<>(
+                                context.isRetryableByDefault(),
+                                retryDelay,
+                                context.error() instanceof RuntimeException runtimeException
+                                        ? runtimeException
+                                        : new RuntimeException(context.error())
+                        );
+                    }
             );
         } catch (RuntimeException runtimeException) {
             throw runtimeException;

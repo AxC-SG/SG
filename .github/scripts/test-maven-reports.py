@@ -24,6 +24,16 @@ class ReportsTest(unittest.TestCase):
             with self.assertRaises(reports.ET.ParseError):
                 reports.verify(root, {"ExamplePostgresIntegrationTest"}, True)
 
+    def test_a_shard_must_report_every_class_assigned_to_it(self):
+        classes = {f"p.C{number}PostgresIntegrationTest" for number in range(4)}
+        mine = reports.shard_classes(classes, 1, 2, {})
+        with tempfile.TemporaryDirectory() as directory:
+            for name in mine:
+                (Path(directory) / f"TEST-{name}.xml").write_text(f'<testsuite name="{name}" tests="1" skipped="0" failures="0"/>')
+            reports.verify(directory, mine, True)
+            with self.assertRaisesRegex(ValueError, "missing"):
+                reports.verify(directory, classes, True)
+
 
 if __name__ == "__main__":
     unittest.main()

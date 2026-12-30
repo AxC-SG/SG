@@ -43,7 +43,7 @@ npm run test:coverage # vitest run --coverage (enforces line/branch thresholds)
 npx vitest run src/pages/FindingsPage.test.tsx
 ```
 
-Quality gates in order: `lint` → `typecheck` → `build` → `test:coverage`. Browser CI builds and checks the UI 2 artifact and runs fixture journeys. The scheduled and on-demand workflow runs the route and accessibility sweep at four widths in both themes. Run `npm run e2e:build` before browser commands. The affected and update commands require the pinned Playwright container. `e2e:live` requires approved disposable accounts/data and is separate from default CI.
+Quality gates in order: `lint` → `typecheck` → `build` → `test:coverage`. Browser checks are not part of the pull request gate: `frontend-e2e.yml` runs the fixture journeys nightly on `main` and on demand for any branch, and the route and accessibility sweep at four widths in both themes on demand only. Run `npm run e2e:build` before browser commands. The affected and update commands require the pinned Playwright container. `e2e:live` requires approved disposable accounts/data and is separate from default CI.
 
 ## Environment variables
 

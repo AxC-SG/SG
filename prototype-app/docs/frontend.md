@@ -29,7 +29,7 @@ Versions above describe declared package constraints; `package-lock.json` pins r
 
 The app is a pure SPA. There is no SSR. All pages are lazy-loaded via `React.lazy`. The dev server runs strictly on port 5173 (`--strictPort`). Vite proxies `/api/**` to `http://localhost:8080` in dev so the frontend calls the backend without a separate CORS config.
 
-**Quality gate order:** `lint` → `typecheck` → `build` → `test:coverage`. Pull request browser CI builds and checks the UI 2 artifact and runs fixture journeys in the pinned Playwright image. The scheduled and on-demand workflow runs the full route and accessibility sweep.
+**Quality gate order:** `lint` → `typecheck` → `build` → `test:coverage`. Browser checks are not part of the pull request gate: `frontend-e2e.yml` runs the fixture journeys nightly on `main` in the pinned Playwright image and on demand for any branch, and the full route and accessibility sweep on demand only.
 
 **New development:** reuse the shared shell, components and tokens, cover loading/error/permission states and accessibility, and get approval for departures. UI 2.0 is the only app/auth presentation; the public `/demo` boundary is intentional.
 

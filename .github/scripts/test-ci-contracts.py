@@ -16,6 +16,7 @@ def module(name):
 classifier = module("classify-changes")
 gate = module("check-quality-gate")
 workflow_yaml = module("workflow_contracts")
+shards = module("postgres_shards")
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -229,6 +230,65 @@ class ContractsTest(unittest.TestCase):
             self.assertEqual(classifier.classify(files, "pull_request"), expected, files)
         for files, _ in cases:
             self.assertEqual(classifier.classify(files, "push"), everything, files)
+
+    def test_postgres_shards_run_every_class_exactly_once(self):
+        classes = shards.expected_classes(ROOT / "prototype-app/backend/src/test/java")
+        self.assertGreater(len(classes), 200)
+        job = workflow("quality.yml")["jobs"]["backend-postgres"]
+        total = len(job["strategy"]["matrix"]["shard"])
+        self.assertEqual(job["strategy"]["matrix"]["shard"], list(range(1, total + 1)))
+        self.assertEqual(job["env"]["SHARD"], "${{ matrix.shard }}/${{ strategy.job-total }}")
+        assigned = [name for index in range(1, total + 1) for name in shards.shard_classes(classes, index, total)]
+        self.assertEqual(len(assigned), len(classes))
+        self.assertEqual(set(assigned), classes)
+        # The run and its verification must use the same shard, or a dropped class would go unnoticed.
+        runs = "\n".join(step.get("run", "") for step in job["steps"])
+        self.assertIn('postgres_shards.py . "$SHARD"', runs)
+        self.assertIn('-Dit.test="$IT_CLASSES"', runs)
+        self.assertIn('verify-maven-reports.py postgres . --shard "$SHARD"', runs)
+
+    def test_postgres_shards_balance_measured_time_and_accept_unknown_classes(self):
+        seconds = {"SlowPostgresIntegrationTest": 100}
+        classes = {"a.SlowPostgresIntegrationTest", "a.NewPostgresIntegrationTest", "b.NewPostgresIntegrationTest"}
+        self.assertEqual(shards.shard_classes(classes, 1, 2, seconds), {"a.SlowPostgresIntegrationTest"})
+        self.assertEqual(shards.shard_classes(classes, 2, 2, seconds), {"a.NewPostgresIntegrationTest", "b.NewPostgresIntegrationTest"})
+        for bad in ("0/4", "5/4", "1", "a/b"):
+            with self.assertRaises(ValueError):
+                shards.parse_shard(bad)
+
+    def test_browser_checks_run_outside_the_gate_in_the_pinned_image(self):
+        self.assertNotIn("playwright", (ROOT / ".github/workflows/quality.yml").read_text().lower())
+        document = workflow("frontend-e2e.yml")
+        self.assertEqual(set(document["on"]), {"schedule", "workflow_dispatch"})
+        version = json.loads((ROOT / "prototype-app/frontend/package.json").read_text())["devDependencies"]["@playwright/test"]
+        job = document["jobs"]["browser"]
+        self.assertTrue(job["container"]["image"].startswith(f"mcr.microsoft.com/playwright:v{version}-noble@sha256:"))
+        self.assertEqual(job["env"]["E2E_PLAYWRIGHT_IMAGE"], f"mcr.microsoft.com/playwright:v{version}-noble")
+
+    def test_report_uploads_never_fail_a_build_but_release_archives_do(self):
+        # Exhausted artifact storage used to fail builds whose checks had all passed.
+        required = {"Retain the paired frontend candidate", "Retain the AWS release candidate", "Retain the publication record"}
+        found = set()
+        for path in (ROOT / ".github/workflows").glob("*.yml"):
+            for job in workflow(path.name)["jobs"].values():
+                for step in job.get("steps", []):
+                    if not step.get("uses", "").startswith("actions/upload-artifact@"):
+                        continue
+                    if step["name"] in required:
+                        found.add(step["name"])
+                        self.assertNotIn("continue-on-error", step, step["name"])
+                    else:
+                        self.assertIs(step.get("continue-on-error"), True, (path.name, step["name"]))
+                    if step["name"] != "Retain the publication record":
+                        self.assertLessEqual(step["with"]["retention-days"], 3, (path.name, step["name"]))
+        self.assertEqual(found, required)
+
+    def test_code_scanning_uploads_stop_when_the_repository_is_private(self):
+        uploads = [step for job in workflow("trivy.yml")["jobs"].values() for step in job["steps"]
+                   if "codeql-action/upload-sarif@" in step.get("uses", "")]
+        self.assertEqual(len(uploads), 2)
+        for step in uploads:
+            self.assertIn("!github.event.repository.private", step["if"])
 
     def test_each_trivy_scan_runs_once_and_enforces(self):
         jobs = workflow("trivy.yml")["jobs"]
