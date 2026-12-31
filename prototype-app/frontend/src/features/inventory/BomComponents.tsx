@@ -110,6 +110,10 @@ function EvidencePill({ state }: { state: BomComponentSummaryItem['bomEvidenceSt
   return <span className={map[state] ?? 'status-pill'} title={title[state] ?? ''}>{label[state] ?? state}</span>;
 }
 
+const DEPENDENCIES_TITLE = 'Distinct direct dependencies declared in active BOMs';
+// A cryptographic asset is often only the target of its relationships, so both directions count.
+const CRYPTO_DEPENDENCIES_TITLE = 'Distinct cryptographic assets related to this one in its CBOM, in either direction. Applications are counted separately.';
+
 function correlationLabel(state: string): string {
   return ({ APPLICABLE: 'Applicable', NO_MATCH: 'No match', NOT_APPLICABLE: 'No match', UNCHECKED: 'Not evaluated', NOT_EVALUATED: 'Not evaluated', UNKNOWN: 'Unknown', DOCUMENT_LINK: 'Document link' } as Record<string,string>)[state] ?? state;
 }
@@ -478,7 +482,7 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
                   <th>Ecosystem</th>
                   <th>BOM Types</th>
                   <th>Applications</th>
-                  <th title="Distinct direct dependencies declared in active BOMs">Dependencies</th>
+                  <th title={`${DEPENDENCIES_TITLE}. For CBOM assets: distinct related cryptographic assets, in either direction.`}>Dependencies</th>
                   <th>Risk</th>
                   <th>CVEs</th>
                   <th>Findings</th>
@@ -531,7 +535,7 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
                           </div>
                         </td>
                         <td title={[...new Set(members.map(member => member.assetName))].join(', ')}><button type="button" className="btn-link" aria-label={`Show ${appCount} applications for ${c.packageName}`} onClick={event => { event.stopPropagation(); showCountList('applications', members); }}>{appCount}</button></td>
-                        <td title="Distinct direct dependencies declared in active BOMs">{members.every(member => member.directDependencyKeys !== undefined) ? <button type="button" className="btn-link" aria-label={`Show ${dependencies.size} dependencies for ${c.packageName}`} onClick={event => { event.stopPropagation(); showCountList('dependencies', members); }}>{dependencies.size}</button> : '—'}</td>
+                        <td title={isCrypto(c) ? CRYPTO_DEPENDENCIES_TITLE : DEPENDENCIES_TITLE}>{members.every(member => member.directDependencyKeys !== undefined) ? <button type="button" className="btn-link" aria-label={`Show ${dependencies.size} dependencies for ${c.packageName}`} onClick={event => { event.stopPropagation(); showCountList('dependencies', members); }}>{dependencies.size}</button> : '—'}</td>
                         <td><RiskPill level={c.riskLevel} /></td>
                         <td title="Highest applicable CVE count among the grouped versions and applications">
                           {c.totalCveCount > 0
@@ -569,6 +573,7 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
                         const applicationRows = applications.filter(app => `${app.assetName} ${app.assetId}`.toLowerCase().includes(search));
                         const dependencyRows = dependencies.filter(({ key, component }) => `${component?.packageName ?? ''} ${component?.version ?? ''} ${key}`.toLowerCase().includes(search));
                         const isApplications = countSelection.kind === 'applications';
+                        const crypto = isCrypto(members[0]);
                         const total = isApplications ? applications.length : dependencies.length;
                         const count = isApplications ? applicationRows.length : dependencyRows.length;
                         return <tr><td colSpan={13}><section className="panel" ref={countListRef} aria-label={`${isApplications ? 'Applications' : 'Dependencies'} for ${countSelection.name}`} style={{ margin: 0, scrollMarginTop: 100 }}>
@@ -579,18 +584,18 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
                           <input className="filter-input" aria-label={isApplications ? 'Filter selected applications' : 'Filter selected dependencies'} placeholder={isApplications ? 'Filter applications…' : 'Filter dependencies…'} value={countQuery} onChange={event => setCountQuery(event.target.value)} />
                           {isApplications && openApplication.isPending && <p className="panel-caption" role="status">Loading application details…</p>}
                           {isApplications && openApplication.isError && <p role="alert">{openApplication.error instanceof Error ? openApplication.error.message : 'Unable to load application details. Try again.'}</p>}
-                          <p className="panel-caption">Showing {count} of {total} {isApplications ? 'applications' : 'direct dependencies'}</p>
+                          <p className="panel-caption">Showing {count} of {total} {isApplications ? 'applications' : crypto ? 'related cryptographic assets' : 'direct dependencies'}</p>
                           <div className="table-scroll"><table className="data-table">
-                            <thead><tr>{isApplications ? <><th>Application</th><th>Versions</th><th>BOM Types</th></> : <><th>Component</th><th>Version</th><th>Used by versions</th></>}</tr></thead>
+                            <thead><tr>{isApplications ? <><th>Application</th><th>Versions</th><th>BOM Types</th></> : <><th>Component</th><th>Version</th>{!crypto && <th>Used by versions</th>}</>}</tr></thead>
                             <tbody>{isApplications ? applicationRows.map(app => {
                               const appMembers = members.filter(member => member.assetId === app.assetId);
                               return <tr key={app.assetId}><td><button type="button" className="btn-link" disabled={openApplication.isPending} onClick={() => openApplication.mutate(app.assetId)}>{app.assetName}</button></td><td>{[...new Set(appMembers.map(member => member.version ?? '—'))].join(', ')}</td><td>{[...new Set(appMembers.flatMap(member => member.bomTypes))].map(type => <BomTypeTag key={type} type={type} />)}</td></tr>;
                             }) : dependencyRows.map(({ key, component, sources }) => <tr key={key}>
                               <td style={{ overflowWrap: 'anywhere' }}>{component ? <button type="button" className="btn-link" onClick={() => { openComponent(component, true); }}>{component.packageName}</button> : key}</td>
-                              <td>{component?.version ?? '—'}</td><td>{[...new Set(sources.map(source => source.version ?? '—'))].join(', ')}</td>
+                              <td>{component?.version ?? '—'}</td>{!crypto && <td>{[...new Set(sources.map(source => source.version ?? '—'))].join(', ')}</td>}
                             </tr>)}</tbody>
                           </table></div>
-                          {count === 0 && <p className="panel-caption">{search ? 'No results match this filter.' : isApplications ? 'No applications recorded.' : 'No direct dependencies declared in active BOMs.'}</p>}
+                          {count === 0 && <p className="panel-caption">{search ? 'No results match this filter.' : isApplications ? 'No applications recorded.' : crypto ? 'No related cryptographic assets declared in active CBOMs.' : 'No direct dependencies declared in active BOMs.'}</p>}
                         </section></td></tr>;
                       })()}
                     </React.Fragment>

@@ -422,6 +422,26 @@ public class BomInventoryReadService {
         return result;
     }
 
+    /**
+     * The other cryptographic assets each asset has a declared relationship with, in either direction, once each. This is
+     * the component part of the Relationships tab: the owning application is left out, because the grid counts it separately.
+     */
+    private Map<UUID, Set<String>> relatedCryptoAssetIds(Tenant tenant, Set<UUID> assetIds) {
+        if (evaluationJdbc == null || assetIds.isEmpty()) return Map.of();
+        var result = new HashMap<UUID, Set<String>>();
+        evaluationJdbc.query("""
+            select source_id, target_id from cbom_relationships
+            where tenant_id=? and source_type='COMPONENT' and target_type='COMPONENT'
+            order by source_id, target_id
+            """, rs -> {
+                UUID source = rs.getObject("source_id", UUID.class), target = rs.getObject("target_id", UUID.class);
+                if (!assetIds.contains(source) || !assetIds.contains(target)) return;
+                result.computeIfAbsent(source, key -> new java.util.LinkedHashSet<>()).add(target.toString());
+                result.computeIfAbsent(target, key -> new java.util.LinkedHashSet<>()).add(source.toString());
+            }, tenant.getId());
+        return result;
+    }
+
     @Transactional(readOnly = true)
     public List<BomComponentSummaryResponse> getBomComponentSummaries(Tenant tenant, int page, int size) {
         List<BomComponentSummaryResponse> summaries = getAllBomComponentSummaries(tenant);
@@ -618,6 +638,8 @@ public class BomInventoryReadService {
                         .filter(f -> f.getStatus() == com.prototype.vulnwatch.domain.CbomFindingStatus.OPEN
                                 && f.getEvidenceState()!=com.prototype.vulnwatch.domain.BomEvidenceState.WITHDRAWN)
                         .collect(Collectors.groupingBy(f -> f.getComponent().getId()));
+        Map<UUID, Set<String>> relatedAssetIds = relatedCryptoAssetIds(tenant, assets.stream()
+                .map(com.prototype.vulnwatch.domain.CbomComponent::getId).collect(Collectors.toSet()));
         var certificateDate = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
         for (com.prototype.vulnwatch.domain.CbomComponent asset : assets) {
             BomIngestionRecord record = cbomRecords.get(asset.getSourceBom().getId());
@@ -643,7 +665,7 @@ public class BomInventoryReadService {
                     (int) findings.stream().filter(f -> f.getSeverity() == com.prototype.vulnwatch.domain.CbomRiskSeverity.CRITICAL).count(),
                     (int) findings.stream().filter(f -> f.getSeverity() == com.prototype.vulnwatch.domain.CbomRiskSeverity.HIGH).count(),
                     null,
-                    List.of(),
+                    List.copyOf(relatedAssetIds.getOrDefault(asset.getId(), Set.of())),
                     com.prototype.vulnwatch.service.cbom.CbomCertificateLifecycle.isExpired(asset, certificateDate)
             ));
         }

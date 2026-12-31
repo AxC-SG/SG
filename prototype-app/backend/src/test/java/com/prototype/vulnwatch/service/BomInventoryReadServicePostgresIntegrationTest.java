@@ -266,6 +266,48 @@ class BomInventoryReadServicePostgresIntegrationTest {
     }
 
     @Test
+    void cryptoRowsListEachRelatedAssetOnceInBothDirectionsWithoutTheApplication() {
+        Tenant tenant = tenantService.getDefaultTenant();
+        Asset app = createApplicationAsset(tenant, "crypto-relationships");
+        var bom = membershipBom(tenant, app, createSbom(tenant, app, "crypto-relationships"), com.prototype.vulnwatch.domain.BomType.CBOM);
+        var algorithm = cryptoAsset(tenant, bom, "RSA");
+        var key = cryptoAsset(tenant, bom, "signing-key");
+        var unrelated = cryptoAsset(tenant, bom, "AES");
+        var retired = cryptoAsset(tenant, bom, "retired");
+        retired.setActive(false); cryptoAssets.save(retired);
+        cryptoEdge(tenant, bom, "ASSET", app.getId(), algorithm.getId(), "APPLICATION_USES");
+        cryptoEdge(tenant, bom, "COMPONENT", key.getId(), algorithm.getId(), "DEPENDS_ON");
+        cryptoEdge(tenant, bom, "COMPONENT", key.getId(), algorithm.getId(), "USES_ALGORITHM");
+        cryptoEdge(tenant, bom, "COMPONENT", retired.getId(), algorithm.getId(), "DEPENDS_ON");
+
+        var related = bomInventoryReadService.getAllBomComponentSummaries(tenant).stream().collect(java.util.stream.Collectors
+                .toMap(BomComponentSummaryResponse::componentId, BomComponentSummaryResponse::directDependencyKeys));
+        assertEquals(java.util.Map.of(
+                algorithm.getId().toString(), List.of(key.getId().toString()),
+                key.getId().toString(), List.of(algorithm.getId().toString()),
+                unrelated.getId().toString(), List.of()), related);
+    }
+
+    @Autowired private com.prototype.vulnwatch.repo.CbomComponentRepository cryptoAssets;
+    @Autowired private com.prototype.vulnwatch.repo.CbomRelationshipRepository cryptoEdges;
+
+    private com.prototype.vulnwatch.domain.CbomComponent cryptoAsset(Tenant tenant,
+            com.prototype.vulnwatch.domain.BomIngestionRecord bom, String name) {
+        var asset = new com.prototype.vulnwatch.domain.CbomComponent();
+        asset.setTenant(tenant); asset.setSourceBom(bom); asset.setName(name); asset.setBomRef(name);
+        asset.setComponentFingerprint(name); asset.setAssetType(com.prototype.vulnwatch.domain.CbomAssetType.ALGORITHM);
+        return cryptoAssets.save(asset);
+    }
+
+    private void cryptoEdge(Tenant tenant, com.prototype.vulnwatch.domain.BomIngestionRecord bom, String sourceType,
+            UUID sourceId, UUID targetId, String type) {
+        var edge = new com.prototype.vulnwatch.domain.CbomRelationship();
+        edge.setTenant(tenant); edge.setSourceBom(bom); edge.setSourceType(sourceType); edge.setSourceId(sourceId);
+        edge.setTargetType("COMPONENT"); edge.setTargetId(targetId); edge.setRelationshipType(type); edge.setEvidenceKind("DECLARED");
+        cryptoEdges.save(edge);
+    }
+
+    @Test
     void dependencyMappingUnionsExactClaimsAndRepeatedOccurrencesWithoutCrossApplicationClaims() {
         Tenant tenant = tenantService.getDefaultTenant();
         Asset app = createApplicationAsset(tenant, "occurrence-dependencies");
