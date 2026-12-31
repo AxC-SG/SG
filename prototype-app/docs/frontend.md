@@ -1060,7 +1060,7 @@ Inventory and application Depends on share BOM component facets, active source m
 
 An Expired Certificates widget follows EOL Components in the shared inventory/Depends on view. Application headers expose the same scoped count; Risk Summary places Expired certificates immediately after EOL components. Clicking a count opens the expired-certificate dependency subset and clears stale secondary facets. Counts come from server lifecycle projections; absent expiry dates are not inferred.
 
-The Dependencies count on an SBOM row is its distinct direct dependencies. On a cryptographic asset row it is the distinct other cryptographic assets in that asset's Relationships tab, in either direction: two relationships with the same asset count once, and the application is left to the Applications column. The count opens the assets it counted.
+The Dependencies count on an SBOM row is its distinct direct dependencies. On a cryptographic asset row it is every relationship in that asset's Relationships tab, so it matches the number on the tab: inbound and outbound, including the application that uses the asset. The count opens the relationships it counted.
 
 ### Reports and Components tabs in BOM Components
 

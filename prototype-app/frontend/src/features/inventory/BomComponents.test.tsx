@@ -441,22 +441,30 @@ describe('BomComponents', () => {
     expect(screen.queryByRole('region', { name: 'Dependencies for child' })).not.toBeInTheDocument();
   });
 
-  it('counts and lists the cryptographic assets related to a CBOM row, linking each to its record', async () => {
-    const crypto = { version: null, purl: null, ecosystem: 'crypto', bomTypes: ['CBOM'], assetId: 'app-a' };
+  it('counts and lists every relationship of a CBOM row, as its Relationships tab does', async () => {
+    const crypto = { version: null, purl: null, ecosystem: 'crypto', bomTypes: ['CBOM'], assetId: 'app-a', directDependencyKeys: [] };
+    const inbound = { direction: 'INBOUND', evidenceKind: 'DECLARED' };
     vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
-      buildComponent({ ...crypto, componentId: 'rsa', packageName: 'RSA', directDependencyKeys: ['key'] }),
-      buildComponent({ ...crypto, componentId: 'key', packageName: 'signing-key', directDependencyKeys: ['rsa'] }),
-      buildComponent({ ...crypto, componentId: 'aes', packageName: 'AES', directDependencyKeys: [] }),
+      buildComponent({ ...crypto, componentId: 'rsa', packageName: 'RSA', cryptoRelationships: [
+        { ...inbound, relationshipType: 'APPLICATION_USES', otherType: 'ASSET', otherId: 'app-a', otherName: 'Checkout' },
+        { ...inbound, relationshipType: 'DEPENDS_ON', otherType: 'COMPONENT', otherId: 'key', otherName: 'signing-key' },
+        { ...inbound, relationshipType: 'USES_ALGORITHM', otherType: 'COMPONENT', otherId: 'key', otherName: 'signing-key' },
+      ] }),
+      buildComponent({ ...crypto, componentId: 'key', packageName: 'signing-key', cryptoRelationships: [] }),
+      buildComponent({ ...crypto, componentId: 'old-server', packageName: 'AES' }),
     ]);
     renderList();
-    fireEvent.click(await screen.findByRole('button', { name: 'Show 1 dependencies for RSA' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Show 3 dependencies for RSA' }));
     let list = screen.getByRole('region', { name: 'Dependencies for RSA' });
-    expect(within(list).getByText('Showing 1 of 1 related cryptographic assets')).toBeInTheDocument();
-    expect(within(list).getByRole('button', { name: 'signing-key' })).toBeInTheDocument();
-    expect(within(list).queryByRole('columnheader', { name: 'Used by versions' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Show 0 dependencies for AES' }));
-    list = screen.getByRole('region', { name: 'Dependencies for AES' });
-    expect(within(list).getByText('No related cryptographic assets declared in active CBOMs.')).toBeInTheDocument();
+    expect(within(list).getByText('Showing 3 of 3 relationships')).toBeInTheDocument();
+    expect(within(list).getByRole('button', { name: 'Checkout' })).toBeInTheDocument();
+    expect(within(list).getAllByRole('button', { name: 'signing-key' })).toHaveLength(2);
+    fireEvent.change(within(list).getByRole('textbox'), { target: { value: 'uses algorithm' } });
+    expect(within(list).getByText('Showing 1 of 3 relationships')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show 0 dependencies for signing-key' }));
+    list = screen.getByRole('region', { name: 'Dependencies for signing-key' });
+    expect(within(list).getByText('This asset declares no relationships.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /dependencies for AES/ })).not.toBeInTheDocument();
   });
 
   it('opens the exact dependency component and preserves its inline list and search on return', async () => {

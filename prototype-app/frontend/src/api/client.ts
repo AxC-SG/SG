@@ -504,6 +504,8 @@ export type IngestionJobPage = {
 };
 
 export type BomComponentSummaryItem = {
+  /** A cryptographic asset's relationships, as its Relationships tab lists them. */
+  cryptoRelationships?: CbomComponentDetail['relationships'] | null;
   directDependencyKeys?: string[];
   vulnerable?: boolean;
   componentId: string;

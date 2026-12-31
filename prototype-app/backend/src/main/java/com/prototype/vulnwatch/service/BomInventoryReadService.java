@@ -422,23 +422,30 @@ public class BomInventoryReadService {
         return result;
     }
 
-    /**
-     * The other cryptographic assets each asset has a declared relationship with, in either direction, once each. This is
-     * the component part of the Relationships tab: the owning application is left out, because the grid counts it separately.
-     */
-    private Map<UUID, Set<String>> relatedCryptoAssetIds(Tenant tenant, Set<UUID> assetIds) {
-        if (evaluationJdbc == null || assetIds.isEmpty()) return Map.of();
-        var result = new HashMap<UUID, Set<String>>();
+    /** Every relationship of each cryptographic asset, as its Relationships tab lists them (CbomVisibilityService). */
+    private Map<UUID, List<com.prototype.vulnwatch.dto.CbomVisibilityDtos.Relationship>> cryptoRelationships(Tenant tenant) {
+        if (evaluationJdbc == null) return Map.of();
+        var result = new HashMap<UUID, List<com.prototype.vulnwatch.dto.CbomVisibilityDtos.Relationship>>();
         evaluationJdbc.query("""
-            select source_id, target_id from cbom_relationships
-            where tenant_id=? and source_type='COMPONENT' and target_type='COMPONENT'
-            order by source_id, target_id
+            select r.component_id, r.direction, r.relationship_type, r.other_type, r.other_id,
+                   coalesce(c.name, a.name) as other_name, r.evidence_kind
+            from (
+                select source_id as component_id, 'OUTBOUND' as direction, relationship_type, target_type as other_type,
+                       target_id as other_id, evidence_kind
+                from cbom_relationships where tenant_id=? and source_type='COMPONENT'
+                union all
+                select target_id, 'INBOUND', relationship_type, source_type, source_id, evidence_kind
+                from cbom_relationships where tenant_id=? and target_type='COMPONENT'
+            ) r
+            left join cbom_components c on r.other_type='COMPONENT' and c.id=r.other_id
+            left join assets a on r.other_type='ASSET' and a.id=r.other_id
+            order by r.direction, r.relationship_type, other_name, r.other_id
             """, rs -> {
-                UUID source = rs.getObject("source_id", UUID.class), target = rs.getObject("target_id", UUID.class);
-                if (!assetIds.contains(source) || !assetIds.contains(target)) return;
-                result.computeIfAbsent(source, key -> new java.util.LinkedHashSet<>()).add(target.toString());
-                result.computeIfAbsent(target, key -> new java.util.LinkedHashSet<>()).add(source.toString());
-            }, tenant.getId());
+                result.computeIfAbsent(rs.getObject("component_id", UUID.class), key -> new ArrayList<>())
+                        .add(new com.prototype.vulnwatch.dto.CbomVisibilityDtos.Relationship(rs.getString("direction"),
+                                rs.getString("relationship_type"), rs.getString("other_type"), rs.getObject("other_id", UUID.class),
+                                rs.getString("other_name"), rs.getString("evidence_kind")));
+            }, tenant.getId(), tenant.getId());
         return result;
     }
 
@@ -638,8 +645,7 @@ public class BomInventoryReadService {
                         .filter(f -> f.getStatus() == com.prototype.vulnwatch.domain.CbomFindingStatus.OPEN
                                 && f.getEvidenceState()!=com.prototype.vulnwatch.domain.BomEvidenceState.WITHDRAWN)
                         .collect(Collectors.groupingBy(f -> f.getComponent().getId()));
-        Map<UUID, Set<String>> relatedAssetIds = relatedCryptoAssetIds(tenant, assets.stream()
-                .map(com.prototype.vulnwatch.domain.CbomComponent::getId).collect(Collectors.toSet()));
+        var relationships = cryptoRelationships(tenant);
         var certificateDate = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
         for (com.prototype.vulnwatch.domain.CbomComponent asset : assets) {
             BomIngestionRecord record = cbomRecords.get(asset.getSourceBom().getId());
@@ -665,8 +671,9 @@ public class BomInventoryReadService {
                     (int) findings.stream().filter(f -> f.getSeverity() == com.prototype.vulnwatch.domain.CbomRiskSeverity.CRITICAL).count(),
                     (int) findings.stream().filter(f -> f.getSeverity() == com.prototype.vulnwatch.domain.CbomRiskSeverity.HIGH).count(),
                     null,
-                    List.copyOf(relatedAssetIds.getOrDefault(asset.getId(), Set.of())),
-                    com.prototype.vulnwatch.service.cbom.CbomCertificateLifecycle.isExpired(asset, certificateDate)
+                    List.of(),
+                    com.prototype.vulnwatch.service.cbom.CbomCertificateLifecycle.isExpired(asset, certificateDate),
+                    relationships.getOrDefault(asset.getId(), List.of())
             ));
         }
     }
