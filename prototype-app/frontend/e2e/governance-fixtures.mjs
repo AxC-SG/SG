@@ -7,6 +7,7 @@
 // features/eol/types.ts. All names, subjects, digests and counts are synthetic. Tenant policy IDs
 // reuse the AI Findings fixture policy IDs so AI Findings and policy detail stay consistent.
 // Writes return canned results and nothing is persisted. Not authenticated evidence.
+import { cbomPolicyFixtureFor } from './cbom-policy-fixtures.mjs';
 import { aiFindings } from './findings-fixtures.mjs';
 import { FIXED_TIME } from './time.mjs';
 
@@ -317,6 +318,9 @@ export function governanceFixtureFor(rawUrl, method = 'GET', body = null) {
   const params = url.searchParams;
   const segment = (index) => decodeURIComponent(path.split('/')[index] ?? '');
   const json = (() => { try { return body ? JSON.parse(body) : {}; } catch { return {}; } })();
+
+  const cbomPolicy = cbomPolicyFixtureFor(path, method, json);
+  if (cbomPolicy !== undefined) return ok(cbomPolicy);
 
   // Tenant policies and framework coverage
   if (path === '/ai-policies') return ok(tenantPolicies.map((policy) => gridPolicy(policy)));

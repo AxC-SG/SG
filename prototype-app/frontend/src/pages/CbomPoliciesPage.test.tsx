@@ -7,25 +7,30 @@ import { CbomPoliciesPage } from './CbomPoliciesPage';
 describe('CbomPoliciesPage', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('splits CBOM and PQC policies into three sections', async () => {
+  it('splits CBOM and PQC policies into sections, one shown at a time', async () => {
     const rules = vi.spyOn(api, 'getCbomRuleConfiguration').mockRejectedValue(new Error('down'));
     vi.spyOn(api, 'getCbomPolicyProfile').mockRejectedValue(new Error('down'));
     vi.spyOn(api, 'getCryptoLibraryOverrides').mockRejectedValue(new Error('down'));
     renderWithProviders(<CbomPoliciesPage />);
 
-    expect(screen.queryByRole('heading', { name: 'Cryptographic Governance' })).not.toBeInTheDocument();
-    expect(await screen.findByRole('heading', { name: 'CBOM rule package' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'CI gate policies' })).not.toBeInTheDocument();
+    // The top bar shows the page title; the page does not repeat it.
+    expect(screen.queryByRole('heading', { name: 'CBOM & PQC Policies' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Rules' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByText('The CBOM rules could not be loaded.')).toBeInTheDocument();
     expect(rules).toHaveBeenCalled();
-    expect(await screen.findByRole('heading', { name: 'PQC policy profile' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Crypto library catalog' })).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Libraries' }));
-    expect(await screen.findByRole('heading', { name: 'Crypto library catalog' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'PQC policy profile' })).not.toBeInTheDocument();
 
-    expect(screen.queryByRole('button', { name: 'CI gate policies' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Suppression & exceptions' }));
-    expect(screen.queryByRole('heading', { name: 'CBOM rule package' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'PQC profile' }));
+    expect(await screen.findByRole('heading', { name: 'PQC policy profile' })).toBeInTheDocument();
+    expect(screen.queryByText('The CBOM rules could not be loaded.')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Libraries' }));
+    expect(await screen.findByRole('heading', { name: 'Crypto library catalog' })).toBeInTheDocument();
+  });
+
+  it('opens the section in the address and explains suppression limits to non-administrators', () => {
+    renderWithProviders(<CbomPoliciesPage />, { initialEntries: ['/cbom-policies?tab=suppression'] });
+    expect(screen.getByRole('tab', { name: 'Suppression & exceptions' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Only a tenant administrator can view and change suppression limits.')).toBeInTheDocument();
   });
 });

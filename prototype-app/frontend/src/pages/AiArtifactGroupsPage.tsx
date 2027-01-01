@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { usePageHeader } from '../app/pageHeaderState';
 import { AsyncSection } from '../components/AsyncSection';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { aiArtifactGroupsApi, type AiArtifactGroup, type AiArtifactGroupKind } from '../features/ai-security/artifactGroups';
@@ -77,6 +78,7 @@ function Members({ id }: { id: string }) {
 
 /** AI Inventory → Groups: per-artifact rows stay for posture checks; these groups show what they have in common. */
 export function AiArtifactGroupsPage(): React.ReactElement {
+  usePageHeader({ title: 'AI artifact groups' });
   const [kind, setKind] = React.useState<AiArtifactGroupKind>('MCP_ENDPOINT');
   const [open, setOpen] = React.useState<string | null>(null);
   const groupsQuery = useQuery({ queryKey: ['ai-artifact-groups', kind], queryFn: () => aiArtifactGroupsApi.list(kind) });
@@ -87,7 +89,6 @@ export function AiArtifactGroupsPage(): React.ReactElement {
     <section className="panel ui2-inventory-family">
       <div className="panel-header">
         <div>
-          <h2>AI artifact groups</h2>
           <span className="panel-caption">{meta.caption}</span>
         </div>
       </div>

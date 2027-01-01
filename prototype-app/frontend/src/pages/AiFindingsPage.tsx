@@ -60,7 +60,6 @@ function SoftwareVulnerabilitiesTab() {
       <section className="ai-security-hero findings">
         <div>
           <span className="ai-security-kicker">Known flaws in the software that runs your AI</span>
-          <h2>Software Vulnerabilities</h2>
           <p>Vulnerability and malicious-package findings on AI gateways, model serving, frameworks, vector databases, MCP servers and coding agents, and on dependencies of declared AI-BOM resources.</p>
         </div>
         <select value={status} onChange={(event) => setStatus(event.target.value as 'OPEN' | 'RESOLVED' | '')} aria-label="Finding status">
@@ -118,7 +117,6 @@ function ResourceHealthTab() {
       <section className="ai-security-hero findings">
         <div>
           <span className="ai-security-kicker">Not security findings</span>
-          <h2>Resource Health</h2>
           <p>AI resources that failed or are not available.</p>
         </div>
       </section>
@@ -187,7 +185,6 @@ function PolicyViolationsTab() {
       <section className="ai-security-hero findings">
         <div>
           <span className="ai-security-kicker">Configuration evidence, separate from CVEs</span>
-          <h2>AI Findings</h2>
           <p>Deterministic policy failures from complete AWS, Azure, and Microsoft Copilot evidence scopes.</p>
           <Link className="btn btn-secondary" to="/findings/ai/exposures">View AI exposure paths</Link>
         </div>

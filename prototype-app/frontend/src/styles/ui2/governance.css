@@ -787,6 +787,163 @@ html[data-ui='2'] .ui2-governance-family :is(.button-row, .eol-catalog-toolbar) 
 }
 
 /* ── Narrow viewports ────────────────────────────────────────────────── */
+/* ── Tenant policy pages: sections, rule details and settings forms ───── */
+html[data-ui='2'] .ui2-governance-family .policy-page-tabs {
+  margin: 0;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-page-tabpanel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+
+/* Panel titles line up with the panel's content. */
+html[data-ui='2'] .ui2-governance-family .policy-page-tabpanel .panel > .panel-header {
+  margin: 0 0 12px;
+  padding: 0;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-page-tabpanel .ai-policy-framework-list strong {
+  display: inline;
+  color: var(--dp-text);
+  font-weight: 500;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-row-toggle {
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--dp-accent);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+html[data-ui='2'] .ui2-governance-family .ai-security-table-panel .data-table tbody tr.policy-row-details {
+  background: var(--dp-surface-2);
+  cursor: auto;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-row-details dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
+  margin: 0;
+  padding: 4px 0 4px 36px;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-row-details dt {
+  color: var(--dp-text-3);
+  font-size: var(--dp-text-sm);
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-row-details dd {
+  margin: 2px 0 0;
+  color: var(--dp-text);
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-form,
+html[data-ui='2'] .ui2-governance-family .policy-override {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-form .panel-caption {
+  margin: 0;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  align-items: end;
+  gap: 12px;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-form label {
+  display: grid;
+  gap: 6px;
+  color: var(--dp-text-2);
+  font-size: var(--dp-text-sm);
+  font-weight: 500;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-form .policy-form-field {
+  max-width: 360px;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-form .policy-form-check {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  color: var(--dp-text);
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-form-check input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-override {
+  padding: 12px;
+  border: 1px solid var(--dp-border);
+  border-radius: var(--dp-radius);
+  background: var(--dp-surface-2);
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-override-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-override-row > label {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-override-row > .is-wide {
+  flex: 2 1 220px;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-library-table td:first-child {
+  min-width: 260px;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-records {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 18px;
+}
+
+html[data-ui='2'] .ui2-governance-family .policy-record-list {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0 0;
+  padding: 0;
+  font-size: var(--dp-text-md);
+  list-style: none;
+}
+
 @media (max-width: 1100px) {
   html[data-ui='2'] .ui2-governance-family .platform-console-shell {
     grid-template-columns: minmax(0, 1fr);
@@ -798,6 +955,10 @@ html[data-ui='2'] .ui2-governance-family :is(.button-row, .eol-catalog-toolbar) 
 }
 
 @media (max-width: 720px) {
+  html[data-ui='2'] .ui2-governance-family :is(.policy-records, .policy-row-details dl) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   html[data-ui='2'] .ui2-governance-family .ai-policy-insight-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

@@ -60,34 +60,34 @@ export function CbomSuppressionSettingsPanel() {
     <section className="panel" aria-labelledby="cbom-suppression-policy-title">
       <div className="panel-header">
         <div>
-          <h3 id="cbom-suppression-policy-title">CBOM Suppression Policy</h3>
+          <h3 id="cbom-suppression-policy-title">Suppression limits</h3>
           <span className="panel-caption">Tenant-owned approval deadlines and maximum exception periods.</span>
         </div>
       </div>
-      {query.isPending ? <p className="panel-caption" style={{ padding: '0 16px 16px' }}>Loading suppression policy…</p>
-        : query.isError || !form ? <div className="notice error" role="alert" style={{ margin: '0 16px 16px' }}>Suppression policy could not be loaded.</div>
-        : <div className="ingestion-form" style={{ display: 'grid', gap: 12 }}>
-            <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+      {query.isPending ? <p className="panel-caption">Loading suppression policy…</p>
+        : query.isError || !form ? <div className="notice error" role="alert">Suppression policy could not be loaded.</div>
+        : <div className="policy-form">
+            <label className="policy-form-check">
               <input type="checkbox" checked={form.requireDistinctSuppressionApprover}
                 onChange={event => setForm(current => current ? { ...current, requireDistinctSuppressionApprover: event.target.checked } : current)} />
               Require a different tenant admin to approve suppression requests
             </label>
-            <label className="form-field">
+            <label className="policy-form-field">
               <span>Decision deadline (days)</span>
-              <input className="form-input" type="number" min={1} max={14} value={form.suppressionRequestDeadlineDays}
+              <input type="number" min={1} max={14} value={form.suppressionRequestDeadlineDays}
                 onChange={event => setForm(current => current ? { ...current, suppressionRequestDeadlineDays: Number(event.target.value) } : current)} />
             </label>
-            <div className="form-grid">
+            <div className="policy-form-grid">
               {LIMITS.map(limit => (
-                <label className="form-field" key={limit.key}>
+                <label key={limit.key}>
                   <span>{limit.label} maximum (days)</span>
-                  <input className="form-input" type="number" min={1} max={limit.max} value={form[limit.key]}
+                  <input type="number" min={1} max={limit.max} value={form[limit.key]}
                     onChange={event => setForm(current => current ? { ...current, [limit.key]: Number(event.target.value) } : current)} />
                 </label>
               ))}
             </div>
             {message && <div className={message.includes('saved') ? 'notice success' : 'notice error'} role="status">{message}</div>}
-            <div><button type="button" className="btn btn-primary" disabled={saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save policy'}</button></div>
+            <div className="policy-form-actions"><button type="button" className="btn btn-primary" disabled={saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save policy'}</button></div>
           </div>}
     </section>
   );

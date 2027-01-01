@@ -2,9 +2,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import React from 'react';
 import { api, type CryptoLibraryCatalogEntry, type CryptoLibraryConditionStatus, type CryptoLibraryFunctionSupport, type CryptoLibraryOverrideEvidence, type CryptoLibraryOverrideStatus } from '../../api/client';
 import { AsyncSection } from '../../components/AsyncSection';
+import { ResultScope } from '../../components/QueueControls';
 import { useActor } from '../auth/context';
 import { hasRole } from '../auth/roles';
-import { formatDate, OVERRIDE_LABELS } from './labels';
+import { formatDay, OVERRIDE_LABELS } from './labels';
 
 type Row = {
   purlName: string; status: CryptoLibraryOverrideStatus; note: string;
@@ -94,6 +95,9 @@ export function LibraryOverridesPanel() {
     condition: override.evidence?.condition ?? '', conditionStatus: override.evidence?.conditionStatus ?? '',
   }));
   const rows = edited ?? saved ?? null;
+  const [search, setSearch] = React.useState('');
+  const term = search.trim().toLowerCase();
+  const catalog = (query.data?.catalog ?? []).filter((entry) => `${entry.displayName} ${catalogPackage(entry)} ${entry.purlType ?? ''}`.toLowerCase().includes(term));
   const [busy, setBusy] = React.useState(false);
   const [message, setMessage] = React.useState<{ tone: 'success' | 'error'; text: string } | null>(null);
 
@@ -135,19 +139,30 @@ export function LibraryOverridesPanel() {
   }
 
   return (
-    <div className="panel cbom-library-overrides-panel">
+    <>
+    <section className="panel" aria-labelledby="cbom-library-catalog">
       <div className="panel-header">
-        <h3>Crypto library catalog</h3>
+        <h3 id="cbom-library-catalog">Crypto library catalog</h3>
         <span className="panel-caption">First versions with post-quantum algorithms, maintained by the platform</span>
       </div>
       <AsyncSection state={query.isPending ? 'pending' : query.isError ? 'error' : 'ready'} loadingLabel="Loading library catalog…"
         errorMessage="The crypto library catalog could not be loaded." onRetry={() => void query.refetch()} retryLabel="Retry library catalog">
         {query.data && (
-          <>
+          <div className="policy-form">
+            <div className="ai-policy-toolbar">
+              <ResultScope offset={0} count={catalog.length} total={query.data.catalog.length} noun="library" pluralNoun="libraries" filtered={term !== ''} />
+              <div className="ai-policy-search">
+                <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search libraries" aria-label="Search libraries" />
+              </div>
+            </div>
+            {catalog.length === 0 ? (
+              <AsyncSection state={term ? 'filtered-empty' : 'empty'} emptyMessage="The catalog has no libraries yet." filteredEmptyMessage="No libraries match the search." onClearFilters={() => setSearch('')} />
+            ) : (
+            <div className="table-scroll policy-library-table" role="region" aria-label="Crypto libraries" tabIndex={0}>
             <table className="data-table">
               <thead><tr><th>Library</th><th>Package</th><th>ML-KEM</th><th>ML-DSA</th><th>SLH-DSA</th><th>Hybrid TLS</th><th>Reviewed</th>{isTenantAdmin && <th><span className="ui2-sr-only">Action</span></th>}</tr></thead>
               <tbody>
-                {query.data.catalog.map((entry) => (
+                {catalog.map((entry) => (
                   <tr key={entry.libraryKey}>
                     <td><a href={entry.sourceUrl} target="_blank" rel="noreferrer">{entry.displayName}</a>{entry.note && <div className="panel-caption">{entry.note}</div>}{limits(entry) && <div className="panel-caption">{limits(entry)}</div>}</td>
                     <td><code>{entry.purlType ? `${entry.purlType}/${entry.purlName}` : entry.cpeProduct}</code></td>
@@ -155,10 +170,10 @@ export function LibraryOverridesPanel() {
                     <td>{support(entry, entry.mlDsaMinVersion, 'signature')}</td>
                     <td>{support(entry, entry.slhDsaMinVersion, 'signature')}</td>
                     <td>{support(entry, entry.hybridTlsMinVersion, 'keyEstablishment')}</td>
-                    <td>{formatDate(entry.reviewedAt)}</td>
+                    <td>{formatDay(entry.reviewedAt)}</td>
                     {isTenantAdmin && (
                       <td>
-                        <button type="button" className="button button-secondary" disabled={busy}
+                        <button type="button" className="btn btn-secondary btn-sm" disabled={busy}
                           aria-label={`Override ${entry.displayName}`} onClick={() => overrideFromCatalog(entry)}>Override</button>
                       </td>
                     )}
@@ -166,8 +181,17 @@ export function LibraryOverridesPanel() {
                 ))}
               </tbody>
             </table>
-            <h4 style={{ marginBottom: 4 }}>Your overrides</h4>
-            <p className="panel-caption" style={{ marginTop: 0 }}>
+            </div>
+            )}
+          </div>
+        )}
+      </AsyncSection>
+    </section>
+    {query.data && (
+      <section className="panel" aria-labelledby="cbom-library-own">
+        <div className="panel-header"><h3 id="cbom-library-own">Your overrides</h3></div>
+          <div className="policy-form">
+            <p className="panel-caption">
               For in-house forks, or a catalog library you ship differently (use Override in the table above). The package is the purl namespace and name, for example <code>org.example/crypto-fork</code>. Key exchange (ML-KEM or hybrid TLS) and signatures (ML-DSA or SLH-DSA) count separately, each from its own first version.
               A PQC-ready override counts towards readiness only with its evidence: where the claim comes from, what it covers, when you checked it and any build condition.
             </p>
@@ -178,28 +202,37 @@ export function LibraryOverridesPanel() {
             {rows && rows.map((row, index) => {
               const match = query.data.catalog.find((entry) => catalogPackage(entry).toLowerCase() === row.purlName.trim().toLowerCase());
               return (
-                <div key={index} className="form-row" style={{ display: 'grid', gap: 6, marginBottom: 12 }}>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <input aria-label={`Override ${index + 1} package`} list="cbom-library-packages" value={row.purlName} disabled={!isTenantAdmin || busy}
+                <div key={index} className="policy-override">
+                  <div className="policy-override-row">
+                    <label>
+                      <span>Package</span>
+                      <input aria-label={`Override ${index + 1} package`} list="cbom-library-packages" value={row.purlName} disabled={!isTenantAdmin || busy}
                       onChange={(event) => update(index, { purlName: event.target.value })} placeholder="namespace/name" />
-                    <select aria-label={`Override ${index + 1} status`} value={row.status} disabled={!isTenantAdmin || busy}
+                    </label>
+                    <label>
+                      <span>Status</span>
+                      <select aria-label={`Override ${index + 1} status`} value={row.status} disabled={!isTenantAdmin || busy}
                       onChange={(event) => update(index, { status: event.target.value as CryptoLibraryOverrideStatus })}>
                       {(Object.keys(OVERRIDE_LABELS) as CryptoLibraryOverrideStatus[]).map((status) => (
                         <option key={status} value={status}>{OVERRIDE_LABELS[status]}</option>
                       ))}
                     </select>
-                    <input aria-label={`Override ${index + 1} note`} value={row.note} disabled={!isTenantAdmin || busy}
+                    </label>
+                    <label>
+                      <span>Note</span>
+                      <input aria-label={`Override ${index + 1} note`} value={row.note} disabled={!isTenantAdmin || busy}
                       onChange={(event) => update(index, { note: event.target.value })} placeholder="Note" />
+                    </label>
                     {isTenantAdmin && (
-                      <button type="button" className="button button-secondary" disabled={busy}
+                      <button type="button" className="btn btn-secondary btn-sm" disabled={busy}
                         onClick={() => setRows((current) => (current ?? saved ?? []).filter((_, at) => at !== index))}>Remove</button>
                     )}
                   </div>
                   {row.status === 'PQC_READY' && (
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <div className="policy-override-row">
                       {VERSION_FIELDS.map(({ key, label }) => (
-                        <label key={key} style={{ display: 'grid', gap: 2, flex: '1 1 140px' }}>
-                          <span className="panel-caption">{label}</span>
+                        <label key={key}>
+                          <span>{label}</span>
                           <input aria-label={`Override ${index + 1} ${label}`} value={row[key]} disabled={!isTenantAdmin || busy}
                             onChange={(event) => update(index, { [key]: event.target.value })} placeholder="any version" />
                         </label>
@@ -207,24 +240,24 @@ export function LibraryOverridesPanel() {
                     </div>
                   )}
                   {row.status === 'PQC_READY' && (
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      <label style={{ display: 'grid', gap: 2, flex: '2 1 220px' }}>
-                        <span className="panel-caption">Source (https link)</span>
+                    <div className="policy-override-row">
+                      <label className="is-wide">
+                        <span>Source (https link)</span>
                         <input type="url" aria-label={`Override ${index + 1} source`} value={row.sourceUrl} maxLength={500} disabled={!isTenantAdmin || busy}
                           onChange={(event) => update(index, { sourceUrl: event.target.value })} placeholder="https://" />
                       </label>
-                      <label style={{ display: 'grid', gap: 2, flex: '2 1 220px' }}>
-                        <span className="panel-caption">Algorithms and operations</span>
+                      <label className="is-wide">
+                        <span>Algorithms and operations</span>
                         <input aria-label={`Override ${index + 1} algorithms and operations`} value={row.scope} maxLength={500} disabled={!isTenantAdmin || busy}
                           onChange={(event) => update(index, { scope: event.target.value })} placeholder="ML-KEM-768 key exchange" />
                       </label>
-                      <label style={{ display: 'grid', gap: 2, flex: '1 1 140px' }}>
-                        <span className="panel-caption">Reviewed on</span>
+                      <label>
+                        <span>Reviewed on</span>
                         <input type="date" aria-label={`Override ${index + 1} review date`} value={row.reviewedAt} disabled={!isTenantAdmin || busy}
                           onChange={(event) => update(index, { reviewedAt: event.target.value })} />
                       </label>
-                      <label style={{ display: 'grid', gap: 2, flex: '1 1 160px' }}>
-                        <span className="panel-caption">Build condition</span>
+                      <label>
+                        <span>Build condition</span>
                         <select aria-label={`Override ${index + 1} condition status`} value={row.conditionStatus} disabled={!isTenantAdmin || busy}
                           onChange={(event) => update(index, { conditionStatus: event.target.value as Row['conditionStatus'] })}>
                           <option value="">Not stated</option>
@@ -234,8 +267,8 @@ export function LibraryOverridesPanel() {
                         </select>
                       </label>
                       {row.conditionStatus !== '' && row.conditionStatus !== 'NOT_APPLICABLE' && (
-                        <label style={{ display: 'grid', gap: 2, flex: '2 1 220px' }}>
-                          <span className="panel-caption">Which condition</span>
+                        <label className="is-wide">
+                          <span>Which condition</span>
                           <input aria-label={`Override ${index + 1} condition`} value={row.condition} maxLength={500} disabled={!isTenantAdmin || busy}
                             onChange={(event) => update(index, { condition: event.target.value })} placeholder="built with the oqs provider" />
                         </label>
@@ -243,12 +276,12 @@ export function LibraryOverridesPanel() {
                     </div>
                   )}
                   {row.status === 'PQC_READY' && missingEvidence(row).length > 0 && (
-                    <p className="panel-caption" style={{ margin: 0 }}>
+                    <p className="panel-caption">
                       <strong>Marked by you; not independently verified.</strong> Readiness does not count it yet. Missing: {missingEvidence(row).join(', ')}.
                     </p>
                   )}
                   {match && (
-                    <p className="panel-caption" style={{ margin: 0 }}>
+                    <p className="panel-caption">
                       Catalog: {match.displayName} — ML-KEM {support(match, match.mlKemMinVersion, 'keyEstablishment')}, ML-DSA {support(match, match.mlDsaMinVersion, 'signature')},
                       SLH-DSA {support(match, match.slhDsaMinVersion, 'signature')}, Hybrid TLS {support(match, match.hybridTlsMinVersion, 'keyEstablishment')}.
                     </p>
@@ -257,16 +290,16 @@ export function LibraryOverridesPanel() {
               );
             })}
             {isTenantAdmin ? (
-              <div className="button-row" style={{ marginTop: 8 }}>
-                <button type="button" className="button button-secondary" disabled={busy}
+              <div className="policy-form-actions">
+                <button type="button" className="btn btn-secondary" disabled={busy}
                   onClick={() => setRows((current) => [...(current ?? saved ?? []), EMPTY_ROW])}>Add override</button>
-                <button type="button" className="button button-primary" disabled={busy} onClick={() => void save()}>Save overrides</button>
+                <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save()}>Save overrides</button>
               </div>
             ) : <p className="panel-caption">Only a tenant administrator can change overrides.</p>}
-            {message && <p className={message.tone === 'error' ? 'form-error' : 'form-success'} role={message.tone === 'error' ? 'alert' : 'status'}>{message.text}</p>}
-          </>
-        )}
-      </AsyncSection>
-    </div>
+            {message && <p className={`notice ${message.tone}`} role={message.tone === 'error' ? 'alert' : 'status'}>{message.text}</p>}
+          </div>
+      </section>
+    )}
+    </>
   );
 }

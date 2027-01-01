@@ -26,6 +26,7 @@ export function AiBomDeclaredResourcesPage() {
 
   return (
     <InventoryShell
+      titleInTopBar
       eyebrow="AI-BOM declared inventory"
       title="Declared AI Resources"
       description="Models and datasets an uploaded AI-BOM declared, and their deployment-linking coverage."

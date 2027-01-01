@@ -183,6 +183,7 @@ export function AiInventoryPage() {
 
   return (
     <InventoryShell
+      titleInTopBar
       eyebrow="AWS and Azure AI estate"
       title="AI Inventory"
       description="Tenant-scoped cloud AI resources with explicit evidence coverage and discovery limits."

@@ -46,6 +46,7 @@ export function AiEndpointToolsPage() {
 
   return (
     <InventoryShell
+      titleInTopBar
       eyebrow="AI inventory"
       title="AI Tools on Endpoints"
       description="AI applications installed on laptops and servers, from every source that reports installed software."

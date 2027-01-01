@@ -42,11 +42,6 @@
       "count": 1
     }
   },
-  "src/features/cbom/CbomRulesPanel.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
   "src/features/cbom/CryptoCampaignDialog.tsx": {
     "react-hooks/set-state-in-effect": {
       "count": 1

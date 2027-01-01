@@ -128,6 +128,17 @@ describe('LibraryOverridesPanel', () => {
     ]));
   });
 
+  it('searches the catalog and shows review days without a time', async () => {
+    vi.spyOn(api, 'getCryptoLibraryOverrides').mockResolvedValue(OVERRIDES);
+    renderAs(ADMIN, <LibraryOverridesPanel />);
+    fireEvent.change(await screen.findByLabelText('Search libraries'), { target: { value: 'sodium' } });
+    expect(screen.queryByRole('link', { name: 'OpenSSL' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'libsodium' }).closest('tr')).toHaveTextContent(new Date('2026-12-20T12:00:00Z')
+      .toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }));
+    fireEvent.change(screen.getByLabelText('Search libraries'), { target: { value: 'nothing' } });
+    expect(screen.getByText('No libraries match the search.')).toBeInTheDocument();
+  });
+
   it('starts an override from a catalog library and saves the tenant minimum versions', async () => {
     vi.spyOn(api, 'getCryptoLibraryOverrides').mockResolvedValue({ ...OVERRIDES, overrides: [] });
     const put = vi.spyOn(api, 'putCryptoLibraryOverrides').mockResolvedValue(OVERRIDES);

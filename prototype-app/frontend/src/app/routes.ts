@@ -549,7 +549,7 @@ export function routeTitleForPath(pathname: string): string {
     case 'policies':
       return 'Policies';
     case 'cbom-policies':
-      return 'CBOM and PQC Policies';
+      return 'CBOM & PQC Policies';
     case 'admin':
       return 'Tenant Administration';
     case 'platform':
@@ -580,7 +580,7 @@ export function titleForTab(tab: AppTab): string {
     case 'policies':
       return 'AI Policies';
     case 'cbom-policies':
-      return 'CBOM and PQC Policies';
+      return 'CBOM & PQC Policies';
     case 'platform-policies':
       return 'Policy Distribution';
     case 'operations':

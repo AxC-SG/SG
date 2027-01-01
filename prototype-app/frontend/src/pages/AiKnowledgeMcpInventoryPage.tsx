@@ -79,6 +79,7 @@ export function AiKnowledgeMcpInventoryPage({ kind }: { kind: InventoryKind }) {
 
   return (
     <InventoryShell
+      titleInTopBar
       eyebrow="AWS and Azure AI estate"
       title={isKnowledge ? 'Knowledge & Data' : 'MCP Inventory'}
       description={isKnowledge

@@ -44,6 +44,7 @@ export function AiInventoryAssetsPage() {
   const subscription = searchParams.get('subscription') ?? undefined;
   const redirect = legacyAgentRosterRedirect(location.search);
   const isOthersView = searchParams.get('view') === 'others';
+  const category = AI_ARTIFACT_CATEGORIES.find((entry) => combinedNativeKindFilterValue(entry.nativeKinds) === nativeKind);
 
   React.useEffect(() => {
     setNativeKind(searchParams.get('nativeKind') ?? ALL_KIND);
@@ -138,8 +139,9 @@ export function AiInventoryAssetsPage() {
 
   return (
     <InventoryShell
+      titleInTopBar
       eyebrow="AWS and Azure AI estate"
-      title={isAgentsView ? 'Agents' : isOthersView ? 'Other AI Artifacts' : 'AI Asset Inventory'}
+      title={isAgentsView ? 'Agents' : isOthersView ? 'Other AI Artifacts' : category?.label ?? 'All AI Assets'}
       description={isAgentsView ? 'All discovered logical agents, regardless of deployment status.' : isOthersView
         ? 'Discovered AI resources whose native type does not have a dedicated AI Inventory sidebar view.'
         : 'Every discovered AI artifact across AWS and Azure, filterable by kind, provider, and severity.'}

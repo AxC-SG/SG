@@ -4,7 +4,7 @@ import { api, ApiError, type CbomCryptoFunctionClass, type PqcProfileOverrides }
 import { AsyncSection } from '../../components/AsyncSection';
 import { useActor } from '../auth/context';
 import { hasRole } from '../auth/roles';
-import { formatDate, FUNCTION_LABELS } from './labels';
+import { formatDay, FUNCTION_LABELS } from './labels';
 
 const DEADLINE_FUNCTIONS: CbomCryptoFunctionClass[] = ['KEY_ESTABLISHMENT', 'SIGNATURE'];
 
@@ -78,12 +78,12 @@ export function PolicyProfilePanel() {
       <AsyncSection state={query.isPending ? 'pending' : query.isError ? 'error' : 'ready'} loadingLabel="Loading policy profile…"
         errorMessage="The PQC policy profile could not be loaded." onRetry={() => void query.refetch()} retryLabel="Retry policy profile">
         {data && draft && selected && (
-          <>
-            <p className="panel-caption" style={{ marginTop: 0 }}>
+          <div className="policy-form">
+            <p className="panel-caption">
               The profile sets the migration deadline on every quantum-vulnerable finding. Overrides can only make it stricter.
               It also decides which post-quantum algorithms count as ready{selected.custom ? '; a custom profile uses the NIST list' : ''}.
             </p>
-            <label className="form-field">
+            <label className="policy-form-field">
               <span>Profile</span>
               <select value={draft.profileId} disabled={!editable} aria-label="Policy profile"
                 onChange={(event) => setDraft({ ...draft, profileId: event.target.value, overrides: {} })}>
@@ -93,14 +93,15 @@ export function PolicyProfilePanel() {
             {selected.citationUrl && (
               <p className="panel-caption"><a href={selected.citationUrl} target="_blank" rel="noreferrer">Source: {selected.name}</a></p>
             )}
+            <div className="table-scroll" role="region" aria-label="Profile deadlines" tabIndex={0}>
             <table className="data-table">
               <thead><tr><th>Function</th><th>Deprecated after</th><th>Disallowed after</th><th>Your deprecation date</th><th>Your disallow date</th></tr></thead>
               <tbody>
                 {DEADLINE_FUNCTIONS.map((fn) => (
                   <tr key={fn}>
                     <td>{FUNCTION_LABELS[fn]}</td>
-                    <td>{formatDate(selected.deadlines[fn]?.deprecateAfter)}</td>
-                    <td>{formatDate(selected.deadlines[fn]?.disallowAfter)}</td>
+                    <td>{formatDay(selected.deadlines[fn]?.deprecateAfter)}</td>
+                    <td>{formatDay(selected.deadlines[fn]?.disallowAfter)}</td>
                     <td><input type="date" aria-label={`${FUNCTION_LABELS[fn]} deprecation override`} disabled={!editable}
                       value={draft.overrides.deadlines?.[fn]?.deprecateAfter ?? ''} onChange={(event) => setDeadline(fn, 'deprecateAfter', event.target.value)} /></td>
                     <td><input type="date" aria-label={`${FUNCTION_LABELS[fn]} disallow override`} disabled={!editable}
@@ -109,20 +110,21 @@ export function PolicyProfilePanel() {
                 ))}
               </tbody>
             </table>
-            <div className="form-row" style={{ display: 'flex', gap: 16, marginTop: 12 }}>
-              <label className="form-field">
+            </div>
+            <div className="policy-form-grid">
+              <label>
                 <span>Minimum classical key size (profile {selected.minimumClassicalBits} bits)</span>
                 <input type="number" min={selected.minimumClassicalBits} max={16384} step={1024} disabled={!editable}
                   aria-label="Minimum classical key size" value={draft.overrides.minimumClassicalBits ?? ''}
                   onChange={(event) => setNumber('minimumClassicalBits', event.target.value)} />
               </label>
-              <label className="form-field">
+              <label>
                 <span>Harvest-now-decrypt-later threshold (profile {selected.hndlSecrecyYears} years)</span>
                 <input type="number" min={0} max={selected.hndlSecrecyYears} disabled={!editable}
                   aria-label="Harvest-now-decrypt-later threshold" value={draft.overrides.hndlSecrecyYears ?? ''}
                   onChange={(event) => setNumber('hndlSecrecyYears', event.target.value)} />
               </label>
-              <label className="form-field">
+              <label>
                 <span>Treat CBOM evidence as stale after (days)</span>
                 <input type="number" min={7} max={730} disabled={!editable} aria-label="Maximum evidence age"
                   value={draft.maxEvidenceAgeDays}
@@ -130,17 +132,17 @@ export function PolicyProfilePanel() {
               </label>
             </div>
             {isTenantAdmin ? (
-              <div className="button-row" style={{ marginTop: 12 }}>
-                <button type="button" className="button button-primary" disabled={busy} onClick={() => void save()}>Save profile</button>
+              <div className="policy-form-actions">
+                <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save()}>Save profile</button>
               </div>
             ) : <p className="panel-caption">Only a tenant administrator can change the profile.</p>}
             {message && (
-              <div className={message.tone === 'error' ? 'form-error' : 'form-success'} role={message.tone === 'error' ? 'alert' : 'status'}>
-                <p style={{ margin: 0 }}>{message.text}</p>
+              <div className={`notice ${message.tone}`} role={message.tone === 'error' ? 'alert' : 'status'}>
+                <div>{message.text}</div>
                 {message.problems.length > 1 && <ul>{message.problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>}
               </div>
             )}
-          </>
+          </div>
         )}
       </AsyncSection>
     </div>

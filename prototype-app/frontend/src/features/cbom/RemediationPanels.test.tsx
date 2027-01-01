@@ -4,7 +4,7 @@ import axe from 'axe-core';
 import type React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, type CbomRuleConfiguration } from '../../api/client';
+import { api, type CbomRuleConfiguration, type CbomRuleImpactPreview } from '../../api/client';
 import { ActorContextState } from '../auth/context';
 import type { ActorContext } from '../auth/types';
 import { CampaignLinkedFindings } from '../campaigns/CampaignLinkedFindings';
@@ -61,6 +61,12 @@ const RULES: CbomRuleConfiguration = {
   disabledRuleIds: [],
 };
 
+const IMPACT: CbomRuleImpactPreview = {
+  activeComponents: 9, projectedWeakKeyFindings: 0, projectedExpiringCertificateFindings: 0, safetyBounds: [],
+  changedParameters: {}, currentWeakKeyFindings: 0, currentExpiringCertificateFindings: 0,
+  rulesTurnedOff: ['CBOM-WEAK-KEY'], rulesTurnedOn: [], findingsToDefer: 3,
+};
+
 describe('crypto remediation panels', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
@@ -105,9 +111,9 @@ describe('crypto remediation panels', () => {
     renderAs(ADMIN, <CbomRulesPanel />);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The running backend needs an upgrade');
-    expect(screen.getByRole('heading', { name: 'CBOM rule package' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Activate configuration' })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Minimum rsa bits')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'CBOM rules' })).toHaveTextContent('Your saved settings have not been changed.');
+    expect(screen.queryByRole('button', { name: 'Activate thresholds' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Minimum RSA key size (bits)')).not.toBeInTheDocument();
     expect(preview).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
   });
@@ -119,8 +125,8 @@ describe('crypto remediation panels', () => {
     renderAs(ADMIN, <CbomRulesPanel />);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The running backend needs an upgrade');
-    fireEvent.click(screen.getByRole('button', { name: 'Retry rule configuration' }));
-    expect(await screen.findByLabelText('Minimum rsa bits')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry rules' }));
+    expect(await screen.findByLabelText('Minimum RSA key size (bits)')).toBeInTheDocument();
     expect(screen.queryByText(/The running backend needs an upgrade/)).not.toBeInTheDocument();
   });
 
@@ -135,17 +141,17 @@ describe('crypto remediation panels', () => {
     renderAs(ADMIN, <CbomRulesPanel />);
 
     expect(await screen.findByText('Updated to 2.1.0')).toBeInTheDocument();
-    expect(screen.getByText('2.1.0').closest('li')).toHaveTextContent(/in use.*Adds provider spellings/);
+    expect(within(screen.getByRole('region', { name: 'Release notes' })).getByText('2.1.0').closest('li')).toHaveTextContent(/in use.*Adds provider spellings/);
     expect(screen.queryByText(/pin/i)).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Minimum rsa bits'), { target: { value: '3072' } });
+    fireEvent.change(screen.getByLabelText('Minimum RSA key size (bits)'), { target: { value: '3072' } });
     fireEvent.change(screen.getByLabelText('Reason for the change'), { target: { value: 'Raise baseline' } });
-    const activate = screen.getByRole('button', { name: 'Activate configuration' });
+    const activate = screen.getByRole('button', { name: 'Activate thresholds' });
     expect(activate).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Preview impact' }));
     expect(await screen.findByText(/weak-key findings 0 → 2/)).toBeInTheDocument();
     expect(screen.getByText(/minimumRsaBits 2048 → 3072/)).toBeInTheDocument();
     expect(preview).toHaveBeenCalledWith(expect.objectContaining({ parameters: { minimumRsaBits: 3072 } }));
-    fireEvent.change(screen.getByLabelText('Minimum rsa bits'), { target: { value: '4096' } });
+    fireEvent.change(screen.getByLabelText('Minimum RSA key size (bits)'), { target: { value: '4096' } });
     expect(activate).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Preview impact' }));
     await waitFor(() => expect(activate).not.toBeDisabled());
@@ -155,70 +161,99 @@ describe('crypto remediation panels', () => {
     })));
   });
 
-  it('shows the saved switches right after activating, not the ones from before', async () => {
+  it('turns a rule off after showing the impact and taking a reason, and shows the saved switch', async () => {
     const saved = { ...RULES, disabledRuleIds: ['CBOM-WEAK-KEY'] };
     vi.spyOn(api, 'getCbomRuleConfiguration').mockResolvedValueOnce(RULES).mockImplementation(() => new Promise(() => {}));
-    vi.spyOn(api, 'previewCbomRuleConfiguration').mockResolvedValue({
-      activeComponents: 9, projectedWeakKeyFindings: 0, projectedExpiringCertificateFindings: 0, safetyBounds: [],
-      changedParameters: {}, currentWeakKeyFindings: 0, currentExpiringCertificateFindings: 0,
-      rulesTurnedOff: ['CBOM-WEAK-KEY'], rulesTurnedOn: [], findingsToDefer: 3,
-    });
-    vi.spyOn(api, 'updateCbomRuleConfiguration').mockResolvedValue(saved);
+    const preview = vi.spyOn(api, 'previewCbomRuleConfiguration').mockResolvedValue(IMPACT);
+    const update = vi.spyOn(api, 'updateCbomRuleConfiguration').mockResolvedValue(saved);
     renderAs(ADMIN, <CbomRulesPanel />);
 
-    fireEvent.click(await screen.findByLabelText('Run Key size below the minimum'));
-    fireEvent.change(screen.getByLabelText('Reason for the change'), { target: { value: 'Tracked elsewhere' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Preview impact' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Activate configuration' })).not.toBeDisabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Activate configuration' }));
-
-    await waitFor(() => expect(screen.getByLabelText('Reason for the change')).toHaveValue(''));
-    expect(screen.getByLabelText('Run Key size below the minimum')).not.toBeChecked();
-  });
-
-  it('lets a tenant admin switch any rule off after a preview of what is deferred', async () => {
-    vi.spyOn(api, 'getCbomRuleConfiguration').mockResolvedValue(RULES);
-    const preview = vi.spyOn(api, 'previewCbomRuleConfiguration').mockResolvedValue({
-      activeComponents: 9, projectedWeakKeyFindings: 0, projectedExpiringCertificateFindings: 0, safetyBounds: [],
-      changedParameters: {}, currentWeakKeyFindings: 0, currentExpiringCertificateFindings: 0,
-      rulesTurnedOff: ['CBOM-WEAK-KEY'], rulesTurnedOn: [], findingsToDefer: 3,
-    });
-    const update = vi.spyOn(api, 'updateCbomRuleConfiguration').mockResolvedValue(RULES);
-    renderAs(ADMIN, <CbomRulesPanel />);
-
-    const table = (await screen.findByRole('heading', { name: 'Rules in this package (2)' })).closest('section') as HTMLElement;
-    const toggle = within(table).getByLabelText('Run Key size below the minimum');
+    // An unsaved threshold never travels with a rule switch.
+    fireEvent.change(await screen.findByLabelText('Minimum RSA key size (bits)'), { target: { value: '4096' } });
+    const toggle = screen.getByLabelText('Key size below the minimum enabled');
     expect(toggle).toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: 'Preview impact' }));
-    await waitFor(() => expect(preview).toHaveBeenCalledTimes(1));
     fireEvent.click(toggle);
-    expect(toggle).not.toBeChecked();
-    fireEvent.change(screen.getByLabelText('Reason for the change'), { target: { value: 'Usage is tracked elsewhere' } });
-    const activate = screen.getByRole('button', { name: 'Activate configuration' });
-    expect(activate).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Preview impact' }));
-    await waitFor(() => expect(preview).toHaveBeenLastCalledWith(expect.objectContaining({ disabledRuleIds: ['CBOM-WEAK-KEY'] })));
-    expect(await screen.findByText(/3 open\s+findings are deferred, not marked as fixed/)).toBeInTheDocument();
-    await waitFor(() => expect(activate).not.toBeDisabled());
-    fireEvent.click(activate);
-    await waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({ disabledRuleIds: ['CBOM-WEAK-KEY'] })));
+    const dialog = screen.getByRole('dialog', { name: 'Turn this rule off?' });
+    expect(await within(dialog).findByText(/3 open\s+findings are deferred, not marked as fixed/)).toBeInTheDocument();
+    expect(preview).toHaveBeenCalledWith(expect.objectContaining({ parameters: { minimumRsaBits: 2048 }, disabledRuleIds: ['CBOM-WEAK-KEY'] }));
+    const confirm = within(dialog).getByRole('button', { name: 'Turn off' });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Tracked elsewhere' } });
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ parameters: { minimumRsaBits: 2048 }, disabledRuleIds: ['CBOM-WEAK-KEY'], reason: 'Tracked elsewhere' }));
+    expect(await screen.findByText(/Key size below the minimum is off/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Key size below the minimum enabled')).not.toBeChecked();
+    expect(screen.getByLabelText('Minimum RSA key size (bits)')).toHaveValue(4096);
   });
 
-  it('shows rule configuration read-only to non-administrators', async () => {
+  it('turns several selected rules on or off in one change, only those in sight', async () => {
+    vi.spyOn(api, 'getCbomRuleConfiguration').mockResolvedValue({ ...RULES, disabledRuleIds: ['CBOM-WEAK-KEY', 'CBOM-MISSING-USAGE'] });
+    vi.spyOn(api, 'previewCbomRuleConfiguration').mockResolvedValue({ ...IMPACT, rulesTurnedOff: [], rulesTurnedOn: ['CBOM-WEAK-KEY', 'CBOM-MISSING-USAGE'] });
+    const update = vi.spyOn(api, 'updateCbomRuleConfiguration').mockRejectedValue(new Error('Changed by someone else.'));
+    renderAs(ADMIN, <CbomRulesPanel />);
+
+    fireEvent.click(await screen.findByLabelText('Select all visible rules'));
+    expect(screen.getByRole('button', { name: 'Turn off' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'High' }));
+    expect(screen.getByRole('button', { name: 'Turn on 1' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on 2' }));
+    const dialog = screen.getByRole('dialog', { name: 'Turn 2 rules on?' });
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Needed again' } });
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Turn on 2 rules' })).not.toBeDisabled());
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Turn on 2 rules' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({ disabledRuleIds: [] })));
+    expect(await screen.findByRole('alert')).toHaveTextContent('2 rules could not be turned on: Changed by someone else.');
+  });
+
+  it('does not allow a switch whose impact is unknown', async () => {
     vi.spyOn(api, 'getCbomRuleConfiguration').mockResolvedValue(RULES);
-    renderAs(AUDITOR, <CbomRulesPanel />);
-    expect(await screen.findByText('Only a tenant administrator can change the rule configuration.')).toBeInTheDocument();
-    const table = screen.getByRole('heading', { name: 'Rules in this package (2)' }).closest('section') as HTMLElement;
-    expect(within(table).getByText('Key size below the minimum')).toBeInTheDocument();
-    expect(within(table).getByText('CBOM-WEAK-KEY v2')).toBeInTheDocument();
-    expect(within(table).getByRole('columnheader', { name: 'Frameworks' })).toBeInTheDocument();
-    expect(within(table).getByText('CBOM-WEAK-KEY v2').closest('tr')).toHaveTextContent('NIST: Not acceptedNSA: Depends on use');
-    expect(within(table).getByLabelText('Run Cryptographic material usage is not documented')).toBeDisabled();
-    expect(within(table).getByText('An RSA key is shorter than 2048 bits.')).toBeInTheDocument();
+    const preview = vi.spyOn(api, 'previewCbomRuleConfiguration').mockRejectedValueOnce(new Error('down')).mockResolvedValue(IMPACT);
+    renderAs(ADMIN, <CbomRulesPanel />);
+    fireEvent.click(await screen.findByLabelText('Key size below the minimum enabled'));
+    const dialog = screen.getByRole('dialog', { name: 'Turn this rule off?' });
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Tracked elsewhere' } });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('The impact could not be calculated');
+    expect(within(dialog).getByRole('button', { name: 'Turn off' })).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Turn off' })).not.toBeDisabled());
+    expect(preview).toHaveBeenCalledTimes(2);
+  });
+
+  it('filters rules by search', async () => {
+    vi.spyOn(api, 'getCbomRuleConfiguration').mockResolvedValue(RULES);
+    renderAs(ADMIN, <CbomRulesPanel />);
+    fireEvent.change(await screen.findByLabelText('Search rules'), { target: { value: 'missing-usage' } });
+    expect(screen.queryByRole('button', { name: 'Key size below the minimum' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cryptographic material usage is not documented' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Search rules'), { target: { value: 'nothing' } });
+    expect(screen.getByText('No rules match the current filters.')).toBeInTheDocument();
+  });
+
+  it('shows rules, their details and thresholds read-only to non-administrators', async () => {
+    vi.spyOn(api, 'getCbomRuleConfiguration').mockResolvedValue(RULES);
+    const { container } = renderAs(AUDITOR, <CbomRulesPanel />);
+    expect(await screen.findByText('Only a tenant administrator can change rules and thresholds.')).toBeInTheDocument();
+    const table = screen.getByRole('region', { name: 'CBOM rules' });
+    expect(within(table).getByText('CBOM-WEAK-KEY v2').closest('tr')).toHaveTextContent('NIST Not acceptedNSA Depends on use');
+    expect(within(table).getByLabelText('Cryptographic material usage is not documented enabled')).toBeDisabled();
     expect(within(table).getByText('6')).toBeInTheDocument();
-    expect(within(table).getByText('Paused by the platform').closest('tr')).toHaveTextContent('CBOM-MISSING-USAGE');
-    expect(screen.getByLabelText('Minimum rsa bits')).toBeDisabled();
-    expect(screen.queryByRole('button', { name: 'Activate configuration' })).not.toBeInTheDocument();
+    expect(within(table).getByText(/Paused by the platform/).closest('tr')).toHaveTextContent('CBOM-MISSING-USAGE');
+
+    const name = within(table).getByRole('button', { name: 'Key size below the minimum' });
+    expect(name).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(name);
+    expect(name).toHaveAttribute('aria-expanded', 'true');
+    expect(within(table).getByText('An RSA key is shorter than 2048 bits.')).toBeInTheDocument();
+    expect(within(table).getByText('Rotate to RSA-2048 or stronger.')).toBeInTheDocument();
+    expect(within(table).getByText('Not accepted: Below 112 bits')).toBeInTheDocument();
+    const audit = await axe.run(container, { rules: { 'color-contrast': { enabled: false } } });
+    expect(audit.violations.map((violation) => violation.id)).toEqual([]);
+
+    expect(screen.getByLabelText('Minimum RSA key size (bits)')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Activate thresholds' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Turn off' })).not.toBeInTheDocument();
   });
 
   it('lists findings linked to a campaign and stays hidden when there are none', async () => {

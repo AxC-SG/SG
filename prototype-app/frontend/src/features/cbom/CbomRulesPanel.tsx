@@ -1,192 +1,190 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import React from 'react';
-import { api, type CbomRuleConfigurationRequest, type CbomRuleImpactPreview, type FrameworkRuleResult } from '../../api/client';
+import { api, type CbomRuleConfiguration } from '../../api/client';
 import { AsyncSection } from '../../components/AsyncSection';
+import { ActiveFilterChips, ResultScope, type ActiveFilter } from '../../components/QueueControls';
 import { useActor } from '../auth/context';
 import { hasRole } from '../auth/roles';
-import { formatDate, severityBadgeClass, titleCase } from './labels';
+import { formatLabel } from '../cve-workbench/formatting';
+import { PolicyInsightCard, PolicyToolbar } from '../policies/PolicyControls';
+import { severitiesOf } from '../policies/severity';
+import { CbomRuleRows } from './CbomRuleRows';
+import { CbomThresholdsPanel } from './CbomThresholdsPanel';
+import { formatDate, formatDay } from './labels';
+import { useRuleSwitch } from './useRuleSwitch';
 
-const FRAMEWORK_RESULTS: Record<FrameworkRuleResult, string> = {
-  ACCEPTED: 'Accepted', NOT_ACCEPTED: 'Not accepted', CONDITIONAL: 'Depends on use', UNKNOWN: 'Unknown', NOT_COVERED: 'Not covered',
-};
-
-/** Tenant CBOM rules: which ones run, their parameters, impact preview and audited activation. */
+/** Tenant CBOM rules: which ones run, what they mean, their thresholds, and the package's releases and changes. */
 export function CbomRulesPanel() {
-  const actor = useActor();
-  const isTenantAdmin = hasRole(actor, 'TENANT_ADMIN');
-  const client = useQueryClient();
+  const isTenantAdmin = hasRole(useActor(), 'TENANT_ADMIN');
   const query = useQuery({ queryKey: ['cbom-rule-configuration'], queryFn: () => api.getCbomRuleConfiguration() });
   const requiresBackendUpgrade = query.isSuccess && !Array.isArray(query.data?.disabledRuleIds);
   const config = requiresBackendUpgrade ? undefined : query.data;
-  const [draft, setDraft] = React.useState<CbomRuleConfigurationRequest | null>(null);
-  const [preview, setPreview] = React.useState<{ key: string; result: CbomRuleImpactPreview } | null>(null);
-  const [busy, setBusy] = React.useState(false);
-  const [message, setMessage] = React.useState<{ tone: 'success' | 'error'; text: string } | null>(null);
 
-  React.useEffect(() => {
-    if (config && !draft) {
-      setDraft({ parameters: { ...config.parameters }, disabledRuleIds: [...config.disabledRuleIds], reason: '' });
-    }
-  }, [config, draft]);
-
-  const draftKey = draft ? JSON.stringify({ ...draft, reason: undefined }) : '';
-  const previewed = preview?.key === draftKey;
-
-  async function run(action: 'preview' | 'activate') {
-    if (!draft) return;
-    setBusy(true);
-    setMessage(null);
-    try {
-      if (action === 'preview') {
-        setPreview({ key: draftKey, result: await api.previewCbomRuleConfiguration(draft) });
-      } else {
-        client.setQueryData(['cbom-rule-configuration'], await api.updateCbomRuleConfiguration(draft));
-        setMessage({ tone: 'success', text: 'Rule configuration activated. Affected CBOMs are reassessed by the assessment worker.' });
-        setDraft(null);
-        setPreview(null);
-        await client.invalidateQueries({ queryKey: ['cbom-rule-configuration'] });
-      }
-    } catch (failure) {
-      setMessage({ tone: 'error', text: failure instanceof Error ? failure.message : 'The rule configuration could not be saved.' });
-    } finally {
-      setBusy(false);
-    }
+  if (!config) {
+    return (
+      <section className="panel" aria-label="CBOM rules">
+        <AsyncSection state={query.isPending ? 'pending' : 'error'} loadingLabel="Loading rules…"
+          errorMessage={requiresBackendUpgrade
+            ? 'The running backend needs an upgrade before CBOM policy settings can be viewed or changed. Your saved settings have not been changed.'
+            : 'The CBOM rules could not be loaded.'}
+          onRetry={() => void query.refetch()} retrying={query.isFetching} retryLabel="Retry rules" />
+      </section>
+    );
   }
+  return (
+    <>
+      <RuleInsights config={config} />
+      <RuleList config={config} isTenantAdmin={isTenantAdmin} />
+      <CbomThresholdsPanel config={config} isTenantAdmin={isTenantAdmin} />
+      <RuleRecords config={config} />
+    </>
+  );
+}
+
+function RuleInsights({ config }: { config: CbomRuleConfiguration }) {
+  const { rules } = config;
+  const off = rules.filter((rule) => config.disabledRuleIds.includes(rule.id)).length;
+  const withSeverity = (severity: string) => rules.filter((rule) => rule.severity?.toUpperCase() === severity).length;
+  const critical = withSeverity('CRITICAL');
+  const high = withSeverity('HIGH');
+  const openFindings = rules.reduce((sum, rule) => sum + rule.openFindings, 0);
+  const firing = rules.filter((rule) => rule.openFindings > 0).length;
+  const paused = rules.filter((rule) => rule.paused).length;
+  const release = config.versions.find((version) => version.version === config.effectiveVersion);
+  const frameworks = new Map<string, { title: string; flagged: number }>();
+  rules.forEach((rule) => rule.frameworks?.forEach((framework) => {
+    const entry = frameworks.get(framework.frameworkId) ?? { title: framework.title, flagged: 0 };
+    if (framework.result === 'NOT_ACCEPTED') entry.flagged += 1;
+    frameworks.set(framework.frameworkId, entry);
+  }));
+  return (
+    <>
+      <section className="ai-policy-insight-grid" aria-label="Rule insights">
+        <PolicyInsightCard tone="accent" label="Rule package" value={rules.length.toLocaleString()} detail={`rules in ${config.packageId}`} />
+        <PolicyInsightCard tone="accent" label="Rules on" value={(rules.length - off).toLocaleString()} detail={`${off} turned off`} />
+        <PolicyInsightCard tone={critical > 0 ? 'critical' : 'accent'} label="High-priority rules" value={(critical + high).toLocaleString()} detail={`${critical} critical · ${high} high`} />
+        <PolicyInsightCard tone={openFindings > 0 ? 'warn' : 'positive'} label="Open findings" value={openFindings.toLocaleString()} detail={`from ${firing} ${firing === 1 ? 'rule' : 'rules'}`} />
+        <PolicyInsightCard tone={paused > 0 ? 'warn' : 'positive'} label="Paused by the platform" value={paused.toLocaleString()} detail={paused === 1 ? 'rule not running' : 'rules not running'} />
+        <PolicyInsightCard tone="accent" label="Version in use" value={config.effectiveVersion} detail={release ? `released ${formatDay(release.releasedAt)}` : 'the same for every workspace'} />
+      </section>
+      {frameworks.size > 0 ? (
+        <section className="ai-policy-insight-grid" aria-label="Rules for each framework">
+          {Array.from(frameworks, ([id, { title, flagged }]) => (
+            <PolicyInsightCard key={id} tone="accent" label={title} value={flagged.toLocaleString()} detail={`${flagged === 1 ? 'rule finds' : 'rules find'} what it does not accept`} />
+          ))}
+        </section>
+      ) : null}
+    </>
+  );
+}
+
+function RuleList({ config, isTenantAdmin }: { config: CbomRuleConfiguration; isTenantAdmin: boolean }) {
+  const [severity, setSeverity] = React.useState<string | null>(null);
+  const [search, setSearch] = React.useState('');
+  const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set());
+  const ruleSwitch = useRuleSwitch(config, () => setSelectedIds(new Set()));
+
+  const isOff = (id: string) => config.disabledRuleIds.includes(id);
+  const term = search.trim().toLowerCase();
+  const visible = config.rules.filter((rule) => (!severity || rule.severity?.toUpperCase() === severity)
+    && `${rule.title ?? ''} ${rule.id} ${formatLabel(rule.category ?? '')}`.toLowerCase().includes(term));
+  const clearFilters = () => { setSeverity(null); setSearch(''); };
+  const filters: ActiveFilter[] = [
+    ...(severity ? [{ key: 'severity', label: 'Severity', value: formatLabel(severity), onRemove: () => setSeverity(null) }] : []),
+    ...(term ? [{ key: 'search', label: 'Search', value: search.trim(), onRemove: () => setSearch('') }] : []),
+  ];
+
+  // Only rules in sight are changed, so a filter never hides what an action reaches.
+  const selected = visible.filter((rule) => selectedIds.has(rule.id));
+  const toTurnOff = selected.filter((rule) => !isOff(rule.id));
+  const toTurnOn = selected.filter((rule) => isOff(rule.id));
+  const allSelected = visible.length > 0 && selected.length === visible.length;
+  const select = (ids: string[], checked: boolean) => setSelectedIds((current) => {
+    const next = new Set(current);
+    ids.forEach((id) => { if (checked) next.add(id); else next.delete(id); });
+    return next;
+  });
+  const disabled = !isTenantAdmin || ruleSwitch.isPending;
 
   return (
-    <div className="panel cbom-rules-panel">
-      <div className="panel-header">
-        <h3>CBOM rule package</h3>
-        {config && <span className="panel-caption">{config.packageId} · version {config.effectiveVersion}</span>}
-      </div>
-      <AsyncSection state={query.isPending ? 'pending' : query.isError || requiresBackendUpgrade ? 'error' : 'ready'} loadingLabel="Loading rule configuration…"
-        errorMessage={requiresBackendUpgrade
-          ? 'The running backend needs an upgrade before CBOM policy settings can be viewed or changed. Your saved settings have not been changed.'
-          : 'The CBOM rule configuration could not be loaded.'} onRetry={() => void query.refetch()} retryLabel="Retry rule configuration">
-        {config && draft && (
+    <>
+      <PolicyToolbar severities={severitiesOf(config.rules.map((rule) => rule.severity))} severity={severity} onSeverity={setSeverity}
+        search={search} onSearch={setSearch} searchLabel="Search rules">
+        {isTenantAdmin ? (
           <>
-            <form className="crypto-campaign-form" onSubmit={(event) => { event.preventDefault(); void run(previewed ? 'activate' : 'preview'); }}>
-              <fieldset disabled={!isTenantAdmin || busy}>
-                <legend>Parameters</legend>
-                {Object.entries(draft.parameters).map(([name, value]) => (
-                  <label key={name}>{titleCase(name.replace(/([A-Z])/g, '_$1'))}
-                    <input type="number" value={value} onChange={(event) => setDraft({ ...draft, parameters: { ...draft.parameters, [name]: Number(event.target.value) } })} />
-                  </label>
-                ))}
-              </fieldset>
-              {isTenantAdmin && (
-                <label>Reason for the change
-                  <textarea value={draft.reason} onChange={(event) => setDraft({ ...draft, reason: event.target.value })} rows={2} disabled={busy} />
-                </label>
-              )}
-              {preview && previewed && (
-                <div className="notice" role="status">
-                  <div>
-                    Impact over {preview.result.activeComponents} active components: weak-key findings {preview.result.currentWeakKeyFindings}
-                    {' → '}{preview.result.projectedWeakKeyFindings}; expiring-certificate findings {preview.result.currentExpiringCertificateFindings}
-                    {' → '}{preview.result.projectedExpiringCertificateFindings}.
-                  </div>
-                  {Object.keys(preview.result.changedParameters).length > 0 && (
-                    <div>Parameters: {Object.entries(preview.result.changedParameters).map(([name, [before, after]]) => `${name} ${before ?? '—'} → ${after}`).join('; ')}.</div>
-                  )}
-                  {preview.result.rulesTurnedOff.length > 0 && (
-                    <div>
-                      <strong>Switches off {preview.result.rulesTurnedOff.join(', ')}.</strong> {preview.result.findingsToDefer} open
-                      {' '}{preview.result.findingsToDefer === 1 ? 'finding is' : 'findings are'} deferred, not marked as fixed. Builds that these
-                      findings would block can now pass.
-                    </div>
-                  )}
-                  {preview.result.rulesTurnedOn.length > 0 && (
-                    <div>Switches on {preview.result.rulesTurnedOn.join(', ')}. Active CBOMs are checked again and findings that still apply reopen.</div>
-                  )}
-                  <div className="panel-caption">Bounds: {preview.result.safetyBounds.join(', ')}.</div>
-                </div>
-              )}
-              {message && <div className={`notice ${message.tone}`} role={message.tone === 'error' ? 'alert' : 'status'}>{message.text}</div>}
-              {isTenantAdmin ? (
-                <div className="cbom-report-actions">
-                  <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void run('preview')}>Preview impact</button>
-                  <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !previewed || !draft.reason.trim()}>Activate configuration</button>
-                  {!previewed && <span className="panel-caption">Preview the impact of these settings before activating them.</span>}
-                </div>
-              ) : <p className="panel-caption">Only a tenant administrator can change the rule configuration.</p>}
-            </form>
-            <section aria-labelledby="cbom-package-rules">
-              <h4 id="cbom-package-rules">Rules in this package ({config.rules.length})</h4>
-              <p className="panel-caption">
-                A tenant administrator can switch any rule off for this workspace; the change is previewed and activated with the
-                rest of the configuration. Open findings of a rule that is off are deferred and return when it is switched on, if
-                they still apply. Thresholds shown are this workspace&apos;s current values. Frameworks shows whether each framework
-                accepts what the rule finds.
-              </p>
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr><th>Rule</th><th>Severity</th><th>Runs</th><th>Category</th><th>Frameworks</th><th>When it fires</th><th>Recommended fix</th><th>Open findings</th></tr>
-                  </thead>
-                  <tbody>
-                    {config.rules.map((rule) => (
-                      <tr key={rule.id}>
-                        <td><strong>{rule.title ?? rule.id}</strong><div className="panel-caption mono">{rule.id} v{rule.version}</div></td>
-                        <td>{rule.severity ? <span className={`status-badge ${severityBadgeClass(rule.severity)}`}>{rule.severity}</span> : '—'}</td>
-                        <td>
-                          <label>
-                            <input type="checkbox" disabled={!isTenantAdmin || busy}
-                              checked={!draft.disabledRuleIds.includes(rule.id)}
-                              aria-label={`Run ${rule.title ?? rule.id}`}
-                              onChange={(event) => setDraft({ ...draft, disabledRuleIds: event.target.checked
-                                ? draft.disabledRuleIds.filter((id) => id !== rule.id)
-                                : [...draft.disabledRuleIds, rule.id] })} />
-                            {' '}{draft.disabledRuleIds.includes(rule.id) ? 'Off' : 'On'}
-                          </label>
-                          {rule.paused && <div className="panel-caption">Paused by the platform</div>}
-                        </td>
-                        <td>{titleCase(rule.category)}</td>
-                        <td>
-                          {rule.frameworks?.length ? rule.frameworks.map((framework) => (
-                            <div key={framework.frameworkId} title={framework.reason ?? framework.title}>
-                              <strong>{framework.name}</strong>: {FRAMEWORK_RESULTS[framework.result]}
-                            </div>
-                          )) : '—'}
-                        </td>
-                        <td>{rule.condition ?? '—'}</td>
-                        <td>{rule.recommendation ?? '—'}</td>
-                        <td>{rule.openFindings}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-            <section aria-labelledby="cbom-rule-releases">
-              <h4 id="cbom-rule-releases">Release notes</h4>
-              <p className="panel-caption">The newest version runs for every workspace. CBOMs are checked again when a new version is released.</p>
-              <ul className="cbom-claim-list">
-                {config.versions.map((version) => (
-                  <li key={version.version}>
-                    <strong>{version.version}</strong>{version.version === config.effectiveVersion ? ' (in use)' : ''}, {formatDate(version.releasedAt)}
-                    <div className="panel-caption">{version.releaseNotes}</div>
-                  </li>
-                ))}
-              </ul>
-            </section>
-            {config.history.length > 0 && (
-              <section aria-labelledby="cbom-rule-history">
-                <h4 id="cbom-rule-history">Change history</h4>
-                <ul className="cbom-claim-list">
-                  {config.history.map((entry) => (
-                    <li key={entry.id}>
-                      <strong>{entry.action === 'ROLLOUT_UPGRADE' ? `Updated to ${entry.toVersion ?? 'a new version'}` : 'Configuration changed'}</strong>
-                      {' '}by {entry.actor}, {formatDate(entry.createdAt)}
-                      <div className="panel-caption">{entry.reason}</div>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
+            <button type="button" className="btn btn-secondary ai-policy-execute-button" disabled={disabled || toTurnOn.length === 0} onClick={() => ruleSwitch.request(toTurnOn, true)}>
+              Turn on{toTurnOn.length > 0 ? ` ${toTurnOn.length}` : ''}
+            </button>
+            <button type="button" className="btn btn-secondary ai-policy-execute-button" disabled={disabled || toTurnOff.length === 0} onClick={() => ruleSwitch.request(toTurnOff, false)}>
+              Turn off{toTurnOff.length > 0 ? ` ${toTurnOff.length}` : ''}
+            </button>
           </>
+        ) : null}
+      </PolicyToolbar>
+      {ruleSwitch.notice}
+      <ActiveFilterChips filters={filters} onClearAll={clearFilters} label="Active rule filters" />
+      <ResultScope offset={0} count={visible.length} total={config.rules.length} noun="rule" filtered={filters.length > 0} />
+      {selected.length > 0 ? <div className="ai-policy-selection-status">{selected.length} {selected.length === 1 ? 'rule' : 'rules'} selected.</div> : null}
+      <div className="panel ai-security-table-panel">
+        {visible.length === 0 ? (
+          <AsyncSection state="filtered-empty" filteredEmptyMessage="No rules match the current filters." onClearFilters={clearFilters} />
+        ) : (
+          <div className="table-scroll" role="region" aria-label="CBOM rules" tabIndex={0}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>
+                    <input className="ai-policy-select-checkbox" type="checkbox" aria-label="Select all visible rules" checked={allSelected} disabled={disabled}
+                      ref={(element) => { if (element) element.indeterminate = selected.length > 0 && !allSelected; }}
+                      onChange={(event) => select(visible.map((rule) => rule.id), event.target.checked)} />
+                  </th>
+                  <th>Rule</th><th>Severity</th><th>Framework</th><th>Open findings</th><th>Category</th><th>On/off</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((rule) => (
+                  <CbomRuleRows key={rule.id} rule={rule} on={!isOff(rule.id)} disabled={disabled} selected={selectedIds.has(rule.id)}
+                    onSelected={(checked) => select([rule.id], checked)} onSwitch={(enabled) => ruleSwitch.request([rule], enabled)} />
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
-      </AsyncSection>
+      </div>
+      {ruleSwitch.dialog}
+    </>
+  );
+}
+
+function RuleRecords({ config }: { config: CbomRuleConfiguration }) {
+  return (
+    <div className="policy-records">
+      <section className="panel" aria-labelledby="cbom-rule-releases">
+        <div className="panel-header"><h3 id="cbom-rule-releases">Release notes</h3></div>
+        <p className="panel-caption">The newest version runs for every workspace. CBOMs are checked again when a new version is released.</p>
+        <ul className="policy-record-list">
+          {config.versions.map((version) => (
+            <li key={version.version}>
+              <strong>{version.version}</strong>{version.version === config.effectiveVersion ? ' (in use)' : ''} · {formatDay(version.releasedAt)}
+              <div className="panel-caption">{version.releaseNotes}</div>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section className="panel" aria-labelledby="cbom-rule-history">
+        <div className="panel-header"><h3 id="cbom-rule-history">Change history</h3></div>
+        {config.history.length === 0 ? <p className="panel-caption">No changes yet.</p> : (
+          <ul className="policy-record-list">
+            {config.history.map((entry) => (
+              <li key={entry.id}>
+                <strong>{entry.action === 'ROLLOUT_UPGRADE' ? `Updated to ${entry.toVersion ?? 'a new version'}` : 'Configuration changed'}</strong>
+                {' '}by {entry.actor} · {formatDate(entry.createdAt)}
+                <div className="panel-caption">{entry.reason}</div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

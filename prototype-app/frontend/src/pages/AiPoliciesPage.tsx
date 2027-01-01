@@ -13,10 +13,11 @@ import { FrameworkLogos } from '../features/ai-security/FrameworkLogos';
 import { policyFrameworks } from '../features/ai-security/frameworkMappings';
 import { usePolicySwitch } from '../features/ai-security/usePolicySwitch';
 import { ProviderLogo } from '../features/ai-security/ProviderLogo';
+import { PolicyHero, PolicyInsightCard, PolicySwitch, PolicyToolbar } from '../features/policies/PolicyControls';
+import { severitiesOf } from '../features/policies/severity';
 import { formatLabel, severityClassName } from '../features/cve-workbench/formatting';
 import type { AiGridPolicy, AiGridPolicyAssessmentStateSummary } from '../features/ai-security/types';
 
-const SEVERITY_RANK: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
 const PROVIDER_ORDER = ['AWS', 'AZURE', 'MULTI_CLOUD'];
 const assessmentKey = (policyId: string, version: string) => `${policyId}:${version}`;
 
@@ -98,10 +99,7 @@ export function AiPoliciesPage() {
   }, [executionStatus.data, queryClient]);
 
   const policies = React.useMemo(() => policiesQuery.data ?? [], [policiesQuery.data]);
-  const severityOptions = React.useMemo(() => (
-    Array.from(new Set(policies.map((policy) => policy.severity.toUpperCase())))
-      .sort((left, right) => (SEVERITY_RANK[left] ?? 99) - (SEVERITY_RANK[right] ?? 99))
-  ), [policies]);
+  const severityOptions = React.useMemo(() => severitiesOf(policies.map((policy) => policy.severity)), [policies]);
   const trimmedSearch = search.trim().toLowerCase();
   const visiblePolicies = React.useMemo(() => policies.filter((policy) => {
     if (severityFilter && policy.severity.toUpperCase() !== severityFilter) return false;
@@ -129,13 +127,7 @@ export function AiPoliciesPage() {
     .map((summary) => [assessmentKey(summary.policyId, summary.policyVersion), summary])), [assessmentStatesQuery.data]);
   return (
     <div className="ai-security-page ui2-governance-family">
-      <section className="ai-security-hero policies">
-        <div>
-          <span className="ai-security-kicker">Built-in, versioned controls</span>
-          <h2>Policies</h2>
-          <p>Every policy is on by default. Turn one off to stop checking it in this workspace and defer its findings.</p>
-        </div>
-      </section>
+      <PolicyHero>Every policy is on by default. Turn one off to stop checking it in this workspace and defer its findings.</PolicyHero>
 
       {!policiesQuery.isError ? <PolicyInsights insights={policyInsights} loading={policiesQuery.isLoading} /> : null}
 
@@ -154,38 +146,8 @@ export function AiPoliciesPage() {
         </section>
       ) : (
         <>
-          <div className="ai-policy-toolbar">
-            <div className="ai-policy-severity-pills">
-              <span className="ai-policy-severity-pills-label">Severity</span>
-              <div className="ai-policy-severity-pills-row">
-                <button
-                  type="button"
-                  className={`ai-policy-severity-pill${severityFilter === null ? ' is-active' : ''}`}
-                  onClick={() => setSeverityFilter(null)}
-                >
-                  All
-                </button>
-                {severityOptions.map((severity) => (
-                  <button
-                    key={severity}
-                    type="button"
-                    className={`ai-policy-severity-pill${severityFilter === severity ? ' is-active' : ''}`}
-                    onClick={() => setSeverityFilter((current) => (current === severity ? null : severity))}
-                  >
-                    {formatLabel(severity)}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="ai-policy-search">
-              <input
-                type="search"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search policies"
-                aria-label="Search policies"
-              />
-            </div>
+          <PolicyToolbar severities={severityOptions} severity={severityFilter} onSeverity={setSeverityFilter}
+            search={search} onSearch={setSearch} searchLabel="Search policies">
             <button
               type="button"
               className="btn btn-primary ai-policy-execute-button"
@@ -194,7 +156,7 @@ export function AiPoliciesPage() {
             >
               {executeMutation.isPending ? 'Assessing…' : 'Execute now'}
             </button>
-          </div>
+          </PolicyToolbar>
           {executeMutation.isError ? <div className="notice error">Selected policies could not be assessed. Please try again.</div> : null}
           {policySwitch.notice}
           <ActiveFilterChips filters={activeFilters} onClearAll={clearFilters} label="Active policy filters" />
@@ -224,7 +186,7 @@ export function AiPoliciesPage() {
                         <th>Framework</th>
                         <th>Failed artefacts</th>
                         <th>Assessment state</th>
-                        <th>Provide</th>
+                        <th>Provider</th>
                         <th>Artefact types</th>
                         <th>On/off</th>
                       </tr>
@@ -346,21 +308,6 @@ function PolicyInsights({ insights, loading }: { insights: PolicyInsights; loadi
   );
 }
 
-function PolicyInsightCard({ label, value, detail, tone }: {
-  label: string;
-  value: string;
-  detail: string;
-  tone: 'accent' | 'positive' | 'warn' | 'critical';
-}) {
-  return (
-    <article className={`ai-policy-insight-card ai-policy-insight-card-${tone}`}>
-      <span className="ai-policy-insight-label">{label}</span>
-      <strong className="ai-policy-insight-value">{value}</strong>
-      <span className="ai-policy-insight-detail">{detail}</span>
-    </article>
-  );
-}
-
 function PolicyRows({ policy, canManage, saving, detailPath, onOpen, onSelect, selected, onToggleSelected, assessmentState }: {
   policy: AiGridPolicy;
   detailPath: string;
@@ -416,16 +363,7 @@ function PolicyRows({ policy, canManage, saving, detailPath, onOpen, onSelect, s
           </div>
         </td>
         <td>
-          <label className="ai-policy-toggle" onClick={(event) => event.stopPropagation()}>
-            <input
-              type="checkbox"
-              checked={policy.selection === 'ENABLED'}
-              disabled={!canManage || saving}
-              onChange={(event) => onSelect(event.target.checked)}
-              aria-label={`${policy.name} enabled`}
-            />
-            <span className="ai-policy-toggle-track" aria-hidden="true"><span className="ai-policy-toggle-thumb" /></span>
-          </label>
+          <PolicySwitch label={`${policy.name} enabled`} checked={policy.selection === 'ENABLED'} disabled={!canManage || saving} onChange={onSelect} />
         </td>
       </tr>
     </>

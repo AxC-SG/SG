@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import React from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
+import { usePageHeader } from '../app/pageHeaderState';
 import { AsyncSection } from '../components/AsyncSection';
 import { useActor } from '../features/auth/context';
 import { FalsePositiveDialog } from '../features/findings/FalsePositiveDialog';
@@ -22,6 +23,7 @@ function ExposureDetail({ exposureId }: { exposureId: string }) {
     queryKey: ['ai-grid-exposure', exposureId],
     queryFn: () => api.getAiGridExposure(exposureId),
   });
+  usePageHeader(detail.data ? { title: detail.data.exposure.title } : null);
   const disposition = useMutation({
     mutationFn: (value: string) => api.dispositionAiGridExposure(exposureId, value, 'Analyst review'),
     onSuccess: async () => {
@@ -70,7 +72,7 @@ function ExposureDetail({ exposureId }: { exposureId: string }) {
       <button type="button" className="btn btn-secondary" onClick={() => navigate('/findings/ai/exposures')}>← All exposures</button>
       <header className="ai-security-hero findings">
         <div><span className="ai-security-kicker">{summary.correlationId} · v{summary.correlationVersion}</span>
-          <h2>{summary.title}</h2><p>{summary.impact}</p></div>
+          <p>{summary.impact}</p></div>
         <span className={`severity-badge ${summary.severity.toLowerCase()}`}>{summary.severity}</span>
         <span className="status-pill">{summary.state.replace(/_/g, ' ')}</span>
       </header>
@@ -114,13 +116,14 @@ function ExposureDetail({ exposureId }: { exposureId: string }) {
 
 export function AiExposuresPage() {
   const { exposureId } = useParams<{ exposureId?: string }>();
+  usePageHeader(exposureId ? null : { title: 'AI Exposures' });
   const [cursor, setCursor] = React.useState<string | undefined>();
   const exposures = useQuery({ queryKey: ['ai-grid-exposures', cursor], queryFn: () => api.listAiGridExposures(cursor) });
   const priorities = useQuery({ queryKey: ['ai-exposure-priorities'], queryFn: api.listAiExposurePriorities });
   if (exposureId) return <ExposureDetail exposureId={exposureId} />;
   const items: AiGridExposureSummary[] = exposures.data?.items ?? [];
   return <section className="ai-security-page ui2-findings-family"><header className="ai-security-hero findings"><div>
-    <span className="ai-security-kicker">Cross-system paths backed by temporal evidence</span><h2>AI Exposures</h2>
+    <span className="ai-security-kicker">Cross-system paths backed by temporal evidence</span>
     <p>Hypotheses remain separate until trusted evidence validates the complete path.</p></div></header>
     {exposures.isPending || (exposures.isError && !exposures.data) ? <section className="panel"><AsyncSection
       state={exposures.isPending ? 'pending' : 'error'}

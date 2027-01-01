@@ -120,10 +120,10 @@ export function AiBomDeclaredResourceDetailPage({ resourceId }: AiBomDeclaredRes
   });
 
   if (detailQuery.isLoading) {
-    return <InventoryShell title="Declared AI Resource" legacyClassName="ai-security-page"><div className="empty-state"><p>Loading…</p></div></InventoryShell>;
+    return <InventoryShell titleInTopBar title="Declared AI Resource" legacyClassName="ai-security-page"><div className="empty-state"><p>Loading…</p></div></InventoryShell>;
   }
   if (detailQuery.isError || !detailQuery.data) {
-    return <InventoryShell title="Declared AI Resource" legacyClassName="ai-security-page"><div className="notice error async-section-notice" role="alert">
+    return <InventoryShell titleInTopBar title="Declared AI Resource" legacyClassName="ai-security-page"><div className="notice error async-section-notice" role="alert">
       <span>This declared resource could not be loaded.</span>
       <button type="button" className="btn btn-sm" disabled={detailQuery.isFetching} onClick={() => void detailQuery.refetch()}>
         {detailQuery.isFetching ? 'Retrying…' : 'Retry'}
@@ -137,6 +137,7 @@ export function AiBomDeclaredResourceDetailPage({ resourceId }: AiBomDeclaredRes
 
   return (
     <InventoryShell
+      titleInTopBar
       eyebrow={resource.resourceKind}
       title={resource.name}
       description={resource.version ? `Version ${resource.version}` : undefined}

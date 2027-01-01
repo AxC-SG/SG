@@ -139,6 +139,35 @@ for (const theme of themes) {
   await page.waitForURL(/\/policies$/);
   check(tag('back returns to policies'), here(page) === '/policies', here(page));
 
+  // ── Tenant scope: CBOM & PQC policies, built on the same controls ─────────
+  await page.goto(`${base}/cbom-policies`, { waitUntil: 'networkidle' });
+  await page.getByRole('region', { name: 'CBOM rules' }).waitFor();
+  check(tag('CBOM rules list renders 13 rules'), (await policyRows()) === 13, String(await policyRows()));
+  await shot(page, tag('cbom-policies'));
+  await page.locator('.ai-policy-severity-pill', { hasText: 'Critical' }).click();
+  await settle(page);
+  check(tag('CBOM severity filter narrows locally to 2'), (await policyRows()) === 2, String(await policyRows()));
+  await page.locator('.ai-policy-severity-pill', { hasText: 'All' }).click();
+  await page.getByRole('button', { name: 'Weak cryptographic algorithm' }).click();
+  check(tag('a rule opens its details'), await page.getByText('When it fires').isVisible());
+  requests.length = 0;
+  await page.locator('.ai-security-table-panel tbody tr', { hasText: 'CBOM-WEAK-ALGORITHM' }).locator('.ai-policy-toggle').click();
+  const ruleDialog = page.getByRole('dialog', { name: 'Turn this rule off?' });
+  await ruleDialog.getByText(/5 open findings are deferred/).waitFor();
+  await shot(page, tag('cbom-rule-turn-off'));
+  check(tag('turning a rule off needs a reason'), await ruleDialog.getByRole('button', { name: 'Turn off' }).isDisabled());
+  await ruleDialog.getByLabel('Reason').fill('Tracked elsewhere');
+  await ruleDialog.getByRole('button', { name: 'Turn off' }).click();
+  await ruleDialog.waitFor({ state: 'hidden' });
+  const ruleChange = calls(requests, '/bom/cbom/governance/rules', 'PUT').at(-1);
+  check(tag('turning a rule off sends it with the reason'), ruleChange && body(ruleChange).disabledRuleIds.includes('CBOM-WEAK-ALGORITHM') && body(ruleChange).reason === 'Tracked elsewhere', ruleChange?.body);
+  for (const [tab, heading] of [['PQC profile', 'PQC policy profile'], ['Libraries', 'Crypto library catalog'], ['Suppression & exceptions', 'Suppression limits']]) {
+    await page.getByRole('tab', { name: tab }).click();
+    await page.getByRole('heading', { name: heading }).waitFor();
+    await settle(page);
+    await shot(page, tag(`cbom-policies-${tab.split(' ')[0].toLowerCase()}`));
+  }
+
   // ── Tenant administration ─────────────────────────────────────────────────
   await page.goto(`${base}/admin/users`, { waitUntil: 'networkidle' });
   await page.getByText('Fixture Analyst').first().waitFor();
@@ -363,7 +392,7 @@ for (const theme of themes) {
 
   // ── Narrow viewport: no page-level horizontal overflow ────────────────────
   for (const [who, routes] of [
-    [actor, ['/policies', `/policies/${PRIMARY_POLICY_ID}`, '/admin/users', '/admin/invites', '/admin/roles', '/admin/service-accounts', '/admin/audit']],
+    [actor, ['/policies', `/policies/${PRIMARY_POLICY_ID}`, '/cbom-policies', '/cbom-policies?tab=profile', '/cbom-policies?tab=libraries', '/cbom-policies?tab=suppression', '/admin/users', '/admin/invites', '/admin/roles', '/admin/service-accounts', '/admin/audit']],
     [platformActor, ['/platform/tenants', '/platform/users', '/platform/platform-audit', '/platform/demo-requests', '/platform/eol', '/platform/ai-policies', `/platform/ai-policies/${PRIMARY_PLATFORM_POLICY_ID}`, '/authorized-workspaces']],
   ]) {
     const narrow = await newPage(theme, 390, who);

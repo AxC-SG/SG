@@ -2,6 +2,7 @@ import { Route, Routes } from 'react-router-dom';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from '../api/client';
+import { PageHeaderRegistryContext } from '../app/pageHeaderState';
 import { ActorContextState } from '../features/auth/context';
 import { renderWithProviders } from '../test/test-utils';
 import { AiExposuresPage } from './AiExposuresPage';
@@ -55,6 +56,24 @@ describe('AiExposuresPage', () => {
     expect(screen.getByText('60%')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Externally reachable AI path to sensitive data' }))
       .toHaveAttribute('href', '/findings/ai/exposures/exposure-1');
+  });
+
+  it('puts the page or exposure title in the top bar without repeating it below', async () => {
+    vi.spyOn(api, 'listAiGridExposures').mockResolvedValue({ nextCursor: null, items: [] });
+    vi.spyOn(api, 'listAiExposurePriorities').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiGridExposure').mockResolvedValue(exposureDetail(null) as never);
+    const register = vi.fn();
+    const registry = { register, clear: vi.fn() };
+    const list = renderWithProviders(<PageHeaderRegistryContext.Provider value={registry}><AiExposuresPage /></PageHeaderRegistryContext.Provider>);
+    expect(register).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'AI Exposures' }));
+    expect(screen.queryByRole('heading', { name: 'AI Exposures' })).not.toBeInTheDocument();
+    list.unmount();
+
+    renderWithProviders(<PageHeaderRegistryContext.Provider value={registry}><ExposureRoute /></PageHeaderRegistryContext.Provider>,
+      { initialEntries: ['/findings/ai/exposures/exposure-1'] });
+    expect(await screen.findByRole('heading', { name: 'Root cause' })).toBeInTheDocument();
+    expect(register).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Externally reachable AI path' }));
+    expect(screen.queryByRole('heading', { name: 'Externally reachable AI path' })).not.toBeInTheDocument();
   });
 
   it('rendersTheExposureOwnerFromTheEnvelope', async () => {
