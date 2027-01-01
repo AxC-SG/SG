@@ -12,6 +12,17 @@ class ComponentSecurityClassificationTest {
         assertTrue(row(0,3,"UNCHECKED").vulnerable());
         assertTrue(new com.fasterxml.jackson.databind.ObjectMapper().readTree(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(row(0,2,"UNCHECKED"))).path("vulnerable").asBoolean());
     }
+    @Test void lifecycleStatusSeparatesSupportedFromUnknown() {
+        var component = new com.prototype.vulnwatch.domain.InventoryComponent();
+        assertEquals("UNKNOWN", BomInventoryReadService.eolStatus(component));
+        component.setIsEol(false);
+        assertEquals("UNKNOWN", BomInventoryReadService.eolStatus(component), "not EOL needs a matched release");
+        component.setEolSlug("react");
+        component.setEolCycle("19");
+        assertEquals("SUPPORTED", BomInventoryReadService.eolStatus(component), "no announced end date is still supported");
+        component.setIsEol(true);
+        assertEquals("EOL", BomInventoryReadService.eolStatus(component));
+    }
     @Test void declarationsAndUnconfirmedDocumentLinksAreNotVulnerabilityEvidence() {
         assertFalse(row(1,0,"DOCUMENT_LINK").vulnerable());
         assertFalse(row(0,0,"UNKNOWN").vulnerable());

@@ -18,6 +18,16 @@
       "releaseNotes": "Adds 20 libraries: Botan, Node.js, OpenSSH, NSS, Libgcrypt, SymCrypt, strongSwan, libssh, Conscrypt, Bouncy Castle LTS, Netty QUIC, the Netty tcnative classes, noble curves, SimpleWebAuthn and http-signature. The 66 libraries of version 1 are unchanged."
     }
   ],
+  "frameworkResults": [
+    {
+      "version": 1,
+      "resource": "framework-results/1.json",
+      "digest": "sha256:5e57f952da5ae199ad89dec4e1e4a3630135242a7b3be03f525590bcb5517fb0",
+      "releasedAt": "2027-01-01T00:00:00Z",
+      "status": "released",
+      "releaseNotes": "First version: what each CBOM rule and each symmetric algorithm means for NIST IR 8547 and NSA CNSA 2.0. Post-quantum algorithms stay in the rule package's profile table. The rule \"Algorithm not accepted by your profile\" reads the symmetric answers of the selected profile; no readiness result changes."
+    }
+  ],
   "profiles": [
     {
       "profileId": "CNSA-2.0",
@@ -27,6 +37,15 @@
       "releasedAt": "2026-12-29T00:00:00Z",
       "status": "released",
       "releaseNotes": "First version: the CNSA 2.0 dates, a 3072-bit minimum classical key size and a five-year secrecy threshold."
+    },
+    {
+      "profileId": "CNSA-2.0",
+      "version": 2,
+      "resource": "pqc-profiles/cnsa-2.0/2.json",
+      "digest": "sha256:9df932d9e2183ac272d28f83ab8a2d63ee639f711e49e197073e89e18478a0cb",
+      "releasedAt": "2027-01-01T00:00:00Z",
+      "status": "released",
+      "releaseNotes": "Key establishment is disallowed after December 31, 2031 instead of 2033, as NSA's CNSA 2.0 FAQ version 2.2 (October 2026) requires. The signature date, key size and secrecy threshold are unchanged."
     },
     {
       "profileId": "NIST-IR-8547",

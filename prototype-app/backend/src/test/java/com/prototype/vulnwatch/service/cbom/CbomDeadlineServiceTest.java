@@ -67,4 +67,14 @@ class CbomDeadlineServiceTest {
         CbomDeadlineService.stamp(List.of(expired), CbomCryptoFunctionClass.KEY_ESTABLISHMENT, null);
         assertThat(expired.getDueDate()).isNull();
     }
+
+    @Test
+    void anAlgorithmTheProfileDoesNotAcceptIsDueWithTheClassicalOnes() {
+        var nist = CbomDeadlineService.stamp("CBOM-PROFILE-NOT-ACCEPTED", CbomCryptoFunctionClass.KEY_ESTABLISHMENT, NIST);
+        assertThat(nist.dueDate()).isEqualTo(java.time.LocalDate.of(2030, 12, 31));
+        assertThat(nist.replacement()).isEqualTo("ML-KEM-768, alone or in X25519MLKEM768.");
+        assertThat(CbomDeadlineService.stamp("CBOM-PROFILE-NOT-ACCEPTED", CbomCryptoFunctionClass.KEY_ESTABLISHMENT, CNSA).replacement()).isEqualTo("ML-KEM-1024.");
+        assertThat(CbomDeadlineService.stamp("CBOM-PROFILE-NOT-ACCEPTED", CbomCryptoFunctionClass.ENCRYPTION, CNSA).replacement()).isEqualTo("AES-256-GCM.");
+        assertThat(CbomDeadlineService.stamp("CBOM-PROFILE-NOT-ACCEPTED", CbomCryptoFunctionClass.HASH_MAC, NIST).replacement()).contains("SHA-256");
+    }
 }

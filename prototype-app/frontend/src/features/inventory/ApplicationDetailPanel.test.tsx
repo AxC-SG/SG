@@ -90,8 +90,8 @@ describe('Application detail interactions', () => {
     fireEvent.click(within(await screen.findByRole('group', { name: 'BOM Evidence filter options' })).getByRole('checkbox', { name: 'Supported' }));
     fireEvent.click(screen.getByLabelText('Filter Correlation'));
     fireEvent.click(within(await screen.findByRole('group', { name: 'Correlation filter options' })).getByRole('checkbox', { name: 'Not evaluated' }));
-    fireEvent.click(screen.getByLabelText('Filter EOL'));
-    fireEvent.click(within(await screen.findByRole('group', { name: 'EOL filter options' })).getByRole('checkbox', { name: 'EOL' }));
+    fireEvent.click(screen.getByLabelText('Filter Lifecycle'));
+    fireEvent.click(within(await screen.findByRole('group', { name: 'Lifecycle filter options' })).getByRole('checkbox', { name: 'EOL' }));
     expect(screen.getByRole('button', { name: 'vulnerable-lib' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByRole('button', { name: 'safe-lib' })).toBeInTheDocument();

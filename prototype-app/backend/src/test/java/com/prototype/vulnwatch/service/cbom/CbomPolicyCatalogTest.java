@@ -18,7 +18,10 @@ class CbomPolicyCatalogTest {
     void theShippedProfilesAndLibrariesLoad() {
         var catalog = new CbomPolicyCatalog("classpath:cbom-policy/index.json");
         assertThat(catalog.profiles()).extracting(PqcPolicyProfileService.Profile::id).containsExactly("CNSA-2.0", "NIST-IR-8547", "CUSTOM");
-        assertThat(catalog.profileVersions()).isEqualTo("CNSA-2.0@1,CUSTOM@1,NIST-IR-8547@1");
+        assertThat(catalog.profileVersions()).isEqualTo("CNSA-2.0@2,CUSTOM@1,NIST-IR-8547@1");
+        var cnsa = catalog.profile("CNSA-2.0").deadlines();
+        assertThat(cnsa.get(com.prototype.vulnwatch.domain.CbomCryptoFunctionClass.KEY_ESTABLISHMENT).disallowAfter()).hasToString("2031-12-31");
+        assertThat(cnsa.get(com.prototype.vulnwatch.domain.CbomCryptoFunctionClass.SIGNATURE).disallowAfter()).hasToString("2030-12-31");
         assertThat(catalog.libraryVersion()).isEqualTo(2);
         assertThat(catalog.libraries()).hasSize(86).extracting(CryptoLibraryCatalogService.Entry::libraryKey).contains("openssl").doesNotHaveDuplicates();
     }

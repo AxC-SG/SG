@@ -24,7 +24,7 @@ import org.springframework.stereotype.Component;
  * HTTP client for the endoflife.date v1 API.
  *
  * Provides:
- *  fetchAllProducts()                               — full product catalog (slugs + CPE/PURL/aliases)
+ *  fetchAllProducts()                               — full product catalog (slugs, aliases, package and CPE identifiers)
  *  fetchProductReleasesConditional(slug, lastMod)   — conditional GET with If-Modified-Since support
  *  fetchProductReleases(slug)                       — unconditional convenience wrapper
  *
@@ -45,8 +45,13 @@ public class EolApiClient {
             String label,
             String cpe,
             String purl,
-            List<String> aliases
-    ) {}
+            List<String> aliases,
+            List<String> identifiers
+    ) {
+        public EolProductSummary(String slug, String label, String cpe, String purl, List<String> aliases) {
+            this(slug, label, cpe, purl, aliases, List.of());
+        }
+    }
 
     public record EolCycleData(
             String cycle,
@@ -129,11 +134,11 @@ public class EolApiClient {
     // -------------------------------------------------------------------------
 
     /**
-     * Fetches the full product catalog from GET /products.
-     * Returns a list of product summaries including CPE, PURL, and alias identifiers.
+     * Fetches the full product catalog from GET /products/full. The shorter /products list has no identifiers,
+     * and without them products cannot be matched to packages.
      */
     public List<EolProductSummary> fetchAllProducts() {
-        String url = baseUrl + "/products";
+        String url = baseUrl + "/products/full";
         FetchResult result = fetchRawConditional(url, null);
         return parseProductList(result.body());
     }
@@ -249,6 +254,22 @@ public class EolApiClient {
             cpe = textOrNull(identifiers.path("cpe"));
             purl = textOrNull(identifiers.path("purl"));
         }
+        List<String> packageAndCpeIds = new ArrayList<>();
+        if (identifiers.isArray()) {
+            for (JsonNode identifier : identifiers) {
+                String type = identifier.path("type").asText("");
+                String id = textOrNull(identifier.path("id"));
+                // The catalog stores identifiers comma-separated.
+                if (id == null || id.contains(",")) continue;
+                if ("purl".equals(type) && id.startsWith("pkg:")) {
+                    packageAndCpeIds.add(id);
+                    if (purl == null) purl = id;
+                } else if ("cpe".equals(type) && id.startsWith("cpe:")) {
+                    packageAndCpeIds.add(id);
+                    if (cpe == null && id.startsWith("cpe:2.3:")) cpe = id;
+                }
+            }
+        }
         if (cpe == null) cpe = textOrNull(item.path("cpe"));
         if (purl == null) purl = textOrNull(item.path("purl"));
 
@@ -276,7 +297,7 @@ public class EolApiClient {
             }
         }
 
-        return new EolProductSummary(slug, label, cpe, purl, List.copyOf(aliases));
+        return new EolProductSummary(slug, label, cpe, purl, List.copyOf(aliases), List.copyOf(packageAndCpeIds));
     }
 
     private List<EolCycleData> parseProductReleases(String slug, String body) {
@@ -327,14 +348,16 @@ public class EolApiClient {
         }
 
         LocalDate releaseDate = parseDate(node.path("releaseDate"));
-        LocalDate supportEndDate = parseDate(node.path("support"));
-        LocalDate extendedSupportDate = parseDate(node.path("extendedSupport"));
+        LocalDate supportEndDate = firstDate(node.path("support"), node.path("eoasFrom"));
+        LocalDate extendedSupportDate = firstDate(node.path("extendedSupport"), node.path("eoesFrom"));
         LocalDate securitySupportDate = parseDate(node.path("securitySupport"));
-        String officialSourceUrl = textOrNull(node.path("link"));
-        String latestVersion = textOrNull(node.path("latest"));
-        LocalDate latestReleaseDate = parseDate(node.path("latestReleaseDate"));
-        boolean lts = node.path("lts").asBoolean(false);
-        boolean discontinued = node.path("discontinued").asBoolean(false);
+        // The current format nests the latest version, its date and link in "latest" and prefixes flags with "is".
+        JsonNode latest = node.path("latest");
+        String officialSourceUrl = firstText(node.path("link"), latest.path("link"));
+        String latestVersion = firstText(latest, latest.path("name"));
+        LocalDate latestReleaseDate = firstDate(node.path("latestReleaseDate"), latest.path("date"));
+        boolean lts = node.path("lts").asBoolean(false) || node.path("isLts").asBoolean(false);
+        boolean discontinued = node.path("discontinued").asBoolean(false) || node.path("isDiscontinued").asBoolean(false);
 
         boolean isEolFlag = node.path("isEol").asBoolean(false);
         Boolean isEoas = booleanOrNull(node.path("isEoas"));
@@ -385,6 +408,16 @@ public class EolApiClient {
         } catch (DateTimeParseException e) {
             return null;
         }
+    }
+
+    private LocalDate firstDate(JsonNode first, JsonNode second) {
+        LocalDate date = parseDate(first);
+        return date != null ? date : parseDate(second);
+    }
+
+    private String firstText(JsonNode first, JsonNode second) {
+        String text = textOrNull(first);
+        return text != null ? text : textOrNull(second);
     }
 
     private String textOrNull(JsonNode node) {

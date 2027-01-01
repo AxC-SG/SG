@@ -14,7 +14,7 @@ import org.springframework.stereotype.Service;
 
 /**
  * What a tenant's CBOMs are checked with: the live rule package, the same for every tenant, with the tenant's own
- * thresholds and without the rules it switched off or the platform paused.
+ * thresholds and PQC profile, and without the rules it switched off or the platform paused.
  */
 @Service
 public class CbomRulePackageService {
@@ -32,6 +32,16 @@ public class CbomRulePackageService {
 
     @Autowired(required = false)
     public void setPauses(CbomRulePauseService value) { pauses = value; }
+
+    private PqcPolicyProfileService profiles;
+    private CbomPolicyCatalog policy;
+
+    /** Without them (minimal contexts) the package's default profile applies. */
+    @Autowired(required = false)
+    public void setPolicy(PqcPolicyProfileService profiles, CbomPolicyCatalog policy) {
+        this.profiles = profiles;
+        this.policy = policy;
+    }
 
     public Set<String> pausedRuleIds() { return pauses == null ? Set.of() : pauses.pausedRuleIds(); }
 
@@ -75,7 +85,8 @@ public class CbomRulePackageService {
         Set<String> notRunning = new LinkedHashSet<>(switchedOff(config));
         notRunning.addAll(pausedRuleIds());
         notRunning.removeIf(id -> pkg.rule(id).isEmpty());
-        return new CbomRiskEngine.RuleContext(parameters(pkg, config), pkg, notRunning);
+        return new CbomRiskEngine.RuleContext(parameters(pkg, config), pkg, notRunning,
+                profiles == null ? null : profiles.selection(tenant).profileId(), policy == null ? null : policy.frameworks());
     }
 
     /** The rules the tenant itself switched off, without the ones the platform paused. */

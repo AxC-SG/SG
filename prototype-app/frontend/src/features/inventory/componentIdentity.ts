@@ -19,3 +19,8 @@ export async function allBomComponents(applicationId?: string): Promise<BomCompo
   const { api } = await import('../../api/client');
   return api.listBomComponentSummaries(applicationId);
 }
+
+/** One name for a missing ecosystem, so its report row and the list filter select the same components. */
+export function ecosystemOf(component: { ecosystem?: string | null }): string {
+  return (component.ecosystem || 'other').toLowerCase();
+}

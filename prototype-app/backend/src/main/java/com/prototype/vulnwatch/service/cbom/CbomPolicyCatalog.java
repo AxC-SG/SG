@@ -36,6 +36,7 @@ public class CbomPolicyCatalog {
     private final List<PqcPolicyProfileService.Profile> profiles = new ArrayList<>();
     private final List<CryptoLibraryCatalogService.Entry> libraries;
     private final int libraryVersion;
+    private final CbomFrameworkResults frameworks;
 
     public CbomPolicyCatalog(@Value("${app.cbom.policy.index:classpath:cbom-policy/index.json}") String indexLocation) {
         Resource index = new DefaultResourceLoader().getResource(indexLocation);
@@ -48,6 +49,16 @@ public class CbomPolicyCatalog {
         if (libraries.isEmpty()) throw invalid("library catalog", "no libraries");
         CryptoLibraryCatalogService.validate(libraries);
         libraryVersion = live.version();
+
+        // Optional, so an index without frameworks still starts; the framework reports are then empty.
+        if (root.path("frameworkResults").isEmpty()) {
+            frameworks = CbomFrameworkResults.NONE;
+        } else {
+            Listed results = live("framework results", files(index, root.path("frameworkResults"), "framework results"));
+            JsonNode node = json(results.content(), "framework results " + results.version());
+            requireVersion(node, results, "framework results");
+            frameworks = CbomFrameworkResults.parse(node);
+        }
 
         Map<String, List<JsonNode>> byProfile = new LinkedHashMap<>();
         for (JsonNode entry : root.path("profiles")) byProfile.computeIfAbsent(entry.path("profileId").asText(), id -> new ArrayList<>()).add(entry);
@@ -62,6 +73,9 @@ public class CbomPolicyCatalog {
         });
         if (profile(PqcPolicyProfileService.DEFAULT_PROFILE) == null) {
             throw invalid(PqcPolicyProfileService.DEFAULT_PROFILE, "the default profile has no released version");
+        }
+        for (CbomFrameworkResults.Framework framework : frameworks.frameworks()) {
+            if (profile(framework.id()) == null) throw invalid("framework results", "no released profile " + framework.id());
         }
     }
 
@@ -79,6 +93,8 @@ public class CbomPolicyCatalog {
     public List<CryptoLibraryCatalogService.Entry> libraries() { return libraries; }
 
     public int libraryVersion() { return libraryVersion; }
+
+    public CbomFrameworkResults frameworks() { return frameworks; }
 
     private static List<Listed> files(Resource index, Iterable<JsonNode> entries, String what) {
         List<Listed> files = new ArrayList<>();

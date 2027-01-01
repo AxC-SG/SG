@@ -50,6 +50,10 @@ public class CbomGovernanceService {
         this.registry=registry;this.packages=packages;this.lifecycle=lifecycle;
     }
 
+    private CbomFrameworkResults frameworks=CbomFrameworkResults.NONE;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    public void setPolicyCatalog(CbomPolicyCatalog catalog){if(catalog!=null)frameworks=catalog.frameworks();}
+
     private FindingRepository canonical;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     public void setCanonicalFindings(FindingRepository canonical){this.canonical=canonical;}
@@ -187,7 +191,8 @@ public class CbomGovernanceService {
         for(Object[] row:findings.countOpenByRule(tenant.getId()))open.put((String)row[0],((Number)row[1]).longValue());
         Set<String> off=disabled(pkg,c),paused=packages.pausedRuleIds();
         return pkg.rules().stream().map(r->new PackageRule(r.id(),r.version(),r.mode(),r.title(),r.severity(),r.category(),
-                fill(r.condition(),values),fill(r.recommendation(),values),open.getOrDefault(r.id(),0L),!off.contains(r.id()),paused.contains(r.id()))).toList();
+                fill(r.condition(),values),fill(r.recommendation(),values),open.getOrDefault(r.id(),0L),!off.contains(r.id()),paused.contains(r.id()),
+                frameworks.forRule(r.id()))).toList();
     }
 
     private static String fill(String template,Map<String,String> values){

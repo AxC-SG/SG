@@ -2,6 +2,7 @@ package com.prototype.vulnwatch.service;
 
 import com.prototype.vulnwatch.domain.Tenant;
 import com.prototype.vulnwatch.repo.TenantRepository;
+import com.prototype.vulnwatch.util.SoftwareIdentityKey;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -134,8 +135,7 @@ public class SoftwareIdentitySummaryProjectionService {
                     WHERE normalized_key = :normalizedKey
                     """, params);
             return insertSummaryRows(params, """
-                     AND lower(coalesce(sid.vendor, '')) || '::' || lower(coalesce(sid.product, '')) = :normalizedKey
-                    """);
+                     AND """ + " " + SoftwareIdentityKey.sql("sid") + " = :normalizedKey\n");
         }));
     }
 
@@ -180,7 +180,8 @@ public class SoftwareIdentitySummaryProjectionService {
                     sid.canonical_key,
                     sid.vendor,
                     sid.product,
-                    lower(coalesce(sid.vendor, '')) || '::' || lower(coalesce(sid.product, '')) AS normalized_key,
+                    """ + SoftwareIdentityKey.sql("sid") + """
+                     AS normalized_key,
                     sid.purl,
                     sid.cpe23,
                     array_remove(array_agg(DISTINCT a.type::text), NULL) AS asset_types,
@@ -214,7 +215,8 @@ public class SoftwareIdentitySummaryProjectionService {
                     WHERE m.software_identity_id = sid.id
                        OR (
                            m.software_identity_id IS NULL
-                           AND m.normalized_key = lower(coalesce(sid.vendor, '')) || '::' || lower(coalesce(sid.product, ''))
+                           AND m.normalized_key = """ + " " + SoftwareIdentityKey.sql("sid") + """
+
                        )
                     ORDER BY
                         CASE WHEN m.software_identity_id = sid.id THEN 0 ELSE 1 END,

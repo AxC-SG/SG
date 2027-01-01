@@ -407,7 +407,7 @@ public class CbomVisibilityService {
                   LEFT JOIN cbom_components s ON x.source_type = 'COMPONENT' AND s.id = x.source_id
                   LEFT JOIN assets sa ON x.source_type = 'ASSET' AND sa.id = x.source_id
                  WHERE x.tenant_id = ? AND x.target_type = 'COMPONENT' AND x.target_id = ?
-                 LIMIT 100
+                 ORDER BY 1, 2, 5, 4
                 """, (rs, row) -> new Relationship(rs.getString(1), rs.getString(2), rs.getString(3), rs.getObject(4, UUID.class),
                         rs.getString(5), rs.getString(6)), tenant.getId(), componentId, tenant.getId(), componentId);
         return new ComponentDetail(item, properties, source, claims, findings, relationships);

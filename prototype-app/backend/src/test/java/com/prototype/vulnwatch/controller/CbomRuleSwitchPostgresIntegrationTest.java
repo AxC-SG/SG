@@ -265,8 +265,50 @@ class CbomRuleSwitchPostgresIntegrationTest {
         mockMvc.perform(reason(post(url + WEAK + "/pause").header("Authorization", "Bearer " + admin), "x")).andExpect(status().isForbidden());
         JsonNode rules = mapper.readTree(mockMvc.perform(asPlatformOwner(authedGet("/api/platform/cbom/rules")))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
-        assertEquals(12, rules.size());
+        assertEquals(13, rules.size());
         for (JsonNode rule : rules) org.junit.jupiter.api.Assertions.assertFalse(rule.path("paused").asBoolean());
+    }
+
+    @Test
+    void theSelectedProfileDecidesWhatIsNotAcceptedAndChangingItChecksAgain() throws Exception {
+        String rule = "CBOM-PROFILE-NOT-ACCEPTED";
+        String bom = push(name(), algorithm("Kyber768"), algorithm("ML-KEM-768"), algorithm("AES-128-GCM"), algorithm("ML-KEM"));
+        try {
+            List<UUID> nist = findings(bom, rule);
+            assertEquals(1, nist.size(), "only the draft version is off the NIST list");
+            assertEquals("MEDIUM", finding(nist.get(0)).get("severity_override"));
+            selectProfile("CNSA-2.0");
+            List<UUID> cnsa = findings(bom, rule);
+            assertEquals(3, cnsa.size(), "AES-128 and ML-KEM-768 are not CNSA algorithms; ML-KEM without a size stays undecided");
+            assertTrue(cnsa.contains(nist.get(0)), "the same finding continues");
+            selectProfile("NIST-IR-8547");
+            for (UUID id : cnsa) assertEquals(id.equals(nist.get(0)) ? "OPEN" : "AUTO_CLOSED", finding(id).get("status"));
+        } finally {
+            selectProfile("NIST-IR-8547");
+        }
+    }
+
+    @Test
+    void aTransitionFindingContinuesWhenItNamesAnotherHybrid() throws Exception {
+        String rule = "CBOM-PQC-TRANSITION";
+        String bom = push(name(), """
+                {"type":"cryptographic-asset","bom-ref":"tls","name":"TLS","cryptoProperties":{"assetType":"protocol",
+                 "protocolProperties":{"type":"tls","version":"1.3","cryptoRefArray":["X25519MLKEM768","X25519"]}}}""",
+                algorithm("X25519MLKEM768"), algorithm("X25519"));
+        List<UUID> before = findings(bom, rule);
+        assertEquals(1, before.size());
+        // As an earlier version stored it, with another hybrid as the example.
+        inTenant(() -> jdbc.update("update cbom_risk_findings set finding_fingerprint='sha256:older' where rule_id=? and cbom_component_id in"
+                + " (select id from cbom_components where source_bom_id=?::uuid)", rule, bom));
+        selectProfile("NIST-IR-8547");
+        assertEquals(before, findings(bom, rule));
+        assertEquals("OPEN", finding(before.get(0)).get("status"));
+    }
+
+    private void selectProfile(String id) throws Exception {
+        mockMvc.perform(put("/api/bom/cbom/policy-profile").header("Authorization", "Bearer " + admin)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"profileId\":\"" + id + "\"}")).andExpect(status().isOk());
+        inTenant(() -> mirror.syncTenant(tenants.getDefaultTenant()));
     }
 
     private void platform(String rule, String action, String why) throws Exception {

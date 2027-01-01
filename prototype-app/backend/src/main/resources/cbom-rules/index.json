@@ -36,6 +36,15 @@
       "releasedAt": "2026-12-29T00:00:00Z",
       "status": "released",
       "releaseNotes": "Reads TLS groups, TLS signature schemes and IKEv2 transforms, and judges key exchange and authentication separately, so a hybrid key exchange no longer makes classical authentication look post-quantum. The rules are unchanged."
+    },
+    {
+      "packageId": "scoutgrid-baseline",
+      "version": "2.4.0",
+      "resource": "scoutgrid-baseline/2.4.0.json",
+      "digest": "sha256:2467a62024e0a57ce9b7ca140ffcb4f96495ff50952620aaeacdaa63e56ed14d",
+      "releasedAt": "2027-01-01T00:00:00Z",
+      "status": "released",
+      "releaseNotes": "Adds the rule \"Algorithm not accepted by your profile\". It reports draft and unapproved post-quantum algorithms, and the symmetric algorithms, hashes and MACs that the selected PQC profile rules out. The other twelve rules are unchanged."
     }
   ]
 }

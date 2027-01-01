@@ -15,6 +15,7 @@ import com.prototype.vulnwatch.repo.InventoryComponentRepository;
 import com.prototype.vulnwatch.repo.SoftwareEolMappingRepository;
 import com.prototype.vulnwatch.repo.TenantRepository;
 import com.prototype.vulnwatch.util.CpeUtil;
+import com.prototype.vulnwatch.util.SoftwareIdentityKey;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -23,6 +24,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -60,7 +63,7 @@ public class EolRefreshService {
                 cpe_product     = COALESCE(EXCLUDED.cpe_product,     eol_product_catalog.cpe_product),
                 purl_type       = COALESCE(EXCLUDED.purl_type,       eol_product_catalog.purl_type),
                 purl_namespace  = COALESCE(EXCLUDED.purl_namespace,  eol_product_catalog.purl_namespace),
-                aliases         = COALESCE(EXCLUDED.aliases,         eol_product_catalog.aliases),
+                aliases         = EXCLUDED.aliases,
                 last_fetched_at = now(),
                 updated_at      = now()
             """;
@@ -170,8 +173,9 @@ public class EolRefreshService {
                 case "EOL_MAPPING_RESOLVE" -> runMappingResolveAcrossTenants();
                 case "EOL_DENORMALIZE" -> runDenormalizeAcrossTenants();
                 case "EOL_DATE_SWEEP" -> runDateSweepAcrossTenants();
-                case "EOL_FULL_REFRESH" -> runCatalogRefresh() + runReleaseRefresh()
-                        + runMappingResolveAcrossTenants() + runDenormalizeAcrossTenants();
+                // Mapping comes before releases: releases are only fetched for mapped products.
+                case "EOL_FULL_REFRESH" -> runCatalogRefresh() + runMappingResolveAcrossTenants()
+                        + runReleaseRefresh() + runDenormalizeAcrossTenants();
                 default -> throw new IllegalArgumentException("Unsupported EOL work type");
             };
             durableRuns.completeRun(run, "completed", 0, 0, count, 0, null);
@@ -254,8 +258,9 @@ public class EolRefreshService {
             if (product.slug() == null || product.slug().isBlank()) continue;
             String[] cpe = extractCpeComponents(product.cpe());
             String[] purl = extractPurlComponents(product.purl());
-            String aliasesStr = product.aliases() == null || product.aliases().isEmpty()
-                    ? null : String.join(",", product.aliases());
+            List<String> names = new ArrayList<>(product.aliases() == null ? List.of() : product.aliases());
+            names.addAll(product.identifiers());
+            String aliasesStr = names.isEmpty() ? null : String.join(",", names);
             params.add(new Object[]{
                     product.slug(), product.label(),
                     cpe[0], cpe[1], purl[0], purl[1],
@@ -286,17 +291,15 @@ public class EolRefreshService {
         LOG.info("Starting EOL release data refresh for tracked products");
         List<String> trackedSlugs = mappingRepository.findDistinctMappedSlugs();
 
-        if (trackedSlugs.isEmpty()) {
-            trackedSlugs = catalogRepository.findSlugsByHasIdentifiers();
-            LOG.info("No mappings yet — fetching release data for {} identified catalog slugs", trackedSlugs.size());
-        }
-
         Map<String, String> lastModifiedBySlug = catalogRepository.findAll().stream()
-                .filter(c -> c.getLastModified() != null)
+                .filter(c -> c.getConditionalLastModified() != null)
                 .collect(Collectors.toMap(
                         EolProductCatalog::getSlug,
-                        EolProductCatalog::getLastModified,
+                        EolProductCatalog::getConditionalLastModified,
                         (a, b) -> a));
+        Set<String> slugsWithReleases = releaseRepository.countReleasesByProductSlug().stream()
+                .map(row -> String.valueOf(row[0]))
+                .collect(Collectors.toSet());
 
         int refreshed = 0;
         int skipped = 0;
@@ -304,7 +307,7 @@ public class EolRefreshService {
 
         for (String slug : trackedSlugs) {
             try {
-                String ifModifiedSince = lastModifiedBySlug.get(slug);
+                String ifModifiedSince = slugsWithReleases.contains(slug) ? lastModifiedBySlug.get(slug) : null;
                 EolReleaseFetchResult result = eolApiClient.fetchProductReleasesConditional(slug, ifModifiedSince);
                 if (result.notModified()) {
                     skipped++;
@@ -332,6 +335,11 @@ public class EolRefreshService {
     @Transactional
     void refreshReleasesForSlug(String slug, List<EolCycleData> cycles) {
         if (cycles == null || cycles.isEmpty()) return;
+
+        Set<String> published = cycles.stream().map(EolCycleData::cycle).collect(Collectors.toSet());
+        releaseRepository.deleteAllInBatch(releaseRepository.findByProductSlug(slug).stream()
+                .filter(release -> !published.contains(release.getCycle()))
+                .toList());
 
         for (EolCycleData cycle : cycles) {
             Optional<EolRelease> existing = releaseRepository.findByProductSlugAndCycle(slug, cycle.cycle());
@@ -363,7 +371,7 @@ public class EolRefreshService {
     private void updateCatalogLastModified(String slug, String lastModified) {
         jdbcTemplate.update(
                 "UPDATE eol_product_catalog SET last_modified = ?, last_fetched_at = now(), updated_at = now() WHERE slug = ?",
-                lastModified, slug);
+                EolProductCatalog.RELEASE_FORMAT + lastModified, slug);
     }
 
     // -------------------------------------------------------------------------
@@ -403,17 +411,17 @@ public class EolRefreshService {
 
     private int runDenormalize(Tenant tenant) {
         LOG.info("Starting EOL status denormalization");
-        int instancesUpdated = denormalizeSoftwareInstances();
-        int componentsUpdated = denormalizeInventoryComponents();
-        LOG.info("EOL denormalization — updated {} software_instances, {} inventory_components",
-                instancesUpdated, componentsUpdated);
-        enqueueLifecycleDeltasForTrackedComponents("eol-denormalize");
+        int instancesUpdated = denormalize("software_instances", null).size();
+        List<UUID> components = denormalize("inventory_components", null);
+        LOG.info("EOL denormalization — changed {} software_instances, {} inventory_components",
+                instancesUpdated, components.size());
+        findingDeltaQueueService.enqueueLifecycleDeltas(tenant.getId(), components, "eol-denormalize");
         // This method is already running inside the tenant's transaction. Calling
         // refreshAll() would switch to platform context inside that transaction,
         // which is rejected by TenantSchemaExecutionService. Refresh only the
         // tenant currently being processed instead.
         softwareIdentitySummaryProjectionService.refreshTenant(tenant);
-        return instancesUpdated + componentsUpdated;
+        return instancesUpdated + components.size();
     }
 
     private static final class DenormalizeAccumulator {
@@ -430,13 +438,11 @@ public class EolRefreshService {
 
     public int refreshConfirmedMapping(String normalizedKey) {
         LOG.info("Refreshing EOL projection for confirmed mapping '{}'", normalizedKey);
-        clearSoftwareInstanceProjection(normalizedKey);
-        clearInventoryComponentProjection(normalizedKey);
-        int instancesUpdated = denormalizeSoftwareInstances(normalizedKey);
-        int componentsUpdated = denormalizeInventoryComponents(normalizedKey);
-        enqueueLifecycleDeltasForNormalizedKey(normalizedKey, "eol-confirmed-mapping");
+        int instancesUpdated = denormalize("software_instances", normalizedKey).size();
+        List<UUID> components = denormalize("inventory_components", normalizedKey);
+        enqueueLifecycleDeltas(components, "eol-confirmed-mapping");
         softwareIdentitySummaryProjectionService.refreshByNormalizedKey(normalizedKey);
-        return instancesUpdated + componentsUpdated;
+        return instancesUpdated + components.size();
     }
 
     @Scheduled(zone = "UTC", cron = "${app.eol.lifecycle-date-sweep-cron:0 15 0 * * *}")
@@ -500,31 +506,8 @@ public class EolRefreshService {
         }
     }
 
-    private void enqueueLifecycleDeltasForTrackedComponents(String sourceTag) {
-        Map<java.util.UUID, List<java.util.UUID>> componentIdsByTenant = inventoryComponentRepository.findAllById(
-                        inventoryComponentRepository.findActiveLifecycleTrackedIds()
-                ).stream()
-                .filter(component -> component.getTenant() != null && component.getTenant().getId() != null && component.getId() != null)
-                .collect(Collectors.groupingBy(
-                        component -> component.getTenant().getId(),
-                        LinkedHashMap::new,
-                        Collectors.mapping(component -> component.getId(), Collectors.toList())
-                ));
-        componentIdsByTenant.forEach((tenantId, componentIds) ->
-                findingDeltaQueueService.enqueueLifecycleDeltas(tenantId, componentIds, sourceTag));
-    }
-
-    private void enqueueLifecycleDeltasForNormalizedKey(String normalizedKey, String sourceTag) {
-        if (normalizedKey == null || normalizedKey.isBlank()) {
-            return;
-        }
-        List<java.util.UUID> componentIds = inventoryComponentRepository.findActiveIdsBySoftwareIdentityNormalizedKey(
-                normalizedKey.trim().toLowerCase(Locale.ROOT)
-        );
-        if (componentIds.isEmpty()) {
-            return;
-        }
-        Map<java.util.UUID, List<java.util.UUID>> componentIdsByTenant = inventoryComponentRepository.findAllById(componentIds).stream()
+    private void enqueueLifecycleDeltas(List<UUID> componentIds, String sourceTag) {
+        Map<UUID, List<UUID>> componentIdsByTenant = inventoryComponentRepository.findAllById(componentIds).stream()
                 .filter(component -> component.getTenant() != null && component.getTenant().getId() != null && component.getId() != null)
                 .collect(Collectors.groupingBy(
                         component -> component.getTenant().getId(),
@@ -538,107 +521,80 @@ public class EolRefreshService {
     // NOTE: software_instances rows are read by HostInventoryReadService (host asset detail view),
     // not by the CVE correlation path. This denormalization is therefore NOT dead code even though
     // inventory_components is the primary target for CVE/finding workflows.
-    private int denormalizeSoftwareInstances() {
-        return denormalizeSoftwareInstances(null);
-    }
-
-    private int denormalizeSoftwareInstances(String normalizedKey) {
-        // Set-based update using DISTINCT ON to pick the best-matching cycle per instance.
-        // DISTINCT ON (si2.id) ORDER BY si2.id, r.cycle DESC picks the highest cycle string,
-        // which is the best prefix match for the installed version.
-        String identityKeyExpr = normalizedKeyExpression("sid");
-        String normalizedKeyFilter = normalizedKey == null ? "" : " AND " + identityKeyExpr + " = ?";
-        String sql = """
-                UPDATE software_instances si
-                SET
-                    eol_slug                 = bc.eol_slug,
-                    eol_cycle                = bc.cycle,
-                    eol_date                 = bc.eol_date,
-                    is_eol                   = bc.is_eol,
-                    eol_support_end_date     = bc.support_end_date,
-                    support_phase            = bc.support_phase,
-                    latest_supported_version = bc.latest_version,
-                    eol_checked_at           = now()
-                FROM (
-                    SELECT DISTINCT ON (si2.id)
-                        si2.id           AS si_id,
-                        m.eol_slug,
-                        r.cycle,
-                        r.eol_date,
-                        r.is_eol,
-                        r.support_end_date,
-                        r.support_phase,
-                        r.latest_version
-                    FROM software_instances si2
-                    JOIN software_identities sid ON sid.id = si2.software_identity_id
-                    JOIN software_eol_mapping m ON (
-                            m.software_identity_id = si2.software_identity_id
-                            OR (m.software_identity_id IS NULL AND m.normalized_key = %s)
-                    )
-                    JOIN eol_release r           ON r.product_slug = m.eol_slug
-                                                AND (   si2.normalized_version LIKE r.cycle || '%%'
-                                                     OR si2.normalized_version = r.cycle)
-                    WHERE m.eol_slug IS NOT NULL
-                    %s
-                    ORDER BY si2.id, r.cycle DESC
-                ) bc
-                WHERE si.id = bc.si_id
-                """.formatted(identityKeyExpr, normalizedKeyFilter);
+    /**
+     * Writes the best-matching release cycle to every row, and clears rows that no longer have one. Only rows whose
+     * values change are written: any update to inventory_components schedules a re-evaluation of the whole tenant.
+     *
+     * @return ids of the changed rows
+     */
+    private List<UUID> denormalize(String table, String normalizedKey) {
+        String sql = denormalizeSql(table, normalizedKey != null);
         try {
-            return normalizedKey == null ? jdbcTemplate.update(sql) : jdbcTemplate.update(sql, normalizedKey);
+            return normalizedKey == null
+                    ? jdbcTemplate.queryForList(sql, UUID.class)
+                    : jdbcTemplate.queryForList(sql, UUID.class, normalizedKey);
         } catch (Exception e) {
-            throw new IllegalStateException("software_instances EOL denormalization failed", e);
+            throw new IllegalStateException(table + " EOL denormalization failed", e);
         }
     }
 
-    private int denormalizeInventoryComponents() {
-        return denormalizeInventoryComponents(null);
-    }
-
-    private int denormalizeInventoryComponents(String normalizedKey) {
-        String identityKeyExpr = normalizedKeyExpression("sid");
-        String normalizedKeyFilter = normalizedKey == null ? "" : " AND " + identityKeyExpr + " = ?";
-        String sql = """
-                UPDATE inventory_components ic
+    static String denormalizeSql(String table, boolean forOneKey) {
+        return """
+                WITH best_cycle AS (
+                %s
+                )
+                UPDATE %s target
                 SET
-                    eol_slug                 = bc.eol_slug,
-                    eol_cycle                = bc.cycle,
-                    eol_date                 = bc.eol_date,
-                    is_eol                   = bc.is_eol,
-                    eol_support_end_date     = bc.support_end_date,
-                    support_phase            = bc.support_phase,
-                    latest_supported_version = bc.latest_version,
+                    eol_slug                 = resolved.eol_slug,
+                    eol_cycle                = resolved.cycle,
+                    eol_date                 = resolved.eol_date,
+                    is_eol                   = resolved.is_eol,
+                    eol_support_end_date     = resolved.support_end_date,
+                    support_phase            = resolved.support_phase,
+                    latest_supported_version = resolved.latest_version,
                     eol_checked_at           = now()
                 FROM (
-                    SELECT DISTINCT ON (ic2.id)
-                        ic2.id           AS ic_id,
+                    SELECT current.id AS row_id, best.*
+                    FROM %s current
+                    LEFT JOIN software_identities sid ON sid.id = current.software_identity_id
+                    LEFT JOIN best_cycle best ON best.id = current.id
+                    WHERE (best.id IS NOT NULL OR current.eol_slug IS NOT NULL OR current.is_eol IS NOT NULL
+                           OR current.eol_date IS NOT NULL OR current.eol_support_end_date IS NOT NULL)
+                    %s
+                ) resolved
+                WHERE target.id = resolved.row_id
+                  AND ROW(target.eol_slug, target.eol_cycle, target.eol_date, target.is_eol,
+                          target.eol_support_end_date, target.support_phase, target.latest_supported_version)
+                      IS DISTINCT FROM
+                      ROW(resolved.eol_slug, resolved.cycle, resolved.eol_date, resolved.is_eol,
+                          resolved.support_end_date, resolved.support_phase, resolved.latest_version)
+                RETURNING target.id
+                """.formatted(bestCycleSql(table), table, table,
+                forOneKey ? "AND " + SoftwareIdentityKey.sql("sid") + " = ?" : "");
+    }
+
+    /** One row per inventory row that has a mapped product and a release cycle for its version. */
+    static String bestCycleSql(String table) {
+        return """
+                    SELECT DISTINCT ON (installed.id)
+                        installed.id,
                         m.eol_slug,
                         r.cycle,
                         r.eol_date,
-                        r.is_eol,
+                        (r.is_eol OR coalesce(r.eol_date <= (now() AT TIME ZONE 'UTC')::date, false)) AS is_eol,
                         r.support_end_date,
                         r.support_phase,
                         r.latest_version
-                    FROM inventory_components ic2
-                    JOIN software_identities sid ON sid.id = ic2.software_identity_id
+                    FROM %s installed
+                    JOIN software_identities sid ON sid.id = installed.software_identity_id
                     JOIN software_eol_mapping m ON (
-                            m.software_identity_id = ic2.software_identity_id
+                            m.software_identity_id = sid.id
                             OR (m.software_identity_id IS NULL AND m.normalized_key = %s)
                     )
-                    JOIN eol_release r           ON r.product_slug = m.eol_slug
-                                                AND (   ic2.normalized_version LIKE r.cycle || '%%'
-                                                     OR ic2.normalized_version = r.cycle)
-                    WHERE m.eol_slug IS NOT NULL
-                    %s
-                    ORDER BY ic2.id, r.cycle DESC
-                ) bc
-                WHERE ic.id = bc.ic_id
-                """.formatted(identityKeyExpr, normalizedKeyFilter);
-        try {
-            return normalizedKey == null ? jdbcTemplate.update(sql) : jdbcTemplate.update(sql, normalizedKey);
-        } catch (Exception e) {
-            throw new IllegalStateException("inventory_components EOL denormalization failed", e);
-        }
+                    JOIN eol_release r ON r.product_slug = m.eol_slug AND %s
+                    ORDER BY installed.id, m.confirmed DESC, (m.software_identity_id IS NULL), length(r.cycle) DESC
+                """.formatted(table, SoftwareIdentityKey.sql("sid"),
+                EolCycleMatch.sql("installed.normalized_version", "r.cycle"));
     }
 
     // -------------------------------------------------------------------------
@@ -701,49 +657,5 @@ public class EolRefreshService {
             LOG.debug("Failed to parse PURL for catalog batch upsert: {}", purl);
             return new String[]{null, null};
         }
-    }
-
-    private int clearSoftwareInstanceProjection(String normalizedKey) {
-        String identityKeyExpr = normalizedKeyExpression("sid");
-        String sql = """
-                UPDATE software_instances si
-                SET
-                    eol_slug                 = NULL,
-                    eol_cycle                = NULL,
-                    eol_date                 = NULL,
-                    is_eol                   = NULL,
-                    eol_support_end_date     = NULL,
-                    support_phase            = NULL,
-                    latest_supported_version = NULL,
-                    eol_checked_at           = now()
-                FROM software_identities sid
-                WHERE si.software_identity_id = sid.id
-                  AND %s = ?
-                """.formatted(identityKeyExpr);
-        return jdbcTemplate.update(sql, normalizedKey);
-    }
-
-    private int clearInventoryComponentProjection(String normalizedKey) {
-        String identityKeyExpr = normalizedKeyExpression("sid");
-        String sql = """
-                UPDATE inventory_components ic
-                SET
-                    eol_slug                 = NULL,
-                    eol_cycle                = NULL,
-                    eol_date                 = NULL,
-                    is_eol                   = NULL,
-                    eol_support_end_date     = NULL,
-                    support_phase            = NULL,
-                    latest_supported_version = NULL,
-                    eol_checked_at           = now()
-                FROM software_identities sid
-                WHERE ic.software_identity_id = sid.id
-                  AND %s = ?
-                """.formatted(identityKeyExpr);
-        return jdbcTemplate.update(sql, normalizedKey);
-    }
-
-    private String normalizedKeyExpression(String alias) {
-        return "lower(coalesce(" + alias + ".vendor, '')) || '::' || lower(coalesce(" + alias + ".product, ''))";
     }
 }

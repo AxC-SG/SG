@@ -102,8 +102,10 @@ class CbomRelationshipsPostgresIntegrationTest {
                     + " cbom_application_readiness r join bom_ingestion_records b on b.asset_id = r.asset_id where b.id = ?::uuid", bom));
             assertEquals("X25519MLKEM768".equals(used) ? "PQC_READY" : "IN_TRANSITION", readiness.get("state"));
             assertEquals(halfUsed ? 1 : 0, readiness.get("vulnerable_key_establishment"));
-            assertEquals(halfUsed ? 1 : 0, inTenant(() -> jdbc.queryForObject("select count(*) from cbom_risk_findings r join cbom_components c"
-                    + " on c.id = r.cbom_component_id where c.source_bom_id = ?::uuid and r.status = 'OPEN'", Integer.class, bom)));
+            // The used half is quantum-vulnerable, the draft is not on the profile's list, and the hybrid itself is accepted.
+            assertEquals(halfUsed ? List.of("CBOM-QUANTUM-VULNERABLE") : "Kyber768".equals(used) ? List.of("CBOM-PROFILE-NOT-ACCEPTED") : List.of(),
+                    inTenant(() -> jdbc.queryForList("select r.rule_id from cbom_risk_findings r join cbom_components c"
+                    + " on c.id = r.cbom_component_id where c.source_bom_id = ?::uuid and r.status = 'OPEN'", String.class, bom)));
         }
     }
 

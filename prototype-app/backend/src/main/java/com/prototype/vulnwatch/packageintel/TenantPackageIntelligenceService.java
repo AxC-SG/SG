@@ -3,6 +3,7 @@ package com.prototype.vulnwatch.packageintel;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.domain.Tenant;
+import com.prototype.vulnwatch.dto.PackageLifecycle;
 import com.prototype.vulnwatch.service.TenantSchemaExecutionService;
 import java.time.Duration;
 import java.time.Instant;
@@ -182,6 +183,119 @@ public class TenantPackageIntelligenceService {
                         !evidence.path("version").path("attestations").isEmpty(),license!=null && !license.isBlank() && !licenses.isEmpty() && !licenses.contains(license.trim()));
             },arguments.toArray());
     });}
+    /**
+     * Maintenance signals from stored public package data, for display only: never use them for findings, scores or remediation.
+     * A component without permitted data of its own shows those of a permitted component of this tenant with the same package URL.
+     * Reads only, in the caller's tenant schema: it never maps a component or requests a lookup.
+     */
+    public Map<UUID,PackageLifecycle> lifecycles(Tenant tenant) {
+        if(!ready() || !platform.ready()) return Map.of();
+        Policy policy=policy(tenant);
+        if(!policy.enabled()) return Map.of();
+        var sources=componentSources(tenant,policy.revision());
+        Set<UUID> permitted=permittedMappings(policy,sources);
+        var today=java.time.LocalDate.now(java.time.ZoneOffset.UTC);
+        var result=new HashMap<UUID,PackageLifecycle>();
+        // jsonb_to_record reads each stored document once; the documents can be large.
+        // A version can name a repository the package has since left, so an archived one counts only while the latest release names it too.
+        jdbc.query("""
+            with demand as materialized (
+              select m.package_id,array_agg(m.component_id) as component_ids from component_package_mappings m
+              join package_lookup_policies policy on policy.tenant_id=m.tenant_id and policy.enabled and policy.revision=m.policy_revision
+              join inventory_components ic on ic.id=m.component_id and ic.tenant_id=m.tenant_id and ic.component_status='ACTIVE' and ic.purl=m.original_purl
+              where m.tenant_id=? group by m.package_id
+            )
+            select demand.component_ids,identity.version as installed_version,p.checked_at,
+              e.version->>'publishedAt' as installed_published_at,e.version->>'isDeprecated' as deprecated,e.version->>'deprecatedReason' as deprecated_reason,
+              e."upgradeCandidates"#>>'{0,versionKey,version}' as latest_version,e."upgradeCandidates"#>>'{0,publishedAt}' as latest_published_at,
+              project.project_key,project.payload#>>'{scorecard,date}' as repository_checked_at,
+              jsonb_path_exists(project.payload,'$.scorecard.checks[*] ? (@.name=="Maintained" && @.reason=="project is archived")')
+              and (e."candidateEvidence" is null or jsonb_path_exists(e."candidateEvidence",
+                '$.relatedProjects[*] ? (@.relationType=="SOURCE_REPO" && @.projectKey.id==$repository)',
+                jsonb_build_object('repository',project.project_key))) as repository_archived
+            from demand
+            join platform.package_identities identity on identity.id=demand.package_id
+            join platform.package_publications p on p.package_id=demand.package_id and not p.withdrawn
+            join platform.package_evidence_snapshots s on s.id=p.snapshot_id
+            cross join lateral jsonb_to_record(s.payload) e(version jsonb,"projectMapping" jsonb,"upgradeCandidates" jsonb,"candidateEvidence" jsonb)
+            left join platform.package_project_evidence project on project.project_key=e."projectMapping"#>>'{projectKey,id}'
+            """,rs -> {
+                var checked=rs.getTimestamp("checked_at");
+                var lifecycle=PackageLifecycle.of(new PackageLifecycle.Evidence(rs.getString("installed_version"),rs.getString("installed_published_at"),
+                        "true".equals(rs.getString("deprecated")),rs.getString("deprecated_reason"),rs.getString("project_key"),rs.getBoolean("repository_archived"),
+                        rs.getString("repository_checked_at"),rs.getString("latest_version"),rs.getString("latest_published_at"),checked==null?null:checked.toInstant()),today);
+                for(Object id:(Object[])rs.getArray("component_ids").getArray()) if(permitted.contains((UUID)id)) result.put((UUID)id,lifecycle);
+            },tenant.getId());
+        addVersionMatches(policy,sources,result);
+        return result;
+    }
+    /** One active or historical component with what its SBOMs say about where it came from. */
+    private static final class ComponentSource {
+        String purl;boolean active,mapped;
+        final List<Map<String,Object>> current=new ArrayList<>(),all=new ArrayList<>();
+    }
+    private Map<UUID,ComponentSource> componentSources(Tenant tenant,long policyRevision) {
+        var result=new HashMap<UUID,ComponentSource>();
+        jdbc.query("""
+            select ic.id,ic.purl,ic.component_status='ACTIVE' as active,m.component_id is not null as mapped,
+              bc.id as claim_id,bc.properties::text,bc.external_references::text,
+              coalesce(doc.status='ACTIVE' and claim.contribution_state<>'WITHDRAWN',false) as current_claim
+            from inventory_components ic
+            left join component_package_mappings m on m.tenant_id=ic.tenant_id and m.component_id=ic.id and m.original_purl=ic.purl and m.policy_revision=?
+            left join bom_component_contributions claim on claim.tenant_id=ic.tenant_id and claim.inventory_component_id=ic.id
+            left join bom_components bc on bc.id=claim.bom_component_id and bc.tenant_id=claim.tenant_id
+            left join bom_ingestion_records doc on doc.id=claim.bom_id and doc.tenant_id=claim.tenant_id
+            where ic.tenant_id=? and ic.purl like 'pkg:%'
+            """,rs -> {
+                var source=result.computeIfAbsent(rs.getObject("id",UUID.class),key -> new ComponentSource());
+                source.purl=rs.getString("purl");source.active=rs.getBoolean("active");source.mapped=rs.getBoolean("mapped");
+                if(rs.getObject("claim_id")==null) return;
+                var row=new HashMap<String,Object>();row.put("properties",rs.getString("properties"));row.put("external_references",rs.getString("external_references"));
+                source.all.add(row);if(rs.getBoolean("current_claim")) source.current.add(row);
+            },policyRevision,tenant.getId());
+        return result;
+    }
+    /** The components with package data that still pass {@link #allowed}, decided together. */
+    private Set<UUID> permittedMappings(Policy policy,Map<UUID,ComponentSource> sources) {
+        var approved=new PrefixMatcher(policy.publicPurlPrefixes());var excluded=new PrefixMatcher(policy.excludedPurlPrefixes());
+        var result=new HashSet<UUID>();
+        sources.forEach((id,source) -> {
+            if(source.mapped && source.active && !excluded.matches(source.purl) && permitted(source.purl,policy.automaticPublic(),approved,source.current)) result.add(id);
+        });
+        return result;
+    }
+    /** Only identical package URLs match, and never for a package that an exclusion or any SBOM of this tenant, past or present, marks as not public. */
+    private void addVersionMatches(Policy policy,Map<UUID,ComponentSource> sources,Map<UUID,PackageLifecycle> result) {
+        var stored=new HashMap<String,PackageLifecycle>();
+        result.forEach((id,lifecycle) -> stored.put(sources.get(id).purl,lifecycle));
+        var excluded=new PrefixMatcher(policy.excludedPurlPrefixes());
+        var matches=new HashMap<UUID,ComponentSource>();var names=new HashSet<String>();
+        sources.forEach((id,source) -> {
+            if(!source.active || result.containsKey(id) || !stored.containsKey(source.purl) || excluded.matches(source.purl)) return;
+            matches.put(id,source);names.add(packageName(source.purl));
+        });
+        if(matches.isEmpty()) return;
+        var notPublic=new HashSet<String>();
+        for(var source:sources.values()) {
+            String name=packageName(source.purl);
+            if(!names.contains(name) || notPublic.contains(name)) continue;
+            if(namesOtherSource(source.purl) || source.all.stream().anyMatch(this::blocked)) notPublic.add(name);
+        }
+        matches.forEach((id,source) -> {if(!notPublic.contains(packageName(source.purl))) result.put(id,stored.get(source.purl).asVersionMatch());});
+    }
+    /** The package URL without version, qualifiers and subpath. */
+    private static String packageName(String purl) {
+        String value=purl.split("[?#]",2)[0];int version=value.lastIndexOf('@');
+        String name=version>value.indexOf('/')+1?value.substring(0,version):value,decoded=PrefixMatcher.decode(name);
+        return (decoded==null?name:decoded).toLowerCase(Locale.ROOT);
+    }
+    private static boolean namesOtherSource(String purl) {
+        String value=purl.toLowerCase(Locale.ROOT);
+        return value.contains("repository_url=") || value.contains("download_url=") || value.contains("vcs_url=");
+    }
+    private boolean blocked(Map<String,Object> row) {
+        return PublicPackageEligibility.blocked(parse((String)row.get("properties")),parse((String)row.get("external_references")));
+    }
     public boolean hasDemand(Tenant tenant,UUID packageId) {return schemas.run(tenant,() -> {
         if(!ready()) return false;
         Policy policy=policy(tenant);
@@ -197,6 +311,15 @@ public class TenantPackageIntelligenceService {
         try {return java.net.URLDecoder.decode(purl.replace("+","%2B"),java.nio.charset.StandardCharsets.UTF_8).startsWith(java.net.URLDecoder.decode(prefix.replace("+","%2B"),java.nio.charset.StandardCharsets.UTF_8));}
         catch(IllegalArgumentException e) {return false;}
     }
+    /** {@link #matchesPrefix} against a whole list, decoding each prefix once. */
+    private static final class PrefixMatcher {
+        private final List<String> prefixes=new ArrayList<>();
+        PrefixMatcher(List<String> values) {for(String value:values) {String decoded=decode(value);if(decoded!=null) prefixes.add(decoded);}}
+        boolean matches(String purl) {String decoded=decode(purl);return decoded!=null && prefixes.stream().anyMatch(decoded::startsWith);}
+        private static String decode(String value) {
+            try {return java.net.URLDecoder.decode(value.replace("+","%2B"),java.nio.charset.StandardCharsets.UTF_8);}catch(IllegalArgumentException e) {return null;}
+        }
+    }
     private boolean allowed(Tenant tenant,UUID component,String purl,Policy policy) {
         if(!policy.enabled() || purl==null || policy.excludedPurlPrefixes().stream().anyMatch(prefix -> matchesPrefix(purl,prefix))) return false;
         try {PackageCoordinate.fromPurl(purl);}catch(IllegalArgumentException e){return false;}
@@ -206,9 +329,13 @@ public class TenantPackageIntelligenceService {
             join bom_ingestion_records doc on doc.id=claim.bom_id and doc.tenant_id=claim.tenant_id and doc.status='ACTIVE'
             where claim.tenant_id=? and claim.inventory_component_id=? and claim.contribution_state<>'WITHDRAWN'
             """,tenant.getId(),component);
-        if(evidence.stream().anyMatch(row -> PublicPackageEligibility.blocked(parse((String)row.get("properties")),parse((String)row.get("external_references"))))) return false;
-        if(policy.publicPurlPrefixes().stream().anyMatch(prefix -> matchesPrefix(purl,prefix))) return true;
-        return policy.automaticPublic() && !evidence.isEmpty() && evidence.stream().allMatch(row -> PublicPackageEligibility.eligible(purl,parse((String)row.get("properties")),parse((String)row.get("external_references"))));
+        return permitted(purl,policy.automaticPublic(),new PrefixMatcher(policy.publicPurlPrefixes()),evidence);
+    }
+    /** An explicit private, internal or fork marker always refuses; otherwise an approval or public-registry evidence in every SBOM admits. */
+    private boolean permitted(String purl,boolean automaticPublic,PrefixMatcher approved,List<Map<String,Object>> evidence) {
+        if(evidence.stream().anyMatch(this::blocked)) return false;
+        if(approved.matches(purl)) return true;
+        return automaticPublic && !evidence.isEmpty() && evidence.stream().allMatch(row -> PublicPackageEligibility.eligible(purl,parse((String)row.get("properties")),parse((String)row.get("external_references"))));
     }
     public void scan(Tenant tenant) {schemas.run(tenant,() -> {
         if(!ready() || !policy(tenant).enabled()) return;

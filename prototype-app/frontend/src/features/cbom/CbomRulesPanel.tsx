@@ -1,10 +1,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import React from 'react';
-import { api, type CbomRuleConfigurationRequest, type CbomRuleImpactPreview } from '../../api/client';
+import { api, type CbomRuleConfigurationRequest, type CbomRuleImpactPreview, type FrameworkRuleResult } from '../../api/client';
 import { AsyncSection } from '../../components/AsyncSection';
 import { useActor } from '../auth/context';
 import { hasRole } from '../auth/roles';
 import { formatDate, severityBadgeClass, titleCase } from './labels';
+
+const FRAMEWORK_RESULTS: Record<FrameworkRuleResult, string> = {
+  ACCEPTED: 'Accepted', NOT_ACCEPTED: 'Not accepted', CONDITIONAL: 'Depends on use', UNKNOWN: 'Unknown', NOT_COVERED: 'Not covered',
+};
 
 /** Tenant CBOM rules: which ones run, their parameters, impact preview and audited activation. */
 export function CbomRulesPanel() {
@@ -112,12 +116,13 @@ export function CbomRulesPanel() {
               <p className="panel-caption">
                 A tenant administrator can switch any rule off for this workspace; the change is previewed and activated with the
                 rest of the configuration. Open findings of a rule that is off are deferred and return when it is switched on, if
-                they still apply. Thresholds shown are this workspace&apos;s current values.
+                they still apply. Thresholds shown are this workspace&apos;s current values. Frameworks shows whether each framework
+                accepts what the rule finds.
               </p>
               <div className="table-scroll">
                 <table className="data-table">
                   <thead>
-                    <tr><th>Rule</th><th>Severity</th><th>Runs</th><th>Category</th><th>When it fires</th><th>Recommended fix</th><th>Open findings</th></tr>
+                    <tr><th>Rule</th><th>Severity</th><th>Runs</th><th>Category</th><th>Frameworks</th><th>When it fires</th><th>Recommended fix</th><th>Open findings</th></tr>
                   </thead>
                   <tbody>
                     {config.rules.map((rule) => (
@@ -137,6 +142,13 @@ export function CbomRulesPanel() {
                           {rule.paused && <div className="panel-caption">Paused by the platform</div>}
                         </td>
                         <td>{titleCase(rule.category)}</td>
+                        <td>
+                          {rule.frameworks?.length ? rule.frameworks.map((framework) => (
+                            <div key={framework.frameworkId} title={framework.reason ?? framework.title}>
+                              <strong>{framework.name}</strong>: {FRAMEWORK_RESULTS[framework.result]}
+                            </div>
+                          )) : '—'}
+                        </td>
                         <td>{rule.condition ?? '—'}</td>
                         <td>{rule.recommendation ?? '—'}</td>
                         <td>{rule.openFindings}</td>
