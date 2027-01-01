@@ -909,6 +909,19 @@ function cryptoInventoryReports() {
   ] };
 }
 
+/** What each framework answers for the same three applications: one not aligned, one aligned, one without evidence. */
+function cbomFrameworkCoverage() {
+  const [first, second, third] = cryptoInventoryReports().applications;
+  const framework = (id, name, title) => ({ id, name, title, source: title, citationUrl: null,
+    total: 3, aligned: 1, notAligned: 1, unknown: 1, alignedPercent: 50, evidencePercent: 67, applications: [
+      { id: first.id, name: first.name, result: 'NOT_ALIGNED', reasons: ['RSA-2048 is not accepted.'] },
+      { id: second.id, name: second.name, result: 'ALIGNED', reasons: [] },
+      { id: third.id, name: third.name, result: 'UNKNOWN', reasons: ['No CBOM evidence.'] },
+    ] });
+  return { generatedAt: iso(0), resultsVersion: 1, rulePackageVersion: '2.4.0',
+    frameworks: [framework('NIST-IR-8547', 'NIST', 'NIST IR 8547'), framework('CNSA-2.0', 'NSA', 'NSA CNSA 2.0')] };
+}
+
 export function inventoryFixtureFor(rawUrl, method = 'GET') {
   const url = new URL(rawUrl);
   const path = url.pathname.replace(/^\/api/, '');
@@ -1027,6 +1040,7 @@ export function inventoryFixtureFor(rawUrl, method = 'GET') {
     return ok([...bomComponents(), ...crypto].filter((component) => !applicationId || component.assetId === applicationId));
   }
   if (path === '/bom/cbom/inventory-reports') return ok(cryptoInventoryReports());
+  if (path === '/bom/cbom/framework-coverage') return ok(cbomFrameworkCoverage());
   if (path === '/bom/components') {
     const size = Number(params.get('size') ?? 2000);
     const page = Number(params.get('page') ?? 0);
