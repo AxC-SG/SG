@@ -1,0 +1,8 @@
+{
+  "cases": [
+    {"name":"The domain uses internet mode","facts":{"network.app_access_type_configured":"PublicInternetOnly"},"expect":"FAIL"},
+    {"name":"The domain sends all traffic through its VPC","facts":{"network.app_access_type_configured":"VpcOnly"},"expect":"PASS"},
+    {"name":"AWS returned a network mode this policy does not know","facts":{"network.app_access_type_configured":"NewMode"},"expect":"NO_DECISION"},
+    {"name":"The network mode was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

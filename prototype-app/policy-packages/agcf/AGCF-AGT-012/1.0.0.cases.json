@@ -1,0 +1,8 @@
+{
+  "cases": [
+    {"name":"The role reaches a sensitive resource in another account","facts":{"identity.ai_runtime_role":true,"identity.cross_account_sensitive_access_observed":true},"expect":"FAIL"},
+    {"name":"The role stays in its own account","facts":{"identity.ai_runtime_role":true,"identity.cross_account_sensitive_access_observed":false},"expect":"PASS"},
+    {"name":"An identity that no AI resource runs as","facts":{"identity.cross_account_sensitive_access_observed":true},"expect":"NOT_APPLICABLE"},
+    {"name":"The policies of the role were not read","facts":{"identity.ai_runtime_role":true},"expect":"NO_DECISION"}
+  ]
+}

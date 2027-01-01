@@ -1,0 +1,8 @@
+{
+  "cases": [
+    {"name":"AWS is retiring the model","facts":{"model.lifecycle_status_observed":"LEGACY"},"expect":"FAIL"},
+    {"name":"The model is active","facts":{"model.lifecycle_status_observed":"ACTIVE"},"expect":"PASS"},
+    {"name":"AWS returned a status this policy does not know","facts":{"model.lifecycle_status_observed":"NEWSTATUS"},"expect":"NO_DECISION"},
+    {"name":"The status was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

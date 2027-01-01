@@ -65,22 +65,22 @@ class CbomRuleLifecyclePostgresIntegrationTest {
     void aTenantOnTheLivePackageGetsNoWorkAndAnOlderOneIsMovedWithinTheJobLimit() throws Exception {
         JsonNode initial = rules();
         assertEquals("scoutgrid-baseline", initial.path("packageId").asText());
-        assertEquals("2.3.0", initial.path("effectiveVersion").asText());
-        assertEquals(List.of("2.3.0", "2.2.0", "2.1.0", "2.0.0"), initial.path("versions").findValuesAsText("version"));
+        assertEquals("2.4.0", initial.path("effectiveVersion").asText());
+        assertEquals(List.of("2.4.0", "2.3.0", "2.2.0", "2.1.0", "2.0.0"), initial.path("versions").findValuesAsText("version"));
         assertTrue(initial.path("versions").findValuesAsText("releaseNotes").stream().noneMatch(String::isBlank));
         assertFalse(initial.has("versionPolicy"));
         assertEquals(2048, initial.path("parameters").path("minimumRsaBits").asInt());
-        assertEquals(12, initial.path("rules").size(), "every packaged rule is visible to the workspace");
+        assertEquals(13, initial.path("rules").size(), "every packaged rule is visible to the workspace");
 
         push("lifecycle-a");
         push("lifecycle-b");
         assertEquals(2L, count("select count(*) from cbom_assessment_runs r join bom_ingestion_records b on b.id = r.bom_id and b.status = 'ACTIVE'"
-                + " where r.status = 'SUCCEEDED' and r.rule_package_version = '2.3.0'"));
+                + " where r.status = 'SUCCEEDED' and r.rule_package_version = '2.4.0'"));
         assertEquals(new Outcome(true, 0, true), refresh(200), "the first run only records the live library catalog");
         assertEquals(new Outcome(false, 0, true), refresh(200), "a tenant already on the live versions gets no work");
         String updates = "select count(*) from audit_events where action = 'cbom.policy.updated'";
         long updatesBefore = count(updates);
-        assertEquals("2.3.0", state());
+        assertEquals("2.4.0", state());
         assertEquals(0L, jobs());
         assertEquals(0L, count("select count(*) from cbom_rule_selection_history"));
 
@@ -92,14 +92,14 @@ class CbomRuleLifecyclePostgresIntegrationTest {
         assertEquals(new Outcome(true, 1, false), refresh(1));
         assertEquals("2.2.0", state(), "the update is recorded only when every CBOM is queued");
         assertEquals(new Outcome(true, 1, true), refresh(200));
-        assertEquals("2.3.0", state());
+        assertEquals("2.4.0", state());
         assertEquals(2L, jobs());
         assertEquals(new Outcome(false, 0, true), refresh(200), "repeating it changes nothing");
 
         JsonNode recorded = rules().path("history").get(0);
         assertEquals("ROLLOUT_UPGRADE", recorded.path("action").asText());
         assertEquals("2.2.0", recorded.path("fromVersion").asText());
-        assertEquals("2.3.0", recorded.path("toVersion").asText());
+        assertEquals("2.4.0", recorded.path("toVersion").asText());
         assertEquals(updatesBefore + 1, count(updates));
 
         // The local API-key identity has no direct tenant membership, so it cannot change rules.
@@ -116,7 +116,7 @@ class CbomRuleLifecyclePostgresIntegrationTest {
         String recorded = "select profile_id || '@' || profile_version || ' ' || library_catalog_version from ";
         assertEquals("NIST-IR-8547@1 2", text(recorded + "cbom_assessment_runs order by created_at desc limit 1"));
         assertEquals("NIST-IR-8547@1 2", text(recorded + "cbom_application_readiness limit 1"));
-        assertEquals("2.3.0 2048", text("select rule_package_version || ' ' || (policy_inputs->'parameters'->>'minimumRsaBits') from cbom_application_readiness limit 1"));
+        assertEquals("2.4.0 2048", text("select rule_package_version || ' ' || (policy_inputs->'parameters'->>'minimumRsaBits') from cbom_application_readiness limit 1"));
         inTenant(() -> jdbc.update("delete from ingestion_jobs where status = 'QUEUED'"));
         long applications = count("select count(*) from cbom_application_readiness");
         long cboms = count("select count(*) from bom_ingestion_records where bom_type = 'CBOM' and status = 'ACTIVE'");
@@ -128,7 +128,7 @@ class CbomRuleLifecyclePostgresIntegrationTest {
         assertEquals(applications, count("select count(*) from cbom_application_readiness where library_catalog_version = 2"));
 
         // A profile the tenant did not select changes nothing for it.
-        inTenant(() -> jdbc.update("update cbom_policy_state set profile_versions = replace(profile_versions, 'CNSA-2.0@1', 'CNSA-2.0@0')"));
+        inTenant(() -> jdbc.update("update cbom_policy_state set profile_versions = replace(profile_versions, 'CNSA-2.0@2', 'CNSA-2.0@1')"));
         inTenant(() -> jdbc.update("update cbom_assessment_runs set profile_version = 0"));
         assertEquals(new Outcome(true, 0, true), refresh(200));
 

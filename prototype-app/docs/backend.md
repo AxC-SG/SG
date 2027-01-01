@@ -194,7 +194,7 @@ For saved-source and standalone repository runs, `assetsIngested` counts reposit
 | GET | `/api/crypto-library-catalog` | Reference catalog (tenant roles and `PLATFORM_OWNER`) |
 | GET | `/api/platform/crypto-library-catalog` | The same catalog for `PLATFORM_OWNER`; it changes with a release, not through the API |
 | GET | `/api/platform/cbom/rules` | The rules of the live CBOM rule package and which are paused (`PLATFORM_OWNER`) |
-| POST | `/api/platform/cbom/rules/{ruleId}/pause`, `/resume` | Pause or resume a rule for every tenant; `{reason}` is required and audited (`PLATFORM_OWNER`) |
+| POST | `/api/platform/cbom/rules/pause`, `/resume` | Pause or resume one or more rules for every tenant (`{ruleIds, reason}`): all or nothing, an unknown ID is 404; the reason is required and each rule that changes is audited (`PLATFORM_OWNER`) |
 
 ### Inventory
 
@@ -623,7 +623,7 @@ Controllers under `com.prototype.vulnwatch.aisecurity.controller` (separate pack
 
 **AiGridOperationsGovernanceController — `/api/ai-governance`** — tenant scan budget & retention operations. Reads `TENANT_ADMIN`+`SECURITY_ANALYST`; writes `PLATFORM_OWNER`/`TENANT_ADMIN`. `GET`/`PUT /budget`, `PUT /cadence`, `POST /budget-alerts/{id}/acknowledge`, `GET /retention`, `PUT /retention/policies`, `POST /retention/holds[/…/release]`, `POST /retention/sweep`.
 
-**AiGridPolicyCatalogController — `/api/platform/ai-grid/policies`** (`PLATFORM_OWNER` only) — the platform policy catalog. `GET /` lists every policy with its live version (or its newest version when none is live), `GET /{policyId}/versions` and `GET /{policyId}/versions/{version}` read the version history, and `POST /{policyId}/pause` and `/resume` stop and start a policy for every tenant (audited). There is no import, approval or publish endpoint: the catalog comes from the build (`policy-packages/README.md`).
+**AiGridPolicyCatalogController — `/api/platform/ai-grid/policies`** (`PLATFORM_OWNER` only) — the platform policy catalog. `GET /` lists every policy with its live version (or its newest version when none is live), `GET /{policyId}/versions` and `GET /{policyId}/versions/{version}` read the version history, and `POST /pause` and `/resume` stop and start one or more policies for every tenant (`{policyIds, reason}`; the reason is required, at most 500 characters). An unknown ID is 404 and changes nothing; each policy that changes gets its own audit entry. There is no import, approval or publish endpoint: the catalog comes from the build (`policy-packages/README.md`).
 
 
 ### GCP Cloud Discovery
@@ -1273,6 +1273,10 @@ Application reassessment reuses the durable BOM evaluation workflow; its status 
 `PUT /api/bom/cbom/applications/{assetId}/libraries/{componentId}/source-review` accepts authorized tenant/inventory-admin source reviews bound to the active tenant/application/library, BOM ID/checksum, pinned source references and supporting classified algorithms. Reviews append assurance history; identical submissions are idempotent. `USAGE_ASSESSED` describes reviewed source usage, not provider PQC capability, and cannot override a catalog upgrade requirement. Superseded/changed sources, conflicting claims or an unreviewed active copy retain the gap.
 
 Component summary responses include `expiredCertificate`; application risk responses include `expiredCertificates`. Both use active certificate assets from active tenant CBOMs, with a known date strictly before the current UTC day. Missing dates and non-certificate assets are excluded, and no lifecycle records are rewritten.
+
+### Framework coverage
+
+`GET /api/bom/cbom/framework-coverage` (CBOM readers) returns, for NIST IR 8547 and NSA CNSA 2.0, the applications that are `ALIGNED`, `NOT_ALIGNED` or `UNKNOWN`, with reasons, `alignedPercent` (aligned share of decided applications, omitted when none is decided) and `evidencePercent` (decided share of all). Each application is the readiness decision taken under that framework's profile plus symmetric, hash and protocol-option checks from `cbom-policy/framework-results/`. One known unaccepted use gives `NOT_ALIGNED`; otherwise any gap, including a missing key size the framework needs, gives `UNKNOWN`. It is calculated per request and changes no readiness, finding or history. `GET /api/bom/cbom/governance/rules` carries the same file's answer per rule in `rules[].frameworks`. Alignment is CBOM evidence, not proof of compliance.
 
 ### CBOM inventory reports
 

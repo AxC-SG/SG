@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"The agent can run code","facts":{"agent.code_interpreter_enabled_configured":true},"expect":"FAIL"},
+    {"name":"The agent cannot run code","facts":{"agent.code_interpreter_enabled_configured":false},"expect":"PASS"},
+    {"name":"The tools of the agent were not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

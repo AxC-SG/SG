@@ -1,0 +1,688 @@
+{
+  "version": 1,
+  "frameworks": [
+    {
+      "id": "NIST-IR-8547",
+      "name": "NIST",
+      "title": "NIST IR 8547",
+      "source": "NIST IR 8547 (final, October 2026), FIPS 203, FIPS 204, FIPS 205 and SP 800-208",
+      "citationUrl": "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
+    },
+    {
+      "id": "CNSA-2.0",
+      "name": "NSA",
+      "title": "NSA CNSA 2.0",
+      "source": "NSA CNSA 2.0 FAQ, version 2.2, October 2026",
+      "citationUrl": "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0__FAQ_v2.2.PDFA_2.0_FAQ_.PDF"
+    }
+  ],
+  "rules": [
+    {
+      "ruleId": "CBOM-QUANTUM-VULNERABLE",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_ACCEPTED",
+          "reason": "NIST deprecates classical public-key cryptography after 2030 and disallows it after 2035"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "CNSA 2.0 has no classical public-key algorithms"
+        }
+      }
+    },
+    {
+      "ruleId": "CBOM-PQC-TRANSITION",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_ACCEPTED",
+          "reason": "the protocol still allows classical-only key exchange"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "the protocol still allows classical-only key exchange"
+        }
+      }
+    },
+    {
+      "ruleId": "CBOM-PROFILE-NOT-ACCEPTED",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "CONDITIONAL",
+          "reason": "the rule follows the profile you select; the NSA profile also refuses algorithms that NIST accepts, such as ML-KEM-768 and AES-128"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "the algorithm is not in the CNSA 2.0 suite, whichever profile you select"
+        }
+      }
+    },
+    {
+      "ruleId": "CBOM-WEAK-ALGORITHM",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_ACCEPTED",
+          "reason": "it is broken or deprecated today"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "it is not in the CNSA 2.0 suite"
+        }
+      }
+    },
+    {
+      "ruleId": "CBOM-WEAK-KEY",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_ACCEPTED",
+          "reason": "the key is below the minimum strength"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "the key is below the minimum strength"
+        }
+      }
+    },
+    {
+      "ruleId": "CBOM-CERT-EXPIRED",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_COVERED",
+          "reason": "it is outside what this framework covers"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_COVERED",
+          "reason": "it is outside what this framework covers"
+        }
+      }
+    },
+    {
+      "ruleId": "CBOM-CERT-EXPIRING",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_COVERED",
+          "reason": "it is outside what this framework covers"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_COVERED",
+          "reason": "it is outside what this framework covers"
+        }
+      }
+    },
+    {
+      "ruleId": "CBOM-CERT-WEAK-SIGNATURE",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_ACCEPTED",
+          "reason": "the signature algorithm is broken or deprecated today"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "the signature algorithm is not in the CNSA 2.0 suite"
+        }
+      }
+    },
+    {
+      "ruleId": "CBOM-DEPRECATED-PROTOCOL",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "CONDITIONAL",
+          "reason": "a weak cipher suite is not accepted; the protocol version alone is not covered"
+        },
+        "CNSA-2.0": {
+          "result": "CONDITIONAL",
+          "reason": "a weak cipher suite is not accepted; the protocol version alone is not covered"
+        }
+      }
+    },
+    {
+      "ruleId": "CBOM-MATERIAL-COMPROMISED",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_COVERED",
+          "reason": "it is outside what this framework covers"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_COVERED",
+          "reason": "it is outside what this framework covers"
+        }
+      }
+    },
+    {
+      "ruleId": "CBOM-MATERIAL-EXPIRED",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_COVERED",
+          "reason": "it is outside what this framework covers"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_COVERED",
+          "reason": "it is outside what this framework covers"
+        }
+      }
+    },
+    {
+      "ruleId": "CBOM-SECRET-ENV-STORAGE",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_COVERED",
+          "reason": "it is outside what this framework covers"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_COVERED",
+          "reason": "it is outside what this framework covers"
+        }
+      }
+    },
+    {
+      "ruleId": "CBOM-MISSING-USAGE",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_COVERED",
+          "reason": "it is outside what this framework covers"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_COVERED",
+          "reason": "it is outside what this framework covers"
+        }
+      }
+    }
+  ],
+  "symmetricAlgorithms": [
+    {
+      "family": "AES",
+      "when": "\\|256\\|$",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "ACCEPTED"
+        }
+      }
+    },
+    {
+      "family": "AES",
+      "when": "\\|(128|192)\\|$",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "CNSA 2.0 requires 256-bit AES keys"
+        }
+      }
+    },
+    {
+      "family": "AES",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "UNKNOWN",
+          "reason": "the CBOM does not state the AES key size, and CNSA 2.0 requires 256 bits"
+        }
+      }
+    },
+    {
+      "family": "SHA-2",
+      "when": "sha512224|sha2?224|\\|224\\|",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_ACCEPTED",
+          "reason": "NIST disallows symmetric cryptography of 112-bit strength after 2030"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "CNSA 2.0 requires SHA-384 or SHA-512"
+        }
+      }
+    },
+    {
+      "family": "SHA-2",
+      "when": "sha512256|sha2?256|\\|256\\|",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "CNSA 2.0 requires SHA-384 or SHA-512"
+        }
+      }
+    },
+    {
+      "family": "SHA-2",
+      "when": "sha2?(384|512)|\\|(384|512)\\|",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "ACCEPTED"
+        }
+      }
+    },
+    {
+      "family": "SHA-2",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "UNKNOWN",
+          "reason": "the CBOM does not state the digest size"
+        },
+        "CNSA-2.0": {
+          "result": "UNKNOWN",
+          "reason": "the CBOM does not state the digest size"
+        }
+      }
+    },
+    {
+      "family": "SHA-3",
+      "when": "sha3224|\\|224\\|",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_ACCEPTED",
+          "reason": "NIST disallows symmetric cryptography of 112-bit strength after 2030"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "CNSA 2.0 does not approve SHA-3 or SHAKE as a general-purpose hash"
+        }
+      }
+    },
+    {
+      "family": "SHA-3",
+      "when": "shake(128|256)|sha3256|\\|256\\|",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "CNSA 2.0 does not approve SHA-3 or SHAKE as a general-purpose hash"
+        }
+      }
+    },
+    {
+      "family": "SHA-3",
+      "when": "sha3(384|512)|\\|(384|512)\\|",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "CONDITIONAL",
+          "reason": "CNSA 2.0 allows SHA3-384 and SHA3-512 only inside hardware, such as boot integrity checks; confirm that is its use"
+        }
+      }
+    },
+    {
+      "family": "SHA-3",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "UNKNOWN",
+          "reason": "the CBOM does not state the digest size"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "CNSA 2.0 does not approve SHA-3 or SHAKE as a general-purpose hash"
+        }
+      }
+    },
+    {
+      "family": "MAC",
+      "when": "kmac",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "CNSA 2.0 does not approve SHA-3 or SHAKE as a general-purpose hash"
+        }
+      }
+    },
+    {
+      "family": "MAC",
+      "when": "poly1305|siphash",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_ACCEPTED",
+          "reason": "it is not a NIST-approved algorithm"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "it is not in the CNSA 2.0 suite"
+        }
+      }
+    },
+    {
+      "family": "MAC",
+      "when": "md5|sha1(?!\\d{3})",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_ACCEPTED",
+          "reason": "NIST disallows SHA-1 after 2030"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "it is not in the CNSA 2.0 suite"
+        }
+      }
+    },
+    {
+      "family": "MAC",
+      "when": "sha3224|sha512224|sha2?224",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_ACCEPTED",
+          "reason": "NIST disallows symmetric cryptography of 112-bit strength after 2030"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "CNSA 2.0 requires SHA-384 or SHA-512"
+        }
+      }
+    },
+    {
+      "family": "MAC",
+      "when": "sha3(384|512)",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "CONDITIONAL",
+          "reason": "CNSA 2.0 allows SHA3-384 and SHA3-512 only inside hardware, such as boot integrity checks; confirm that is its use"
+        }
+      }
+    },
+    {
+      "family": "MAC",
+      "when": "sha3256|shake",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "CNSA 2.0 does not approve SHA-3 or SHAKE as a general-purpose hash"
+        }
+      }
+    },
+    {
+      "family": "MAC",
+      "when": "sha512256|sha2?256",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "CNSA 2.0 requires SHA-384 or SHA-512"
+        }
+      }
+    },
+    {
+      "family": "MAC",
+      "when": "sha2?(384|512)",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "ACCEPTED"
+        }
+      }
+    },
+    {
+      "family": "MAC",
+      "when": "(cmac|gmac).*\\|256\\|$",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "ACCEPTED"
+        }
+      }
+    },
+    {
+      "family": "MAC",
+      "when": "(cmac|gmac).*\\|(128|192)\\|$",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "CNSA 2.0 requires 256-bit AES keys"
+        }
+      }
+    },
+    {
+      "family": "MAC",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "UNKNOWN",
+          "reason": "the CBOM does not state which hash or cipher it uses"
+        },
+        "CNSA-2.0": {
+          "result": "UNKNOWN",
+          "reason": "the CBOM does not state which hash or cipher it uses"
+        }
+      }
+    },
+    {
+      "family": "KDF",
+      "when": "argon2|scrypt|bcrypt|yescrypt",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_COVERED",
+          "reason": "IR 8547 does not cover password hashing"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "it is not in the CNSA 2.0 suite"
+        }
+      }
+    },
+    {
+      "family": "KDF",
+      "when": "md5|sha1(?!\\d{3})",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_ACCEPTED",
+          "reason": "NIST disallows SHA-1 after 2030"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "it is not in the CNSA 2.0 suite"
+        }
+      }
+    },
+    {
+      "family": "KDF",
+      "when": "sha3224|sha512224|sha2?224",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_ACCEPTED",
+          "reason": "NIST disallows symmetric cryptography of 112-bit strength after 2030"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "CNSA 2.0 requires SHA-384 or SHA-512"
+        }
+      }
+    },
+    {
+      "family": "KDF",
+      "when": "sha3(384|512)",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "CONDITIONAL",
+          "reason": "CNSA 2.0 allows SHA3-384 and SHA3-512 only inside hardware, such as boot integrity checks; confirm that is its use"
+        }
+      }
+    },
+    {
+      "family": "KDF",
+      "when": "sha3256|shake",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "CNSA 2.0 does not approve SHA-3 or SHAKE as a general-purpose hash"
+        }
+      }
+    },
+    {
+      "family": "KDF",
+      "when": "sha512256|sha2?256",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "CNSA 2.0 requires SHA-384 or SHA-512"
+        }
+      }
+    },
+    {
+      "family": "KDF",
+      "when": "sha2?(384|512)",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "ACCEPTED"
+        }
+      }
+    },
+    {
+      "family": "KDF",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "UNKNOWN",
+          "reason": "the CBOM does not state which hash or cipher it uses"
+        },
+        "CNSA-2.0": {
+          "result": "UNKNOWN",
+          "reason": "the CBOM does not state which hash or cipher it uses"
+        }
+      }
+    },
+    {
+      "family": "DRBG",
+      "when": "fortuna|yarrow",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_ACCEPTED",
+          "reason": "it is not a NIST-approved algorithm"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "it is not in the CNSA 2.0 suite"
+        }
+      }
+    },
+    {
+      "family": "DRBG",
+      "when": "(ctr|hmac|hash)drbg",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "UNKNOWN",
+          "reason": "the CBOM does not state which hash or cipher it uses"
+        }
+      }
+    },
+    {
+      "family": "DRBG",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "UNKNOWN",
+          "reason": "the CBOM does not state which hash or cipher it uses"
+        },
+        "CNSA-2.0": {
+          "result": "UNKNOWN",
+          "reason": "the CBOM does not state which hash or cipher it uses"
+        }
+      }
+    },
+    {
+      "family": "Fernet",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "Fernet uses AES-128 and SHA-256; CNSA 2.0 requires AES-256 and SHA-384 or SHA-512"
+        }
+      }
+    },
+    {
+      "family": "ChaCha20",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_ACCEPTED",
+          "reason": "it is not a NIST-approved algorithm"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "it is not in the CNSA 2.0 suite"
+        }
+      }
+    },
+    {
+      "family": "Block cipher",
+      "when": "ascon",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "ACCEPTED"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "it is not in the CNSA 2.0 suite"
+        }
+      }
+    },
+    {
+      "family": "Block cipher",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_ACCEPTED",
+          "reason": "it is not a NIST-approved algorithm"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "it is not in the CNSA 2.0 suite"
+        }
+      }
+    },
+    {
+      "family": "Hash",
+      "frameworks": {
+        "NIST-IR-8547": {
+          "result": "NOT_ACCEPTED",
+          "reason": "it is not a NIST-approved algorithm"
+        },
+        "CNSA-2.0": {
+          "result": "NOT_ACCEPTED",
+          "reason": "it is not in the CNSA 2.0 suite"
+        }
+      }
+    }
+  ]
+}

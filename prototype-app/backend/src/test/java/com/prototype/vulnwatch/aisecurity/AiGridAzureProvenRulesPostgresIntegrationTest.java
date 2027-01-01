@@ -108,6 +108,8 @@ class AiGridAzureProvenRulesPostgresIntegrationTest {
                 Map.of(), Map.of()));
         fixtures.add(new Fixture("SVC-015", "AZURE_SEARCH_SERVICES", OTHER, "AZURE_SEARCH_SERVICES", "outboundSharedPrivateLinkConfigured", false, true,
                 Map.of(), Map.of()));
+        fixtures.add(new Fixture("SVC-015@2.0.0", "AZURE_SEARCH_SERVICES", OTHER, "AZURE_SEARCH_SERVICES", "searchDatabaseWithoutPrivateLink", true, false,
+                Map.of(), Map.of()));
         // Each kind is gated by the capability that collects it, so a denied ML workspace or Search read never passes.
         for (String kind : List.of("AZURE_ML_WORKSPACES", "AZURE_SEARCH_SERVICES")) {
             fixtures.add(new Fixture("SVC-001@2.0.0", kind, OTHER, kind, "provisioningState", "Failed", "Succeeded", Map.of(), Map.of()));

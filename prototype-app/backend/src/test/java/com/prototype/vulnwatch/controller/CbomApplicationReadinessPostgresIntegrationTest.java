@@ -494,6 +494,39 @@ class CbomApplicationReadinessPostgresIntegrationTest {
     }
 
     @Test
+    void frameworkCoverageReadsCurrentEvidenceAndChangesNothing() throws Exception {
+        String admin = tokenFor("TENANT_ADMIN");
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        // ML-KEM-768 is a NIST standard that CNSA 2.0 does not accept; AES-128 separates them for symmetric use.
+        Map<String, String[]> expected = new java.util.LinkedHashMap<>();
+        expected.put(pushed(admin, cbom("fw-1024-" + suffix, alg("ML-KEM-1024", "kem"), alg("AES-256-GCM", "ae"))), new String[] {"ALIGNED", "ALIGNED"});
+        expected.put(pushed(admin, cbom("fw-768-" + suffix, alg("ML-KEM-768", "kem"))), new String[] {"ALIGNED", "NOT_ALIGNED"});
+        expected.put(pushed(admin, cbom("fw-aes128-" + suffix, alg("ML-KEM-1024", "kem"), alg("AES-128-GCM", "ae"))), new String[] {"ALIGNED", "NOT_ALIGNED"});
+        expected.put(pushed(admin, cbom("fw-aes-" + suffix, alg("ML-KEM-1024", "kem"), alg("AES", "block-cipher"))), new String[] {"ALIGNED", "UNKNOWN"});
+        expected.put(pushed(admin, cbom("fw-rsa-" + suffix, alg("RSA-2048", "signature"))), new String[] {"NOT_ALIGNED", "NOT_ALIGNED"});
+        String stored = "select string_agg(r::text, '|' order by r.asset_id) from cbom_application_readiness r";
+        String before = inTenant(() -> jdbc.queryForObject(stored, String.class));
+        JsonNode coverage = json(mockMvc.perform(get("/api/bom/cbom/framework-coverage").header("Authorization", "Bearer " + tokenFor("SECURITY_ANALYST")))
+                .andExpect(status().isOk()).andReturn());
+        for (int i = 0; i < 2; i++) {
+            JsonNode framework = coverage.path("frameworks").get(i);
+            assertEquals(i == 0 ? "NIST" : "NSA", framework.path("name").asText());
+            assertEquals(framework.path("total").asInt(), framework.path("aligned").asInt() + framework.path("notAligned").asInt() + framework.path("unknown").asInt());
+            Map<String, JsonNode> results = new java.util.HashMap<>();
+            framework.path("applications").forEach(a -> results.put(a.path("id").asText(), a));
+            for (var entry : expected.entrySet()) {
+                JsonNode result = results.get(assetOf(entry.getKey()).toString());
+                assertEquals(entry.getValue()[i], result.path("result").asText(), framework.path("id").asText() + " " + result);
+            }
+        }
+        assertEquals(before, inTenant(() -> jdbc.queryForObject(stored, String.class)));
+        mockMvc.perform(get("/api/bom/cbom/framework-coverage")).andExpect(status().isUnauthorized());
+        JsonNode rules = json(mockMvc.perform(get("/api/bom/cbom/governance/rules").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andReturn()).path("rules");
+        rules.forEach(rule -> assertEquals(2, rule.path("frameworks").size(), rule.path("id").asText()));
+    }
+
+    @Test
     void readinessTablesAreTenantIsolated() {
         for (String table : new String[] {"cbom_application_readiness", "cbom_readiness_snapshots"}) {
             Map<String, Object> flags = inTenant(() -> jdbc.queryForMap("""

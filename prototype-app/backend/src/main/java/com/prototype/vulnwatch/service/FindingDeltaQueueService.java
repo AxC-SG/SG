@@ -59,6 +59,8 @@ public class FindingDeltaQueueService {
     private static final int CVE_BATCH_SIZE = 100;
     private static final int CVE_METADATA_BATCH_SIZE = 250;
     private static final int LIFECYCLE_BATCH_SIZE = 500;
+    /** One host can carry thousands of CVEs, so lifecycle work is bounded per CVE, not per component. */
+    static final int LIFECYCLE_VULNERABILITY_BATCH_SIZE = 200;
     private static final int CBOM_BATCH_SIZE = 250;
     private static final int RISK_BATCH_SIZE = 100;
 
@@ -423,12 +425,62 @@ public class FindingDeltaQueueService {
     // Not @Transactional — manages its own sub-transactions via findingRecomputeService
     void processClaimedBatch(List<FindingDeltaQueueEntry> claimed) {
         if (writeTransactionTemplate == null) { processOwnedBatch(claimed); return; }
+        Map<UUID, List<FindingDeltaQueueEntry>> lifecycle = claimed.stream()
+                .filter(FindingDeltaQueueService::isLifecycleWork)
+                .collect(Collectors.groupingBy(FindingDeltaQueueEntry::getTenantId, java.util.LinkedHashMap::new, Collectors.toList()));
+        lifecycle.forEach(this::processLifecycleInParts);
+        List<FindingDeltaQueueEntry> remaining = claimed.stream().filter(entry -> !isLifecycleWork(entry)).toList();
+        if (!remaining.isEmpty()) processInOneTransaction(remaining);
+    }
+
+    private static boolean isLifecycleWork(FindingDeltaQueueEntry entry) {
+        return LIFECYCLE_DELTA.equals(entry.getEventType()) && entry.getTenantId() != null && entry.getComponentId() != null;
+    }
+
+    /**
+     * Refreshes the affected CVE totals in short transactions and acknowledges the entries only after the last one.
+     * Each part recalculates totals from current state, so a retry after a failed part repeats finished parts safely.
+     */
+    private void processLifecycleInParts(UUID tenantId, List<FindingDeltaQueueEntry> entries) {
+        try {
+            List<UUID> componentIds = entries.stream().map(FindingDeltaQueueEntry::getComponentId).distinct().toList();
+            List<UUID> vulnerabilityIds = executeWrite(() ->
+                    findingRecomputeService.findLifecycleVulnerabilityIds(tenantId, componentIds));
+            int affected = 0;
+            for (List<UUID> part : chunk(vulnerabilityIds, LIFECYCLE_VULNERABILITY_BATCH_SIZE)) {
+                Integer updated = executeWrite(() -> lockOwned(entries).isEmpty() ? null
+                        : findingRecomputeService.refreshLifecycleTotals(tenantId, part));
+                if (updated == null) {
+                    return; // Stale recovery handed every entry to another attempt.
+                }
+                affected += updated;
+            }
+            int total = affected;
+            executeWrite(() -> {
+                markDone(lockOwned(entries).stream().map(FindingDeltaQueueEntry::getId).toList(), total);
+                return null;
+            });
+        } catch (RuntimeException failure) {
+            LOG.warn("Failed processing {} lifecycle delta entries for tenant {}: {}",
+                    entries.size(), tenantId, failure.getMessage(), failure);
+            executeWrite(() -> {
+                markFailedOrRetry(entries, failure.getMessage());
+                return null;
+            });
+        }
+    }
+
+    private List<FindingDeltaQueueEntry> lockOwned(List<FindingDeltaQueueEntry> claimed) {
+        return claimed.stream()
+                .sorted(java.util.Comparator.comparing(FindingDeltaQueueEntry::getId))
+                .map(entry -> repository.lockProcessingAttempt(entry.getId(),entry.getAttemptCount()))
+                .flatMap(java.util.Optional::stream).toList();
+    }
+
+    private void processInOneTransaction(List<FindingDeltaQueueEntry> claimed) {
         try {
             executeWrite(() -> {
-                List<FindingDeltaQueueEntry> owned = claimed.stream()
-                        .sorted(java.util.Comparator.comparing(FindingDeltaQueueEntry::getId))
-                        .map(entry -> repository.lockProcessingAttempt(entry.getId(),entry.getAttemptCount()))
-                        .flatMap(java.util.Optional::stream).toList();
+                List<FindingDeltaQueueEntry> owned = lockOwned(claimed);
                 // Locks fence both domain effects and acknowledgments. Recovery
                 // skips these healthy owners even after the stale-time threshold.
                 processOwnedBatch(owned);

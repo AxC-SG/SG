@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"The storage account accepts every network","facts":{"data.storage_private_network_boundary":false},"expect":"FAIL"},
+    {"name":"The storage account limits its networks","facts":{"data.storage_private_network_boundary":true},"expect":"PASS"},
+    {"name":"The network settings were not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

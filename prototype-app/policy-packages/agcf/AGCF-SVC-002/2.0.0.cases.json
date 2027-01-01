@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"A shared key can log in","facts":{"identity.key_auth_enabled_configured":true},"expect":"FAIL"},
+    {"name":"Only an identity can log in","facts":{"identity.key_auth_enabled_configured":false},"expect":"PASS"},
+    {"name":"The login setting was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

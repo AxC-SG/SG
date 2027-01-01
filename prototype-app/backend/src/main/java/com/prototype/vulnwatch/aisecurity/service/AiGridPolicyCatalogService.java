@@ -5,8 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prototype.vulnwatch.service.AuditEventService;
 import com.prototype.vulnwatch.service.TenantContext;
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -16,6 +18,8 @@ import org.springframework.web.server.ResponseStatusException;
 /** Platform view of the AI policy catalog, plus the one platform control: pause a policy for every tenant. */
 @Service
 public class AiGridPolicyCatalogService {
+    private static final int MAX_REASON = 500;
+
     private final NamedParameterJdbcTemplate jdbc;
     private final ObjectMapper mapper;
     private final AuditEventService audit;
@@ -29,13 +33,7 @@ public class AiGridPolicyCatalogService {
     /** One row per policy: its live version, or its newest version when none is live. */
     public List<CatalogPolicy> policies() {
         return TenantContext.runAsPlatform(() -> jdbc.query(CATALOG + " order by p.provider,p.policy_id",
-                Map.of("policyId", ""), (rs, row) -> catalogPolicy(rs)));
-    }
-
-    public CatalogPolicy policy(String policyId) {
-        return TenantContext.runAsPlatform(() -> jdbc.query(CATALOG, Map.of("policyId", policyId),
-                (rs, row) -> catalogPolicy(rs)).stream().findFirst()
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "AI policy not found")));
+                (rs, row) -> catalogPolicy(rs)));
     }
 
     private static final String CATALOG = """
@@ -43,13 +41,12 @@ public class AiGridPolicyCatalogService {
                    p.provider,p.evaluation_mode,p.control_objective_id,p.workflow_class,p.published_at,
                    p.artifact_types_json::text artifact_types,p.native_kinds_json::text native_kinds,
                    platform.ai_grid_registered_framework_mappings(p.framework_mappings_json)::text mappings,
-                   d.updated_by,d.updated_at,
+                   d.updated_by,d.updated_at,d.change_reason,
                    (select count(*) from platform.ai_grid_policy_versions v where v.policy_id=p.policy_id) version_count
               from platform.ai_grid_policy_distribution d
               join lateral (select v.* from platform.ai_grid_policy_versions v where v.policy_id=d.policy_id
                    order by (v.lifecycle='PUBLISHED') desc,string_to_array(v.version,'.')::int[] desc limit 1) p on true
-             where (:policyId='' or d.policy_id=:policyId)
-               and coalesce(p.evaluation_mode,'') not like 'RUNTIME\\_%' and p.policy_id not like 'AGCF-RT-%'
+             where coalesce(p.evaluation_mode,'') not like 'RUNTIME\\_%' and p.policy_id not like 'AGCF-RT-%'
             """;
 
     private CatalogPolicy catalogPolicy(java.sql.ResultSet rs) throws java.sql.SQLException {
@@ -59,7 +56,8 @@ public class AiGridPolicyCatalogService {
                 rs.getString("evaluation_mode"), rs.getString("control_objective_id"), rs.getString("workflow_class"),
                 rs.getTimestamp("published_at") == null ? null : rs.getTimestamp("published_at").toInstant(),
                 tree(rs.getString("artifact_types")), tree(rs.getString("native_kinds")), tree(rs.getString("mappings")),
-                rs.getString("updated_by"), rs.getTimestamp("updated_at").toInstant(), rs.getInt("version_count"));
+                rs.getString("updated_by"), rs.getTimestamp("updated_at").toInstant(), rs.getString("change_reason"),
+                rs.getInt("version_count"));
     }
 
     public List<PolicyVersion> versions(String policyId) {
@@ -103,19 +101,37 @@ public class AiGridPolicyCatalogService {
     }
 
     /**
-     * Stops or restarts a policy for every tenant. The rollout job then defers or restores its findings in each tenant;
-     * nothing else changes, so a tenant's own on/off choice survives a pause.
+     * Stops or restarts policies for every tenant: all of them, or none when one is unknown. The rollout job then defers or
+     * restores their findings in each tenant; nothing else changes, so a tenant's own on/off choice survives a pause. A
+     * policy already in the requested state keeps its last change.
      */
-    public CatalogPolicy setPaused(String policyId, boolean paused, String actor) {
-        int changed = TenantContext.runAsPlatform(() -> jdbc.update("""
-                update platform.ai_grid_policy_distribution set paused=:paused,updated_by=:actor,updated_at=now()
-                 where policy_id=:id and paused<>:paused
-                """, new MapSqlParameterSource().addValue("id", policyId).addValue("paused", paused)
-                .addValue("actor", actor)));
+    public List<CatalogPolicy> setPaused(List<String> policyIds, boolean paused, String reason, String actor) {
+        Set<String> ids = policyIds == null ? Set.of() : new LinkedHashSet<>(policyIds);
+        if (ids.isEmpty()) throw new IllegalArgumentException("policyIds is required");
+        String why = reason(reason);
+        if (select(ids).size() != ids.size()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "AI policy not found");
+        List<String> changed = TenantContext.runAsPlatform(() -> jdbc.queryForList("""
+                update platform.ai_grid_policy_distribution
+                   set paused=:paused,change_reason=:reason,updated_by=:actor,updated_at=now()
+                 where policy_id in (:ids) and paused<>:paused
+                returning policy_id
+                """, new MapSqlParameterSource().addValue("ids", ids).addValue("paused", paused)
+                .addValue("reason", why).addValue("actor", actor), String.class));
         // Audit rows are written in the caller's own context, never under the platform search path.
-        if (changed > 0) audit.record(paused ? "ai_grid.policy.paused" : "ai_grid.policy.resumed",
-                "ai_grid_policy", policyId, "{\"paused\":" + paused + "}");
-        return policy(policyId);
+        String details = mapper.createObjectNode().put("paused", paused).put("reason", why).toString();
+        for (String id : changed) audit.record(paused ? "ai_grid.policy.paused" : "ai_grid.policy.resumed",
+                "ai_grid_policy", id, details);
+        return select(ids);
+    }
+
+    private List<CatalogPolicy> select(Set<String> ids) {
+        return policies().stream().filter(policy -> ids.contains(policy.policyId())).toList();
+    }
+
+    private static String reason(String value) {
+        if (value == null || value.isBlank()) throw new IllegalArgumentException("reason is required");
+        if (value.trim().length() > MAX_REASON) throw new IllegalArgumentException("reason must be at most " + MAX_REASON + " characters");
+        return value.trim();
     }
 
     private JsonNode tree(String value) {
@@ -127,7 +143,8 @@ public class AiGridPolicyCatalogService {
                                 String lifecycle, String catalogStatus, boolean paused, String provider,
                                 String evaluationMode, String controlObjectiveId, String workflowClass,
                                 Instant publishedAt, JsonNode artifactTypes, JsonNode nativeKinds,
-                                JsonNode frameworkMappings, String updatedBy, Instant updatedAt, int versionCount) {}
+                                JsonNode frameworkMappings, String updatedBy, Instant updatedAt,
+                                String changeReason, int versionCount) {}
     public record PolicyVersion(String version, String lifecycle, String catalogStatus, Instant publishedAt,
                                 Instant createdAt, String releaseNotes, String packageDigest) {}
     public record PolicyDetail(String policyId, String version, String name, String description, String severity,

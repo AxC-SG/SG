@@ -450,6 +450,8 @@ public class AwsBedrockDiscoveryService {
                     domainAttributes.put("domainId", detail.domainId());
                     domainAttributes.put("authMode", detail.authModeAsString());
                     domainAttributes.put("vpcId", safeValue(detail.vpcId()));
+                    // A domain can name a VPC and still use PublicInternetOnly, the AWS default.
+                    domainAttributes.put("appNetworkAccessType", safeValue(detail.appNetworkAccessTypeAsString()));
                     // The key that encrypts the domain's shared storage volume; none means an AWS managed key.
                     domainAttributes.put("sagemakerStorageCustomerManagedKey", hasText(detail.kmsKeyId()));
                     domains.add(new ArtifactObservation(domainArn, "OTHER_AI_ARTIFACT", "AWS_SAGEMAKER_DOMAIN", detail.domainName(),

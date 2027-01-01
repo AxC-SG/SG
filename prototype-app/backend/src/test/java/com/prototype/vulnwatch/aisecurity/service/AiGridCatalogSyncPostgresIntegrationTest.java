@@ -57,8 +57,9 @@ class AiGridCatalogSyncPostgresIntegrationTest {
     @Test
     void draftsRunOnlyWhereTheyAreAllowedAndARepeatChangesNothing() {
         List<CatalogEntry> catalog = sync.bundled();
+        int migrated = Integer.parseInt(value("select count(*) from platform.ai_grid_policy_versions"));
         AiGridCatalogSync.Result drafts = sync.sync(catalog, true);
-        assertEquals(0, drafts.inserted(), "The migrated database already holds every packaged version");
+        assertEquals(catalog.size() - migrated, drafts.inserted(), "Only versions added after the migrations are new");
         assertEquals(catalog.stream().map(CatalogEntry::policyId).distinct().count(), drafts.live());
         assertEquals("2.1.0", liveVersion("AGCF-MCP-002"), "The newest draft runs");
         assertEquals("SUPERSEDED", lifecycle("AGCF-MCP-002", "1.0.0"));
@@ -76,9 +77,12 @@ class AiGridCatalogSyncPostgresIntegrationTest {
         List<String> migrated = jdbc.queryForList(CONTENT, String.class);
         jdbc.update("delete from platform.ai_grid_policy_distribution");
         jdbc.update("delete from platform.ai_grid_policy_versions");
-        assertEquals(migrated.size(), sync.sync(sync.bundled(), true).inserted());
-        List<String> loaded = jdbc.queryForList(CONTENT, String.class);
-        for (int i = 0; i < migrated.size(); i++) assertEquals(migrated.get(i), loaded.get(i));
+        List<CatalogEntry> catalog = sync.bundled();
+        assertEquals(catalog.size(), sync.sync(catalog, true).inserted());
+        // Versions added after the migrations are in the catalog only.
+        List<String> changed = new java.util.ArrayList<>(migrated);
+        changed.removeAll(jdbc.queryForList(CONTENT, String.class));
+        assertEquals(List.of(), changed, "Every migrated version loads with the same content");
         assertEquals("0", value("select count(*) from platform.ai_grid_policy_distribution where paused"));
     }
 

@@ -63,20 +63,18 @@ describe('BomComponents', () => {
       buildComponent({ componentId: 'crypto', packageName: 'crypto-package', ecosystem: 'crypto', bomTypes: ['CBOM'] }),
     ]);
     renderWithProviders(<BomComponents />);
-    const heading = await screen.findByRole('heading', { name: 'BOM Type Distribution' });
+    const heading = await screen.findByRole('heading', { name: 'BOM types' });
     const distribution = heading.closest('.panel')! as HTMLElement;
-    expect(within(distribution).getByText(/2 mapped · 0 unmapped inventory rows/)).toBeInTheDocument();
-    expect(within(distribution).getByText(/Components shared by multiple BOM types are counted in each type/)).toBeInTheDocument();
+    expect(within(distribution).getByText(/one can be in several/)).toBeInTheDocument();
     for (const type of ['SBOM', 'AI BOM', 'CBOM']) {
-      const label = within(distribution).getByText(type, { exact: true });
-      expect(label.parentElement?.parentElement).toHaveTextContent('1');
+      expect(within(distribution).getByRole('button', { name: `BOM types, ${type}: 1 component in 1 application` })).toHaveTextContent('50%');
     }
-    fireEvent.click(within(distribution).getByText('SBOM', { exact: true }));
+    fireEvent.click(within(distribution).getByRole('button', { name: /^BOM types, SBOM:/ }));
     expect(within(screen.getByRole('table')).getByRole('button', { name: 'shared-package' })).toBeInTheDocument();
     expect(within(screen.getByRole('table')).queryByRole('button', { name: 'crypto-package' })).not.toBeInTheDocument();
   });
 
-  it('simplifies scorecards and applies combined correlation, BOM evidence and EOL column filters', async () => {
+  it('simplifies scorecards and applies combined correlation, BOM evidence and lifecycle column filters', async () => {
     vi.spyOn(api,'listBomComponentSummaries').mockResolvedValue([
       buildComponent({componentId:'one',packageName:'selected-package',correlationState:'NO_MATCH',bomEvidenceState:'SUPPORTED',isEol:true,eolDate:'2025-01-01'}),
       buildComponent({componentId:'two',packageName:'ruled-out-package',correlationState:'NOT_APPLICABLE',bomEvidenceState:'CONFLICTING',isEol:false,eolDate:'2028-01-01'}),
@@ -96,13 +94,64 @@ describe('BomComponents', () => {
     const evidence=await screen.findByRole('group',{name:'BOM Evidence filter options'});
     fireEvent.click(within(evidence).getByRole('checkbox',{name:'Supported'}));
     expect(screen.queryByRole('button',{name:'ruled-out-package'})).not.toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText('Filter EOL'));
-    const eol=await screen.findByRole('group',{name:'EOL filter options'});
+    fireEvent.click(screen.getByLabelText('Filter Lifecycle'));
+    const eol=await screen.findByRole('group',{name:'Lifecycle filter options'});
     fireEvent.click(within(eol).getByRole('checkbox',{name:'EOL'}));
     expect(screen.getByRole('button',{name:'selected-package'})).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button',{name:'Clear filters'}));
     expect(screen.getByRole('button',{name:'pending-package'})).toBeInTheDocument();
     expect(screen.getByRole('button',{name:'ruled-out-package'})).toBeInTheDocument();
+  });
+
+  it('labels supported, unmatched and cryptographic components by lifecycle status', async () => {
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
+      buildComponent({ componentId: 'a', packageName: 'supported-undated', eolStatus: 'SUPPORTED', eolDate: null }),
+      buildComponent({ componentId: 'b', packageName: 'supported-dated', eolStatus: 'SUPPORTED', eolDate: '2028-01-01' }),
+      buildComponent({ componentId: 'c', packageName: 'unmatched', eolStatus: 'UNKNOWN' }),
+      buildComponent({ componentId: 'd', packageName: 'mixed', version: '1.0.0', eolStatus: 'SUPPORTED' }),
+      buildComponent({ componentId: 'e', packageName: 'mixed', version: '2.0.0', eolStatus: 'UNKNOWN' }),
+      buildComponent({ componentId: 'f', packageName: 'aes-key', ecosystem: 'crypto', bomTypes: ['CBOM'], eolStatus: 'NOT_APPLICABLE' }),
+    ]);
+    renderList();
+    const row = async (name: string) => within((await screen.findByRole('button', { name })).closest('tr')!);
+    expect((await row('supported-undated')).getByText('Not EOL')).toBeInTheDocument();
+    expect((await row('supported-dated')).getByText('Not EOL')).toBeInTheDocument();
+    expect((await row('unmatched')).queryByText('Not EOL')).not.toBeInTheDocument();
+    expect((await row('mixed')).queryByText('Not EOL')).not.toBeInTheDocument();
+    expect((await row('aes-key')).getByText('Not applicable')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Filter Lifecycle'));
+    fireEvent.click(within(await screen.findByRole('group', { name: 'Lifecycle filter options' })).getByRole('checkbox', { name: 'Not applicable' }));
+    expect(screen.getByRole('button', { name: 'aes-key' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'supported-dated' })).not.toBeInTheDocument();
+  });
+
+  it('shows package signals apart from official EOL data, and filters by what the column shows', async () => {
+    const signals = (list: NonNullable<BomComponentSummaryItem['packageLifecycle']>['signals'], extra = {}) => ({ eolStatus: 'UNKNOWN' as const, packageLifecycle: { signals: list, checkedAt: '2026-12-25', ...extra } });
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
+      buildComponent({ componentId: 'a', packageName: 'ended', isEol: true, eolStatus: 'EOL', eolDate: '2024-01-01' }),
+      buildComponent({ componentId: 'b', packageName: 'mixed', version: '1.0.0', ...signals(['DEPRECATED', 'OUTDATED'], { deprecationMessage: '<b>Use other</b>', latestVersion: '2.0.0' }) }),
+      buildComponent({ componentId: 'c', packageName: 'mixed', version: '2.0.0', eolStatus: 'SUPPORTED' }),
+      buildComponent({ componentId: 'd', packageName: 'behind', ...signals(['OUTDATED'], { latestVersion: '2.0.0' }) }),
+      buildComponent({ componentId: 'e', packageName: 'looked-up', ...signals([]) }),
+    ]);
+    renderList();
+    const row = (name: string) => within(screen.getByRole('button', { name }).closest('tr')!);
+    await screen.findByRole('button', { name: 'ended' });
+    expect(row('ended').getByText('EOL')).not.toHaveClass('lifecycle-signal');
+    expect(row('ended').getByText('2024-01-01')).toBeInTheDocument();
+    const pill = row('mixed').getByText('Deprecated');
+    expect(pill).toHaveClass('lifecycle-signal');
+    for (const text of ['1.0.0: Deprecated', '<b>Use other</b>', '2.0.0: Not EOL']) expect(pill.title).toContain(text);
+    expect(row('looked-up').getByText('Unknown')).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Lifecycle' })).getByRole('button', { name: /1 EOL/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('Filter Lifecycle'));
+    const menu = within(await screen.findByRole('group', { name: 'Lifecycle filter options' }));
+    expect(menu.getAllByRole('checkbox')).toHaveLength(8);
+    fireEvent.click(menu.getByRole('checkbox', { name: 'Not EOL' }));
+    expect(row('mixed').getByText('Not EOL')).toBeInTheDocument();
+    expect(row('mixed').queryByText('Deprecated')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'behind' })).not.toBeInTheDocument();
   });
 
   it('labels completed no-match checks separately from unevaluated and inconclusive components', async () => {
@@ -121,9 +170,51 @@ describe('BomComponents', () => {
     expect(screen.queryByText('UNCHECKED')).not.toBeInTheDocument();
   });
 
+  it('counts and filters the Lifecycle card by the same values as the column', async () => {
+    const signal = (name: string, value: 'DEPRECATED' | 'ARCHIVED' | 'OUTDATED' | 'NO_RECENT_RELEASE', version = '1.0.0') => buildComponent({ componentId: `${name}-${version}`, packageName: name, version, eolStatus: 'UNKNOWN', packageLifecycle: { signals: [value] } });
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
+      buildComponent({ componentId: 'a', packageName: 'ended', isEol: true, eolStatus: 'EOL', packageLifecycle: { signals: ['DEPRECATED'] } }),
+      signal('old', 'DEPRECATED'), signal('old', 'DEPRECATED', '1.1.0'), signal('old', 'OUTDATED', '2.0.0'), signal('quiet', 'NO_RECENT_RELEASE'),
+    ]);
+    renderList();
+    await screen.findByRole('button', { name: 'ended' });
+    const card = within(screen.getByRole('group', { name: 'Lifecycle' }));
+    // Every row counts once, by the value it shows, so the deprecated EOL row is only in EOL.
+    expect(card.getAllByRole('button').map(button => button.textContent)).toEqual(['Lifecycle1 EOLpast end-of-life', 'Deprecated 2', 'Archived 0', 'Outdated 1', 'No recent release 1']);
+
+    fireEvent.change(screen.getByLabelText('Ecosystem filter'), { target: { value: 'npm' } });
+    const deprecated = card.getByRole('button', { name: 'Deprecated 2' });
+    fireEvent.click(deprecated);
+    expect(deprecated).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('Ecosystem filter')).toHaveValue('');
+    expect(screen.getByText(/of 1 components · 2 inventory rows/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'ended' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Filter Lifecycle'));
+    const menu = within(await screen.findByRole('group', { name: 'Lifecycle filter options' }));
+    expect(menu.getByRole('checkbox', { name: 'Deprecated' })).toBeChecked();
+    fireEvent.click(menu.getByRole('checkbox', { name: 'EOL' }));
+    expect(card.getByRole('button', { name: /1 EOL/ })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(deprecated);
+    expect(menu.getByRole('checkbox', { name: 'Deprecated' })).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'ended' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(card.queryAllByRole('button', { pressed: true })).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'quiet' })).toBeInTheDocument();
+  });
+
+  it('opens on official EOL when a link asks for it', async () => {
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
+      buildComponent({ componentId: 'a', packageName: 'ended', isEol: true, eolStatus: 'EOL' }), buildComponent({ componentId: 'b', packageName: 'current' }),
+    ]);
+    renderWithProviders(<BomComponents applicationId="asset-1" initialFilter="eol" />);
+    expect(await screen.findByRole('button', { name: 'ended' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'current' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Lifecycle' })).getByRole('button', { name: /1 EOL/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('regression: a widget card click clears a stale ecosystem facet filter instead of being silently intersected with it', async () => {
     // Regression coverage: clicking a top KPI card only set `widgetFilter`, leaving
-    // `ecosystemFilter` (set independently via the Ecosystem Breakdown panel) active. Once an
+    // `ecosystemFilter` (set independently via the Ecosystems report) active. Once an
     // ecosystem facet was selected, every subsequent widget-card click got silently AND-ed with
     // it, so the table never changed and the cards appeared unresponsive ("not opening the list").
     vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
@@ -136,9 +227,9 @@ describe('BomComponents', () => {
 
     // Select the GENERIC ecosystem facet — narrows the table to the one generic/AI_BOM row.
     // (Text content is lowercase "generic"; uppercase display is CSS text-transform only.
-    // Scope to the Ecosystem Breakdown panel since "generic" also appears as a table cell pill.)
+    // Scope to the Ecosystems report since "generic" also appears as a table cell pill.)
     openTab('Reports');
-    const ecosystemPanel = (await screen.findByText('Ecosystem Breakdown')).closest('.panel') as HTMLElement;
+    const ecosystemPanel = (await screen.findByText('Ecosystems')).closest('.panel') as HTMLElement;
     fireEvent.click(within(ecosystemPanel).getByText('generic'));
     await waitFor(() => {
       expect(screen.queryByText('left-pad')).not.toBeInTheDocument();
@@ -170,7 +261,7 @@ describe('BomComponents', () => {
     });
 
     openTab('Reports');
-    fireEvent.click(screen.getByRole('button', { name: 'MIT: 2 components' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Licenses, MIT: 2 components in 1 application' }));
     expect(screen.getByRole('tab', { name: 'Components' })).toHaveAttribute('aria-selected', 'true');
 
     await waitFor(() => {
@@ -187,15 +278,14 @@ describe('BomComponents', () => {
       buildComponent({ componentId: 'unknown', packageName: 'unknown-license', license: null }),
     ]);
     renderWithProviders(<BomComponents />);
-    const mit = await screen.findByRole('button', { name: 'MIT: 2 components' });
-    expect(screen.getByRole('button', { name: 'Apache-2.0: 1 component' })).toBeInTheDocument();
+    const mit = await screen.findByRole('button', { name: 'Licenses, MIT: 2 components in 1 application' });
+    expect(screen.getByRole('button', { name: 'Licenses, Apache-2.0: 1 component in 1 application' })).toBeInTheDocument();
     fireEvent.click(mit);
     expect(screen.getByText('mit-first')).toBeInTheDocument();
     expect(screen.queryByText('apache-only')).not.toBeInTheDocument();
     expect(screen.queryByText('unknown-license')).not.toBeInTheDocument();
     openTab('Reports');
-    expect(screen.getByRole('button', { name: 'MIT: 2 components' })).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'Not declared: 1 component' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Licenses, Not declared: 1 component in 1 application' }));
     expect(screen.getByText('unknown-license')).toBeInTheDocument();
     expect(screen.queryByText('mit-first')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
@@ -208,10 +298,9 @@ describe('BomComponents', () => {
     const reports = vi.spyOn(api, 'getCryptoInventoryReports').mockResolvedValue({ generatedAt: '2026-12-30T00:00:00Z', components: [], applications: [] });
     renderWithProviders(<BomComponents />);
     const panel = await screen.findByRole('tabpanel', { name: 'Reports' });
-    for (const name of ['License distribution', 'Ecosystem breakdown', 'BOM type distribution', 'Cryptography reports']) {
-      expect(within(panel).getByRole('region', { name })).toBeInTheDocument();
+    for (const name of ['Licenses', 'Ecosystems', 'BOM types', 'Quantum risk']) {
+      expect(await within(panel).findByRole('region', { name })).toBeInTheDocument();
     }
-    expect(await within(panel).findByText('Risk and readiness')).toBeInTheDocument();
     expect(reports).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('Inventory Components')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'left-pad' })).not.toBeInTheDocument();
@@ -220,8 +309,8 @@ describe('BomComponents', () => {
     expect(screen.getByRole('tabpanel', { name: 'Components' })).toBeInTheDocument();
     expect(screen.getByText('Inventory Components')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'left-pad' })).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'License distribution' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'Cryptography reports' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Licenses' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'BOM reports' })).not.toBeInTheDocument();
   });
 
   it('opens the list on exactly the components a report row counts, including those without an ecosystem', async () => {
@@ -232,10 +321,28 @@ describe('BomComponents', () => {
     renderList();
     fireEvent.change(await screen.findByPlaceholderText('Filter component name…'), { target: { value: 'npm-package' } });
     openTab('Reports');
-    fireEvent.click(screen.getByRole('button', { name: 'other: 1 component' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ecosystems, other: 1 component in 1 application' }));
     expect(screen.getByRole('button', { name: 'no-ecosystem' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'npm-package' })).not.toBeInTheDocument();
     expect(screen.getByLabelText('Ecosystem filter')).toHaveValue('other');
+  });
+
+  it('opens exactly the components behind a cryptography report row, and clears back to the full list', async () => {
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
+      buildComponent({ componentId: 'rsa', packageName: 'RSA-2048', ecosystem: 'crypto', purl: null, bomTypes: ['CBOM'] }),
+      buildComponent({ componentId: 'mlkem', packageName: 'ML-KEM-768', ecosystem: 'crypto', purl: null, bomTypes: ['CBOM'] }),
+    ]);
+    vi.spyOn(api, 'getCryptoInventoryReports').mockResolvedValue({ generatedAt: '2026-12-30T00:00:00Z', applications: [], components: [
+      { id: 'rsa', application_id: 'asset-1', application: 'kanra-mobile', name: 'RSA-2048', asset_type: 'ALGORITHM', quantum_class: 'QUANTUM_VULNERABLE' },
+      { id: 'mlkem', application_id: 'asset-1', application: 'kanra-mobile', name: 'ML-KEM-768', asset_type: 'ALGORITHM', quantum_class: 'PQC' },
+    ] });
+    renderWithProviders(<BomComponents />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Quantum risk, Quantum-vulnerable: 1 component in 1 application' }));
+    expect(screen.getByRole('tab', { name: 'Components' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: 'RSA-2048' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'ML-KEM-768' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Quantum risk: Quantum-vulnerable ×' }));
+    expect(screen.getByRole('button', { name: 'ML-KEM-768' })).toBeInTheDocument();
   });
 
   it('opens the list first inside an application and still offers its reports', async () => {
@@ -243,7 +350,7 @@ describe('BomComponents', () => {
     renderWithProviders(<BomComponents applicationId="asset-1" />);
     expect(await screen.findByRole('button', { name: 'left-pad' })).toBeInTheDocument();
     openTab('Reports');
-    expect(screen.getByRole('region', { name: 'License distribution' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Licenses' })).toBeInTheDocument();
   });
 
   it('renders the Findings column as critical/high/other severity chips', async () => {
@@ -425,6 +532,32 @@ describe('BomComponents', () => {
     expect(within(list).getByText('No direct dependencies declared in active BOMs.')).toBeInTheDocument();
     fireEvent.click(within(list).getByRole('button', { name: 'Close list' }));
     expect(screen.queryByRole('region', { name: 'Dependencies for child' })).not.toBeInTheDocument();
+  });
+
+  it('counts and lists every relationship of a CBOM row, as its Relationships tab does', async () => {
+    const crypto = { version: null, purl: null, ecosystem: 'crypto', bomTypes: ['CBOM'], assetId: 'app-a', directDependencyKeys: [] };
+    const inbound = { direction: 'INBOUND', evidenceKind: 'DECLARED' };
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
+      buildComponent({ ...crypto, componentId: 'rsa', packageName: 'RSA', cryptoRelationships: [
+        { ...inbound, relationshipType: 'APPLICATION_USES', otherType: 'ASSET', otherId: 'app-a', otherName: 'Checkout' },
+        { ...inbound, relationshipType: 'DEPENDS_ON', otherType: 'COMPONENT', otherId: 'key', otherName: 'signing-key' },
+        { ...inbound, relationshipType: 'USES_ALGORITHM', otherType: 'COMPONENT', otherId: 'key', otherName: 'signing-key' },
+      ] }),
+      buildComponent({ ...crypto, componentId: 'key', packageName: 'signing-key', cryptoRelationships: [] }),
+      buildComponent({ ...crypto, componentId: 'old-server', packageName: 'AES' }),
+    ]);
+    renderList();
+    fireEvent.click(await screen.findByRole('button', { name: 'Show 3 dependencies for RSA' }));
+    let list = screen.getByRole('region', { name: 'Dependencies for RSA' });
+    expect(within(list).getByText('Showing 3 of 3 relationships')).toBeInTheDocument();
+    expect(within(list).getByRole('button', { name: 'Checkout' })).toBeInTheDocument();
+    expect(within(list).getAllByRole('button', { name: 'signing-key' })).toHaveLength(2);
+    fireEvent.change(within(list).getByRole('textbox'), { target: { value: 'uses algorithm' } });
+    expect(within(list).getByText('Showing 1 of 3 relationships')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show 0 dependencies for signing-key' }));
+    list = screen.getByRole('region', { name: 'Dependencies for signing-key' });
+    expect(within(list).getByText('This asset declares no relationships.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /dependencies for AES/ })).not.toBeInTheDocument();
   });
 
   it('opens the exact dependency component and preserves its inline list and search on return', async () => {

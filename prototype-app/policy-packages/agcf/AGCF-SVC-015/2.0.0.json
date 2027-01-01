@@ -1,0 +1,56 @@
+{
+  "policyId": "AGCF-SVC-015",
+  "version": "2.0.0",
+  "name": "Azure AI Search reads a database without a private link",
+  "description": "An indexer of the Search service reads Azure SQL, Cosmos DB or MySQL, and the service has no approved shared private link to that kind of database, so it connects to the public address of the database. Storage is not judged here: AGCF-DAT-012 checks which networks a storage account accepts. Covers Azure AI Search services.",
+  "trueMeans": "An indexer reads a kind of database the service has no approved shared private link to.",
+  "falseMeans": "No indexer reads a database, or every kind of database they read has an approved shared private link. The rule does not check that the link goes to the same server, because Azure hides the connection details, or that the indexer is set to use it.",
+  "securityIntent": "Keep the databases an AI Search service reads off the public network. Without a shared private link the database must accept connections on its public address for indexing to work, which widens who can try to reach it.",
+  "remediationIntent": "Create a shared private link from the Search service to the database (Basic tier or higher), approve the connection on the database, set the indexer to run in the private environment, and then turn off public network access on the database. Scan again.",
+  "owner": "AI Grid Security Research",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-SVC-015",
+  "provider": "AZURE",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "fact": "search.database_source_without_private_link",
+        "eq": true
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "ENABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [],
+  "nativeKinds": [
+    "AZURE_SEARCH_SERVICES"
+  ],
+  "requiredCapabilities": [
+    "SEARCH_CONTROL_PLANE"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "search.database_source_without_private_link",
+      "valueType": "BOOLEAN",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [],
+  "parameterDefinitions": [],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-SVC-015/2.0.0.json"
+}

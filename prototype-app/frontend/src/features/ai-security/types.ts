@@ -233,6 +233,8 @@ export type AiGridCatalogPolicy = {
   frameworkMappings: unknown[];
   updatedBy: string | null;
   updatedAt: string | null;
+  /** Why a person last paused or resumed it; null when a release set the value. */
+  changeReason: string | null;
   versionCount: number;
 };
 

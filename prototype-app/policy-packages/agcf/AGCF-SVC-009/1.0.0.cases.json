@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"The domain has no VPC","facts":{"network.vpc_id_configured":""},"expect":"FAIL"},
+    {"name":"The domain has a VPC","facts":{"network.vpc_id_configured":"vpc-0a1b2c3d"},"expect":"PASS"},
+    {"name":"The VPC was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

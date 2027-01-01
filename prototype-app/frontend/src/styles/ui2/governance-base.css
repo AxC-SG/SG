@@ -1255,7 +1255,6 @@
 :where(html[data-ui='2']) .policy-shipping-state strong { font: 700 1rem var(--dp-font); }
 :where(html[data-ui='2']) .policy-shipping-state--blocked { border-color: color-mix(in srgb, var(--dp-critical) 55%, var(--dp-border)); background: color-mix(in srgb, var(--dp-critical) 10%, var(--dp-surface)); }
 
-:where(html[data-ui='2']) .policy-shipping-summary { margin: 0; }
 :where(html[data-ui='2']) .policy-catalog-panel { display: grid; gap: 16px; }
 :where(html[data-ui='2']) .policy-catalog-header { align-items: start; }
 :where(html[data-ui='2']) .policy-results-count { flex: 0 0 auto; color: var(--dp-text-2); font-size: 0.82rem; font-weight: 700; white-space: nowrap; }
@@ -1286,7 +1285,6 @@
 :where(html[data-ui='2']) .policy-catalog-row:hover,
 :where(html[data-ui='2']) .policy-catalog-row.active { background: color-mix(in srgb, var(--dp-accent) 7%, var(--dp-surface)); }
 :where(html[data-ui='2']) .policy-catalog-row small { color: var(--dp-text-2); font-size: 0.74rem; }
-:where(html[data-ui='2']) .policy-empty-cell { padding: 30px; text-align: center; color: var(--dp-text-2); }
 
 :where(html[data-ui='2']) .policy-status { display: inline-flex; align-items: center; width: fit-content; border: 1px solid var(--dp-border); border-radius: 999px; padding: 3px 8px; color: var(--dp-text); background: var(--dp-surface-2); font-size: 0.72rem; font-weight: 750; white-space: nowrap; }
 :where(html[data-ui='2']) .policy-status--available,
@@ -1299,7 +1297,6 @@
 :where(html[data-ui='2']) .policy-status--canary,
 :where(html[data-ui='2']) .policy-status--pending,
 :where(html[data-ui='2']) .policy-status--high { border-color: color-mix(in srgb, var(--dp-warning) 48%, var(--dp-border)); color: color-mix(in srgb, var(--dp-warning) 78%, var(--dp-text)); }
-:where(html[data-ui='2']) .policy-status--paused,
 :where(html[data-ui='2']) .policy-status--disabled { color: var(--dp-text-2); }
 :where(html[data-ui='2']) .policy-status--required { border-color: color-mix(in srgb, var(--dp-accent) 48%, var(--dp-border)); color: var(--dp-accent); }
 
@@ -1582,9 +1579,13 @@
 :where(html[data-ui='2']) .ai-policy-governance .ai-policy-condition-value-select,
 :where(html[data-ui='2']) .ai-policy-governance .ai-policy-add-exception select,
 :where(html[data-ui='2']) .ai-policy-governance .ai-policy-add-exception input,
-:where(html[data-ui='2']) .ai-policy-governance .ai-policy-param-row select {
+:where(html[data-ui='2']) .ai-policy-governance .ai-policy-param-row :is(select, input) {
   min-height: 38px;
   font-size: 0.88rem;
+}
+:where(html[data-ui='2']) .ai-policy-governance .ai-policy-param-row input {
+  width: 100%;
+  max-width: 520px;
 }
 :where(html[data-ui='2']) .ai-policy-governance .ai-policy-scope-preview {
   margin-top: 16px;

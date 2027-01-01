@@ -1,0 +1,10 @@
+{
+  "cases": [
+    {"name":"Slack is not approved","facts":{"bot.channel_type_configured":"SlackChannel"},"expect":"FAIL"},
+    {"name":"Direct Line is approved by default","facts":{"bot.channel_type_configured":"DirectLineChannel"},"expect":"PASS"},
+    {"name":"Web Chat is approved by default","facts":{"bot.channel_type_configured":"WebChatChannel"},"expect":"PASS"},
+    {"name":"A saved list approves Slack","facts":{"bot.channel_type_configured":"SlackChannel"},"parameters":{"approvedBotChannels":"DirectLineChannel, SlackChannel"},"expect":"PASS"},
+    {"name":"A saved list can leave Web Chat out","facts":{"bot.channel_type_configured":"WebChatChannel"},"parameters":{"approvedBotChannels":"DirectLineChannel, SlackChannel"},"expect":"FAIL"},
+    {"name":"The channel name was not collected","facts":{},"expect":"NO_DECISION"}
+  ]
+}

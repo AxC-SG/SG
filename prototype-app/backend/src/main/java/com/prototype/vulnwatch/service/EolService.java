@@ -458,12 +458,17 @@ public class EolService {
                 catalog.getPurlNamespace(),
                 catalog.getAliasesList(),
                 releaseCount,
-                catalog.getLastModified(),
+                catalog.getConditionalLastModified(),
                 catalog.getLastFetchedAt()
         );
     }
 
     private void attachIdentityIfUnique(SoftwareEolMapping mapping, String normalizedKey) {
+        if (normalizedKey.startsWith("pkg:")) {
+            mapping.setSoftwareIdentityId(identityRepository.findByCanonicalKey(normalizedKey)
+                    .map(SoftwareIdentity::getId).orElse(null));
+            return;
+        }
         String[] parts = splitNormalizedKey(normalizedKey);
         if (parts == null) {
             mapping.setSoftwareIdentityId(null);

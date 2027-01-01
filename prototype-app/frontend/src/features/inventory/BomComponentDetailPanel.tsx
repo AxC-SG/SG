@@ -4,6 +4,8 @@ import { ComponentSecuritySummary } from './ComponentSecuritySummary';
 import { UnifiedComponentDependencies } from './UnifiedComponentDependencies';
 import { allBomComponents, componentIdentity } from './componentIdentity';
 import { BomEvaluationPanel } from './BomEvaluationPanel';
+import { lifecycleExplanation, lifecycleTooltip, lifecycleValue, lifecycleVersions } from './lifecycle';
+import { LifecyclePill } from './LifecyclePill';
 import { Link } from 'react-router-dom';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ApplicationRiskSummary, type BomComponentDetail, type BomComponentSummaryItem } from '../../api/client';
@@ -133,13 +135,17 @@ function StatCard({ label, value, color }: { label: string; value: React.ReactNo
 
 // ── Overview tab ─────────────────────────────────────────────────────────────
 
-function OverviewTab({ details, versions }: { details: BomComponentDetail[]; versions: string[] }) {
+function OverviewTab({ details, members, versions }: { details: BomComponentDetail[]; members: BomComponentSummaryItem[]; versions: string[] }) {
   const first = details[0];
   return <section className="panel" style={{ padding: 16 }} aria-label="Component details" id="bom-component-details">
     <h4 style={{ margin: '0 0 12px' }}>Details</h4>
     <DetailRow label="Name">{first.packageName}</DetailRow>
     {first.packageGroup && <DetailRow label="Group">{first.packageGroup}</DetailRow>}
     <DetailRow label="Versions">{versions.join(', ') || 'Unversioned'}</DetailRow>
+    <DetailRow label="Lifecycle"><ul className="lifecycle-versions">{lifecycleVersions(members).map(item => <li key={item.componentId}>
+      <strong>{item.version ?? 'Unversioned'}</strong> <LifecyclePill value={lifecycleValue(item)} />
+      <div className="panel-caption">{lifecycleExplanation(item)}</div>
+    </li>)}</ul></DetailRow>
     <DetailRow label="Ecosystem">{first.ecosystem ?? '—'}</DetailRow>
     <DetailRow label="Applications">{new Set(details.map(item => item.assetId)).size}</DetailRow>
     <DetailRow label="BOM types"><div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>{[...new Set(details.flatMap(item => item.bomTypes))].map(type => <BomTypeTag key={type} type={type} />)}</div></DetailRow>
@@ -149,7 +155,7 @@ function OverviewTab({ details, versions }: { details: BomComponentDetail[]; ver
 
 // ── Applications tab ─────────────────────────────────────────────────────────
 
-function ApplicationsTab({ details, onSelectApp }: { details: BomComponentDetail[]; onSelectApp?: (app: ApplicationRiskSummary) => void }) {
+function ApplicationsTab({ details, members, onSelectApp }: { details: BomComponentDetail[]; members: BomComponentSummaryItem[]; onSelectApp?: (app: ApplicationRiskSummary) => void }) {
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [showCreateModal, setShowCreateModal] = React.useState(false);
   const [message, setMessage] = React.useState('');
@@ -169,12 +175,13 @@ function ApplicationsTab({ details, onSelectApp }: { details: BomComponentDetail
       <th>Application</th><th>Version</th><th>BOM types</th><th>Applicable CVEs</th><th>Lifecycle</th>
     </tr></thead><tbody>{details.map(item => {
       const app = apps.data?.find(app => app.assetId === item.assetId);
+      const member = members.find(member => member.componentId === item.componentId);
       return <tr key={item.componentId}>
         <td><input type="checkbox" aria-label={details.length === 1 ? `Select ${item.assetName}` : `Select ${item.assetName} ${item.version ?? 'unversioned'}`} checked={selected.has(item.componentId)} onChange={event => setSelected(previous => { const next = new Set(previous); if (event.target.checked) next.add(item.componentId); else next.delete(item.componentId); return next; })} /></td>
         <td>{app && onSelectApp ? <button type="button" className="btn-link" onClick={() => onSelectApp(app)}>{item.assetName}</button> : item.assetName}</td>
         <td>{item.version ?? '—'}</td><td>{item.bomTypes.map(type => <BomTypeTag key={type} type={type} />)}</td>
         <td>{new Set(item.cves.filter(cve => cve.applicabilityState === 'APPLICABLE').map(cve => cve.externalId)).size}</td>
-        <td>{item.isEol ? 'EOL' : item.eolCheckedAt && item.eolSlug ? 'Active' : 'Unknown'}</td>
+        <td>{member && <LifecyclePill value={lifecycleValue(member)} title={lifecycleTooltip([member])} />}</td>
       </tr>;
     })}</tbody></table></div>
     {showCreateModal && <FindingConfigModal details={selectedDetails} onClose={() => setShowCreateModal(false)} onCreated={result => { setMessage(result ?? ''); setShowCreateModal(false); }} />}
@@ -596,7 +603,7 @@ export function BomComponentDetailPanel({ componentId, seed, initialVersion, onC
       {findingQueries.some(query => query.isError) && <p role="alert">Some findings could not be loaded. <button type="button" className="btn-link" onClick={() => findingQueries.filter(query => query.isError).forEach(query => void query.refetch())}>Retry findings</button></p>}
       {activeTab === 'overview' && <>
         <div className="bom-security-overview-grid">
-          <div className="bom-security-details"><OverviewTab details={details} versions={versions} />
+          <div className="bom-security-details"><OverviewTab details={details} members={scoped} versions={versions} />
             <UnifiedComponentDependencies members={scoped} inventory={inventory.data ?? []} onSelectComponent={(_coordinate, targetId) => openDependency(targetId)} />
             {dependencyMessage && <p role="status">{dependencyMessage}</p>}
           </div>
@@ -605,7 +612,7 @@ export function BomComponentDetailPanel({ componentId, seed, initialVersion, onC
         <ComponentAdditionalDetails details={details} />
         <ComponentEvaluation key={versionFilter} details={details} initialComponentId={componentId} initialVersion={initialVersion} />
       </>}
-      {activeTab === 'applications' && <ApplicationsTab key={versionFilter} details={details} onSelectApp={onSelectApp} />}
+      {activeTab === 'applications' && <ApplicationsTab key={versionFilter} details={details} members={scoped} onSelectApp={onSelectApp} />}
       {activeTab === 'vulnerabilities' && <VulnerabilitiesTab details={details} />}
       {activeTab === 'findings' && <FindingsTab details={details} />}
     </>}

@@ -214,7 +214,8 @@ class CbomRuleSwitchPostgresIntegrationTest {
         UUID weak = findings(bom, WEAK).get(0), expired = findings(bom, EXPIRED).get(0);
         switchOff(EXPIRED);
         platform(WEAK, "pause", "Wrong for one algorithm");
-        platform(EXPIRED, "pause", "Same incident");
+        // Only the rule that was still running changes; the other keeps its reason and gets no second audit entry.
+        platform(List.of(WEAK, EXPIRED), "pause", "Same incident");
         String uploadedWhilePaused = push(name(), algorithm("MD5"));
         assertEquals(List.of(), findings(uploadedWhilePaused, WEAK), "a new upload is checked without the paused rule at once");
         refreshAndMirror();
@@ -224,8 +225,7 @@ class CbomRuleSwitchPostgresIntegrationTest {
         assertEquals(List.of("false:true", "true:true"), List.of(ownAndPaused(rules, EXPIRED), ownAndPaused(rules, WEAK)));
         org.junit.jupiter.api.Assertions.assertFalse(refresh.refresh(tenants.getDefaultTenant(), 200).refreshed(), "a second run finds nothing to do");
 
-        platform(WEAK, "resume", "Fixed");
-        platform(EXPIRED, "resume", "Fixed");
+        platform(List.of(WEAK, EXPIRED), "resume", "Fixed");
         refreshAndMirror();
         assertEquals("OPEN", finding(weak).get("status"));
         assertEquals("OPEN", finding(findings(uploadedWhilePaused, WEAK).get(0)).get("status"));
@@ -258,23 +258,70 @@ class CbomRuleSwitchPostgresIntegrationTest {
 
     @Test
     void onlyAPlatformOwnerWithAReasonPausesAKnownRule() throws Exception {
-        String url = "/api/platform/cbom/rules/";
-        mockMvc.perform(reason(asPlatformOwner(authedPost(url + WEAK + "/pause")), " ")).andExpect(status().is4xxClientError());
-        mockMvc.perform(reason(asPlatformOwner(authedPost(url + "CBOM-NOPE/pause")), "x")).andExpect(status().isNotFound());
-        mockMvc.perform(reason(authedPost(url + WEAK + "/pause"), "x")).andExpect(status().isForbidden());
-        mockMvc.perform(reason(post(url + WEAK + "/pause").header("Authorization", "Bearer " + admin), "x")).andExpect(status().isForbidden());
+        String url = "/api/platform/cbom/rules/pause";
+        mockMvc.perform(rules(asPlatformOwner(authedPost(url)), List.of(WEAK), " ")).andExpect(status().isBadRequest());
+        mockMvc.perform(rules(asPlatformOwner(authedPost(url)), List.of(), "x")).andExpect(status().isBadRequest());
+        mockMvc.perform(rules(asPlatformOwner(authedPost(url)), List.of(WEAK, "CBOM-NOPE"), "x")).andExpect(status().isNotFound());
+        mockMvc.perform(rules(authedPost(url), List.of(WEAK), "x")).andExpect(status().isForbidden());
+        mockMvc.perform(rules(post(url).header("Authorization", "Bearer " + admin), List.of(WEAK), "x")).andExpect(status().isForbidden());
         JsonNode rules = mapper.readTree(mockMvc.perform(asPlatformOwner(authedGet("/api/platform/cbom/rules")))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
-        assertEquals(12, rules.size());
+        assertEquals(13, rules.size());
         for (JsonNode rule : rules) org.junit.jupiter.api.Assertions.assertFalse(rule.path("paused").asBoolean());
     }
 
-    private void platform(String rule, String action, String why) throws Exception {
-        mockMvc.perform(reason(asPlatformOwner(authedPost("/api/platform/cbom/rules/" + rule + "/" + action)), why)).andExpect(status().isOk());
+    @Test
+    void theSelectedProfileDecidesWhatIsNotAcceptedAndChangingItChecksAgain() throws Exception {
+        String rule = "CBOM-PROFILE-NOT-ACCEPTED";
+        String bom = push(name(), algorithm("Kyber768"), algorithm("ML-KEM-768"), algorithm("AES-128-GCM"), algorithm("ML-KEM"));
+        try {
+            List<UUID> nist = findings(bom, rule);
+            assertEquals(1, nist.size(), "only the draft version is off the NIST list");
+            assertEquals("MEDIUM", finding(nist.get(0)).get("severity_override"));
+            selectProfile("CNSA-2.0");
+            List<UUID> cnsa = findings(bom, rule);
+            assertEquals(3, cnsa.size(), "AES-128 and ML-KEM-768 are not CNSA algorithms; ML-KEM without a size stays undecided");
+            assertTrue(cnsa.contains(nist.get(0)), "the same finding continues");
+            selectProfile("NIST-IR-8547");
+            for (UUID id : cnsa) assertEquals(id.equals(nist.get(0)) ? "OPEN" : "AUTO_CLOSED", finding(id).get("status"));
+        } finally {
+            selectProfile("NIST-IR-8547");
+        }
     }
 
-    private MockHttpServletRequestBuilder reason(MockHttpServletRequestBuilder request, String why) throws Exception {
-        return request.contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(Map.of("reason", why)));
+    @Test
+    void aTransitionFindingContinuesWhenItNamesAnotherHybrid() throws Exception {
+        String rule = "CBOM-PQC-TRANSITION";
+        String bom = push(name(), """
+                {"type":"cryptographic-asset","bom-ref":"tls","name":"TLS","cryptoProperties":{"assetType":"protocol",
+                 "protocolProperties":{"type":"tls","version":"1.3","cryptoRefArray":["X25519MLKEM768","X25519"]}}}""",
+                algorithm("X25519MLKEM768"), algorithm("X25519"));
+        List<UUID> before = findings(bom, rule);
+        assertEquals(1, before.size());
+        // As an earlier version stored it, with another hybrid as the example.
+        inTenant(() -> jdbc.update("update cbom_risk_findings set finding_fingerprint='sha256:older' where rule_id=? and cbom_component_id in"
+                + " (select id from cbom_components where source_bom_id=?::uuid)", rule, bom));
+        selectProfile("NIST-IR-8547");
+        assertEquals(before, findings(bom, rule));
+        assertEquals("OPEN", finding(before.get(0)).get("status"));
+    }
+
+    private void selectProfile(String id) throws Exception {
+        mockMvc.perform(put("/api/bom/cbom/policy-profile").header("Authorization", "Bearer " + admin)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"profileId\":\"" + id + "\"}")).andExpect(status().isOk());
+        inTenant(() -> mirror.syncTenant(tenants.getDefaultTenant()));
+    }
+
+    private void platform(String rule, String action, String why) throws Exception {
+        platform(List.of(rule), action, why);
+    }
+
+    private void platform(List<String> rules, String action, String why) throws Exception {
+        mockMvc.perform(rules(asPlatformOwner(authedPost("/api/platform/cbom/rules/" + action)), rules, why)).andExpect(status().isOk());
+    }
+
+    private MockHttpServletRequestBuilder rules(MockHttpServletRequestBuilder request, List<String> rules, String why) throws Exception {
+        return request.contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(Map.of("ruleIds", rules, "reason", why)));
     }
 
     private void refreshAndMirror() {

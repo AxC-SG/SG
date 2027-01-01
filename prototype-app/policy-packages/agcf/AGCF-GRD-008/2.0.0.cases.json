@@ -1,0 +1,12 @@
+{
+  "cases": [
+    {"name":"The filter runs after the answer is sent","facts":{"guardrail.rai_mode_configured":"Asynchronous_filter","guardrail.rai_base_policy_configured":"Microsoft.Default"},"expect":"FAIL"},
+    {"name":"The base policy is not approved","facts":{"guardrail.rai_mode_configured":"Default","guardrail.rai_base_policy_configured":"team-policy"},"expect":"FAIL"},
+    {"name":"The older default is approved","facts":{"guardrail.rai_mode_configured":"Default","guardrail.rai_base_policy_configured":"Microsoft.Default"},"expect":"PASS"},
+    {"name":"Blocking mode on the newer default is approved","facts":{"guardrail.rai_mode_configured":"Blocking","guardrail.rai_base_policy_configured":"Microsoft.DefaultV2"},"expect":"PASS"},
+    {"name":"A saved base policy is approved","facts":{"guardrail.rai_mode_configured":"Default","guardrail.rai_base_policy_configured":"team-policy"},"parameters":{"approvedRaiBasePolicies":"Microsoft.Default, team-policy"},"expect":"PASS"},
+    {"name":"The base policy is blank","facts":{"guardrail.rai_mode_configured":"Default","guardrail.rai_base_policy_configured":""},"expect":"NO_DECISION"},
+    {"name":"A mode that is not approved fails even with a blank base policy","facts":{"guardrail.rai_mode_configured":"Deferred","guardrail.rai_base_policy_configured":""},"expect":"FAIL"},
+    {"name":"The mode was not collected","facts":{"guardrail.rai_base_policy_configured":"Microsoft.Default"},"expect":"NO_DECISION"}
+  ]
+}

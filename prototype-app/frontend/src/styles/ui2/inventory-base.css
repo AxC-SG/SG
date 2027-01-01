@@ -4399,6 +4399,8 @@
 :where(html[data-ui='2']) .package-security-grid > .bom-security-actions { grid-column: 1 / -1; }
 @media (max-width: 900px) { :where(html[data-ui='2']) .bom-security-overview-grid { grid-template-columns: minmax(0, 1fr); } }
 
+:where(html[data-ui='2']) .lifecycle-versions { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+:where(html[data-ui='2']) .lifecycle-versions .panel-caption { white-space: pre-line; overflow-wrap: anywhere; }
 :where(html[data-ui='2']) .bom-security-details { display: grid; gap: 16px; min-width: 0; }
 :where(html[data-ui='2']) .component-dependency-widget { height: 540px; display: flex; flex-direction: column; overflow: hidden; margin-bottom: 0; }
 :where(html[data-ui='2']) .component-dependency-widget > .package-dependency-graph { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; }

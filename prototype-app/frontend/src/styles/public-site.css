@@ -1349,6 +1349,22 @@
 }
 
 @media (max-width: 560px) {
+  /* The links need more than one line on a phone; open menus span the row so they stay on screen. */
+  .sgw-nav-links {
+    position: relative;
+    flex-wrap: wrap;
+    gap: 10px 20px;
+  }
+
+  .sgw-menu {
+    position: static;
+  }
+
+  .sgw-menu-panel {
+    right: 0;
+    left: 0;
+  }
+
   .sgw-cobrand,
   .sgw-cobrand--sm {
     --cobrand-h: 24px;

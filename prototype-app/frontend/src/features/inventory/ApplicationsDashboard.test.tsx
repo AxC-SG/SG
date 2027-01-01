@@ -71,6 +71,52 @@ describe('ApplicationsDashboard coverage', () => {
     expect(screen.getByRole('combobox', { name: 'PQC readiness filter' })).toHaveValue('');
   });
 
+  it('opens the applications a BOM report row counts, by readiness or library coverage', async () => {
+    vi.spyOn(api, 'getApplicationRisk').mockResolvedValue([
+      { ...app, assetId: 'old', assetName: 'Old libraries' }, { ...app, assetId: 'new', assetName: 'New libraries' }, { ...app, assetId: 'none', assetName: 'Never assessed' },
+    ]);
+    vi.spyOn(api, 'getCryptoInventoryReports').mockResolvedValue({ generatedAt: '2026-12-30T00:00:00Z', components: [], applications: [
+      { id: 'old', name: 'Old libraries', state: 'IN_TRANSITION', library_status: 'UPGRADE_NEEDED' },
+      { id: 'new', name: 'New libraries', state: 'PQC_READY', library_status: 'OK' }, { id: 'none', name: 'Never assessed', state: 'NOT_ASSESSED' },
+    ] });
+    renderWithProviders(<ApplicationsDashboard />, { route: '/inventory/sbom?library=UPGRADE_NEEDED' });
+    expect(await screen.findByText('1 of 3 applications')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Old libraries' })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Library coverage filter' }), { target: { value: 'NOT_ASSESSED' } });
+    expect(screen.getByRole('button', { name: 'Never assessed' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Old libraries' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByText('3 of 3 applications')).toBeInTheDocument();
+  });
+
+  it('opens the applications a framework row counts and says why', async () => {
+    vi.spyOn(api, 'getApplicationRisk').mockResolvedValue([
+      { ...app, assetId: 'rsa', assetName: 'Uses RSA' }, { ...app, assetId: 'ready', assetName: 'Uses ML-KEM' }, { ...app, assetId: 'late', assetName: 'Just added' },
+    ]);
+    const framework = { title: 'NIST IR 8547', source: 's', total: 2, aligned: 1, notAligned: 1, unknown: 0, alignedPercent: 50, evidencePercent: 100 };
+    vi.spyOn(api, 'getCbomFrameworkCoverage').mockResolvedValue({ generatedAt: '2027-01-01T00:00:00Z', resultsVersion: 1, rulePackageVersion: '2.4.0', frameworks: [
+      { ...framework, id: 'NIST-IR-8547', name: 'NIST', applications: [
+        { id: 'rsa', name: 'Uses RSA', result: 'NOT_ALIGNED', reasons: ['1 RSA asset.'] }, { id: 'ready', name: 'Uses ML-KEM', result: 'ALIGNED', reasons: [] }] },
+      { ...framework, id: 'CNSA-2.0', name: 'NSA', applications: [
+        { id: 'rsa', name: 'Uses RSA', result: 'NOT_ALIGNED', reasons: ['RSA is not in CNSA 2.0.'] }, { id: 'ready', name: 'Uses ML-KEM', result: 'UNKNOWN', reasons: ['Key size missing.'] }] },
+    ] });
+    renderWithProviders(<ApplicationsDashboard />, { route: '/inventory/sbom?framework=NIST-IR-8547%3ANOT_ALIGNED' });
+    expect(await screen.findByText('1 of 3 applications')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Uses RSA' })).toBeInTheDocument();
+    // One column for every framework, filtered or not.
+    expect(screen.getAllByRole('columnheader', { name: /framework|nist|nsa/i }).map(header => header.textContent)).toEqual(['Frameworks']);
+    expect(screen.getByRole('button', { name: 'Uses RSA' }).closest('tr')).toHaveTextContent('NIST: Not alignedNSA: Not aligned');
+    expect(screen.getByText('RSA is not in CNSA 2.0.')).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'NSA' })).getAllByRole('option')).toHaveLength(3);
+    expect(screen.getByText('1 RSA asset.')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Framework filter' }), { target: { value: 'NIST-IR-8547:UNKNOWN' } });
+    expect(screen.getByRole('button', { name: 'Just added' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByText('3 of 3 applications')).toBeInTheDocument();
+    expect(screen.getAllByRole('columnheader', { name: /framework|nist|nsa/i }).map(header => header.textContent)).toEqual(['Frameworks']);
+    expect(screen.getByRole('button', { name: 'Uses ML-KEM' }).closest('tr')).toHaveTextContent('NIST: AlignedNSA: Unknown');
+  });
+
   it('opens an empty filtered list when a readiness count is zero', async () => {
     vi.spyOn(api, 'getApplicationRisk').mockResolvedValue([app]);
     renderWithProviders(<ApplicationsDashboard />);

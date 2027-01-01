@@ -78,6 +78,8 @@ public class BomInventoryReadService {
 
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.jdbc.core.JdbcTemplate evaluationJdbc;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.prototype.vulnwatch.packageintel.TenantPackageIntelligenceService packageIntelligence;
     /** Share of the crypto risk score that counts towards the application risk score (0 to 1); the crypto score itself is always reported separately. */
     @org.springframework.beans.factory.annotation.Value("${app.cbom.crypto-risk-weight:0.5}")
     private double cryptoRiskWeight = 0.5;
@@ -422,6 +424,33 @@ public class BomInventoryReadService {
         return result;
     }
 
+    /** Every relationship of each cryptographic asset, as its Relationships tab lists them (CbomVisibilityService). */
+    private Map<UUID, List<com.prototype.vulnwatch.dto.CbomVisibilityDtos.Relationship>> cryptoRelationships(Tenant tenant) {
+        if (evaluationJdbc == null) return Map.of();
+        var result = new HashMap<UUID, List<com.prototype.vulnwatch.dto.CbomVisibilityDtos.Relationship>>();
+        evaluationJdbc.query("""
+            select r.component_id, r.direction, r.relationship_type, r.other_type, r.other_id,
+                   coalesce(c.name, a.name) as other_name, r.evidence_kind
+            from (
+                select source_id as component_id, 'OUTBOUND' as direction, relationship_type, target_type as other_type,
+                       target_id as other_id, evidence_kind
+                from cbom_relationships where tenant_id=? and source_type='COMPONENT'
+                union all
+                select target_id, 'INBOUND', relationship_type, source_type, source_id, evidence_kind
+                from cbom_relationships where tenant_id=? and target_type='COMPONENT'
+            ) r
+            left join cbom_components c on r.other_type='COMPONENT' and c.id=r.other_id
+            left join assets a on r.other_type='ASSET' and a.id=r.other_id
+            order by r.direction, r.relationship_type, other_name, r.other_id
+            """, rs -> {
+                result.computeIfAbsent(rs.getObject("component_id", UUID.class), key -> new ArrayList<>())
+                        .add(new com.prototype.vulnwatch.dto.CbomVisibilityDtos.Relationship(rs.getString("direction"),
+                                rs.getString("relationship_type"), rs.getString("other_type"), rs.getObject("other_id", UUID.class),
+                                rs.getString("other_name"), rs.getString("evidence_kind")));
+            }, tenant.getId(), tenant.getId());
+        return result;
+    }
+
     @Transactional(readOnly = true)
     public List<BomComponentSummaryResponse> getBomComponentSummaries(Tenant tenant, int page, int size) {
         List<BomComponentSummaryResponse> summaries = getAllBomComponentSummaries(tenant);
@@ -472,6 +501,8 @@ public class BomInventoryReadService {
         }
 
         Map<UUID, List<String>> dependencyKeys = directDependencyKeys(tenant);
+        Map<UUID, com.prototype.vulnwatch.dto.PackageLifecycle> packageLifecycles =
+                packageIntelligence == null ? Map.of() : packageIntelligence.lifecycles(tenant);
         List<BomComponentSummaryResponse> summaries = new ArrayList<>();
         inventoryComponents.forEach(c -> {
             List<ComponentVulnerabilityState> states = statesByComponent.getOrDefault(c.getId(), List.of());
@@ -511,7 +542,7 @@ public class BomInventoryReadService {
                     c.getAsset().getName(),
                     bomTypes,
                     Boolean.TRUE.equals(c.getIsEol()),
-                    c.getEolSupportEndDate() != null ? c.getEolSupportEndDate().toString() : null,
+                    c.getEolDate() != null ? c.getEolDate().toString() : null,
                     critical, high, medium, low, applicable.size(),
                     correlationState,
                     toApplicationRiskLevel(score),
@@ -519,7 +550,12 @@ public class BomInventoryReadService {
                     criticalFindingCount,
                     highFindingCount,
                     c.getBomEvidenceState() == null ? null : c.getBomEvidenceState().name(),
-                    dependencyKeys.getOrDefault(c.getId(), List.of())
+                    dependencyKeys.getOrDefault(c.getId(), List.of()),
+                    false,
+                    null,
+                    eolStatus(c),
+                    eolSource(c),
+                    packageLifecycles.get(c.getId())
             ));
         });
 
@@ -618,6 +654,7 @@ public class BomInventoryReadService {
                         .filter(f -> f.getStatus() == com.prototype.vulnwatch.domain.CbomFindingStatus.OPEN
                                 && f.getEvidenceState()!=com.prototype.vulnwatch.domain.BomEvidenceState.WITHDRAWN)
                         .collect(Collectors.groupingBy(f -> f.getComponent().getId()));
+        var relationships = cryptoRelationships(tenant);
         var certificateDate = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
         for (com.prototype.vulnwatch.domain.CbomComponent asset : assets) {
             BomIngestionRecord record = cbomRecords.get(asset.getSourceBom().getId());
@@ -644,7 +681,11 @@ public class BomInventoryReadService {
                     (int) findings.stream().filter(f -> f.getSeverity() == com.prototype.vulnwatch.domain.CbomRiskSeverity.HIGH).count(),
                     null,
                     List.of(),
-                    com.prototype.vulnwatch.service.cbom.CbomCertificateLifecycle.isExpired(asset, certificateDate)
+                    com.prototype.vulnwatch.service.cbom.CbomCertificateLifecycle.isExpired(asset, certificateDate),
+                    relationships.getOrDefault(asset.getId(), List.of()),
+                    "NOT_APPLICABLE",
+                    null,
+                    null
             ));
         }
     }
@@ -1189,6 +1230,21 @@ public class BomInventoryReadService {
                 .map(com.prototype.vulnwatch.domain.BomComponentContribution::getInventoryComponentId).collect(Collectors.toSet());
         // Withdrawn source evidence is retained as history and does not assert absence.
         return components.stream().filter(c -> !tracked.contains(c.getId()) || supported.contains(c.getId())).toList();
+    }
+
+    /** Supported means the version is in a tracked release that has not ended, with or without an announced end date. */
+    static String eolStatus(InventoryComponent component) {
+        if (Boolean.TRUE.equals(component.getIsEol())) {
+            return "EOL";
+        }
+        return Boolean.FALSE.equals(component.getIsEol()) && component.getEolSlug() != null && component.getEolCycle() != null
+                ? "SUPPORTED" : "UNKNOWN";
+    }
+
+    private static BomComponentSummaryResponse.EolSource eolSource(InventoryComponent component) {
+        return "UNKNOWN".equals(eolStatus(component)) || component.getEolSlug() == null ? null
+                : new BomComponentSummaryResponse.EolSource(component.getEolSlug(), component.getEolCycle(),
+                        component.getEolCheckedAt() == null ? null : component.getEolCheckedAt().toString());
     }
 
     private double computeApplicationRiskScore(int critical, int high, int medium, int low) {

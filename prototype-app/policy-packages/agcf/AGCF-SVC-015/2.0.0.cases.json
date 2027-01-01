@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"An indexer reads a database that has no approved private link","facts":{"search.database_source_without_private_link":true},"expect":"FAIL"},
+    {"name":"No indexer reads a database, or each kind has an approved private link","facts":{"search.database_source_without_private_link":false},"expect":"PASS"},
+    {"name":"The data sources, indexers or private links were not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

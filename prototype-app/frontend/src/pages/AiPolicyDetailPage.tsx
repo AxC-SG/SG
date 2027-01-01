@@ -13,6 +13,7 @@ import type {
   AiSecurityPolicy,
   AiSecurityFinding,
   PolicyExceptionOverride,
+  PolicyParameterValue,
   PolicyScopeCondition,
   PolicyScopeMode,
 } from '../features/ai-security/types';
@@ -95,6 +96,11 @@ function selectedArtifactType(conditions: PolicyScopeCondition[]): string | null
 function artifactTypeLabel(value: string | null): string {
   if (!value) return 'selected artifact type';
   return CONDITION_VALUE_OPTIONS.ARTIFACT_TYPE.find((option) => option.value === value)?.label ?? formatLabel(value);
+}
+
+/** The API returns a list setting as text, "[a, b]" for a default and "a, b" once saved; people edit "a, b". */
+function parameterText(param: PolicyParameterValue, value: string): string {
+  return param.type === 'STRING_LIST' ? value.replace(/^\[|\]$/g, '').trim() : value;
 }
 
 function conditionFieldOptions(conditions: PolicyScopeCondition[]): Array<{ value: string; label: string }> {
@@ -317,10 +323,15 @@ export function AiPolicyDetailPage({ policyId }: { policyId: string }) {
   React.useEffect(() => {
     if (configuration && !parametersDirty) {
       const next: Record<string, string> = {};
-      configuration.parameters.forEach((param) => { next[param.key] = param.value; });
+      configuration.parameters.forEach((param) => { next[param.key] = parameterText(param, param.value); });
       setDraftParameters(next);
     }
   }, [configuration, parametersDirty]);
+
+  const setParameter = (key: string, value: string) => {
+    setDraftParameters({ ...draftParameters, [key]: value });
+    setParametersDirty(true);
+  };
 
   const refreshAfterConfigChange = React.useCallback(() => {
     void invalidateAiAssessmentQueries(queryClient);
@@ -978,21 +989,30 @@ export function AiPolicyDetailPage({ policyId }: { policyId: string }) {
                             <div>
                               <div className="ai-policy-param-label">{param.label}</div>
                               <div className="panel-caption">{param.helpText}</div>
-                              <div className="panel-caption">Platform default: {formatLabel(param.defaultValue)}</div>
+                              <div className="panel-caption">Platform default: {param.options.length > 0
+                                ? formatLabel(param.defaultValue) : parameterText(param, param.defaultValue) || 'Not set'}</div>
                             </div>
-                            <select
-                              aria-label={param.label}
-                              value={draftParameters[param.key] ?? param.value}
-                              disabled={!canManage}
-                              onChange={(event) => {
-                                setDraftParameters({ ...draftParameters, [param.key]: event.target.value });
-                                setParametersDirty(true);
-                              }}
-                            >
-                              {param.options.map((option) => (
-                                <option key={option} value={option}>{formatLabel(option)}</option>
-                              ))}
-                            </select>
+                            {param.options.length > 0 ? (
+                              <select
+                                aria-label={param.label}
+                                value={draftParameters[param.key] ?? param.value}
+                                disabled={!canManage}
+                                onChange={(event) => setParameter(param.key, event.target.value)}
+                              >
+                                {param.options.map((option) => (
+                                  <option key={option} value={option}>{formatLabel(option)}</option>
+                                ))}
+                              </select>
+                            ) : (
+                              <input
+                                type={param.type === 'NUMBER' ? 'number' : 'text'}
+                                aria-label={param.label}
+                                placeholder={param.type === 'STRING_LIST' ? 'Values separated by commas' : undefined}
+                                value={draftParameters[param.key] ?? ''}
+                                disabled={!canManage}
+                                onChange={(event) => setParameter(param.key, event.target.value)}
+                              />
+                            )}
                           </div>
                         ))}
                         <div className="button-row" style={{ marginTop: 12 }}>

@@ -41,37 +41,52 @@ describe('PlatformAiPolicyDetailPage', () => {
     expect(await screen.findByText('Intent of 1.0.0')).toBeInTheDocument();
   });
 
-  it('pauses the policy for every tenant only after confirmation, then resumes it', async () => {
-    const list = vi.spyOn(api, 'listPlatformAiGridPolicies').mockResolvedValueOnce([buildCatalogPolicy()])
-      .mockResolvedValueOnce([buildCatalogPolicy({ paused: true })]).mockResolvedValue([buildCatalogPolicy()]);
-    const pause = vi.spyOn(api, 'setPlatformAiGridPolicyPaused')
-      .mockImplementation((_id, paused) => Promise.resolve(buildCatalogPolicy({ paused })));
+  it('pauses the policy for every tenant only after confirmation and a reason, then resumes it', async () => {
+    const paused = buildCatalogPolicy({ paused: true, updatedBy: 'owner@example.test', changeReason: 'Wrong findings' });
+    vi.spyOn(api, 'listPlatformAiGridPolicies').mockResolvedValueOnce([buildCatalogPolicy()])
+      .mockResolvedValueOnce([paused]).mockResolvedValue([buildCatalogPolicy()]);
+    const pause = vi.spyOn(api, 'setPlatformAiGridPoliciesPaused').mockResolvedValue([]);
     renderWithProviders(<PlatformAiPolicyDetailPage policyId="AGCF-AGT-003" />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Pause policy' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Pause this policy for every tenant?' });
-    expect(pause).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Pause policy' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Pause this policy for every tenant?' }));
+    expect(dialog.getByRole('button', { name: 'Pause policy' })).toBeDisabled();
+    fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: ' Wrong findings ' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Pause policy' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Resume policy' }));
-    await waitFor(() => expect(pause).toHaveBeenLastCalledWith('AGCF-AGT-003', false));
-    expect(pause).toHaveBeenNthCalledWith(1, 'AGCF-AGT-003', true);
+    expect(pause).toHaveBeenCalledWith(['AGCF-AGT-003'], true, 'Wrong findings');
+    expect(screen.getByText(/Paused by owner@example.test/)).toHaveTextContent('Wrong findings');
+
+    const resume = within(await screen.findByRole('dialog', { name: 'Resume this policy for every tenant?' }));
+    fireEvent.change(resume.getByLabelText('Reason'), { target: { value: 'Fixed' } });
+    fireEvent.click(resume.getByRole('button', { name: 'Resume policy' }));
+    await waitFor(() => expect(pause).toHaveBeenLastCalledWith(['AGCF-AGT-003'], false, 'Fixed'));
     expect(await screen.findByRole('button', { name: 'Pause policy' })).toBeInTheDocument();
-    expect(list).toHaveBeenCalledTimes(3);
   });
 
   it('reports a rejected pause and offers no pause for a retired policy', async () => {
     vi.spyOn(api, 'listPlatformAiGridPolicies').mockResolvedValue([buildCatalogPolicy()]);
-    vi.spyOn(api, 'setPlatformAiGridPolicyPaused').mockRejectedValue(new Error('down'));
+    vi.spyOn(api, 'setPlatformAiGridPoliciesPaused').mockRejectedValue(new Error('down'));
     const page = renderWithProviders(<PlatformAiPolicyDetailPage policyId="AGCF-AGT-003" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Pause policy' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Pause policy' }));
-    expect(await screen.findByText('The policy could not be paused. Its previous state is unchanged.')).toBeInTheDocument();
+    const dialog = within(await screen.findByRole('dialog'));
+    fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'Stop' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Pause policy' }));
+    expect(await screen.findByText('Agent has no guardrail could not be paused. Nothing was changed.')).toBeInTheDocument();
     page.unmount();
 
     vi.spyOn(api, 'listPlatformAiGridPolicies').mockResolvedValue([buildCatalogPolicy({ lifecycle: 'RETIRED' })]);
     renderWithProviders(<PlatformAiPolicyDetailPage policyId="AGCF-AGT-003" />);
     expect(await screen.findByText('Retired')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Pause policy' })).not.toBeInTheDocument();
+  });
+
+  it('says that resuming a paused draft does not start it', async () => {
+    vi.spyOn(api, 'listPlatformAiGridPolicies').mockResolvedValue([buildCatalogPolicy({ lifecycle: 'DRAFT', paused: true })]);
+    renderWithProviders(<PlatformAiPolicyDetailPage policyId="AGCF-AGT-003" />);
+    expect(await screen.findByText(/It is also paused, so it stays off when a release makes it live/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Resume policy' }));
+    expect(await screen.findByText('It is a draft, so it is not running now. It stays off until a release makes it live.')).toBeInTheDocument();
   });
 
   it('separates a failed catalog load from an unknown policy', async () => {

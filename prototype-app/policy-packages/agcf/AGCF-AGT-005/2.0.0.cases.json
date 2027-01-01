@@ -1,0 +1,13 @@
+{
+  "cases": [
+    {"name":"An IAM role allows every action","nativeKind":"AWS_IAM_ROLE","facts":{"identity.wildcard_permission_observed":true},"expect":"FAIL"},
+    {"name":"An IAM role has no wildcard actions","nativeKind":"AWS_IAM_ROLE","facts":{"identity.wildcard_permission_observed":false},"expect":"PASS"},
+    {"name":"The policies of an IAM role were not read","nativeKind":"AWS_IAM_ROLE","facts":{},"expect":"NO_DECISION"},
+    {"name":"An Azure AI identity reaches a high-impact operation through a wildcard","nativeKind":"AZURE_IDENTITY","facts":{"identity.ai_runtime_role":true,"identity.wildcard_permission_observed":true,"identity.can_elevate_access":false},"expect":"FAIL"},
+    {"name":"An Azure AI identity has no such wildcard","nativeKind":"AZURE_IDENTITY","facts":{"identity.ai_runtime_role":true,"identity.wildcard_permission_observed":false},"expect":"PASS"},
+    {"name":"An Azure identity that no AI resource runs as","nativeKind":"AZURE_IDENTITY","facts":{"identity.wildcard_permission_observed":true},"expect":"NOT_APPLICABLE"},
+    {"name":"An Azure identity that can raise its own access is reported by AGCF-AGT-016","nativeKind":"AZURE_IDENTITY","facts":{"identity.ai_runtime_role":true,"identity.wildcard_permission_observed":true,"identity.can_elevate_access":true},"expect":"NOT_APPLICABLE"},
+    {"name":"It is still reported when nobody could read whether it can raise its access","nativeKind":"AZURE_IDENTITY","facts":{"identity.ai_runtime_role":true,"identity.wildcard_permission_observed":true},"expect":"FAIL"},
+    {"name":"The roles of an Azure AI identity were not read","nativeKind":"AZURE_IDENTITY","facts":{"identity.ai_runtime_role":true},"expect":"NO_DECISION"}
+  ]
+}

@@ -144,7 +144,7 @@ class CbomEnterpriseGovernancePostgresIntegrationTest {
                  where c.source_bom_id = ?::uuid and r.rule_id = 'CBOM-WEAK-KEY' and r.status = 'OPEN'
                 """, String.class, bomId)));
         assertTrue(saved.path("history").get(0).path("impactJson").asText().contains("reevaluatedCboms"));
-        assertEquals("2.3.0", saved.path("effectiveVersion").asText());
+        assertEquals("2.4.0", saved.path("effectiveVersion").asText());
         assertEquals(3072, saved.path("parameters").path("minimumRsaBits").asInt());
         assertEquals("TENANT_UPDATE", saved.path("history").get(0).path("action").asText());
         assertEquals("raise baseline", saved.path("history").get(0).path("reason").asText());

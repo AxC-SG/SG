@@ -10,6 +10,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -36,13 +37,15 @@ public class AiGridPolicyCatalogController {
         return catalog.detail(policyId, version);
     }
 
-    @PostMapping("/{policyId}/pause")
-    public CatalogPolicy pause(@PathVariable String policyId) {
-        return catalog.setPaused(policyId, true, actors.currentActor().userId());
+    @PostMapping("/pause")
+    public List<CatalogPolicy> pause(@RequestBody PauseRequest request) {
+        return catalog.setPaused(request.policyIds(), true, request.reason(), actors.currentActor().userId());
     }
 
-    @PostMapping("/{policyId}/resume")
-    public CatalogPolicy resume(@PathVariable String policyId) {
-        return catalog.setPaused(policyId, false, actors.currentActor().userId());
+    @PostMapping("/resume")
+    public List<CatalogPolicy> resume(@RequestBody PauseRequest request) {
+        return catalog.setPaused(request.policyIds(), false, request.reason(), actors.currentActor().userId());
     }
+
+    public record PauseRequest(List<String> policyIds, String reason) {}
 }

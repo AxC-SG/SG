@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"Only a key or password can work","facts":{"search.data_source_secret_authentication":true},"expect":"FAIL"},
+    {"name":"The data source can use an identity","facts":{"search.data_source_secret_authentication":false},"expect":"PASS"},
+    {"name":"The login of the data source was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

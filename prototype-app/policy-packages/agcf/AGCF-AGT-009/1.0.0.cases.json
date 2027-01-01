@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"The agent names no role","facts":{"identity.execution_role_present_configured":false},"expect":"FAIL"},
+    {"name":"The agent names a role","facts":{"identity.execution_role_present_configured":true},"expect":"PASS"},
+    {"name":"The role setting was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

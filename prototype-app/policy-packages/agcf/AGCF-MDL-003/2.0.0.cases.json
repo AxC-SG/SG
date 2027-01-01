@@ -1,0 +1,11 @@
+{
+  "cases": [
+    {"name":"The approved versions are not set","facts":{"model.version_configured":"2024-11-20","model.version_upgrade_option_configured":"OnceNewDefaultVersionAvailable"},"expect":"NO_DECISION"},
+    {"name":"The version is not approved","facts":{"model.version_configured":"0613","model.version_upgrade_option_configured":"OnceNewDefaultVersionAvailable"},"parameters":{"approvedModelVersions":"2024-08-06, 2024-11-20"},"expect":"FAIL"},
+    {"name":"The upgrade setting is not approved","facts":{"model.version_configured":"2024-11-20","model.version_upgrade_option_configured":"NoAutoUpgrade"},"parameters":{"approvedModelVersions":"2024-08-06, 2024-11-20"},"expect":"FAIL"},
+    {"name":"The version and upgrade setting are approved","facts":{"model.version_configured":"2024-11-20","model.version_upgrade_option_configured":"OnceNewDefaultVersionAvailable"},"parameters":{"approvedModelVersions":"2024-08-06, 2024-11-20"},"expect":"PASS"},
+    {"name":"A saved upgrade setting is used","facts":{"model.version_configured":"2024-11-20","model.version_upgrade_option_configured":"NoAutoUpgrade"},"parameters":{"approvedModelVersions":"2024-08-06, 2024-11-20","approvedUpgradeOptions":"NoAutoUpgrade"},"expect":"PASS"},
+    {"name":"Azure returned a blank version","facts":{"model.version_configured":"","model.version_upgrade_option_configured":"OnceNewDefaultVersionAvailable"},"parameters":{"approvedModelVersions":"2024-08-06, 2024-11-20"},"expect":"NO_DECISION"},
+    {"name":"The version was not collected","facts":{"model.version_upgrade_option_configured":"OnceNewDefaultVersionAvailable"},"parameters":{"approvedModelVersions":"2024-08-06, 2024-11-20"},"expect":"NO_DECISION"}
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"Network isolation is off","facts":{"model.sagemaker_network_isolation_enabled":false},"expect":"FAIL"},
+    {"name":"Network isolation is on","facts":{"model.sagemaker_network_isolation_enabled":true},"expect":"PASS"},
+    {"name":"Network isolation was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}
