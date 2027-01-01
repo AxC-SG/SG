@@ -1,0 +1,133 @@
+{
+  "policyId": "AGCF-MDL-003",
+  "version": "2.0.0",
+  "name": "AI model version or upgrade setting is one you did not approve",
+  "description": "The model deployment runs a model version that is not on your approved list, or its upgrade setting is not approved (upgrade when a new default version is available, unless you set others). Nothing is decided until you set the approved versions, or when Azure returns a blank value. Covers Foundry model deployments.",
+  "securityIntent": "Run only the AI model versions the organisation has approved.",
+  "remediationIntent": "Move the deployment to an approved version or upgrade setting, or add it to your lists after review. Scan again.",
+  "owner": "AI Grid Security",
+  "lifecycle": "VALIDATED",
+  "releaseStatus": "PAUSED",
+  "controlObjectiveId": "AGCF-OBJ-MDL-003",
+  "provider": "AZURE",
+  "evaluationMode": "ARTIFACT_FACTS",
+  "evaluationDefinition": {
+    "mode": "ARTIFACT_FACTS",
+    "artifactFacts": {
+      "predicate": {
+        "any": [
+          {
+            "all": [
+              {
+                "fact": "model.version_configured",
+                "non_empty": true
+              },
+              {
+                "fact": "model.version_configured",
+                "not_in_list": {
+                  "parameter": "approvedModelVersions"
+                }
+              }
+            ]
+          },
+          {
+            "all": [
+              {
+                "fact": "model.version_upgrade_option_configured",
+                "non_empty": true
+              },
+              {
+                "fact": "model.version_upgrade_option_configured",
+                "not_in_list": {
+                  "parameter": "approvedUpgradeOptions"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "requiredParameters": [
+        "approvedModelVersions",
+        "approvedUpgradeOptions"
+      ],
+      "passRequires": {
+        "all": [
+          {
+            "fact": "model.version_configured",
+            "non_empty": true
+          },
+          {
+            "fact": "model.version_upgrade_option_configured",
+            "non_empty": true
+          }
+        ]
+      }
+    }
+  },
+  "baseEvidenceTiers": [
+    "E1"
+  ],
+  "conditionalCapabilities": [],
+  "defaultSelection": "ENABLED",
+  "releaseFamily": "AGCF_PHASE_1",
+  "wave": "PHASE_1",
+  "workflowClass": "POSTURE_FINDING",
+  "artifactTypes": [],
+  "nativeKinds": [
+    "AZURE_FOUNDRY_DEPLOYMENTS"
+  ],
+  "requiredCapabilities": [
+    "FOUNDRY_DEPLOYMENTS_RAI"
+  ],
+  "requiredRelationships": [],
+  "requiredResourceFamilies": [],
+  "requiredFacts": [
+    {
+      "factKey": "model.version_configured",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    },
+    {
+      "factKey": "model.version_upgrade_option_configured",
+      "valueType": "STRING",
+      "evidenceClasses": [
+        "CONFIGURATION"
+      ],
+      "maxAgeSeconds": 86400
+    }
+  ],
+  "frameworkMappings": [
+    {
+      "framework": "OWASP_GENAI_LLM_TOP_10",
+      "frameworkVersion": "2026",
+      "controlId": "LLM04",
+      "mappingType": "DIRECT",
+      "rationale": "This control is independently mapped to the policy's stated security intent."
+    }
+  ],
+  "parameterDefinitions": [
+    {
+      "key": "approvedModelVersions",
+      "label": "Approved model versions",
+      "type": "STRING_LIST",
+      "defaultValue": [],
+      "helpText": "Model versions as Azure shows them, for example 2024-11-20, separated by commas."
+    },
+    {
+      "key": "approvedUpgradeOptions",
+      "label": "Approved upgrade settings",
+      "type": "STRING_LIST",
+      "defaultValue": [
+        "OnceNewDefaultVersionAvailable"
+      ],
+      "helpText": "OnceNewDefaultVersionAvailable, OnceCurrentVersionExpired or NoAutoUpgrade, separated by commas."
+    }
+  ],
+  "certificationParameterProfile": null,
+  "packageSourceRef": "policy-packages/agcf/AGCF-MDL-003/2.0.0.json",
+  "trueMeans": "The version or upgrade setting is not approved.",
+  "falseMeans": "The version and upgrade setting are approved."
+}

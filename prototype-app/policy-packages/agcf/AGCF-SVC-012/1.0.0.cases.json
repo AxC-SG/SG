@@ -1,0 +1,9 @@
+{
+  "cases": [
+    {"name":"A finished endpoint sends no traffic","facts":{"resource.state_observed":"SUCCEEDED","endpoint.routes_traffic_observed":false},"expect":"FAIL"},
+    {"name":"A finished endpoint sends traffic","facts":{"resource.state_observed":"SUCCEEDED","endpoint.routes_traffic_observed":true},"expect":"PASS"},
+    {"name":"An endpoint that is still being set up sends no traffic yet","facts":{"resource.state_observed":"UPDATING","endpoint.routes_traffic_observed":false},"expect":"PASS"},
+    {"name":"The traffic was not read","facts":{"resource.state_observed":"SUCCEEDED"},"expect":"NO_DECISION"},
+    {"name":"The state was not read","facts":{"endpoint.routes_traffic_observed":false},"expect":"NO_DECISION"}
+  ]
+}

@@ -10,6 +10,8 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -65,31 +67,35 @@ public class CbomRulePauseService {
         });
     }
 
-    public PlatformRule pause(String ruleId, String reason, String actor) {
-        return change(ruleId, true, reason, actor);
-    }
-
-    public PlatformRule resume(String ruleId, String reason, String actor) {
-        return change(ruleId, false, reason, actor);
-    }
-
-    private PlatformRule change(String ruleId, boolean paused, String reason, String actor) {
+    /**
+     * Pauses or resumes rules for every tenant: all of them, or none when one is unknown. A rule already in the requested
+     * state keeps its last change.
+     */
+    public List<PlatformRule> setPaused(List<String> ruleIds, boolean paused, String reason, String actor) {
+        Set<String> ids = ruleIds == null ? Set.of() : new LinkedHashSet<>(ruleIds);
+        if (ids.isEmpty()) throw new IllegalArgumentException("ruleIds is required");
         String why = reason(reason);
-        if (live().rule(ruleId).isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Crypto rule not found");
-        int changed = TenantContext.runAsPlatform(() -> paused
-                ? jdbc.update("""
-                        insert into platform.cbom_rule_pauses (rule_id, paused, reason, changed_by) values (?, true, ?, ?)
+        for (String id : ids) {
+            if (live().rule(id).isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Crypto rule not found");
+        }
+        var values = new MapSqlParameterSource().addValue("ids", ids).addValue("reason", why).addValue("actor", actor);
+        List<String> changed = TenantContext.runAsPlatform(() -> new NamedParameterJdbcTemplate(jdbc).queryForList(paused
+                ? """
+                        insert into platform.cbom_rule_pauses (rule_id, paused, reason, changed_by)
+                        select id, true, :reason, :actor from unnest(array[:ids]::text[]) id
                         on conflict (rule_id) do update set paused = true, reason = excluded.reason,
                             changed_by = excluded.changed_by, changed_at = clock_timestamp()
                          where not cbom_rule_pauses.paused
-                        """, ruleId, why, actor)
-                : jdbc.update("""
-                        update platform.cbom_rule_pauses set paused = false, reason = ?, changed_by = ?, changed_at = clock_timestamp()
-                         where rule_id = ? and paused
-                        """, why, actor, ruleId));
+                        returning rule_id
+                        """
+                : """
+                        update platform.cbom_rule_pauses set paused = false, reason = :reason, changed_by = :actor, changed_at = clock_timestamp()
+                         where rule_id in (:ids) and paused
+                        returning rule_id
+                        """, values, String.class));
         // Audit rows are written in the caller's own context, never under the platform search path.
-        if (changed > 0) audit.record(paused ? "cbom.rule.paused" : "cbom.rule.resumed", "cbom_rule", ruleId, json(Map.of("reason", why)));
-        return rules().stream().filter(rule -> rule.id().equals(ruleId)).findFirst().orElseThrow();
+        for (String id : changed) audit.record(paused ? "cbom.rule.paused" : "cbom.rule.resumed", "cbom_rule", id, json(Map.of("reason", why)));
+        return rules().stream().filter(rule -> ids.contains(rule.id())).toList();
     }
 
     private CbomRulePackageRegistry.RulePackage live() {

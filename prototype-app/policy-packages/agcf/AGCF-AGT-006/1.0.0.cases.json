@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"The bot has no managed identity","facts":{"mcp.bot_managed_identity_configured":false},"expect":"FAIL"},
+    {"name":"The bot has a managed identity","facts":{"mcp.bot_managed_identity_configured":true},"expect":"PASS"},
+    {"name":"The bot identity was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

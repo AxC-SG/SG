@@ -214,6 +214,32 @@ describe('AiPolicyDetailPage', () => {
     expect(screen.queryByText('Unsaved parameter changes')).not.toBeInTheDocument();
   });
 
+  it('lets an admin type and save a list setting', async () => {
+    const list = { key: 'approvedBotChannels', label: 'Approved channels', type: 'STRING_LIST', options: [], helpText: 'Azure channel names',
+      defaultValue: '[DirectLineChannel, WebChatChannel]', value: '[DirectLineChannel, WebChatChannel]' };
+    const empty = { ...list, key: 'approvedModelVersions', label: 'Approved model versions', defaultValue: '[]', value: '[]' };
+    vi.spyOn(api, 'getAiGridPolicyDetail').mockResolvedValue(buildPolicy());
+    vi.spyOn(api, 'listAiSecurityFindings').mockResolvedValue({ items: [], page: 0, size: 200, total: 0 });
+    const saved = buildConfiguration({ parameters: [{ ...list, value: 'SlackChannel' }, empty] });
+    vi.spyOn(api, 'getAiGridPolicyConfiguration').mockResolvedValue(saved)
+      .mockResolvedValueOnce(buildConfiguration({ parameters: [list, empty] }));
+    const save = vi.spyOn(api, 'updateAiGridPolicyParameters').mockResolvedValue(saved);
+    renderAsAdmin();
+
+    await screen.findByRole('heading', { name: 'Public knowledge-base S3 source' });
+    fireEvent.click(screen.getByRole('button', { name: 'Governance' }));
+    const input = await screen.findByRole('textbox', { name: 'Approved channels' });
+    expect(input).toHaveValue('DirectLineChannel, WebChatChannel');
+    expect(screen.getByRole('textbox', { name: 'Approved model versions' })).toHaveValue('');
+    expect(screen.getByText('Platform default: Not set')).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: 'SlackChannel' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save parameters' }));
+    expect(await screen.findByText('Parameters saved.')).toBeInTheDocument();
+    expect(save).toHaveBeenCalledWith('AWS_BEDROCK_PUBLIC_KB_S3', { approvedBotChannels: 'SlackChannel', approvedModelVersions: '' });
+    expect(input).toHaveValue('SlackChannel');
+  });
+
   it('shows a not-found state for an unknown policy id', async () => {
     vi.spyOn(api, 'getAiGridPolicyDetail').mockRejectedValue(new Error('Not found'));
     vi.spyOn(api, 'listAiGridPolicies').mockResolvedValue([]);

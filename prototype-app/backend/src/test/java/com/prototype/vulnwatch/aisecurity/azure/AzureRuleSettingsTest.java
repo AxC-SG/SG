@@ -97,6 +97,50 @@ class AzureRuleSettingsTest {
     }
 
     @Test
+    void aSearchServiceNeedsAPrivateLinkOnlyForADatabaseItReads() throws Exception {
+        String none = "[]";
+        String sqlLink = "[{\"properties\":{\"status\":\"Approved\",\"groupId\":\"sqlServer\",\"privateLinkResourceId\":"
+                + "\"/subscriptions/s/resourceGroups/g/providers/Microsoft.Sql/servers/db\"}}]";
+        assertEquals(true, needsLink(none, "azuresql", "{\"dataSourceName\":\"DS\"}"));
+        assertEquals(true, needsLink(sqlLink.replace("Approved", "Pending"), "azuresql", "{\"dataSourceName\":\"ds\"}"));
+        assertEquals(false, needsLink(sqlLink, "azuresql", "{\"dataSourceName\":\"ds\"}"));
+        assertEquals(true, needsLink(sqlLink, "cosmosdb", "{\"dataSourceName\":\"ds\"}"), "A link to SQL does not cover Cosmos DB");
+        assertEquals(true, needsLink(none, "mysql", "{\"dataSourceName\":\"ds\"}"));
+        assertEquals(false, needsLink(none, "azureblob", "{\"dataSourceName\":\"ds\"}"), "Storage is judged by AGCF-DAT-012");
+        assertEquals(false, needsLink(none, "azuresql", "{\"dataSourceName\":\"other\"}"), "Nothing reads this data source");
+        assertEquals(false, needsLink(none, "azuresql", "{\"dataSourceName\":\"ds\",\"disabled\":true}"));
+        assertNull(needsLink("null", "azuresql", "{\"dataSourceName\":\"ds\"}"), "The links were not returned");
+        assertNull(needsLink("[{\"properties\":{\"status\":\"Approved\"}}]", "azuresql", "{\"dataSourceName\":\"ds\"}"));
+    }
+
+    @Test
+    void aSearchServiceWhoseDefinitionsWereNotReadIsUnknown() throws Exception {
+        var denied = new AzureAiManagementClient.AzureApiFailure("denied", "denied", false, 403);
+        AzureResource search = resource("svc", "{\"sharedPrivateLinkResources\":[]}", "{}");
+        for (String family : List.of("AZURE_SEARCH_DATA_SOURCES", "AZURE_SEARCH_INDEXERS")) {
+            assertNull(AzureAiDiscoveryService.databaseWithoutPrivateLink(search, new DiscoverySnapshot(Map.of(), Map.of(family, denied))));
+        }
+        assertEquals(false, AzureAiDiscoveryService.databaseWithoutPrivateLink(search, new DiscoverySnapshot(Map.of(), Map.of())));
+        assertNull(AzureAiDiscoveryService.databaseWithoutPrivateLink(resource("svc", "{}", "{}"), new DiscoverySnapshot(Map.of(), Map.of())));
+        RoleEvidence none = new RoleEvidence(Map.of(), Map.of());
+        for (boolean enabled : new boolean[] {false, true}) {
+            ReflectionTestUtils.setField(service, "searchDataPlaneEnabled", enabled);
+            Map<String, Object> settings = attributes("AZURE_SEARCH_SERVICES", search, none);
+            assertTrue(settings.containsKey("searchDatabaseWithoutPrivateLink"), "Null clears the value of an earlier scan");
+            assertEquals(enabled ? Boolean.FALSE : null, settings.get("searchDatabaseWithoutPrivateLink"),
+                    "Reading search definitions is off by default, which proves nothing about databases");
+        }
+    }
+
+    private Boolean needsLink(String links, String type, String indexer) throws Exception {
+        AzureResource search = resource("svc", "{\"sku\":\"x\",\"sharedPrivateLinkResources\":" + links + "}", "{}");
+        return AzureAiDiscoveryService.databaseWithoutPrivateLink(search, new DiscoverySnapshot(Map.of(
+                "AZURE_SEARCH_DATA_SOURCES", List.of(resource("ds", "{\"type\":\"" + type + "\"}", "{}").withParentId("svc"),
+                        resource("ds", "{\"type\":\"azuresql\"}", "{}").withParentId("another-service")),
+                "AZURE_SEARCH_INDEXERS", List.of(resource("i", indexer, "{}").withParentId("svc"))), Map.of()));
+    }
+
+    @Test
     void mlEgressFollowsTheWorkspaceManagedNetworkFirst() throws Exception {
         JsonNode open = mapper.readTree("{\"egressPublicNetworkAccess\":\"Enabled\"}");
         JsonNode closed = mapper.readTree("{\"egressPublicNetworkAccess\":\"Disabled\"}");

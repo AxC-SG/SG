@@ -214,7 +214,8 @@ class CbomRuleSwitchPostgresIntegrationTest {
         UUID weak = findings(bom, WEAK).get(0), expired = findings(bom, EXPIRED).get(0);
         switchOff(EXPIRED);
         platform(WEAK, "pause", "Wrong for one algorithm");
-        platform(EXPIRED, "pause", "Same incident");
+        // Only the rule that was still running changes; the other keeps its reason and gets no second audit entry.
+        platform(List.of(WEAK, EXPIRED), "pause", "Same incident");
         String uploadedWhilePaused = push(name(), algorithm("MD5"));
         assertEquals(List.of(), findings(uploadedWhilePaused, WEAK), "a new upload is checked without the paused rule at once");
         refreshAndMirror();
@@ -224,8 +225,7 @@ class CbomRuleSwitchPostgresIntegrationTest {
         assertEquals(List.of("false:true", "true:true"), List.of(ownAndPaused(rules, EXPIRED), ownAndPaused(rules, WEAK)));
         org.junit.jupiter.api.Assertions.assertFalse(refresh.refresh(tenants.getDefaultTenant(), 200).refreshed(), "a second run finds nothing to do");
 
-        platform(WEAK, "resume", "Fixed");
-        platform(EXPIRED, "resume", "Fixed");
+        platform(List.of(WEAK, EXPIRED), "resume", "Fixed");
         refreshAndMirror();
         assertEquals("OPEN", finding(weak).get("status"));
         assertEquals("OPEN", finding(findings(uploadedWhilePaused, WEAK).get(0)).get("status"));
@@ -258,11 +258,12 @@ class CbomRuleSwitchPostgresIntegrationTest {
 
     @Test
     void onlyAPlatformOwnerWithAReasonPausesAKnownRule() throws Exception {
-        String url = "/api/platform/cbom/rules/";
-        mockMvc.perform(reason(asPlatformOwner(authedPost(url + WEAK + "/pause")), " ")).andExpect(status().is4xxClientError());
-        mockMvc.perform(reason(asPlatformOwner(authedPost(url + "CBOM-NOPE/pause")), "x")).andExpect(status().isNotFound());
-        mockMvc.perform(reason(authedPost(url + WEAK + "/pause"), "x")).andExpect(status().isForbidden());
-        mockMvc.perform(reason(post(url + WEAK + "/pause").header("Authorization", "Bearer " + admin), "x")).andExpect(status().isForbidden());
+        String url = "/api/platform/cbom/rules/pause";
+        mockMvc.perform(rules(asPlatformOwner(authedPost(url)), List.of(WEAK), " ")).andExpect(status().isBadRequest());
+        mockMvc.perform(rules(asPlatformOwner(authedPost(url)), List.of(), "x")).andExpect(status().isBadRequest());
+        mockMvc.perform(rules(asPlatformOwner(authedPost(url)), List.of(WEAK, "CBOM-NOPE"), "x")).andExpect(status().isNotFound());
+        mockMvc.perform(rules(authedPost(url), List.of(WEAK), "x")).andExpect(status().isForbidden());
+        mockMvc.perform(rules(post(url).header("Authorization", "Bearer " + admin), List.of(WEAK), "x")).andExpect(status().isForbidden());
         JsonNode rules = mapper.readTree(mockMvc.perform(asPlatformOwner(authedGet("/api/platform/cbom/rules")))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         assertEquals(13, rules.size());
@@ -312,11 +313,15 @@ class CbomRuleSwitchPostgresIntegrationTest {
     }
 
     private void platform(String rule, String action, String why) throws Exception {
-        mockMvc.perform(reason(asPlatformOwner(authedPost("/api/platform/cbom/rules/" + rule + "/" + action)), why)).andExpect(status().isOk());
+        platform(List.of(rule), action, why);
     }
 
-    private MockHttpServletRequestBuilder reason(MockHttpServletRequestBuilder request, String why) throws Exception {
-        return request.contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(Map.of("reason", why)));
+    private void platform(List<String> rules, String action, String why) throws Exception {
+        mockMvc.perform(rules(asPlatformOwner(authedPost("/api/platform/cbom/rules/" + action)), rules, why)).andExpect(status().isOk());
+    }
+
+    private MockHttpServletRequestBuilder rules(MockHttpServletRequestBuilder request, List<String> rules, String why) throws Exception {
+        return request.contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(Map.of("ruleIds", rules, "reason", why)));
     }
 
     private void refreshAndMirror() {

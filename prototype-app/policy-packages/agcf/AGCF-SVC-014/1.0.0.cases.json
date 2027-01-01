@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"The deployment can reach the internet","facts":{"model.azure_ml_outbound_egress_restricted":false},"expect":"FAIL"},
+    {"name":"Outbound traffic is restricted","facts":{"model.azure_ml_outbound_egress_restricted":true},"expect":"PASS"},
+    {"name":"The outbound setting was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

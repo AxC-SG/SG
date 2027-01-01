@@ -6,13 +6,12 @@ import com.prototype.vulnwatch.service.cbom.CbomRulePauseService.PlatformRule;
 import java.util.List;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** The one platform control over crypto rules: pause a rule for every tenant, and resume it. */
+/** The one platform control over crypto rules: pause one or more for every tenant, and resume them. */
 @RestController
 @RequestMapping("/api/platform/cbom/rules")
 @PreAuthorize("hasRole('PLATFORM_OWNER')")
@@ -25,18 +24,18 @@ public class PlatformCbomRuleController {
         this.actors = actors;
     }
 
-    public record ReasonRequest(String reason) { }
+    public record PauseRequest(List<String> ruleIds, String reason) { }
 
     @GetMapping
     public List<PlatformRule> rules() { return pauses.rules(); }
 
-    @PostMapping("/{ruleId}/pause")
-    public PlatformRule pause(@PathVariable String ruleId, @RequestBody ReasonRequest request) {
-        return pauses.pause(ruleId, request.reason(), actors.currentActor().userId());
+    @PostMapping("/pause")
+    public List<PlatformRule> pause(@RequestBody PauseRequest request) {
+        return pauses.setPaused(request.ruleIds(), true, request.reason(), actors.currentActor().userId());
     }
 
-    @PostMapping("/{ruleId}/resume")
-    public PlatformRule resume(@PathVariable String ruleId, @RequestBody ReasonRequest request) {
-        return pauses.resume(ruleId, request.reason(), actors.currentActor().userId());
+    @PostMapping("/resume")
+    public List<PlatformRule> resume(@RequestBody PauseRequest request) {
+        return pauses.setPaused(request.ruleIds(), false, request.reason(), actors.currentActor().userId());
     }
 }

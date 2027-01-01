@@ -1,0 +1,12 @@
+{
+  "cases": [
+    {"name":"A medium filter is below the default minimum, high","facts":{"bedrock.guardrail.minimum_strength_configured":"MEDIUM","guardrail.content_filter_count_configured":3},"expect":"FAIL"},
+    {"name":"Every filter is high","facts":{"bedrock.guardrail.minimum_strength_configured":"HIGH","guardrail.content_filter_count_configured":3},"expect":"PASS"},
+    {"name":"A medium filter meets a minimum of medium","parameters":{"minimumGuardrailStrength":"MEDIUM"},"facts":{"bedrock.guardrail.minimum_strength_configured":"MEDIUM","guardrail.content_filter_count_configured":3},"expect":"PASS"},
+    {"name":"A low filter is below a minimum of medium","parameters":{"minimumGuardrailStrength":"MEDIUM"},"facts":{"bedrock.guardrail.minimum_strength_configured":"LOW","guardrail.content_filter_count_configured":3},"expect":"FAIL"},
+    {"name":"A filter that is switched off is below every minimum","parameters":{"minimumGuardrailStrength":"LOW"},"facts":{"bedrock.guardrail.minimum_strength_configured":"NONE","guardrail.content_filter_count_configured":3},"expect":"FAIL"},
+    {"name":"A guardrail with no filters is reported by AGCF-GRD-002","facts":{"bedrock.guardrail.minimum_strength_configured":"NONE","guardrail.content_filter_count_configured":0},"expect":"NOT_APPLICABLE"},
+    {"name":"AWS returned a strength this policy does not know","facts":{"bedrock.guardrail.minimum_strength_configured":"EXTREME","guardrail.content_filter_count_configured":3},"expect":"NO_DECISION"},
+    {"name":"The strength was not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

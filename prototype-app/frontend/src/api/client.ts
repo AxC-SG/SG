@@ -2191,8 +2191,8 @@ export const api = {
   getPlatformAiGridPolicyDetail: (policyId: string, version: string) => request<AiGridCatalogPolicyDetail>(
     `/platform/ai-grid/policies/${encodeURIComponent(policyId)}/versions/${encodeURIComponent(version)}`,
   ),
-  setPlatformAiGridPolicyPaused: (policyId: string, paused: boolean) => request<AiGridCatalogPolicy>(
-    `/platform/ai-grid/policies/${encodeURIComponent(policyId)}/${paused ? 'pause' : 'resume'}`, { method: 'POST' },
+  setPlatformAiGridPoliciesPaused: (policyIds: string[], paused: boolean, reason: string) => request<AiGridCatalogPolicy[]>(
+    `/platform/ai-grid/policies/${paused ? 'pause' : 'resume'}`, { method: 'POST', body: JSON.stringify({ policyIds, reason }) },
   ),
   setAiGridPolicyEnabled: (policyId: string, enabled: boolean, reason?: string) =>
     request<AiGridPolicySwitchResult>(`/ai-policies/${encodeURIComponent(policyId)}/enabled`, {
@@ -3019,8 +3019,8 @@ export const api = {
     request<CryptoLibraryOverrides>('/bom/cbom/library-overrides', { method: 'PUT', body: JSON.stringify(payload) }),
   getCryptoLibraryCatalog: () => request<CryptoLibraryCatalogEntry[]>('/crypto-library-catalog'),
   listPlatformCbomRules: () => request<PlatformCbomRule[]>('/platform/cbom/rules'),
-  setPlatformCbomRulePaused: (ruleId: string, paused: boolean, reason: string) => request<PlatformCbomRule>(
-    `/platform/cbom/rules/${encodeURIComponent(ruleId)}/${paused ? 'pause' : 'resume'}`, { method: 'POST', body: JSON.stringify({ reason }) },
+  setPlatformCbomRulesPaused: (ruleIds: string[], paused: boolean, reason: string) => request<PlatformCbomRule[]>(
+    `/platform/cbom/rules/${paused ? 'pause' : 'resume'}`, { method: 'POST', body: JSON.stringify({ ruleIds, reason }) },
   ),
   getCbomRuleConfiguration: () =>
     request<CbomRuleConfiguration>('/bom/cbom/governance/rules'),

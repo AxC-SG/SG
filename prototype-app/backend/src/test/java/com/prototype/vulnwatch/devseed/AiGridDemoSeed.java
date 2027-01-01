@@ -190,10 +190,10 @@ public final class AiGridDemoSeed {
                 rel(fraudAgent, fraudModel, "USES_MODEL"))));
 
         ArtifactObservation dsDomain = artifact("arn:aws:sagemaker:" + AWS_REGION + ":" + AWS_ACCOUNT + ":domain/d-datasci01",
-                "AI_MODEL", "AWS_SAGEMAKER_DOMAIN", "data-science-studio", attrs("status", "InService", "vpcId", "", "invocationLoggingEnabled", true,
+                "AI_MODEL", "AWS_SAGEMAKER_DOMAIN", "data-science-studio", attrs("status", "InService", "vpcId", "", "appNetworkAccessType", "PublicInternetOnly", "invocationLoggingEnabled", true,
                         "tags", tags("data-platform", "production", "medium")));
         ArtifactObservation mlDomain = artifact("arn:aws:sagemaker:" + AWS_REGION + ":" + AWS_ACCOUNT + ":domain/d-mlplatfm2",
-                "AI_MODEL", "AWS_SAGEMAKER_DOMAIN", "ml-platform-studio", attrs("status", "InService", "vpcId", "vpc-0a7f3c91e2b4d5f60", "invocationLoggingEnabled", true,
+                "AI_MODEL", "AWS_SAGEMAKER_DOMAIN", "ml-platform-studio", attrs("status", "InService", "vpcId", "vpc-0a7f3c91e2b4d5f60", "appNetworkAccessType", "VpcOnly", "invocationLoggingEnabled", true,
                         "tags", tags("data-platform", "production", "high")));
         scopes.add(new Scope("SAGEMAKER_DOMAINS", List.of(dsDomain, mlDomain), List.of()));
 

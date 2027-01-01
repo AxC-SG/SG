@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"The store accepts unencrypted connections","facts":{"data.store_encrypted_transport_enforced":false},"expect":"FAIL"},
+    {"name":"The store refuses unencrypted connections","facts":{"data.store_encrypted_transport_enforced":true},"expect":"PASS"},
+    {"name":"The connection settings were not read","facts":{},"expect":"NO_DECISION"}
+  ]
+}

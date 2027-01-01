@@ -1,0 +1,8 @@
+{
+  "cases": [
+    {"name":"The role can use an administrator role","facts":{"identity.ai_runtime_role":true,"identity.unapproved_privileged_role_access":true},"expect":"FAIL"},
+    {"name":"The role cannot use a more powerful role","facts":{"identity.ai_runtime_role":true,"identity.unapproved_privileged_role_access":false},"expect":"PASS"},
+    {"name":"An identity that no AI resource runs as","facts":{"identity.unapproved_privileged_role_access":true},"expect":"NOT_APPLICABLE"},
+    {"name":"The policies of the role were not read","facts":{"identity.ai_runtime_role":true},"expect":"NO_DECISION"}
+  ]
+}

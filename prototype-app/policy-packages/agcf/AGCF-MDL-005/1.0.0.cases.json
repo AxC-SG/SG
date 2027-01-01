@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name":"AWS manages the storage key","facts":{"model.sagemaker_storage_customer_managed_key":false},"expect":"FAIL"},
+    {"name":"The customer manages the storage key","facts":{"model.sagemaker_storage_customer_managed_key":true},"expect":"PASS"},
+    {"name":"The key was not read, or the storage cannot take one","facts":{},"expect":"NO_DECISION"}
+  ]
+}

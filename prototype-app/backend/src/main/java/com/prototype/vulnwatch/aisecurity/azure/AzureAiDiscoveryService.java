@@ -52,6 +52,10 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
             "AZURE_SEARCH_KNOWLEDGE_BASES",
             "AZURE_SEARCH_KNOWLEDGE_SOURCES");
 
+    /** Search data source types that are databases, and the Azure provider a private link to one names. */
+    private static final Map<String, String> SEARCH_DATABASE_PROVIDERS = Map.of(
+            "azuresql", "microsoft.sql", "cosmosdb", "microsoft.documentdb", "mysql", "microsoft.dbformysql");
+
     private static final List<String> AI_RESOURCE_FAMILIES = List.of("AZURE_AI_ACCOUNTS", "AZURE_FOUNDRY_PROJECTS",
             "AZURE_ML_WORKSPACES", "AZURE_SEARCH_SERVICES", "AZURE_BOT_SERVICES");
 
@@ -650,6 +654,48 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
         return false;
     }
 
+    /**
+     * True when an enabled indexer reads a kind of database the service has no approved shared private link to. Null when
+     * the data sources, indexers or links behind the answer were not read. Azure hides which server a data source uses,
+     * so links are compared by kind. Storage is left out: in the service's own region it needs no link.
+     */
+    static Boolean databaseWithoutPrivateLink(AzureResource service, AzureAiManagementClient.DiscoverySnapshot snapshot) {
+        if (!wasRead(service)) return null;
+        boolean unknown = snapshot.failures().containsKey("AZURE_SEARCH_DATA_SOURCES")
+                || snapshot.failures().containsKey("AZURE_SEARCH_INDEXERS");
+        Set<String> indexed = new LinkedHashSet<>();
+        for (AzureResource indexer : snapshot.resources().getOrDefault("AZURE_SEARCH_INDEXERS", List.of())) {
+            String source = text(indexer.properties().path("dataSourceName"));
+            if (service.id().equalsIgnoreCase(indexer.parentId()) && source != null
+                    && !indexer.properties().path("disabled").asBoolean(false)) indexed.add(source.toLowerCase(Locale.ROOT));
+        }
+        for (AzureResource source : snapshot.resources().getOrDefault("AZURE_SEARCH_DATA_SOURCES", List.of())) {
+            if (!service.id().equalsIgnoreCase(source.parentId()) || source.name() == null
+                    || !indexed.contains(source.name().toLowerCase(Locale.ROOT))) continue;
+            String type = text(source.properties().path("type"));
+            String provider = type == null ? null : SEARCH_DATABASE_PROVIDERS.get(type.toLowerCase(Locale.ROOT));
+            if (type != null && provider == null) continue;
+            Boolean linked = provider == null ? null : approvedLinkTo(service.properties(), provider);
+            if (Boolean.FALSE.equals(linked)) return true;
+            unknown |= linked == null;
+        }
+        return unknown ? null : Boolean.FALSE;
+    }
+
+    /** Whether an approved shared private link goes to a resource of this provider; null when that cannot be told. */
+    private static Boolean approvedLinkTo(JsonNode properties, String provider) {
+        JsonNode links = properties.path("sharedPrivateLinkResources");
+        if (!links.isArray()) return null;
+        boolean unknown = false;
+        for (JsonNode link : links) {
+            if (!"Approved".equalsIgnoreCase(link.path("properties").path("status").asText())) continue;
+            String target = text(link.path("properties").path("privateLinkResourceId"));
+            if (target == null) unknown = true;
+            else if (target.toLowerCase(Locale.ROOT).contains("/providers/" + provider + "/")) return true;
+        }
+        return unknown ? null : Boolean.FALSE;
+    }
+
     /** A workspace's managed network isolation mode, or null when the workspace did not return one. */
     static String isolationMode(JsonNode properties) {
         return text(properties.path("managedNetwork").path("isolationMode"));
@@ -905,6 +951,8 @@ public class AzureAiDiscoveryService implements AiSecurityDiscoveryProvider {
             values.put("searchLocalAuthEnabled", wasRead(resource) ? !disableLocalAuth : null);
             values.put("encryptionCustomerManagedKey", wasRead(resource) ? searchCustomerManagedKey(resource.properties()) : null);
             values.put("outboundSharedPrivateLinkConfigured", wasRead(resource) ? sharedPrivateLink(resource.properties()) : null);
+            values.put("searchDatabaseWithoutPrivateLink",
+                    searchDataPlaneEnabled ? databaseWithoutPrivateLink(resource, snapshot) : null);
         }
         if ("AZURE_BOT_SERVICES".equals(family)) {
             String appType = text(resource.properties().path("msaAppType"));

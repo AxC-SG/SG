@@ -88,10 +88,12 @@ class AwsSageMakerCollectionTest {
                 .domains(software.amazon.awssdk.services.sagemaker.model.DomainDetails.builder().domainId("d-1").build()).build());
         when(client.describeDomain(any(software.amazon.awssdk.services.sagemaker.model.DescribeDomainRequest.class))).thenReturn(
                 software.amazon.awssdk.services.sagemaker.model.DescribeDomainResponse.builder().domainId("d-1")
-                        .domainArn(domain).domainName("d").authMode("IAM").build());
+                        .domainArn(domain).domainName("d").authMode("IAM")
+                        .vpcId("vpc-1").appNetworkAccessType("PublicInternetOnly").build());
         Map<String, ScopePayload> scopes = collect();
         assertEquals(true, artifact(scopes, "SAGEMAKER_COMPUTE", NOTEBOOK).attributes().get("sagemakerStorageCustomerManagedKey"));
         assertEquals(false, artifact(scopes, "SAGEMAKER_DOMAINS", domain).attributes().get("sagemakerStorageCustomerManagedKey"));
+        assertEquals("PublicInternetOnly", artifact(scopes, "SAGEMAKER_DOMAINS", domain).attributes().get("appNetworkAccessType"));
 
         // Endpoint configurations: serverless variants and instance types with local NVMe storage cannot take a key.
         assertEquals(true, AwsBedrockDiscoveryService.endpointStorageCustomerManagedKey("arn:aws:kms:k", List.of("ml.m5.large")));
