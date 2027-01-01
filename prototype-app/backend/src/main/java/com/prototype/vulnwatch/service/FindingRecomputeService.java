@@ -190,6 +190,22 @@ public class FindingRecomputeService {
         });
     }
 
+    /** The CVEs whose totals depend on these components, in a stable order so the caller can refresh them in parts. */
+    public List<UUID> findLifecycleVulnerabilityIds(UUID tenantId, Collection<UUID> componentIds) {
+        List<UUID> scopedComponentIds = normalizeIds(componentIds);
+        if (tenantId == null || scopedComponentIds.isEmpty()) {
+            return List.of();
+        }
+        return tenantWorkRunner.runScoped(tenantId, () -> componentVulnerabilityStateRepository
+                .findDistinctVulnerabilityIdsByTenantIdAndComponentIds(tenantId, scopedComponentIds)
+                .stream().sorted().toList());
+    }
+
+    /** Recalculates the totals of these CVEs from current state, so repeating it is harmless. */
+    public int refreshLifecycleTotals(UUID tenantId, Collection<UUID> vulnerabilityIds) {
+        return orgCveRecordService.refreshForTenantAndVulnerabilities(tenantId, vulnerabilityIds);
+    }
+
     @Transactional(readOnly = true)
     public NotApplicableProjection projectNotApplicableByCorrelation(Tenant tenant) {
         return findingCorrelationProjectionService.projectNotApplicableByCorrelation(tenant);

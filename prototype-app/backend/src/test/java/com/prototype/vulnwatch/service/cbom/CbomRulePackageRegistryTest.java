@@ -18,8 +18,8 @@ class CbomRulePackageRegistryTest {
     @Test
     void packagedBaselineIsPackageTwoWithItsIdentityTableAndSeverityMatrix() {
         var production = new CbomRulePackageRegistry(MAPPER, "classpath:cbom-rules/index.json");
-        assertThat(production.all()).extracting(CbomRulePackageRegistry.RulePackage::version).containsExactly("2.0.0", "2.1.0", "2.2.0", "2.3.0");
-        assertThat(production.live("scoutgrid-baseline").version()).isEqualTo("2.3.0");
+        assertThat(production.all()).extracting(CbomRulePackageRegistry.RulePackage::version).containsExactly("2.0.0", "2.1.0", "2.2.0", "2.3.0", "2.4.0");
+        assertThat(production.live("scoutgrid-baseline").version()).isEqualTo("2.4.0");
         var baseline = production.find("scoutgrid-baseline", "2.2.0").orElseThrow();
         assertThat(baseline.rules()).isEqualTo(production.find("scoutgrid-baseline", "2.0.0").orElseThrow().rules());
         assertThat(baseline.evaluatorMajor()).isEqualTo(2);
@@ -69,6 +69,19 @@ class CbomRulePackageRegistryTest {
         var changed = new CbomPqcEligibility("NIST-IR-8547", Map.of("NIST-IR-8547", new CbomPqcEligibility.Profile(nist.id(), nist.name(),
                 nist.authority(), nist.accepted().subList(1, nist.accepted().size()), nist.reasons())));
         assertThat(digest(current, changed, "2.1")).isNotEqualTo(current.digest());
+    }
+
+    @Test
+    void versionTwoFourAddsOneRuleAndChangesNothingElse() {
+        var production = new CbomRulePackageRegistry(MAPPER, "classpath:cbom-rules/index.json");
+        var before = production.find("scoutgrid-baseline", "2.3.0").orElseThrow();
+        var after = production.find("scoutgrid-baseline", "2.4.0").orElseThrow();
+        assertThat(after.rules()).hasSize(13).containsAll(before.rules());
+        assertThat(after.rule("CBOM-PROFILE-NOT-ACCEPTED")).isPresent();
+        assertThat(after.severityMatrix()).isEqualTo(before.severityMatrix());
+        assertThat(after.parameters()).isEqualTo(before.parameters());
+        assertThat(after.eligibility()).isEqualTo(before.eligibility());
+        assertThat(after.identity().entries()).isEqualTo(before.identity().entries());
     }
 
     private static String digest(CbomRulePackageRegistry.RulePackage pkg, CbomPqcEligibility eligibility, String evaluator) {

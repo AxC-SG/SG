@@ -77,7 +77,7 @@ describe('BomComponentDetailPanel', () => {
     const third: BomComponentDetail = { ...second, componentId: 'comp-3', assetId: 'asset-2', assetName: 'billing',
       cves: [{ ...DETAIL.cves[0], applicabilityState: 'APPLICABLE' }, { ...second.cves[1], applicabilityState: 'UNKNOWN' }] };
     const unrelated = { ...SEED, componentId: 'unrelated', purl: 'pkg:npm/%40other/left-pad@1.0.0' };
-    vi.mocked(api.listBomComponentSummaries).mockResolvedValue([DETAIL, second, third, unrelated]);
+    vi.mocked(api.listBomComponentSummaries).mockResolvedValue([DETAIL, { ...second, packageLifecycle: { signals: ['DEPRECATED'], deprecationMessage: 'Use other' } }, third, unrelated]);
     const records = [DETAIL, second, third];
     vi.spyOn(api, 'getBomComponentDetail').mockImplementation(async id => records.find(item => item.componentId === id)!);
     vi.spyOn(api, 'getApplicationRisk').mockResolvedValue([APP, { ...APP, assetId: 'asset-2', assetName: 'billing' }]);
@@ -89,12 +89,15 @@ describe('BomComponentDetailPanel', () => {
     renderWithProviders(<BomComponentDetailPanel componentId="comp-1" seed={SEED} onClose={() => {}} />);
     const details = await screen.findByRole('region', { name: 'Component details' });
     expect(within(details).getByText('1.0.0, 2.0.0')).toBeInTheDocument();
+    expect(within(details).getByText('Deprecated')).toBeInTheDocument();
+    expect(within(details).getByText(/Deprecated by its maintainer: Use other/)).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Version filter' })).toHaveValue('');
     expect(api.getBomComponentDetail).not.toHaveBeenCalledWith('unrelated');
     fireEvent.click(screen.getByRole('button', { name: 'Applications (2)' }));
     expect(screen.getByRole('checkbox', { name: 'Select kanra-mobile 1.0.0' })).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Select kanra-mobile 2.0.0' })).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Select billing 2.0.0' })).toBeInTheDocument();
+    expect(within(screen.getByRole('checkbox', { name: 'Select kanra-mobile 2.0.0' }).closest('tr')!).getByText('Deprecated')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Vulnerabilities (2)' }));
     expect(screen.getAllByRole('link', { name: 'CVE-2026-0001' })).toHaveLength(3);
     const ruledOut = screen.getByText('NOT APPLICABLE').closest('tr')!;

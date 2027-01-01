@@ -74,7 +74,7 @@ describe('BomComponents', () => {
     expect(within(screen.getByRole('table')).queryByRole('button', { name: 'crypto-package' })).not.toBeInTheDocument();
   });
 
-  it('simplifies scorecards and applies combined correlation, BOM evidence and EOL column filters', async () => {
+  it('simplifies scorecards and applies combined correlation, BOM evidence and lifecycle column filters', async () => {
     vi.spyOn(api,'listBomComponentSummaries').mockResolvedValue([
       buildComponent({componentId:'one',packageName:'selected-package',correlationState:'NO_MATCH',bomEvidenceState:'SUPPORTED',isEol:true,eolDate:'2025-01-01'}),
       buildComponent({componentId:'two',packageName:'ruled-out-package',correlationState:'NOT_APPLICABLE',bomEvidenceState:'CONFLICTING',isEol:false,eolDate:'2028-01-01'}),
@@ -94,13 +94,64 @@ describe('BomComponents', () => {
     const evidence=await screen.findByRole('group',{name:'BOM Evidence filter options'});
     fireEvent.click(within(evidence).getByRole('checkbox',{name:'Supported'}));
     expect(screen.queryByRole('button',{name:'ruled-out-package'})).not.toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText('Filter EOL'));
-    const eol=await screen.findByRole('group',{name:'EOL filter options'});
+    fireEvent.click(screen.getByLabelText('Filter Lifecycle'));
+    const eol=await screen.findByRole('group',{name:'Lifecycle filter options'});
     fireEvent.click(within(eol).getByRole('checkbox',{name:'EOL'}));
     expect(screen.getByRole('button',{name:'selected-package'})).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button',{name:'Clear filters'}));
     expect(screen.getByRole('button',{name:'pending-package'})).toBeInTheDocument();
     expect(screen.getByRole('button',{name:'ruled-out-package'})).toBeInTheDocument();
+  });
+
+  it('labels supported, unmatched and cryptographic components by lifecycle status', async () => {
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
+      buildComponent({ componentId: 'a', packageName: 'supported-undated', eolStatus: 'SUPPORTED', eolDate: null }),
+      buildComponent({ componentId: 'b', packageName: 'supported-dated', eolStatus: 'SUPPORTED', eolDate: '2028-01-01' }),
+      buildComponent({ componentId: 'c', packageName: 'unmatched', eolStatus: 'UNKNOWN' }),
+      buildComponent({ componentId: 'd', packageName: 'mixed', version: '1.0.0', eolStatus: 'SUPPORTED' }),
+      buildComponent({ componentId: 'e', packageName: 'mixed', version: '2.0.0', eolStatus: 'UNKNOWN' }),
+      buildComponent({ componentId: 'f', packageName: 'aes-key', ecosystem: 'crypto', bomTypes: ['CBOM'], eolStatus: 'NOT_APPLICABLE' }),
+    ]);
+    renderList();
+    const row = async (name: string) => within((await screen.findByRole('button', { name })).closest('tr')!);
+    expect((await row('supported-undated')).getByText('Not EOL')).toBeInTheDocument();
+    expect((await row('supported-dated')).getByText('Not EOL')).toBeInTheDocument();
+    expect((await row('unmatched')).queryByText('Not EOL')).not.toBeInTheDocument();
+    expect((await row('mixed')).queryByText('Not EOL')).not.toBeInTheDocument();
+    expect((await row('aes-key')).getByText('Not applicable')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Filter Lifecycle'));
+    fireEvent.click(within(await screen.findByRole('group', { name: 'Lifecycle filter options' })).getByRole('checkbox', { name: 'Not applicable' }));
+    expect(screen.getByRole('button', { name: 'aes-key' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'supported-dated' })).not.toBeInTheDocument();
+  });
+
+  it('shows package signals apart from official EOL data, and filters by what the column shows', async () => {
+    const signals = (list: NonNullable<BomComponentSummaryItem['packageLifecycle']>['signals'], extra = {}) => ({ eolStatus: 'UNKNOWN' as const, packageLifecycle: { signals: list, checkedAt: '2026-12-25', ...extra } });
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
+      buildComponent({ componentId: 'a', packageName: 'ended', isEol: true, eolStatus: 'EOL', eolDate: '2024-01-01' }),
+      buildComponent({ componentId: 'b', packageName: 'mixed', version: '1.0.0', ...signals(['DEPRECATED', 'OUTDATED'], { deprecationMessage: '<b>Use other</b>', latestVersion: '2.0.0' }) }),
+      buildComponent({ componentId: 'c', packageName: 'mixed', version: '2.0.0', eolStatus: 'SUPPORTED' }),
+      buildComponent({ componentId: 'd', packageName: 'behind', ...signals(['OUTDATED'], { latestVersion: '2.0.0' }) }),
+      buildComponent({ componentId: 'e', packageName: 'looked-up', ...signals([]) }),
+    ]);
+    renderList();
+    const row = (name: string) => within(screen.getByRole('button', { name }).closest('tr')!);
+    await screen.findByRole('button', { name: 'ended' });
+    expect(row('ended').getByText('EOL')).not.toHaveClass('lifecycle-signal');
+    expect(row('ended').getByText('2024-01-01')).toBeInTheDocument();
+    const pill = row('mixed').getByText('Deprecated');
+    expect(pill).toHaveClass('lifecycle-signal');
+    for (const text of ['1.0.0: Deprecated', '<b>Use other</b>', '2.0.0: Not EOL']) expect(pill.title).toContain(text);
+    expect(row('looked-up').getByText('Unknown')).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Lifecycle' })).getByRole('button', { name: /1 EOL/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('Filter Lifecycle'));
+    const menu = within(await screen.findByRole('group', { name: 'Lifecycle filter options' }));
+    expect(menu.getAllByRole('checkbox')).toHaveLength(8);
+    fireEvent.click(menu.getByRole('checkbox', { name: 'Not EOL' }));
+    expect(row('mixed').getByText('Not EOL')).toBeInTheDocument();
+    expect(row('mixed').queryByText('Deprecated')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'behind' })).not.toBeInTheDocument();
   });
 
   it('labels completed no-match checks separately from unevaluated and inconclusive components', async () => {
@@ -117,6 +168,48 @@ describe('BomComponents', () => {
     expect(screen.getByText('Not evaluated')).toBeInTheDocument();
     expect(screen.getByText('UNKNOWN')).toBeInTheDocument();
     expect(screen.queryByText('UNCHECKED')).not.toBeInTheDocument();
+  });
+
+  it('counts and filters the Lifecycle card by the same values as the column', async () => {
+    const signal = (name: string, value: 'DEPRECATED' | 'ARCHIVED' | 'OUTDATED' | 'NO_RECENT_RELEASE', version = '1.0.0') => buildComponent({ componentId: `${name}-${version}`, packageName: name, version, eolStatus: 'UNKNOWN', packageLifecycle: { signals: [value] } });
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
+      buildComponent({ componentId: 'a', packageName: 'ended', isEol: true, eolStatus: 'EOL', packageLifecycle: { signals: ['DEPRECATED'] } }),
+      signal('old', 'DEPRECATED'), signal('old', 'DEPRECATED', '1.1.0'), signal('old', 'OUTDATED', '2.0.0'), signal('quiet', 'NO_RECENT_RELEASE'),
+    ]);
+    renderList();
+    await screen.findByRole('button', { name: 'ended' });
+    const card = within(screen.getByRole('group', { name: 'Lifecycle' }));
+    // Every row counts once, by the value it shows, so the deprecated EOL row is only in EOL.
+    expect(card.getAllByRole('button').map(button => button.textContent)).toEqual(['Lifecycle1 EOLpast end-of-life', 'Deprecated 2', 'Archived 0', 'Outdated 1', 'No recent release 1']);
+
+    fireEvent.change(screen.getByLabelText('Ecosystem filter'), { target: { value: 'npm' } });
+    const deprecated = card.getByRole('button', { name: 'Deprecated 2' });
+    fireEvent.click(deprecated);
+    expect(deprecated).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('Ecosystem filter')).toHaveValue('');
+    expect(screen.getByText(/of 1 components · 2 inventory rows/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'ended' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Filter Lifecycle'));
+    const menu = within(await screen.findByRole('group', { name: 'Lifecycle filter options' }));
+    expect(menu.getByRole('checkbox', { name: 'Deprecated' })).toBeChecked();
+    fireEvent.click(menu.getByRole('checkbox', { name: 'EOL' }));
+    expect(card.getByRole('button', { name: /1 EOL/ })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(deprecated);
+    expect(menu.getByRole('checkbox', { name: 'Deprecated' })).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'ended' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(card.queryAllByRole('button', { pressed: true })).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'quiet' })).toBeInTheDocument();
+  });
+
+  it('opens on official EOL when a link asks for it', async () => {
+    vi.spyOn(api, 'listBomComponentSummaries').mockResolvedValue([
+      buildComponent({ componentId: 'a', packageName: 'ended', isEol: true, eolStatus: 'EOL' }), buildComponent({ componentId: 'b', packageName: 'current' }),
+    ]);
+    renderWithProviders(<BomComponents applicationId="asset-1" initialFilter="eol" />);
+    expect(await screen.findByRole('button', { name: 'ended' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'current' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Lifecycle' })).getByRole('button', { name: /1 EOL/ })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('regression: a widget card click clears a stale ecosystem facet filter instead of being silently intersected with it', async () => {

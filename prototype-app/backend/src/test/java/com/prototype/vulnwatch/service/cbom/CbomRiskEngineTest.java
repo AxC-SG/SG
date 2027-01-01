@@ -19,7 +19,7 @@ class CbomRiskEngineTest {
 
     @Test
     void baselineIsPackageTwoWithItsRenamedRules() {
-        assertThat(baseline.rulePackage().version()).isEqualTo("2.3.0");
+        assertThat(baseline.rulePackage().version()).isEqualTo("2.4.0");
         assertThat(baseline.rulePackage().rules()).extracting(CbomRulePackageRegistry.Rule::id)
                 .contains("CBOM-WEAK-ALGORITHM", "CBOM-WEAK-KEY", "CBOM-PQC-TRANSITION", "CBOM-MATERIAL-EXPIRED")
                 .doesNotContain("CBOM-WEAK-ALGO", "CBOM-RSA-SMALL-KEY", "CBOM-WEAK-CRYPTO");
@@ -160,6 +160,65 @@ class CbomRiskEngineTest {
         edge.setRelationshipType(CbomRelationshipExtractor.APPLICATION_USES);
         assertThat(engine.evaluate(offered, CbomComponentGraph.of(List.of(offered), List.of(edge)), baseline).findings())
                 .extracting(CbomRiskFinding::getRuleId).containsExactly("CBOM-QUANTUM-VULNERABLE");
+    }
+
+    private static final String NOT_ACCEPTED = "CBOM-PROFILE-NOT-ACCEPTED";
+
+    private CbomRiskEngine.RuleContext under(String profile) {
+        return new CbomRiskEngine.RuleContext(null, baseline.rulePackage(), Set.of(), profile,
+                new CbomPolicyCatalog("classpath:cbom-policy/index.json").frameworks());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        // Draft versions, algorithms off the list and old hashes: no profile accepts them.
+        "Kyber768,true,true", "Dilithium3,true,true", "X-Wing,true,true", "hqc3,true,true", "frodo640aes,true,true",
+        "SHA-224,true,true", "HMAC-SHA-1,true,true", "RIPEMD-160,true,true",
+        // Accepted by NIST only, then by both.
+        "ML-KEM-768,false,true", "X25519MLKEM768,false,true", "AES-128-GCM,false,true", "SHA-256,false,true",
+        "ML-KEM-1024,false,false", "ML-DSA-87,false,false", "AES-256-GCM,false,false", "SHA-384,false,false",
+        // Too little detail to decide, a use the CBOM cannot show, or not recognised.
+        "ML-KEM,false,false", "AES,false,false", "HMAC,false,false", "SHA3-384,false,false", "Proprietary-X,false,false",
+        // Reported by rules of their own.
+        "MD5,false,false", "RSA-2048,false,false"})
+    void theSelectedProfileDecidesWhichAlgorithmsAreNotAccepted(String name, boolean nist, boolean cnsa) {
+        for (var expected : java.util.Map.of("NIST-IR-8547", nist, "CUSTOM", nist, "CNSA-2.0", cnsa).entrySet()) {
+            var ids = engine.evaluate(algorithm(name, null), under(expected.getKey())).findings().stream().map(CbomRiskFinding::getRuleId).toList();
+            if (expected.getValue()) assertThat(ids).as(name + " " + expected.getKey()).containsExactly(NOT_ACCEPTED);
+            else assertThat(ids).as(name + " " + expected.getKey()).doesNotContain(NOT_ACCEPTED);
+        }
+    }
+
+    @Test
+    void aNotAcceptedFindingExplainsItselfAndStaysTheSameUnderAnotherProfile() {
+        CbomRiskFinding nist = find(engine.evaluate(algorithm("SHA-224", null), under("NIST-IR-8547")).findings(), NOT_ACCEPTED);
+        assertThat(nist.getTitle()).isEqualTo("Algorithm not accepted by your profile");
+        assertThat(nist.getSeverity()).isEqualTo(CbomRiskSeverity.MEDIUM);
+        assertThat(nist.getRiskClass()).isEqualTo(com.prototype.vulnwatch.domain.CbomRiskClass.NOT_ACCEPTED_BY_PROFILE);
+        assertThat(nist.getDetail()).isEqualTo("SHA-224 is not accepted by the NIST profile: NIST disallows symmetric cryptography of 112-bit strength after 2030.");
+        CbomRiskFinding cnsa = find(engine.evaluate(algorithm("SHA-224", null), under("CNSA-2.0")).findings(), NOT_ACCEPTED);
+        assertThat(cnsa.getDetail()).contains("CNSA 2.0 profile");
+        assertThat(cnsa.getFindingFingerprint()).isEqualTo(nist.getFindingFingerprint());
+        assertThat(engine.evaluate(algorithm("AES", 64), under("CNSA-2.0")).findings()).extracting(CbomRiskFinding::getRuleId)
+                .as("a short key has its own rule").containsExactly("CBOM-WEAK-KEY");
+    }
+
+    @Test
+    void offeredAlgorithmsHybridHalvesAndOlderPackagesRaiseNoNotAcceptedFinding() {
+        CbomComponent kyber = algorithm("Kyber768", null), hybrid = algorithm("X25519MLKEM768", null);
+        for (CbomComponent c : List.of(kyber, hybrid)) org.springframework.test.util.ReflectionTestUtils.setField(c, "id", java.util.UUID.randomUUID());
+        var offered = new com.prototype.vulnwatch.domain.CbomRelationship();
+        offered.setSourceType("ASSET");
+        offered.setSourceId(java.util.UUID.randomUUID());
+        offered.setTargetType("COMPONENT");
+        offered.setTargetId(kyber.getId());
+        offered.setRelationshipType(CbomRelationshipExtractor.LIBRARY_CAPABILITY);
+        assertThat(engine.evaluate(kyber, CbomComponentGraph.of(List.of(kyber), List.of(offered)), under("NIST-IR-8547")).findings()).isEmpty();
+        var half = new CbomComponentGraph(List.of(hybrid, kyber), java.util.Map.of(hybrid.getId(),
+                List.of(new CbomComponentGraph.Edge(kyber.getId(), CbomRelationshipExtractor.HYBRID_PART))));
+        assertThat(engine.evaluate(kyber, half, under("NIST-IR-8547")).findings()).isEmpty();
+        var older = new CbomRulePackageRegistry(new ObjectMapper(), "classpath:cbom-rules/index.json").find("scoutgrid-baseline", "2.3.0").orElseThrow();
+        assertThat(engine.evaluate(kyber, new CbomRiskEngine.RuleContext(null, older, Set.of(), "NIST-IR-8547", null)).findings()).isEmpty();
     }
 
     @Test

@@ -14,10 +14,12 @@ public final class CbomGovernanceDtos {
     /**
      * A rule in the effective package; condition and recommendation carry this workspace's thresholds. {@code enabled} is
      * the workspace's own switch; a {@code paused} rule does not run for anyone until the platform resumes it.
+     * {@code frameworks} says what a match means for each supported framework.
      */
     public record PackageRule(String id, int version, String mode, String title, String severity, String category,
                               String condition, String recommendation, long openFindings, boolean enabled,
-                              boolean paused) {}
+                              boolean paused,
+                              List<com.prototype.vulnwatch.service.cbom.CbomFrameworkResults.RuleFramework> frameworks) {}
     /** A released version and what it changed; the newest one runs for every workspace. */
     public record PackageVersion(String version, java.time.Instant releasedAt, String releaseNotes) {}
     public record SelectionHistory(UUID id, String action, String fromVersion, String toVersion,

@@ -4,11 +4,12 @@ import { api, type BomComponentSummaryItem } from '../../api/client';
 import { AsyncSection } from '../../components/AsyncSection';
 import { BreakdownBars, type BreakdownRow } from './BreakdownBars';
 import { ecosystemOf } from './componentIdentity';
+import { FrameworkCoverageCard } from './FrameworkCoverage';
 import { buildReportCards, type ReportGroup } from './cryptoReportModel';
 
-/** The list a report row opens: applications by readiness or library coverage, or components by one filter. */
+/** The list a report row opens: applications by readiness, library coverage or framework alignment, or components by one filter. */
 export type BomReportTarget =
-  | { kind: 'applications'; filter: 'readiness' | 'library'; key: string }
+  | { kind: 'applications'; filter: 'readiness' | 'library' | 'framework'; key: string }
   | { kind: 'license' | 'ecosystem' | 'bomType'; key: string }
   | { kind: 'report'; label: string; componentIds: string[] };
 
@@ -72,9 +73,12 @@ export function BomReports({ items, applicationId, onOpen }: {
     </div></div>
     {GROUPS.map(group => {
       const members = cards.filter(card => card.group === group.id);
-      return members.length > 0 && <div key={group.id} role="group" aria-label={group.title}>
+      // Alignment is decided for a whole application, so like readiness it is left out inside one.
+      const frameworks = group.id === 'risk' && !singleApplication;
+      return (members.length > 0 || frameworks) && <div key={group.id} role="group" aria-label={group.title}>
         <h4 className="bom-reports-group">{group.title}</h4>
         <div className="bom-reports-grid">
+          {frameworks && <FrameworkCoverageCard onOpen={key => onOpen({ kind: 'applications', filter: 'framework', key })} />}
           {members.map(card => <section className="panel" key={card.id} aria-label={card.title}>
             <div className="panel-header"><div><h5>{card.title}</h5><span className="panel-caption">{card.caption}</span></div></div>
             <BreakdownBars rows={card.rows} total={card.total} unit={card.unit} labelPrefix={`${card.title}, `} emptyText={card.emptyText}

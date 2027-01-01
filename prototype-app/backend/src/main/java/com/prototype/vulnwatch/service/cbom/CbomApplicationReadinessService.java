@@ -93,6 +93,10 @@ public class CbomApplicationReadinessService {
             cbomLibraries = cbomLibraries == null ? List.of() : List.copyOf(cbomLibraries);
             unassessedSbomLibraries = unassessedSbomLibraries == null ? List.of() : List.copyOf(unassessedSbomLibraries);
         }
+        Evidence with(AlgorithmReview review) {
+            return new Evidence(sourceBomIds, newestCbomAt, counts, sensitiveMaterial, dataSecrecyYears, sbomLibraries, cbomLibraryKeys,
+                    nextDeadline, cbomLibraries, unassessedSbomLibraries, capabilityOnlyAssets, notUsed, preStandardAssets, unknownNames, review);
+        }
         public Evidence(List<UUID> sourceBomIds, Instant newestCbomAt,
                         Map<CbomCryptoFunctionClass, Map<CbomQuantumClass, Integer>> counts,
                         boolean sensitiveMaterial, Integer dataSecrecyYears,
@@ -267,6 +271,25 @@ public class CbomApplicationReadinessService {
         Readiness readiness = decide(evidence, selection.effective(), selection.maxEvidenceAgeDays(), Instant.now());
         write(tenant, assetId, evidence, readiness, selection, used);
         return readiness;
+    }
+
+    /**
+     * The readiness one application would have under each profile, from the same evidence and decision as its stored
+     * result. Reads only: nothing is saved and the tenant's own profile is not changed.
+     */
+    Map<String, Readiness> assess(Tenant tenant, UUID assetId, List<PqcPolicyProfileService.Profile> against, int maxEvidenceAgeDays,
+                                  List<CryptoLibraryCatalogService.Entry> catalog, List<CryptoLibraryCatalogService.Override> overrides) {
+        Map<String, Readiness> results = new LinkedHashMap<>();
+        Evidence evidence = null;
+        for (PqcPolicyProfileService.Profile profile : against) {
+            if (evidence == null) evidence = gather(tenant, assetId, catalog, overrides, profile.id());
+            else if (!evidence.sourceBomIds().isEmpty()) {
+                // Only the algorithm review depends on the profile.
+                evidence = evidence.with(reviewAlgorithms(tenant, evidence.sourceBomIds().toArray(new UUID[0]), profile.id()));
+            }
+            results.put(profile.id(), decide(evidence, profile, maxEvidenceAgeDays, Instant.now()));
+        }
+        return results;
     }
 
     Evidence gather(Tenant tenant, UUID assetId, List<CryptoLibraryCatalogService.Entry> catalog,

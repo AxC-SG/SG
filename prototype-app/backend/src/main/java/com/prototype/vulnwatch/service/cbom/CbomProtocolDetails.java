@@ -96,6 +96,41 @@ final class CbomProtocolDetails {
         return weak;
     }
 
+    /** The ciphers and hashes a protocol allows: those its TLS suites spell and its IKEv2 encryption, PRF and integrity transforms. */
+    static List<CbomComponent> symmetricOptions(CbomComponent protocol) {
+        Map<String, CbomComponent> options = new java.util.LinkedHashMap<>();
+        for (String suite : CbomQuantumClassifier.cipherSuiteNames(protocol.getCipherSuites())) {
+            String upper = suite.toUpperCase(Locale.ROOT).replace('-', '_');
+            List<String> tokens = List.of(upper.split("_"));
+            int aes = tokens.indexOf("AES");
+            if (aes >= 0 && aes + 1 < tokens.size() && tokens.get(aes + 1).matches("128|192|256")) add(options, "AES-" + tokens.get(aes + 1), null);
+            else tokens.stream().filter(token -> token.matches("AES(128|192|256)")).findFirst()
+                    .ifPresent(token -> add(options, "AES-" + token.substring(3), null));
+            for (String cipher : List.of("CHACHA20", "CAMELLIA", "ARIA", "SEED", "SM4")) if (tokens.contains(cipher)) add(options, cipher, null);
+            String last = tokens.get(tokens.size() - 1);
+            if (last.equals("SHA")) add(options, "HMAC-SHA-1", null);
+            else if (last.matches("SHA(256|384|512)")) add(options, "HMAC-" + last, null);
+        }
+        JsonNode transforms = read(protocol.getIkev2TransformTypes());
+        for (JsonNode method : transforms.path("encr")) {
+            String name = method.path("name").asText("").trim();
+            if (!name.isEmpty()) add(options, name.replaceFirst("(?i)^ENCR_", ""), method.path("keyLength").isInt() ? method.path("keyLength").asInt() : null);
+        }
+        for (String kind : List.of("prf", "integ")) for (JsonNode method : transforms.path(kind)) {
+            String name = method.path("name").asText("").trim();
+            if (!name.isEmpty() && !name.equalsIgnoreCase("NONE")) {
+                add(options, name.replaceFirst("(?i)^(PRF|AUTH)_", "").replaceFirst("(?i)SHA2_", "SHA"), null);
+            }
+        }
+        return List.copyOf(options.values());
+    }
+
+    private static void add(Map<String, CbomComponent> options, String name, Integer keySize) {
+        CbomComponent option = algorithm(name, null);
+        option.setKeySize(keySize);
+        options.putIfAbsent(name + "|" + keySize, option);
+    }
+
     /**
      * The TLS and IKE names that spell a digest before or after the signature algorithm, reduced to what the identity
      * table resolves. A SHA-1 or MD5 digest stays in the name, because it makes the signature weak.

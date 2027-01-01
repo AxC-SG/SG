@@ -323,6 +323,18 @@ export type CbomAssessment = {
   validationIssues: Array<{ id: string; code: string; severity: string; jsonPointer: string | null; message: string }>;
   claimAssurances: Array<{ id: string; componentId: string | null; claimPath: string; assuranceLevel: string; evidenceState: string; explanation: string }>;
 };
+export type FrameworkRuleResult = 'ACCEPTED' | 'NOT_ACCEPTED' | 'CONDITIONAL' | 'UNKNOWN' | 'NOT_COVERED';
+export type RuleFrameworkResult = { frameworkId: string; name: string; title: string; result: FrameworkRuleResult; reason?: string | null };
+export type FrameworkAlignment = 'ALIGNED' | 'NOT_ALIGNED' | 'UNKNOWN';
+/** alignedPercent is the share of decided applications, null when none is decided; evidencePercent is the share that could be decided. */
+export type CbomFrameworkCoverage = {
+  generatedAt: string; resultsVersion: number; rulePackageVersion: string;
+  frameworks: Array<{
+    id: string; name: string; title: string; source: string; citationUrl?: string | null; total: number; aligned: number; notAligned: number; unknown: number;
+    alignedPercent?: number | null; evidencePercent: number;
+    applications: Array<{ id: string; name: string; result: FrameworkAlignment; reasons: string[] }>;
+  }>;
+};
 export type CbomRuleConfiguration = {
   packageId: string; parameters: Record<string, number>; version: number; updatedBy: string;
   /** The live rule package, the same for every workspace. */
@@ -341,6 +353,8 @@ export type CbomRuleConfiguration = {
     enabled: boolean;
     /** True while the platform paused the rule for every workspace. */
     paused: boolean;
+    /** What each supported framework says about what this rule finds; absent from an older backend. */
+    frameworks?: RuleFrameworkResult[];
   }>;
   /** Rules this workspace switched off. */
   disabledRuleIds: string[];
@@ -518,6 +532,22 @@ export type BomComponentSummaryItem = {
   assetName: string;
   bomTypes: string[];
   isEol: boolean;
+  /** SUPPORTED: the version is in a tracked release that has not ended, even without an announced end date. */
+  eolStatus?: 'EOL' | 'SUPPORTED' | 'UNKNOWN' | 'NOT_APPLICABLE';
+  /** The endoflife.date release cycle behind eolStatus. */
+  eolSource?: { product: string; cycle: string | null; checkedAt: string | null };
+  /** Signals from public package metadata, most serious first. Never an EOL statement. Absent when nothing is stored. */
+  packageLifecycle?: {
+    signals: ('DEPRECATED' | 'ARCHIVED' | 'NO_RECENT_RELEASE' | 'OUTDATED')[];
+    deprecationMessage?: string;
+    repository?: string;
+    repositoryCheckedAt?: string;
+    latestVersion?: string;
+    latestReleaseDate?: string;
+    checkedAt?: string;
+    /** This component's source is not confirmed; the data is that of the public package with the same name and version. */
+    matchedByVersion?: boolean;
+  };
   expiredCertificate?: boolean;
   eolDate: string | null;
   criticalCveCount: number;
@@ -3096,6 +3126,7 @@ export const api = {
   getCbomTrends: (days = 90) =>
     request<CbomTrends>(`/bom/cbom/trends?days=${days}`),
   getCryptoInventoryReports: (applicationId?: string) => request<CryptoInventoryReport>(`/bom/cbom/inventory-reports${applicationId ? `?applicationId=${encodeURIComponent(applicationId)}` : ''}`),
+  getCbomFrameworkCoverage: () => request<CbomFrameworkCoverage>('/bom/cbom/framework-coverage'),
   listCbomInventory: (filters: CbomInventoryFilters, page = 0, size = 50) => {
     const params = new URLSearchParams({ page: String(page), size: String(size) });
     Object.entries(filters).forEach(([key, value]) => { if (value) params.set(key, value); });

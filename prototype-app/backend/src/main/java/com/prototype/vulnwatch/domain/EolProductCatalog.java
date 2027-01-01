@@ -20,6 +20,9 @@ import java.time.Instant;
 )
 public class EolProductCatalog {
 
+    /** Marks Last-Modified values stored together with releases of the current parser. */
+    public static final String RELEASE_FORMAT = "v2|";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -43,7 +46,7 @@ public class EolProductCatalog {
     private String displayName;
 
     @Column(name = "aliases", columnDefinition = "text")
-    private String aliases; // comma-separated, lower-cased alias strings
+    private String aliases; // comma-separated aliases, plus package URL and CPE identifiers (pkg:..., cpe:...)
 
     @Column(name = "last_modified", length = 50)
     private String lastModified; // Last-Modified header value from API for conditional fetch
@@ -121,9 +124,22 @@ public class EolProductCatalog {
         if (aliases == null || aliases.isBlank()) {
             return java.util.List.of();
         }
-        return java.util.Arrays.asList(aliases.split(","));
+        return java.util.Arrays.stream(aliases.split(",")).filter(value -> !isIdentifier(value)).toList();
     }
 
+    /** Package URLs and CPEs that endoflife.date publishes for this product. */
+    public java.util.List<String> getIdentifiersList() {
+        if (aliases == null || aliases.isBlank()) {
+            return java.util.List.of();
+        }
+        return java.util.Arrays.stream(aliases.split(",")).filter(EolProductCatalog::isIdentifier).toList();
+    }
+
+    private static boolean isIdentifier(String value) {
+        return value.startsWith("pkg:") || value.startsWith("cpe:");
+    }
+
+    /** Accepts aliases and identifiers together. */
     public void setAliasesList(java.util.List<String> aliasList) {
         this.aliases = (aliasList == null || aliasList.isEmpty())
                 ? null
@@ -132,6 +148,16 @@ public class EolProductCatalog {
 
     public String getLastModified() {
         return lastModified;
+    }
+
+    /**
+     * The Last-Modified value usable for a conditional fetch, or null when the stored releases were read by an older
+     * parser and must be fetched in full once.
+     */
+    public String getConditionalLastModified() {
+        return lastModified != null && lastModified.startsWith(RELEASE_FORMAT)
+                ? lastModified.substring(RELEASE_FORMAT.length())
+                : null;
     }
 
     public void setLastModified(String lastModified) {

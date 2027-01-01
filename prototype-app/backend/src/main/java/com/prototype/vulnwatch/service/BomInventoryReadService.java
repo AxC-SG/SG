@@ -78,6 +78,8 @@ public class BomInventoryReadService {
 
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.jdbc.core.JdbcTemplate evaluationJdbc;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.prototype.vulnwatch.packageintel.TenantPackageIntelligenceService packageIntelligence;
     /** Share of the crypto risk score that counts towards the application risk score (0 to 1); the crypto score itself is always reported separately. */
     @org.springframework.beans.factory.annotation.Value("${app.cbom.crypto-risk-weight:0.5}")
     private double cryptoRiskWeight = 0.5;
@@ -499,6 +501,8 @@ public class BomInventoryReadService {
         }
 
         Map<UUID, List<String>> dependencyKeys = directDependencyKeys(tenant);
+        Map<UUID, com.prototype.vulnwatch.dto.PackageLifecycle> packageLifecycles =
+                packageIntelligence == null ? Map.of() : packageIntelligence.lifecycles(tenant);
         List<BomComponentSummaryResponse> summaries = new ArrayList<>();
         inventoryComponents.forEach(c -> {
             List<ComponentVulnerabilityState> states = statesByComponent.getOrDefault(c.getId(), List.of());
@@ -538,7 +542,7 @@ public class BomInventoryReadService {
                     c.getAsset().getName(),
                     bomTypes,
                     Boolean.TRUE.equals(c.getIsEol()),
-                    c.getEolSupportEndDate() != null ? c.getEolSupportEndDate().toString() : null,
+                    c.getEolDate() != null ? c.getEolDate().toString() : null,
                     critical, high, medium, low, applicable.size(),
                     correlationState,
                     toApplicationRiskLevel(score),
@@ -546,7 +550,12 @@ public class BomInventoryReadService {
                     criticalFindingCount,
                     highFindingCount,
                     c.getBomEvidenceState() == null ? null : c.getBomEvidenceState().name(),
-                    dependencyKeys.getOrDefault(c.getId(), List.of())
+                    dependencyKeys.getOrDefault(c.getId(), List.of()),
+                    false,
+                    null,
+                    eolStatus(c),
+                    eolSource(c),
+                    packageLifecycles.get(c.getId())
             ));
         });
 
@@ -673,7 +682,10 @@ public class BomInventoryReadService {
                     null,
                     List.of(),
                     com.prototype.vulnwatch.service.cbom.CbomCertificateLifecycle.isExpired(asset, certificateDate),
-                    relationships.getOrDefault(asset.getId(), List.of())
+                    relationships.getOrDefault(asset.getId(), List.of()),
+                    "NOT_APPLICABLE",
+                    null,
+                    null
             ));
         }
     }
@@ -1218,6 +1230,21 @@ public class BomInventoryReadService {
                 .map(com.prototype.vulnwatch.domain.BomComponentContribution::getInventoryComponentId).collect(Collectors.toSet());
         // Withdrawn source evidence is retained as history and does not assert absence.
         return components.stream().filter(c -> !tracked.contains(c.getId()) || supported.contains(c.getId())).toList();
+    }
+
+    /** Supported means the version is in a tracked release that has not ended, with or without an announced end date. */
+    static String eolStatus(InventoryComponent component) {
+        if (Boolean.TRUE.equals(component.getIsEol())) {
+            return "EOL";
+        }
+        return Boolean.FALSE.equals(component.getIsEol()) && component.getEolSlug() != null && component.getEolCycle() != null
+                ? "SUPPORTED" : "UNKNOWN";
+    }
+
+    private static BomComponentSummaryResponse.EolSource eolSource(InventoryComponent component) {
+        return "UNKNOWN".equals(eolStatus(component)) || component.getEolSlug() == null ? null
+                : new BomComponentSummaryResponse.EolSource(component.getEolSlug(), component.getEolCycle(),
+                        component.getEolCheckedAt() == null ? null : component.getEolCheckedAt().toString());
     }
 
     private double computeApplicationRiskScore(int critical, int high, int medium, int low) {

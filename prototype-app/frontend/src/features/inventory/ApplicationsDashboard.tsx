@@ -1,11 +1,12 @@
 import React from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { api, type ApplicationRiskSummary } from '../../api/client';
+import { api, type ApplicationRiskSummary, type FrameworkAlignment } from '../../api/client';
 import { AsyncSection } from '../../components/AsyncSection';
 import { timeAgo } from '../../lib/time';
 import { ApplicationDetailPanel } from './ApplicationDetailPanel';
 import { pathForInventoryView } from '../../app/routes';
+import { FRAMEWORK_ALIGNMENTS, frameworkFilterKey, useFrameworkCoverage } from './frameworkAlignment';
 import { LIBRARY_STATUSES, libraryStatusOf } from './cryptoReportModel';
 import { HndlTag, PqcStatePill } from '../cbom/readiness/ReadinessParts';
 import { PQC_STATE_LABELS, PQC_STATE_ORDER } from '../cbom/labels';
@@ -256,6 +257,21 @@ function AppCard({ app, onSelect }: { app: ApplicationRiskSummary; onSelect: (ap
   );
 }
 
+/** Every framework's answer for one application in one cell, with the reasons together below. */
+function FrameworkResults({ results }: { results: { id: string; name: string; result: FrameworkAlignment; reasons: string[] }[] }) {
+  const explained = results.filter(entry => entry.reasons.length > 0);
+  return <>
+    {results.map(entry => <div key={entry.id}><strong>{entry.name}</strong>: {FRAMEWORK_ALIGNMENTS[entry.result].label}</div>)}
+    {explained.length > 0 && <details>
+      <summary className="panel-caption">Why</summary>
+      {explained.map(entry => <div key={entry.id}>
+        <strong>{entry.name}</strong>
+        <ul>{entry.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
+      </div>)}
+    </details>}
+  </>;
+}
+
 // ── List view (all applications) ──────────────────────────────────────────────
 
 function AllApplicationsListView({
@@ -264,6 +280,8 @@ function AllApplicationsListView({
   setReadinessFilter,
   libraryFilter,
   setLibraryFilter,
+  frameworkFilter,
+  setFrameworkFilter,
   backLabel,
   onBack,
   onClear,
@@ -274,6 +292,8 @@ function AllApplicationsListView({
   setReadinessFilter: (state: string) => void;
   libraryFilter: string;
   setLibraryFilter: (status: string) => void;
+  frameworkFilter: string;
+  setFrameworkFilter: (key: string) => void;
   backLabel: string;
   onBack: () => void;
   onClear: () => void;
@@ -287,8 +307,21 @@ function AllApplicationsListView({
   const libraryStatuses = new Map(libraryQuery.data?.applications.map(app => [app.id, libraryStatusOf(app)]));
   const libraryPending = Boolean(libraryFilter) && !libraryQuery.data;
 
+  // The Frameworks column and filter read the coverage the report counted. One column holds every framework, so adding one adds a line.
+  const frameworkQuery = useFrameworkCoverage();
+  const frameworks = frameworkQuery.data?.frameworks ?? [];
+  const framework = frameworks.find(entry => frameworkFilter.startsWith(`${entry.id}:`));
+  const frameworkResults = new Map(frameworks.map(entry => [entry.id, new Map(entry.applications.map(app => [app.id, app]))]));
+  const resultsOf = (assetId: string) => frameworks.map(entry => {
+    const answer = frameworkResults.get(entry.id)?.get(assetId);
+    return { id: entry.id, name: entry.name, result: answer?.result ?? 'UNKNOWN' as FrameworkAlignment, reasons: answer?.reasons ?? [] };
+  });
+  const frameworkPending = Boolean(frameworkFilter) && !frameworkQuery.data;
+  const pending = libraryPending || frameworkPending;
+
   const filtered = apps.filter(app => (riskFilter === 'ALL' || app.riskLevel === riskFilter)
     && (!libraryFilter || (libraryStatuses.get(app.assetId) ?? 'NOT_ASSESSED') === libraryFilter)
+    && (!frameworkFilter || frameworkFilterKey(framework?.id ?? '', frameworkResults.get(framework?.id ?? '')?.get(app.assetId)?.result ?? 'UNKNOWN') === frameworkFilter)
     && (!readinessFilter || (readinessFilter === 'NOT_ASSESSED' ? !app.pqcState : app.pqcState === readinessFilter)));
   const sorted = [...filtered].sort((a, b) => {
     if (sortBy === 'risk') return b.riskScore - a.riskScore;
@@ -310,7 +343,7 @@ function AllApplicationsListView({
         <div className="panel-header" style={{ flexWrap: 'wrap', gap: 10 }}>
           <div>
             <h3 style={{ margin: 0 }}>All Applications</h3>
-            {!libraryPending && <span className="panel-caption">{sorted.length} of {apps.length} applications</span>}
+            {!pending && <span className="panel-caption">{sorted.length} of {apps.length} applications</span>}
           </div>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
             <select aria-label="Risk score filter" className="filter-input" style={{ width: 'auto' }} value={riskFilter} onChange={event => setRiskFilter(event.target.value)}>
@@ -326,7 +359,14 @@ function AllApplicationsListView({
               <option value="">All library coverage</option>
               {Object.entries(LIBRARY_STATUSES).map(([value, status]) => <option key={value} value={value}>{status.label}</option>)}
             </select>
-            {(riskFilter !== 'ALL' || readinessFilter || libraryFilter) && <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setRiskFilter('ALL'); onClear(); }}>Clear filters</button>}
+            {(frameworks.length > 0 || frameworkFilter) && <select aria-label="Framework filter" className="filter-input" style={{ width: 'auto' }} value={frameworkFilter} onChange={event => setFrameworkFilter(event.target.value)}>
+              <option value="">All framework results</option>
+              {frameworks.map(entry => <optgroup key={entry.id} label={entry.name}>
+                {(Object.keys(FRAMEWORK_ALIGNMENTS) as FrameworkAlignment[]).map(result =>
+                  <option key={result} value={frameworkFilterKey(entry.id, result)}>{entry.name}: {FRAMEWORK_ALIGNMENTS[result].label}</option>)}
+              </optgroup>)}
+            </select>}
+            {(riskFilter !== 'ALL' || readinessFilter || libraryFilter || frameworkFilter) && <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setRiskFilter('ALL'); onClear(); }}>Clear filters</button>}
             <select className="filter-input" style={{ width: 'auto' }} value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)}>
               <option value="risk">Sort: Risk score</option>
               <option value="components">Sort: Components</option>
@@ -340,6 +380,11 @@ function AllApplicationsListView({
             ? <AsyncSection state="error" errorMessage="Library coverage could not be loaded." onRetry={() => void libraryQuery.refetch()}
                 retryLabel="Retry library coverage" retrying={libraryQuery.isFetching} />
             : <p role="status" className="panel-caption">Loading library coverage…</p>
+        ) : frameworkPending ? (
+          frameworkQuery.isError
+            ? <AsyncSection state="error" errorMessage="Framework coverage could not be loaded." onRetry={() => void frameworkQuery.refetch()}
+                retryLabel="Retry framework coverage" retrying={frameworkQuery.isFetching} />
+            : <p role="status" className="panel-caption">Loading framework coverage…</p>
         ) : sorted.length === 0 ? (
           <div className="empty-state"><p>No applications match the selected filter.</p></div>
         ) : (
@@ -353,6 +398,7 @@ function AllApplicationsListView({
                   <th>Vulnerable</th>
                   <th>Software findings</th>
                   <th>Crypto findings</th>
+                  <th>Frameworks</th>
                   <th className="application-readiness-cell">PQC readiness</th>
                   <th className="application-confidence-cell">Confidence</th>
                   <th>EOL</th>
@@ -389,6 +435,10 @@ function AllApplicationsListView({
                         : <span className="panel-caption">—</span>}
                     </td>
                     <td>{app.cryptoFindingCount ?? 0}</td>
+                    <td className="application-framework-cell">
+                      {frameworkQuery.data ? <FrameworkResults results={resultsOf(app.assetId)} />
+                        : <span className="panel-caption">{frameworkQuery.isError ? 'Not available' : 'Loading…'}</span>}
+                    </td>
                     <td className="application-readiness-cell"><PqcStatePill state={app.pqcState} /> <HndlTag exposed={app.hndlExposed} /></td>
                     <td className="application-confidence-cell">{app.pqcConfidence == null ? <span className="panel-caption">—</span> : `${app.pqcConfidence}%`}</td>
                     <td>
@@ -435,13 +485,14 @@ export function ApplicationsDashboard() {
   const [fromReports] = React.useState(Boolean((useLocation().state as { fromReports?: boolean } | null)?.fromReports));
   const readinessFilter = params.get('readiness') ?? '';
   const libraryFilter = params.get('library') ?? '';
-  const setFilters = (next: { readiness?: string; library?: string }) => setParams(current => {
+  const frameworkFilter = params.get('framework') ?? '';
+  const setFilters = (next: { readiness?: string; library?: string; framework?: string }) => setParams(current => {
     const updated = new URLSearchParams(current);
     for (const [key, value] of Object.entries(next)) if (value) updated.set(key, value); else updated.delete(key);
     return updated;
   }, { replace: true });
   const setReadinessFilter = (readiness: string) => setFilters({ readiness });
-  const [mode, setMode] = React.useState<NavMode>(readinessFilter || libraryFilter ? 'list' : 'cards');
+  const [mode, setMode] = React.useState<NavMode>(readinessFilter || libraryFilter || frameworkFilter ? 'list' : 'cards');
   const [prevMode, setPrevMode] = React.useState<NavMode>('cards');
   const [selectedApp, setSelectedApp] = React.useState<ApplicationRiskSummary | null>(null);
 
@@ -508,9 +559,11 @@ export function ApplicationsDashboard() {
         setReadinessFilter={setReadinessFilter}
         libraryFilter={libraryFilter}
         setLibraryFilter={library => setFilters({ library })}
-        onClear={() => setFilters({ readiness: '', library: '' })}
+        frameworkFilter={frameworkFilter}
+        setFrameworkFilter={next => setFilters({ framework: next })}
+        onClear={() => setFilters({ readiness: '', library: '', framework: '' })}
         backLabel={fromReports ? '← Back to BOM reports' : '← Back'}
-        onBack={() => { if (fromReports) { navigate(pathForInventoryView('bom-components')); return; } setFilters({ readiness: '', library: '' }); setMode('cards'); }}
+        onBack={() => { if (fromReports) { navigate(pathForInventoryView('bom-components')); return; } setFilters({ readiness: '', library: '', framework: '' }); setMode('cards'); }}
         onSelect={app => selectApp(app, 'list')}
       />
     );
@@ -534,7 +587,7 @@ export function ApplicationsDashboard() {
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            onClick={() => { setFilters({ readiness: '', library: '' }); setMode('list'); }}
+            onClick={() => { setFilters({ readiness: '', library: '', framework: '' }); setMode('list'); }}
           >
             View all ({apps.length})
           </button>

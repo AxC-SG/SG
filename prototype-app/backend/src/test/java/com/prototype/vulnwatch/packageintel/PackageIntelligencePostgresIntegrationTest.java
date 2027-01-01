@@ -26,6 +26,7 @@ class PackageIntelligencePostgresIntegrationTest {
     @Autowired BomIngestionOrchestrator ingestion;
     @Autowired TenantPackageIntelligenceService service;
     @Autowired PackagePlatformStore platform;
+    @Autowired BomInventoryReadService inventory;
     @Autowired PackageRefreshService refreshes;
     @Autowired PackageAdvisoryStagingService advisoryStaging;
     @Autowired SoftwareIdentityReadService softwareRead;
@@ -82,6 +83,95 @@ class PackageIntelligencePostgresIntegrationTest {
         assertFalse(service.hasDemand(tenant,workItem.packageId()));
         assertEquals("UNSUPPORTED",service.component(tenant,component,false).state());
         assertThrows(org.springframework.web.server.ResponseStatusException.class,()->service.policy(tenant,allowed,"stale writer"));
+    }
+    @Test void listReturnsStoredLifecycleSignalsOnlyWhileTheLookupIsPermitted() throws Exception {
+        Tenant tenant=TenantContext.runAsPlatform(()->{
+            var created=tenants.createTenant("Lifecycle tenant","lifecycle-"+UUID.randomUUID().toString().substring(0,8),"ENTERPRISE",null);
+            provisioning.provisionNewTenant(created);return created;
+        });
+        UUID archived=component(tenant,"lifecycle-archived","1.0.0"),moved=component(tenant,"lifecycle-moved","1.0.0"),pending=component(tenant,"lifecycle-pending","1.0.0");
+        var policy=service.policy(tenant,new TenantPackageIntelligenceService.Policy(true,List.of("pkg:npm/lifecycle-archived@","pkg:npm/lifecycle-moved@","pkg:npm/lifecycle-pending@"),service.policy(tenant).revision()),"test");
+        platform.settings(true,false,"test");
+        jdbc.update("insert into platform.package_project_evidence(project_key,payload,checked_at) values('github.com/fixture/old',?::jsonb,now())",
+            "{\"scorecard\":{\"date\":\"2026-08-24T00:00:00Z\",\"checks\":[{\"name\":\"Maintained\",\"score\":0,\"reason\":\"project is archived\"}]}}");
+        for(UUID id:List.of(archived,moved,pending)) service.component(tenant,id,true);
+        for(var entry:Map.of("lifecycle-archived","old","lifecycle-moved","new").entrySet()) {
+            UUID packageId=jdbc.queryForObject("select id from platform.package_identities where name=?",UUID.class,entry.getKey()),snapshot=UUID.randomUUID();
+            jdbc.update("insert into platform.package_evidence_snapshots(id,package_id,digest,payload) values(?,?,?,?::jsonb)",snapshot,packageId,snapshot.toString(),"""
+                {"version":{"publishedAt":"2019-01-01T00:00:00Z","isDeprecated":true,"deprecatedReason":"Use another package"},
+                 "projectMapping":{"projectKey":{"id":"github.com/fixture/old"}},
+                 "upgradeCandidates":[{"versionKey":{"version":"3.0.0"},"publishedAt":"2020-01-01T00:00:00Z"}],
+                 "candidateEvidence":{"relatedProjects":[{"relationType":"SOURCE_REPO","projectKey":{"id":"github.com/fixture/%s"}}]}}
+                """.formatted(entry.getValue()));
+            jdbc.update("insert into platform.package_publications(package_id,snapshot_id,published_at,checked_at) values(?,?,now(),now()) on conflict(package_id) do update set snapshot_id=excluded.snapshot_id,checked_at=now()",packageId,snapshot);
+        }
+        var rows=new HashMap<String,com.prototype.vulnwatch.dto.BomComponentSummaryResponse>();
+        work.runScoped(tenant,()->inventory.getAllBomComponentSummaries(tenant)).forEach(row->rows.put(row.componentId(),row));
+        var lifecycle=rows.get(archived.toString()).packageLifecycle();
+        assertEquals(List.of("DEPRECATED","ARCHIVED","NO_RECENT_RELEASE","OUTDATED"),lifecycle.signals().stream().map(Enum::name).toList());
+        assertEquals("Use another package",lifecycle.deprecationMessage());assertEquals("2026-08-24",lifecycle.repositoryCheckedAt());
+        assertEquals("UNKNOWN",rows.get(archived.toString()).eolStatus());assertFalse(rows.get(archived.toString()).isEol());
+        assertEquals(List.of("DEPRECATED","NO_RECENT_RELEASE","OUTDATED"),rows.get(moved.toString()).packageLifecycle().signals().stream().map(Enum::name).toList(),"the package left the archived repository");
+        assertNull(rows.get(pending.toString()).packageLifecycle());
+        work.runScoped(tenant,()->jdbc.update("""
+            update bom_components set properties='[{"name":"internal:fork","value":"true"}]'::jsonb
+            where tenant_id=? and id in(select bom_component_id from bom_component_contributions where tenant_id=? and inventory_component_id=?)
+            """,tenant.getId(),tenant.getId(),archived));
+        assertEquals(Set.of(moved),work.runScoped(tenant,()->service.lifecycles(tenant)).keySet(),"an SBOM that now marks the package as internal hides its public data");
+        assertEquals("UNSUPPORTED",service.statuses(tenant,List.of(archived)).get(0).state());
+        service.policy(tenant,new TenantPackageIntelligenceService.Policy(false,List.of(),policy.revision()),"test");
+        assertTrue(work.runScoped(tenant,()->service.lifecycles(tenant)).isEmpty());
+        jdbc.update("delete from platform.package_fetch_jobs where package_id in(select id from platform.package_identities where name like 'lifecycle-%')");
+    }
+    @Test void lifecycleSignalsMatchOnlyTheSameVersionInTheTenantAndNeverRequestALookup() throws Exception {
+        Tenant tenant=TenantContext.runAsPlatform(()->{
+            var created=tenants.createTenant("Version match tenant","match-"+UUID.randomUUID().toString().substring(0,8),"ENTERPRISE",null);
+            provisioning.provisionNewTenant(created);return created;
+        });
+        Tenant other=TenantContext.runAsPlatform(()->{
+            var created=tenants.createTenant("Version match neighbour","match-"+UUID.randomUUID().toString().substring(0,8),"ENTERPRISE",null);
+            provisioning.provisionNewTenant(created);return created;
+        });
+        UUID confirmed=component(tenant,"version-match","1.0.0"),same=component(tenant,"version-match","1.0.0"),older=component(tenant,"version-match","0.9.0"),scoped=component(tenant,"%40other/version-match","1.0.0");
+        UUID foreign=component(other,"version-match","1.0.0");
+        work.runScoped(tenant,()->jdbc.update("""
+            update bom_components set external_references='[{"type":"distribution","url":"https://registry.npmjs.org/version-match/-/version-match-1.0.0.tgz"}]'::jsonb
+            where tenant_id=? and id in(select bom_component_id from bom_component_contributions where tenant_id=? and inventory_component_id=?)
+            """,tenant.getId(),tenant.getId(),confirmed));
+        var policy=service.policy(tenant,new TenantPackageIntelligenceService.Policy(true,List.of(),service.policy(tenant).revision(),true,List.of()),"test");
+        service.policy(other,new TenantPackageIntelligenceService.Policy(true,List.of(),service.policy(other).revision(),true,List.of()),"test");
+        platform.settings(true,false,"test");
+        service.component(tenant,confirmed,true);
+        UUID packageId=jdbc.queryForObject("select id from platform.package_identities where system='NPM' and name='version-match' and version='1.0.0'",UUID.class),snapshot=UUID.randomUUID();
+        jdbc.update("insert into platform.package_evidence_snapshots(id,package_id,digest,payload) values(?,?,?,?::jsonb)",snapshot,packageId,snapshot.toString(),"{\"version\":{\"isDeprecated\":true}}");
+        jdbc.update("insert into platform.package_publications(package_id,snapshot_id,published_at,checked_at) values(?,?,now(),now()) on conflict(package_id) do update set snapshot_id=excluded.snapshot_id,checked_at=now()",packageId,snapshot);
+        String lookups="select (select count(*) from platform.package_identities)||'/'||(select count(*) from platform.package_fetch_jobs)||'/'||(select count(*) from platform.package_demand_subscriptions)";
+        String mappings="select count(*) from component_package_mappings where tenant_id=?";
+        String before=jdbc.queryForObject(lookups,String.class);
+
+        var found=work.runScoped(tenant,()->service.lifecycles(tenant));
+        assertEquals(Set.of(confirmed,same),found.keySet(),"not another version, not another scope: "+older+" "+scoped);
+        assertNull(found.get(confirmed).matchedByVersion());assertTrue(found.get(same).matchedByVersion());
+        assertEquals(found.get(confirmed).signals(),found.get(same).signals());
+        assertTrue(work.runScoped(other,()->service.lifecycles(other)).isEmpty(),"another tenant's lookup must not show: "+foreign);
+
+        // What may be looked up outside, and the evidence behind recommendations, stay as strict as before.
+        assertEquals("UNSUPPORTED",service.component(tenant,same,true).state());
+        assertEquals("UNSUPPORTED",service.statuses(tenant,List.of(same)).get(0).state());
+        assertEquals(before,jdbc.queryForObject(lookups,String.class));
+        assertEquals(1,work.runScoped(tenant,()->jdbc.queryForObject(mappings,Integer.class,tenant.getId())));
+
+        String mark="""
+            update bom_components set properties=?::jsonb
+            where tenant_id=? and id in(select bom_component_id from bom_component_contributions where tenant_id=? and inventory_component_id=?)
+            """;
+        work.runScoped(tenant,()->jdbc.update(mark,"[{\"name\":\"internal\",\"value\":\"true\"}]",tenant.getId(),tenant.getId(),older));
+        assertEquals(Set.of(confirmed),work.runScoped(tenant,()->service.lifecycles(tenant)).keySet(),"an internal mark on any version stops the match");
+        work.runScoped(tenant,()->jdbc.update(mark,"[]",tenant.getId(),tenant.getId(),older));
+        assertEquals(Set.of(confirmed,same),work.runScoped(tenant,()->service.lifecycles(tenant)).keySet());
+        service.policy(tenant,new TenantPackageIntelligenceService.Policy(true,List.of(),policy.revision(),true,List.of("pkg:npm/version-match@")),"test");
+        assertTrue(work.runScoped(tenant,()->service.lifecycles(tenant)).isEmpty(),"an admin exclusion hides both");
+        jdbc.update("delete from platform.package_fetch_jobs where package_id=?",packageId);
     }
     @Test void automaticRegistryProvenanceAllowsPublicPackagesButExclusionsAndForksRevokeDemand() throws Exception {
         Tenant tenant=TenantContext.runAsPlatform(()->{

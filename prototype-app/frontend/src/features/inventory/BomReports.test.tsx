@@ -1,6 +1,6 @@
 import { fireEvent, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, type BomComponentSummaryItem } from '../../api/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api, type BomComponentSummaryItem, type CbomFrameworkCoverage } from '../../api/client';
 import { renderWithProviders } from '../../test/test-utils';
 import { BreakdownBars } from './BreakdownBars';
 import { BomReports } from './BomReports';
@@ -25,6 +25,13 @@ const rows = (data: CryptoInventoryReport, id: string) =>
 const item = (componentId: string, overrides: Partial<BomComponentSummaryItem> = {}) => ({ componentId, packageName: componentId, ecosystem: 'npm', license: 'MIT',
   assetId: 'app-1', assetName: 'Lab application', bomTypes: ['SBOM'], ...overrides }) as BomComponentSummaryItem;
 
+const framework = (id: string, name: string, aligned: number, notAligned: number, unknown: number): CbomFrameworkCoverage['frameworks'][number] => {
+  const decided = aligned + notAligned, total = decided + unknown;
+  return { id, name, title: id, source: 'Source', citationUrl: 'https://example.test/', total, aligned, notAligned, unknown,
+    alignedPercent: decided ? Math.round(aligned / decided * 100) : null, evidencePercent: Math.round(decided / total * 100), applications: [] };
+};
+const coverage = (...frameworks: CbomFrameworkCoverage['frameworks']): CbomFrameworkCoverage => ({ generatedAt: '2027-01-01T00:00:00Z', resultsVersion: 1, rulePackageVersion: '2.4.0', frameworks });
+beforeEach(() => { vi.spyOn(api, 'getCbomFrameworkCoverage').mockResolvedValue(coverage(framework('NIST-IR-8547', 'NIST', 1, 3, 4), framework('CNSA-2.0', 'NSA', 0, 0, 8))); });
 afterEach(() => vi.restoreAllMocks());
 
 describe('Crypto report model', () => {
@@ -68,9 +75,19 @@ describe('Crypto report model', () => {
   it('handles expiry boundaries', () => {
     expect(expiryBucket(undefined, '2026-12-29')).toBe('Expiry not supplied');
     expect(expiryBucket('2026-12-28', '2026-12-29')).toBe('Expired');
-    expect(expiryBucket('2026-12-29', '2026-12-29')).toBe('Within 30 days');
-    expect(expiryBucket('2027-01-28', '2026-12-29')).toBe('Within 30 days');
+    expect(expiryBucket('2026-12-29', '2026-12-29')).toBe('Expires in 7 days');
+    expect(expiryBucket('2027-01-05T18:30:00Z', '2026-12-29')).toBe('Expires in 7 days');
+    expect(expiryBucket('2027-01-06', '2026-12-29')).toBe('Expires in 30 days');
+    expect(expiryBucket('2027-01-28', '2026-12-29')).toBe('Expires in 30 days');
     expect(expiryBucket('2027-01-29', '2026-12-29')).toBe('31–60 days');
+  });
+  it('always shows the 7 and 30 day expiry rows once a certificate is declared', () => {
+    const expiry = (...dates: string[]) => buildReportCards(report(dates.map(not_after => component({ asset_type: 'CERTIFICATE', not_after })), apps))
+      .find(card => card.id === 'expiry')!.rows.map(row => [row.label, row.count, row.applications]);
+    expect(expiry('2020-01-01')).toEqual([['Expired', 1, 1], ['Expires in 7 days', 0, undefined], ['Expires in 30 days', 0, undefined]]);
+    const day = (offset: number) => new Date(Date.parse(report([], apps).generatedAt.slice(0, 10)) + offset * 86400000).toISOString();
+    expect(expiry(day(3), day(8), day(30))).toEqual([['Expires in 7 days', 1, 1], ['Expires in 30 days', 2, 1]]);
+    expect(expiry()).toEqual([]);
   });
 });
 
@@ -95,7 +112,7 @@ describe('BOM reports', () => {
     const section = screen.getByRole('region', { name: 'BOM reports' });
     expect(within(section).getAllByRole('heading', { level: 5 }).map(heading => heading.textContent)).toEqual([
       'BOM types', 'Ecosystems', 'Licenses', 'Crypto asset types',
-      'PQC readiness', 'Library coverage', 'Quantum risk', 'What needs replacing',
+      'NIST and NSA coverage', 'PQC readiness', 'Library coverage', 'Quantum risk', 'What needs replacing',
       'Algorithm families', 'Keys by algorithm and size', 'Certificate expiry', 'Evidence gaps']);
     expect(screen.queryByRole('button', { name: 'Applications' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Declarations' })).not.toBeInTheDocument();
@@ -121,6 +138,28 @@ describe('BOM reports', () => {
     expect(screen.getByRole('button', { name: 'Licenses, MIT: 1 component' })).toBeInTheDocument();
     expect(screen.queryByText('PQC readiness')).not.toBeInTheDocument();
     expect(screen.queryByText('Library coverage')).not.toBeInTheDocument();
+    expect(screen.queryByText('NIST and NSA coverage')).not.toBeInTheDocument();
+    expect(api.getCbomFrameworkCoverage).not.toHaveBeenCalled();
+  });
+  it('shows both frameworks in one card, keeping alignment apart from evidence', async () => {
+    vi.spyOn(api, 'getCryptoInventoryReports').mockResolvedValue(report([], apps));
+    const onOpen = vi.fn();
+    renderWithProviders(<BomReports items={[item('left-pad')]} onOpen={onOpen} />);
+    const nist = await screen.findByRole('group', { name: 'NIST alignment' });
+    expect(within(nist).getByText('25%', { selector: 'dd' })).toBeInTheDocument();
+    expect(within(nist).getByText('1 of 4 with enough evidence')).toBeInTheDocument();
+    expect(within(nist).getByText('4 of 8 applications')).toBeInTheDocument();
+    const nsa = screen.getByRole('group', { name: 'NSA alignment' });
+    expect(within(nsa).getByText('—')).toBeInTheDocument();
+    fireEvent.click(within(nist).getByRole('button', { name: 'NIST, Not aligned: 3 applications' }));
+    expect(onOpen).toHaveBeenLastCalledWith({ kind: 'applications', filter: 'framework', key: 'NIST-IR-8547:NOT_ALIGNED' });
+  });
+  it('keeps the other reports when framework coverage cannot be loaded', async () => {
+    vi.spyOn(api, 'getCryptoInventoryReports').mockResolvedValue(report([], apps));
+    vi.spyOn(api, 'getCbomFrameworkCoverage').mockRejectedValue(new Error('down'));
+    renderWithProviders(<BomReports items={[item('left-pad')]} onOpen={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'Retry framework coverage' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'PQC readiness' })).toBeInTheDocument();
   });
   it('keeps the other reports and offers a retry when the cryptography reports cannot be loaded', async () => {
     vi.spyOn(api, 'getCryptoInventoryReports').mockRejectedValue(new Error('down'));

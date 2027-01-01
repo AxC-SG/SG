@@ -51,7 +51,9 @@ const RULES: CbomRuleConfiguration = {
     reason: 'Adds provider spellings.', impactJson: null, createdAt: '2026-11-01T00:00:00Z' }],
   rules: [
     { id: 'CBOM-WEAK-KEY', version: 2, mode: 'mandatory', title: 'Key size below the minimum', severity: 'HIGH', category: 'KEY_MANAGEMENT',
-      condition: 'An RSA key is shorter than 2048 bits.', recommendation: 'Rotate to RSA-2048 or stronger.', openFindings: 0, enabled: true, paused: false },
+      condition: 'An RSA key is shorter than 2048 bits.', recommendation: 'Rotate to RSA-2048 or stronger.', openFindings: 0, enabled: true, paused: false,
+      frameworks: [{ frameworkId: 'NIST-IR-8547', name: 'NIST', title: 'NIST IR 8547', result: 'NOT_ACCEPTED', reason: 'Below 112 bits' },
+        { frameworkId: 'CNSA-2.0', name: 'NSA', title: 'CNSA 2.0', result: 'CONDITIONAL' }] },
     { id: 'CBOM-MISSING-USAGE', version: 2, mode: 'optional', title: 'Cryptographic material usage is not documented', severity: 'LOW',
       category: 'COMPLETENESS', condition: 'A key does not declare where it is used.', recommendation: 'Document consuming systems.', openFindings: 6,
       enabled: true, paused: true },
@@ -209,6 +211,8 @@ describe('crypto remediation panels', () => {
     const table = screen.getByRole('heading', { name: 'Rules in this package (2)' }).closest('section') as HTMLElement;
     expect(within(table).getByText('Key size below the minimum')).toBeInTheDocument();
     expect(within(table).getByText('CBOM-WEAK-KEY v2')).toBeInTheDocument();
+    expect(within(table).getByRole('columnheader', { name: 'Frameworks' })).toBeInTheDocument();
+    expect(within(table).getByText('CBOM-WEAK-KEY v2').closest('tr')).toHaveTextContent('NIST: Not acceptedNSA: Depends on use');
     expect(within(table).getByLabelText('Run Cryptographic material usage is not documented')).toBeDisabled();
     expect(within(table).getByText('An RSA key is shorter than 2048 bits.')).toBeInTheDocument();
     expect(within(table).getByText('6')).toBeInTheDocument();

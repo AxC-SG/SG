@@ -12,7 +12,8 @@ import java.util.List;
  * <p>A quantum-vulnerable finding is due on the profile's deprecation date for its function (key
  * establishment for encryption and anything without its own deadline). Classically weak algorithms
  * and short keys are unsafe today, so they carry a replacement but no profile date: the remediation
- * SLA applies. Every stamped finding records the profile it was stamped under.
+ * SLA applies. An algorithm the profile does not accept is due on the same date as the classical
+ * algorithms, because that is when the move to accepted algorithms must be complete. Every stamped finding records the profile it was stamped under.
  */
 public final class CbomDeadlineService {
 
@@ -39,6 +40,7 @@ public final class CbomDeadlineService {
             case "CBOM-QUANTUM-VULNERABLE" -> new Stamp(due(function, profile), profile.id(), pqcReplacement(function, cnsa));
             case "CBOM-PQC-TRANSITION" -> new Stamp(due(CbomCryptoFunctionClass.KEY_ESTABLISHMENT, profile), profile.id(),
                     "Disable classical-only key exchange; offer " + (cnsa ? "ML-KEM-1024" : "X25519MLKEM768") + " only.");
+            case "CBOM-PROFILE-NOT-ACCEPTED" -> new Stamp(due(function, profile), profile.id(), acceptedReplacement(function, cnsa));
             case "CBOM-WEAK-ALGORITHM" -> new Stamp(null, profile.id(), weakReplacement(function, cnsa));
             case "CBOM-WEAK-KEY" -> new Stamp(null, profile.id(), function == CbomCryptoFunctionClass.ENCRYPTION
                     || function == CbomCryptoFunctionClass.HASH_MAC
@@ -66,6 +68,15 @@ public final class CbomDeadlineService {
                     : "ML-KEM-768 to establish a key for an AEAD such as AES-256-GCM.";
             default -> cnsa ? "ML-KEM-1024." : "X25519MLKEM768 (hybrid) now, then ML-KEM-768.";
         };
+    }
+
+    /** Accepted now, so a hybrid is named only where the profile lists it. */
+    private static String acceptedReplacement(CbomCryptoFunctionClass function, boolean cnsa) {
+        return function == CbomCryptoFunctionClass.KEY_ESTABLISHMENT
+                ? (cnsa ? "ML-KEM-1024." : "ML-KEM-768, alone or in X25519MLKEM768.")
+                : function == CbomCryptoFunctionClass.ENCRYPTION ? "AES-256-GCM."
+                : function == CbomCryptoFunctionClass.SIGNATURE || function == CbomCryptoFunctionClass.HASH_MAC ? weakReplacement(function, cnsa)
+                : "An algorithm that the profile accepts.";
     }
 
     static String weakReplacement(CbomCryptoFunctionClass function, boolean cnsa) {

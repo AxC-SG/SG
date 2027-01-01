@@ -39,12 +39,21 @@ public class CbomRiskEngine {
 
     public static final RuleParameters DEFAULTS = new RuleParameters(2048, 90);
 
-    /** What one evaluation runs with: the tenant's parameters, the effective package and the rules it switched off. */
+    /**
+     * What one evaluation runs with: the tenant's parameters, the effective package, the rules it switched off, the PQC
+     * profile it selected and what each framework says about symmetric algorithms.
+     */
     public record RuleContext(RuleParameters parameters, CbomRulePackageRegistry.RulePackage rulePackage,
-            Set<String> disabledRuleIds) {
+            Set<String> disabledRuleIds, String profileId, CbomFrameworkResults frameworks) {
         public RuleContext {
             parameters = parameters == null ? DEFAULTS : parameters;
             disabledRuleIds = disabledRuleIds == null ? Set.of() : Set.copyOf(disabledRuleIds);
+            frameworks = frameworks == null ? CbomFrameworkResults.NONE : frameworks;
+        }
+
+        /** The package's default profile, without framework answers for symmetric algorithms. */
+        public RuleContext(RuleParameters parameters, CbomRulePackageRegistry.RulePackage rulePackage, Set<String> disabledRuleIds) {
+            this(parameters, rulePackage, disabledRuleIds, null, null);
         }
 
         public boolean runs(String ruleId) {
@@ -94,7 +103,7 @@ public class CbomRiskEngine {
                 // An algorithm a library merely offers is not a use, so there is nothing to replace; readiness reports the gap.
                 case ALGORITHM -> {
                     if (!graph.offeredOnly(component.getId())) {
-                        algorithmRules(rules, result, context.parameters(), graph.hybridPart(component.getId()));
+                        algorithmRules(rules, component, result, context, graph.hybridPart(component.getId()));
                     }
                 }
                 case CERTIFICATE -> certificateRules(rules, component, graph, context);
@@ -106,7 +115,8 @@ public class CbomRiskEngine {
         return new Evaluation(result, findings);
     }
 
-    private void algorithmRules(Rules rules, CbomQuantumClassifier.Result result, RuleParameters p, boolean hybridPart) {
+    private void algorithmRules(Rules rules, CbomComponent component, CbomQuantumClassifier.Result result, RuleContext context,
+            boolean hybridPart) {
         CbomAlgorithmIdentity.Identity identity = result.identity();
         if (identity == null) return;
         if (identity.baseClass() == CbomQuantumClass.CLASSICALLY_WEAK) {
@@ -114,7 +124,7 @@ public class CbomRiskEngine {
                     identity.family() + " is broken or deprecated and is not suitable for cryptographic use.",
                     "algorithm", identity.family());
         }
-        weakKey(rules, identity, p);
+        weakKey(rules, identity, context.parameters());
         // The classical half of a hybrid is protected by the post-quantum half; the hybrid itself is what is used.
         if (identity.baseClass() == CbomQuantumClass.QUANTUM_VULNERABLE && !hybridPart) {
             rules.add("CBOM-QUANTUM-VULNERABLE", CbomRiskClass.QUANTUM_VULNERABLE, result.function(),
@@ -122,6 +132,35 @@ public class CbomRiskEngine {
                             + "cryptographically relevant quantum computer can break.",
                     "algorithm", identity.family() + "|" + result.function());
         }
+        if (!hybridPart) notAcceptedByProfile(rules, component, result, context);
+    }
+
+    /**
+     * An algorithm the selected profile rules out. One the CBOM describes too loosely to decide is an evidence gap, not a
+     * finding, and weak or quantum-vulnerable algorithms have rules of their own.
+     */
+    private void notAcceptedByProfile(Rules rules, CbomComponent component, CbomQuantumClassifier.Result result, RuleContext context) {
+        CbomAlgorithmIdentity.Identity identity = result.identity();
+        CbomPqcEligibility eligibility = context.rulePackage().eligibility();
+        if (!eligibility.defined()) return;
+        String reason = null;
+        if (result.quantumClass() == CbomQuantumClass.QUANTUM_SAFE_SYMMETRIC) {
+            // A profile without a list of its own (Custom) follows the default profile here too.
+            CbomPqcEligibility.Profile profile = eligibility.profile(context.profileId());
+            CbomFrameworkResults.Answer answer = context.frameworks().symmetric(profile.id(), identity.family(), component.getName(),
+                    component.getParameterSetIdentifier(), identity.keySize());
+            if (answer.result() == CbomFrameworkResults.Result.NOT_ACCEPTED) {
+                reason = "not accepted by the " + profile.name() + " profile: " + answer.reason();
+            }
+        } else {
+            CbomPqcEligibility.Decision decision = eligibility.decide(context.profileId(), identity);
+            if (decision.verdict() == CbomPqcEligibility.Verdict.EXCLUDED) reason = decision.reason();
+        }
+        if (reason == null) return;
+        // The evidence names the algorithm and not the profile, so a finding stays the same one under another profile.
+        rules.add("CBOM-PROFILE-NOT-ACCEPTED", CbomRiskClass.NOT_ACCEPTED_BY_PROFILE, result.function(),
+                component.getName() + " is " + reason + ".", "algorithm",
+                identity.family() + (identity.variant() == null ? "" : "|" + identity.variant()));
     }
 
     /** Key length checks against the tenant minimum (RSA, DSA, DH) and the fixed floors (curves, symmetric). */

@@ -442,7 +442,8 @@ public class CbomIngestionService {
         Instant now = Instant.now();
         for (CbomRiskFinding incoming : evaluated) {
             currentFingerprints.add(incoming.getFindingFingerprint());
-            CbomRiskFinding persisted = byFingerprint.getOrDefault(incoming.getFindingFingerprint(), incoming);
+            CbomRiskFinding persisted = byFingerprint.get(incoming.getFindingFingerprint());
+            if (persisted == null) persisted = sameTransition(stored, incoming);
             // Switching a rule on again is not a new observation, so a finding a person closed stays closed.
             boolean switchedOn = persisted.getStatus() == CbomFindingStatus.RULE_OFF;
             if (switchedOn || persisted.getId() != null && persisted.getStatus() == CbomFindingStatus.RESOLVED) {
@@ -490,6 +491,17 @@ public class CbomIngestionService {
                 writes.add(existing);
             }
         }
+    }
+
+    /**
+     * A protocol has one transition finding, whose evidence names one hybrid it offers as an example. When another
+     * hybrid becomes the example, the finding a person may be working on continues instead of closing beside a new one.
+     */
+    private static CbomRiskFinding sameTransition(List<CbomRiskFinding> stored, CbomRiskFinding incoming) {
+        if (!"CBOM-PQC-TRANSITION".equals(incoming.getRuleId())) return incoming;
+        return stored.stream().filter(finding -> incoming.getRuleId().equals(finding.getRuleId())
+                && (finding.getStatus() == CbomFindingStatus.OPEN || finding.getStatus() == CbomFindingStatus.RULE_OFF))
+                .findFirst().orElse(incoming);
     }
 
     /** Warning-only heuristic detections are kept as an audit record: codes and pointers, never values. */

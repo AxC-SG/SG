@@ -56,15 +56,19 @@ export const LIBRARY_STATUSES: Record<string, { label: string; tone: BreakdownTo
 /** Library coverage of an application; one without an assessment has none stored. */
 export const libraryStatusOf = (a: CryptoReportApplication) => a.library_status || 'NOT_ASSESSED';
 const EXPIRY_TONES: Record<string, BreakdownTone> = {
-  Expired: 'critical', 'Within 30 days': 'warning', '31–60 days': 'warning', '61–90 days': 'warning',
+  Expired: 'critical', 'Expires in 7 days': 'critical', 'Expires in 30 days': 'warning', '31–60 days': 'warning', '61–90 days': 'warning',
   'Beyond 90 days': 'success', 'Expiry not supplied': 'unknown',
 };
 
+/** Shown even at 0, so an empty row says that nothing is about to expire. */
+const EXPIRY_ALWAYS_SHOWN = ['Expires in 7 days', 'Expires in 30 days'];
+
+/** Each certificate falls in one range, so "Expires in 30 days" holds days 8 to 30. */
 export function expiryBucket(value: string | null | undefined, today: string): string {
   if (!value) return 'Expiry not supplied';
   if (!Number.isFinite(Date.parse(value))) return 'Expiry not supplied';
-  const days = (Date.parse(value) - Date.parse(today)) / 86400000;
-  return days < 0 ? 'Expired' : days <= 30 ? 'Within 30 days' : days <= 60 ? '31–60 days' : days <= 90 ? '61–90 days' : 'Beyond 90 days';
+  const days = Math.floor((Date.parse(value) - Date.parse(today)) / 86400000);
+  return days < 0 ? 'Expired' : days <= 7 ? 'Expires in 7 days' : days <= 30 ? 'Expires in 30 days' : days <= 60 ? '31–60 days' : days <= 90 ? '61–90 days' : 'Beyond 90 days';
 }
 
 const isKey = (c: CryptoReportComponent) => c.asset_type === 'RELATED_CRYPTO_MATERIAL' && /key/i.test(c.component_type ?? '');
@@ -94,14 +98,16 @@ export function buildReportCards(report: CryptoInventoryReport, singleApplicatio
   const { components, applications } = report;
 
   const byComponent = (card: CardText, members: CryptoReportComponent[], keysOf: (c: CryptoReportComponent) => string[],
-    options: { order?: string[]; describe?: (key: string) => { label: string; tone?: BreakdownTone } } = {}): ReportCard => {
+    options: { order?: string[]; always?: string[]; describe?: (key: string) => { label: string; tone?: BreakdownTone } } = {}): ReportCard => {
     const groups = new Map<string, CryptoReportComponent[]>();
     for (const member of members) for (const key of keysOf(member)) {
       const group = groups.get(key);
       if (group) group.push(member); else groups.set(key, [member]);
     }
+    // With nothing to report on, the card's empty text says so instead.
+    if (members.length > 0) for (const key of options.always ?? []) if (!groups.has(key)) groups.set(key, []);
     const rows = [...groups].map(([key, group]): ReportRow => ({ key, ...(options.describe?.(key) ?? { label: key }), components: group,
-      count: group.length, applications: singleApplication ? undefined : applicationCount(group) }));
+      count: group.length, applications: singleApplication || group.length === 0 ? undefined : applicationCount(group) }));
     const rank = (key: string) => { const index = options.order?.indexOf(key) ?? -1; return index < 0 ? Number.MAX_SAFE_INTEGER : index; };
     rows.sort((a, b) => (options.order ? rank(a.key) - rank(b.key) : 0) || b.count - a.count || a.label.localeCompare(b.label));
     return { ...card, rows, unit: 'component', total: members.length };
@@ -142,9 +148,9 @@ export function buildReportCards(report: CryptoInventoryReport, singleApplicatio
         // ML-DSA-65 and Ed25519 already name their algorithm.
         return [strength.toLowerCase().includes(family.toLowerCase()) ? strength : `${family} · ${strength}`];
       }),
-    byComponent({ id: 'expiry', group: 'detail', title: 'Certificate expiry', caption: 'Declared certificates by time left', emptyText: 'No certificates declared.' },
+    byComponent({ id: 'expiry', group: 'detail', title: 'Certificate expiry', caption: 'Declared certificates, each counted once', emptyText: 'No certificates declared.' },
       components.filter(c => c.asset_type === 'CERTIFICATE'), c => [expiryBucket(c.not_after, today)],
-      { order: Object.keys(EXPIRY_TONES), describe: key => ({ label: key, tone: EXPIRY_TONES[key] }) }),
+      { order: Object.keys(EXPIRY_TONES), always: EXPIRY_ALWAYS_SHOWN, describe: key => ({ label: key, tone: EXPIRY_TONES[key] }) }),
     byComponent({ id: 'gaps', group: 'detail', title: 'Evidence gaps', caption: 'Missing details; gaps can overlap',
       emptyText: 'No evidence gaps.' }, components, evidenceGaps),
   ];

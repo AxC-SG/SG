@@ -12,6 +12,9 @@ import { BomComponentDetailPanel } from './BomComponentDetailPanel';
 import { titleCase } from '../cbom/labels';
 import { CbomComponentDetailPanel } from '../cbom/CbomComponentDetailPanel';
 import { ApplicationDetailPanel, ColumnFilter } from './ApplicationDetailPanel';
+import { LIFECYCLE_VALUES, groupLifecycleValue, lifecycleTooltip, lifecycleValue, type LifecycleValue } from './lifecycle';
+import { LifecycleCard } from './LifecycleCard';
+import { LifecyclePill } from './LifecyclePill';
 
 const PAGE_SIZE = 100;
 // Rows the server adds for a CBOM's cryptographic assets. Their componentId is the CBOM component id,
@@ -129,23 +132,23 @@ function correlationLabel(state: string): string {
 function evidenceLabel(state: BomComponentSummaryItem['bomEvidenceState']): string {
   return ({ SUPPORTED: 'Supported', CONFLICTING: 'Conflicting', WITHDRAWN: 'Withdrawn' } as Record<string,string>)[state ?? ''] ?? 'Unknown';
 }
-function eolLabel(component: BomComponentSummaryItem): string {
-  return component.isEol ? 'EOL' : component.eolDate ? 'Not EOL' : 'Unknown';
-}
 
-type WidgetFilter = 'all' | 'unmapped' | 'vulnerable' | 'eol' | 'expired-certificates';
+type WidgetFilter = 'all' | 'unmapped' | 'vulnerable' | 'expired-certificates';
 
 function WidgetRow({
   items,
   activeFilter,
   onFilter,
+  lifecycles,
+  onLifecycle,
 }: {
   items: BomComponentSummaryItem[];
   activeFilter: WidgetFilter;
   onFilter: (f: WidgetFilter) => void;
+  lifecycles: string[];
+  onLifecycle: (value: LifecycleValue) => void;
 }) {
   const vulnerable = items.filter(isVulnerableComponent).length;
-  const eol = items.filter((c) => c.isEol).length;
   const bomMapped = items.filter((c) => c.bomTypes.length > 0).length;
   const unmapped = items.length - bomMapped;
   const apps = new Set(items.map((c) => c.assetName)).size;
@@ -154,7 +157,6 @@ function WidgetRow({
     { key: 'all',        label: 'Inventory Components', value: items.length.toLocaleString(), sub: `across ${apps} applications`,                                       color: 'var(--dp-text)', clickable: true },
     { key: 'unmapped',   label: 'Unmapped Inventory',    value: unmapped.toLocaleString(),     sub: 'active rows without BOM type',                                      color: '#d88f3d', clickable: true },
     { key: 'vulnerable', label: 'Vulnerable',            value: vulnerable,                    sub: `${items.filter(c => c.criticalCveCount > 0).length} with critical CVEs`, color: 'var(--dp-critical)', clickable: true },
-    { key: 'eol',        label: 'EOL Components',        value: eol,                           sub: 'past end-of-life',                                                  color: '#d88f3d', clickable: true },
     { key: 'expired-certificates', label: 'Expired Certificates', value: items.filter(c => c.expiredCertificate === true).length, sub: 'past declared expiry date', color: 'var(--dp-critical)', clickable: true },
   ];
 
@@ -163,8 +165,9 @@ function WidgetRow({
       {stats.map(({ key, label, value, sub, color, clickable }, idx) => {
         const isActive = activeFilter === key && key !== 'all';
         return (
+          <React.Fragment key={`${label}-${idx}`}>
+          {key === 'expired-certificates' && <LifecycleCard items={items} selected={lifecycles} onSelect={onLifecycle} />}
           <div
-            key={`${label}-${idx}`}
             className="panel"
             onClick={clickable ? () => onFilter(activeFilter === key && key !== 'all' ? 'all' : key) : undefined}
             style={{
@@ -177,6 +180,7 @@ function WidgetRow({
             <div style={{ fontSize: 22, fontWeight: 700, color }}>{value}</div>
             <div className="panel-caption" style={{ marginTop: 3, fontSize: 11 }}>{sub}</div>
           </div>
+          </React.Fragment>
         );
       })}
     </div>
@@ -253,8 +257,8 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
   const [reportFilter, setReportFilter] = React.useState<{ label: string; ids: Set<string> } | null>(null);
   const [correlations, setCorrelations] = React.useState<string[]>([]);
   const [evidenceStates, setEvidenceStates] = React.useState<string[]>([]);
-  const [eolStates, setEolStates] = React.useState<string[]>([]);
-  const [widgetFilter, setWidgetFilter] = React.useState<WidgetFilter>(initialFilter);
+  const [lifecycles, setLifecycles] = React.useState<string[]>(initialFilter === 'eol' ? ['EOL'] : []);
+  const [widgetFilter, setWidgetFilter] = React.useState<WidgetFilter>(initialFilter === 'eol' ? 'all' : initialFilter);
   const [page, setPage] = React.useState(0);
   const [countSelection, setCountSelection] = React.useState<{ kind: 'applications' | 'dependencies'; name: string; members: BomComponentSummaryItem[] } | null>(null);
   const [countQuery, setCountQuery] = React.useState('');
@@ -287,7 +291,7 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
   const filtered = items.filter((c) => {
     if (correlations.length && !correlations.includes(correlationLabel(c.correlationState))) return false;
     if (evidenceStates.length && !evidenceStates.includes(evidenceLabel(c.bomEvidenceState))) return false;
-    if (eolStates.length && !eolStates.includes(eolLabel(c))) return false;
+    if (lifecycles.length && !lifecycles.includes(lifecycleValue(c))) return false;
     if (query && !(c.packageName ?? '').toLowerCase().includes(query.toLowerCase())) return false;
     if (ecosystemFilter && ecosystemOf(c) !== ecosystemFilter) return false;
     if (riskFilter && c.riskLevel !== riskFilter) return false;
@@ -296,7 +300,6 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
     if (bomTypeFilter && !c.bomTypes.includes(bomTypeFilter)) return false;
     if (widgetFilter === 'unmapped' && c.bomTypes.length > 0) return false;
     if (widgetFilter === 'vulnerable' && !isVulnerableComponent(c)) return false;
-    if (widgetFilter === 'eol' && !c.isEol) return false;
     if (widgetFilter === 'expired-certificates' && c.expiredCertificate !== true) return false;
     return true;
   });
@@ -311,12 +314,12 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
   const totalPages = Math.ceil(grouped.length / PAGE_SIZE);
   const paginated = grouped.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
-  const hasFilters = correlations.length > 0 || evidenceStates.length > 0 || eolStates.length > 0 || query || ecosystemFilter || riskFilter || bomTypeFilter || licenseFilter !== null || reportFilter !== null || widgetFilter !== 'all';
+  const hasFilters = correlations.length > 0 || evidenceStates.length > 0 || lifecycles.length > 0 || query || ecosystemFilter || riskFilter || bomTypeFilter || licenseFilter !== null || reportFilter !== null || widgetFilter !== 'all';
 
   const resetPage = () => setPage(0);
   const clearFilters = () => {
     setQuery(''); setEcosystemFilter(''); setRiskFilter(''); setBomTypeFilter(''); setLicenseFilter(null); setReportFilter(null); setWidgetFilter('all');
-    setCorrelations([]); setEvidenceStates([]); setEolStates([]); resetPage();
+    setCorrelations([]); setEvidenceStates([]); setLifecycles([]); resetPage();
   };
   // A report row opens the list it counts. It replaces every list filter, because the old ones are out of sight on the
   // other tab, and Back returns to the reports.
@@ -414,6 +417,12 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
         // Widget cards are authoritative "jump to this view" actions: clear the secondary facet filters so a
         // stale selection can't silently intersect with the card's filter and make the click look like a no-op.
         onFilter={(f) => { clearFilters(); setWidgetFilter(f); }}
+        lifecycles={lifecycles}
+        // The card and the column filter share one selection, so they always agree.
+        onLifecycle={value => {
+          if (lifecycles.includes(value)) { setLifecycles(lifecycles.filter(selected => selected !== value)); resetPage(); return; }
+          clearFilters(); setLifecycles([value]);
+        }}
       />
 
       <div className="panel">
@@ -497,7 +506,7 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
                   <th>Findings</th>
                   <th><ColumnFilter label="Correlation" options={['Applicable','No match','Not evaluated','Unknown','Document link']} selected={correlations} onChange={values => { setCorrelations(values); resetPage(); }} /></th>
                   <th><ColumnFilter label="BOM Evidence" options={['Supported','Conflicting','Withdrawn','Unknown']} selected={evidenceStates} onChange={values => { setEvidenceStates(values); resetPage(); }} /></th>
-                  <th><ColumnFilter label="EOL" options={['EOL','Not EOL','Unknown']} selected={eolStates} onChange={values => { setEolStates(values); resetPage(); }} /></th>
+                  <th><ColumnFilter label="Lifecycle" options={[...LIFECYCLE_VALUES]} selected={lifecycles} onChange={values => { setLifecycles(values); resetPage(); }} /></th>
                   <th>License</th>
                 </tr>
               </thead>
@@ -511,7 +520,7 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
                     bomTypes: [...new Set(members.flatMap(member => member.bomTypes))],
                     license: [...new Set(members.map(member => member.license).filter(Boolean))].join(', ') || null,
                     isEol: members.some(member => member.isEol),
-                    eolDate: members.some(member => member.isEol) ? members.filter(member => member.isEol && member.eolDate).map(member => member.eolDate!).sort()[0] ?? null : members.every(member => eolLabel(member) === 'Not EOL') ? members.map(member => member.eolDate!).sort()[0] ?? null : null,
+                    eolDate: members.filter(member => member.isEol && member.eolDate).map(member => member.eolDate!).sort()[0] ?? null,
                     bomEvidenceState: members.find(member => member.bomEvidenceState === 'CONFLICTING')?.bomEvidenceState ?? (new Set(members.map(member => member.bomEvidenceState)).size === 1 ? representative.bomEvidenceState : 'LEGACY_UNKNOWN'),
                     correlationState: [...members].sort((a, b) => correlationPriority.indexOf(a.correlationState) - correlationPriority.indexOf(b.correlationState))[0].correlationState,
                     totalCveCount: maximum('totalCveCount'), criticalCveCount: maximum('criticalCveCount'), highCveCount: maximum('highCveCount'),
@@ -561,12 +570,8 @@ export function BomComponents({ applicationId, initialFilter = 'all', initialBom
                         <td><CorrelationPill state={c.correlationState} /></td>
                         <td><EvidencePill state={c.bomEvidenceState} /></td>
                         <td>
-                          {c.isEol ? (
-                            <div>
-                              <span className="status-pill status-failure">EOL</span>
-                              {c.eolDate && <div className="panel-caption" style={{ fontSize: 10 }}>{c.eolDate}</div>}
-                            </div>
-                          ) : <span className="panel-caption">{eolLabel(c)}</span>}
+                          <LifecyclePill value={groupLifecycleValue(members)} title={lifecycleTooltip(members)} />
+                          {c.isEol && c.eolDate && <div className="panel-caption" style={{ fontSize: 10 }}>{c.eolDate}</div>}
                         </td>
                         <td>{c.license ?? '—'}</td>
                       </tr>

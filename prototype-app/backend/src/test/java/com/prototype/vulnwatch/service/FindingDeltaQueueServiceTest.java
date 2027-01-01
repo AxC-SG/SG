@@ -519,6 +519,78 @@ class FindingDeltaQueueServiceTest {
     }
 
     @Test
+    void lifecycleTotalsRefreshInBoundedTransactionsAndAcknowledgeLast() {
+        var transactions = transactions();
+        UUID tenant = UUID.randomUUID();
+        FindingDeltaQueueEntry host = owned(entry(1L, FindingDeltaQueueService.LIFECYCLE_DELTA, tenant, UUID.randomUUID(), null, null));
+        List<UUID> cves = java.util.stream.Stream.generate(UUID::randomUUID).limit(450).toList();
+        when(findingRecomputeService.findLifecycleVulnerabilityIds(eq(tenant), any())).thenReturn(cves);
+        List<UUID> refreshed = new java.util.ArrayList<>();
+        when(findingRecomputeService.refreshLifecycleTotals(eq(tenant), any())).thenAnswer(call -> {
+            java.util.Collection<UUID> part = call.getArgument(1);
+            assertTrue(part.size() <= FindingDeltaQueueService.LIFECYCLE_VULNERABILITY_BATCH_SIZE);
+            assertEquals("PROCESSING", host.getStatus());
+            refreshed.addAll(part);
+            return part.size();
+        });
+
+        service.processClaimedBatch(List.of(host));
+
+        assertEquals(cves, refreshed);
+        assertEquals("DONE", host.getStatus());
+        // One to find the CVEs, three parts, one acknowledgement, each on its own time limit.
+        verify(transactions, org.mockito.Mockito.times(5)).getTransaction(org.mockito.ArgumentMatchers.argThat(definition ->
+                definition != null && definition.getTimeout() == 15));
+    }
+
+    @Test
+    void failedLifecyclePartIsRetriedWithoutHoldingUpOtherWork() {
+        transactions();
+        UUID tenant = UUID.randomUUID();
+        FindingDeltaQueueEntry lifecycle = owned(entry(1L, FindingDeltaQueueService.LIFECYCLE_DELTA, tenant, UUID.randomUUID(), null, null));
+        FindingDeltaQueueEntry software = owned(entry(2L, FindingDeltaQueueService.SOFTWARE_DELTA, tenant, UUID.randomUUID(), null, null));
+        when(findingRecomputeService.findLifecycleVulnerabilityIds(eq(tenant), any()))
+                .thenReturn(java.util.stream.Stream.generate(UUID::randomUUID).limit(201).toList());
+        when(findingRecomputeService.refreshLifecycleTotals(eq(tenant), any()))
+                .thenReturn(200).thenThrow(new IllegalStateException("Transaction timeout expired"));
+
+        service.processClaimedBatch(List.of(lifecycle, software));
+
+        assertEquals("PENDING", lifecycle.getStatus());
+        assertEquals("Transaction timeout expired", lifecycle.getErrorMessage());
+        assertEquals("DONE", software.getStatus());
+    }
+
+    @Test
+    void lifecycleWorkStopsWhenAnotherAttemptOwnsTheEntries() {
+        transactions();
+        UUID tenant = UUID.randomUUID();
+        FindingDeltaQueueEntry lost = entry(1L, FindingDeltaQueueService.LIFECYCLE_DELTA, tenant, UUID.randomUUID(), null, null);
+        when(repository.lockProcessingAttempt(any(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(Optional.empty());
+        when(findingRecomputeService.findLifecycleVulnerabilityIds(eq(tenant), any())).thenReturn(List.of(UUID.randomUUID()));
+
+        service.processClaimedBatch(List.of(lost));
+
+        verify(findingRecomputeService, never()).refreshLifecycleTotals(any(), any());
+        verify(repository, never()).save(any());
+    }
+
+    private org.springframework.transaction.PlatformTransactionManager transactions() {
+        var manager = org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class);
+        lenient().when(manager.getTransaction(any())).thenAnswer(call -> new org.springframework.transaction.support.SimpleTransactionStatus());
+        service.configureTransactions(manager, 2000, 15);
+        return manager;
+    }
+
+    private FindingDeltaQueueEntry owned(FindingDeltaQueueEntry entry) {
+        entry.setStatus("PROCESSING");
+        entry.setAttemptCount(1);
+        lenient().when(repository.lockProcessingAttempt(entry.getId(), 1)).thenReturn(Optional.of(entry));
+        lenient().when(repository.findById(entry.getId())).thenReturn(Optional.of(entry));
+        return entry;
+    }
+
+    @Test
     void processClaimedBatch_softwareDelta_groupsEntriesByTenantSeparately() {
         UUID tenantA = UUID.randomUUID();
         UUID tenantB = UUID.randomUUID();

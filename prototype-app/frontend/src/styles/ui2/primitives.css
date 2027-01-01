@@ -211,6 +211,15 @@ html[data-ui='2'] .status-pill {
   box-shadow: inset 0 0 0 1px var(--dp-border-strong);
 }
 
+/* A signal from package metadata: dashed outline, so it never reads like an official (filled) status. */
+html[data-ui='2'] .status-pill.lifecycle-signal {
+  border: 1px dashed var(--dp-text-3);
+  background: transparent;
+  color: var(--dp-text-2);
+  box-shadow: none;
+  white-space: nowrap;
+}
+
 html[data-ui='2'] .status-investigating {
   border-color: transparent;
   background: color-mix(in srgb, var(--dp-warning) 11%, transparent);
@@ -534,4 +543,30 @@ html[data-ui='2'] .manual-assignment-dialog > .notice {
 html[data-ui='2'] .manual-assignment-dialog label {
   display: grid;
   gap: var(--dp-space-1);
+}
+
+/* Inventory column filter menu: portaled to <body>, so it cannot be anchored on a page root. */
+html[data-ui='2'] .application-column-filter-options {
+  z-index: 1000;
+  min-width: 190px;
+  max-width: 320px;
+  max-height: 300px;
+  overflow: auto;
+  padding: 12px;
+  background: var(--dp-surface);
+  color: var(--dp-text);
+  border: 1px solid var(--dp-border);
+  border-radius: var(--dp-radius-lg);
+  box-shadow: var(--dp-shadow-lg);
+}
+
+html[data-ui='2'] .application-column-filter-options label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
 }

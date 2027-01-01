@@ -88,7 +88,7 @@ class CbomGovernanceServiceTest {
         when(configs.findById(tenant.getId())).thenReturn(Optional.of(stored));
         when(findings.countOpenByRule(tenant.getId())).thenReturn(List.<Object[]>of(new Object[]{"CBOM-MISSING-USAGE",6L}));
         var rules=service.configuration(tenant).rules();
-        assertThat(rules).hasSize(12);
+        assertThat(rules).hasSize(13);
         var rsa=rules.stream().filter(r->r.id().equals("CBOM-WEAK-KEY")).findFirst().orElseThrow();
         assertThat(rsa.severity()).isEqualTo("HIGH");
         assertThat(rsa.mode()).isEqualTo("mandatory");
