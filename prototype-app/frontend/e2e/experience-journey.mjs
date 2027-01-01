@@ -80,6 +80,20 @@ const shot = async (page, name) => {
   await page.waitForTimeout(400);
   await page.screenshot({ path: path.join(out, `${label}_${name}.png`), fullPage: true });
 };
+const siteHeaderFits = async (page) => {
+  const fits = (locator) => locator.evaluateAll((els) => els.length > 0 && els.every((el) => {
+    const box = el.getBoundingClientRect();
+    return box.width > 0 && box.left >= 0 && box.right <= window.innerWidth;
+  }));
+  if (!(await fits(page.locator('.sgw-nav-links > a, .sgw-menu-button')))) return false;
+  for (const button of await page.locator('.sgw-menu-button').all()) {
+    await button.click();
+    const open = await fits(page.locator('.sgw-menu-panel:not([hidden])'));
+    await page.keyboard.press('Escape');
+    if (!open) return false;
+  }
+  return true;
+};
 const overflow = (page) => page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
 const settle = (page) => page.waitForTimeout(500);
 const here = (page) => { const url = new URL(page.url()); return url.pathname + url.search; };
@@ -407,6 +421,8 @@ for (const theme of themes) {
     for (const route of routes) {
       await goto(narrow.page, route);
       check(tag(`no page overflow at 390px ${route.split('#')[0]} (${who.roles.join('+')})`), !(await overflow(narrow.page)));
+      // The public pages hide sideways overflow, so check the site header's own links and menus.
+      if (route === '/login') check(tag('site header fits at 390px'), await siteHeaderFits(narrow.page));
     }
     if (routes[0] === '/exposure') {
       await goto(narrow.page, '/exposure');
